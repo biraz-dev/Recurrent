@@ -111,8 +111,9 @@ pub struct TorchAssets {
 pub struct HandTorchLight;
 
 /// A soft glow around a light: it turns to the camera, moves with its light
-/// and fades into the haze with distance. Beside a wall it never cuts into
-/// the stone ([`clear_of_walls`]).
+/// and fades into the haze with distance. Round a light that stands out
+/// from its wall it never cuts into the stone ([`clear_of_walls`]); on a
+/// window or a crystal it stays put ([`halo_clears_its_walls`]).
 #[derive(Component)]
 pub struct Halo {
     at: Vec3,
@@ -539,9 +540,24 @@ fn clear_of_walls(at: Vec3, radius: f32, across: Vec3, walls: &Walls) -> (Vec3, 
     (at + shift, r)
 }
 
-/// The walls beside a fixture's part at `at`: its wall, or its corner's
-/// two.
+/// Whether a kind's halo stands clear of the walls beside it
+/// ([`clear_of_walls`]): a flame's or a ghost light's, which burn out in
+/// front of the stone, so their halo need only shrink a little as you look
+/// along the wall (a brazier's also moves out a hair). A window's glass and
+/// a crystal on its shelf are flush with the stone: moved out of it, their
+/// halo would float beside them as a ball of light, so it stays on them,
+/// and the wall cuts it as it hides the glass's own edge.
+fn halo_clears_its_walls(kind: Kind) -> bool {
+    !matches!(kind, Kind::ColdWindow | Kind::Crystal)
+}
+
+/// The walls a fixture's halo at `at` keeps clear of: its wall, or its
+/// corner's two, unless it stays on a source flush with them
+/// ([`halo_clears_its_walls`]).
 fn walls_beside(fixture: &Fixture, at: Vec3) -> Walls {
+    if !halo_clears_its_walls(fixture.kind) {
+        return [None; 2];
+    }
     let c = cell_center(fixture.cell);
     let wall = |dir: zrpg_core::Facing| {
         let f = grid_dir(dir);
@@ -979,13 +995,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn halos_never_cut_into_their_walls() {
-        // Every halo by a wall, seen from all round: its glow, spread across
-        // as it turns to face you, stays in front of the stone, and keeps
-        // at least half its size; seen square on, it is whole.
+    /// Every halo of a fixture on a wall or in a corner, with its fixture.
+    fn wall_halos() -> Vec<(Fixture, Vec3, f32)> {
+        let east = zrpg_core::Facing::East;
+        let mut out = Vec::new();
         for kind in Kind::ALL {
-            let east = zrpg_core::Facing::East;
             let Some(mount) = [Mount::Wall(east), Mount::Corner(east)]
                 .into_iter()
                 .find(|&m| kind.fits(m))
@@ -995,28 +1009,76 @@ mod tests {
             let mut fixture = Fixture::classic_torch(zrpg_core::GridPos::new(3, 4), east);
             (fixture.kind, fixture.mount) = (kind, mount);
             for part in parts(&fixture) {
-                let Part::Halo { at, radius } = part else {
-                    continue;
-                };
-                let walls = walls_beside(&fixture, at);
-                assert!(walls[0].is_some(), "{kind:?}: no wall beside its halo");
-                for step in 0..72 {
-                    let yaw = step as f32 / 72.0 * std::f32::consts::TAU;
-                    let across = Quat::from_rotation_y(yaw) * Vec3::X;
-                    let (place, r) = clear_of_walls(at, radius, across, &walls);
-                    assert!((radius * 0.5 - 1e-5..=radius + 1e-5).contains(&r));
-                    for &(n, clear) in walls.iter().flatten() {
-                        let from_wall = clear + (place - at).dot(n);
-                        assert!(
-                            from_wall + 1e-5 >= r * across.dot(n).abs(),
-                            "{kind:?} at {yaw:.2}: its halo cuts into the wall"
-                        );
-                    }
+                if let Part::Halo { at, radius } = part {
+                    out.push((fixture, at, radius));
                 }
-                if let Mount::Wall(dir) = mount {
-                    let square_on = grid_dir(dir.right());
-                    assert_eq!(clear_of_walls(at, radius, square_on, &walls), (at, radius));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn halos_never_cut_into_their_walls() {
+        // Every halo round a light that stands out from its wall, seen from
+        // all round: its glow, spread across as it turns to face you, stays
+        // in front of the stone, and keeps at least half its size; seen
+        // square on, it is whole.
+        for (fixture, at, radius) in wall_halos() {
+            let kind = fixture.kind;
+            let walls = walls_beside(&fixture, at);
+            if !halo_clears_its_walls(kind) {
+                assert_eq!(walls, [None; 2], "{kind:?}");
+                continue;
+            }
+            assert!(walls[0].is_some(), "{kind:?}: no wall beside its halo");
+            for step in 0..72 {
+                let yaw = step as f32 / 72.0 * std::f32::consts::TAU;
+                let across = Quat::from_rotation_y(yaw) * Vec3::X;
+                let (place, r) = clear_of_walls(at, radius, across, &walls);
+                assert!((radius * 0.5 - 1e-5..=radius + 1e-5).contains(&r));
+                for &(n, clear) in walls.iter().flatten() {
+                    let from_wall = clear + (place - at).dot(n);
+                    assert!(
+                        from_wall + 1e-5 >= r * across.dot(n).abs(),
+                        "{kind:?} at {yaw:.2}: its halo cuts into the wall"
+                    );
                 }
+            }
+            if let Mount::Wall(dir) = fixture.mount {
+                let square_on = grid_dir(dir.right());
+                assert_eq!(clear_of_walls(at, radius, square_on, &walls), (at, radius));
+            }
+        }
+    }
+
+    #[test]
+    fn halos_stay_on_their_lights() {
+        // Seen from all round, every halo by a wall stays on its light: its
+        // middle never leaves the light's heart by more than a fifth of the
+        // halo's drawn size, so it never floats beside it as a ball of
+        // light. A window's halo stays whole and centred on its glass, and
+        // a crystal's on its crystal, however the wall cuts them.
+        for (fixture, at, radius) in wall_halos() {
+            let kind = fixture.kind;
+            let walls = walls_beside(&fixture, at);
+            for step in 0..72 {
+                let yaw = step as f32 / 72.0 * std::f32::consts::TAU;
+                let across = Quat::from_rotation_y(yaw) * Vec3::X;
+                let (place, r) = clear_of_walls(at, radius, across, &walls);
+                let off = place.distance(at);
+                assert!(
+                    off <= r * 0.2,
+                    "{kind:?} at {yaw:.2}: {off:.3} off its light"
+                );
+                if matches!(kind, Kind::ColdWindow | Kind::Crystal) {
+                    assert_eq!((place, r), (at, radius), "{kind:?} at {yaw:.2}");
+                }
+            }
+        }
+        // A window's halo is on its glass, a crystal's on the crystal.
+        for (fixture, at, _) in wall_halos() {
+            if matches!(fixture.kind, Kind::ColdWindow | Kind::Crystal) {
+                assert_eq!(at, fixture.anchor(), "{:?}", fixture.kind);
             }
         }
     }
