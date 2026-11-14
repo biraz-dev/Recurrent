@@ -201,8 +201,19 @@ fn spawn_hud(
                 GlobalZIndex(-2),
             ));
             // Darkened corners draw the eye down the corridor; the HUD sits
-            // on top.
-            root.spawn((Vignette, ImageNode::new(vignette), full(), GlobalZIndex(-1)));
+            // on top. ZRPG_VIGNETTE=0 hides them, to measure the light alone.
+            let shown = if std::env::var("ZRPG_VIGNETTE").is_ok_and(|v| v == "0") {
+                Visibility::Hidden
+            } else {
+                Visibility::Inherited
+            };
+            root.spawn((
+                Vignette,
+                ImageNode::new(vignette),
+                full(),
+                GlobalZIndex(-1),
+                shown,
+            ));
 
             root.spawn(Node {
                 position_type: PositionType::Absolute,

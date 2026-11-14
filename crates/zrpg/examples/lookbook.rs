@@ -2,10 +2,13 @@
 //! `cargo run -p zrpg --example lookbook -- --shots DIR`. It visits the
 //! ruins, the first floor of each of the six stages, the sanctum and a few
 //! patchwork dreams; on each it stands at the start looking down the longest
-//! open line, then in its most open spot. Residents are cleared, so nothing
-//! moves but the air and the light. With `--shots DIR`, one picture per view
-//! is saved there as `NN-name.png` and it ends after the last. `--seed N`
-//! picks the run (and so which floors the stages generate).
+//! open line, then in its most open spot. Last come each stage's stairs, seen
+//! from the cell before them. Residents are cleared, so nothing moves but the
+//! air and the light. With `--shots DIR`, one picture per view is saved there
+//! as `NN-name.png` and it ends after the last. `--seed N` (default 5) picks
+//! the run: which floors the stages generate and how they are dressed, so the
+//! same seed always gives the same pictures. New views go at the end, which
+//! keeps every earlier picture's number.
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -46,6 +49,12 @@ fn main() {
         .and_then(|i| args.get(i + 1))
         .and_then(|s| s.parse().ok())
         .unwrap_or(5);
+    // The run's own seed (which dresses each floor) comes from --seed or
+    // ZRPG_SEED; without either it would follow the clock.
+    if std::env::var("ZRPG_SEED").is_err() {
+        // Safety: nothing else is running yet.
+        unsafe { std::env::set_var("ZRPG_SEED", seed.to_string()) };
+    }
     let mut app = zrpg::app_unsaved();
     app.insert_resource(Book {
         views: views(seed),
@@ -113,6 +122,7 @@ fn both(name: &str, floor: Floor) -> [View; 2] {
 fn views(seed: u64) -> Vec<View> {
     let params = GenParams::default();
     let mut out: Vec<View> = Vec::new();
+    let mut stairs: Vec<View> = Vec::new();
     out.extend(both("ruins", zrpg_core::ruins::floor()));
     // The first floor of each stage: generated floors 2, 6, 10, 14, 18, 22.
     for stage in 0..6u32 {
@@ -125,10 +135,14 @@ fn views(seed: u64) -> Vec<View> {
             .stage
             .map(|s| format!("{:?}", s.theme))
             .unwrap_or_default();
-        out.extend(both(
-            &format!("stage{}-{}", stage + 1, theme.to_lowercase()),
-            floor,
-        ));
+        let name = format!("stage{}-{}", stage + 1, theme.to_lowercase());
+        stairs.push(View {
+            name: format!("{name}-stairs"),
+            at: floor.stairs + floor.stairs_dir.back(),
+            facing: floor.stairs_dir,
+            floor: floor.clone(),
+        });
+        out.extend(both(&name, floor));
     }
     let sanctum = zrpg_core::dream::sanctum();
     out.push(View {
@@ -147,6 +161,7 @@ fn views(seed: u64) -> Vec<View> {
     for id in DREAMS {
         out.extend(both(&format!("dream{id:02}"), zrpg_core::dream::floor(id)));
     }
+    out.extend(stairs);
     out
 }
 

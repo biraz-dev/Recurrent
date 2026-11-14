@@ -9,17 +9,28 @@
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use zrpg::{Frame, GameEvent, Run};
+use zrpg_core::dungeon::{GenParams, Slot, slot};
 use zrpg_core::{Command, Facing, Tile};
 
-/// The floors to visit: the ruins, the dreamscape, then the first floor of
-/// each stage.
-const DEPTHS: [u32; 8] = [1, 2, 3, 7, 11, 15, 19, 23];
+/// The floors to visit: the ruins, the first dream, then the first floor of
+/// each stage (found from the floor slots, so dreams in between are skipped).
+fn depths() -> Vec<u32> {
+    let params = GenParams::default();
+    let first = |want: fn(Slot) -> bool| (2..100).find(|&d| want(slot(d, &params)));
+    let mut out = vec![1];
+    out.extend(first(|s| matches!(s, Slot::Dream(_))));
+    for stage in 0..6 {
+        out.extend((2..100).find(|&d| slot(d, &params) == Slot::Generated(2 + 4 * stage)));
+    }
+    out
+}
 /// Seconds per floor, and when on each to take its two pictures.
 const STAY: f32 = 4.0;
 const SHOTS: [f32; 2] = [2.6, 3.6];
 
 #[derive(Resource)]
 struct Tour {
+    depths: Vec<u32>,
     stop: usize,
     clock: Option<f32>,
     shots: Option<String>,
@@ -33,6 +44,7 @@ fn main() {
         .and_then(|i| args.get(i + 1).cloned());
     let mut app = zrpg::app_unsaved();
     app.insert_resource(Tour {
+        depths: depths(),
         stop: 0,
         clock: None,
         shots,
@@ -49,7 +61,7 @@ fn stage(
     mut events: MessageWriter<GameEvent>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let Some(&depth) = DEPTHS.get(tour.stop) else {
+    let Some(&depth) = tour.depths.get(tour.stop) else {
         if tour.shots.is_some() {
             exit.write(AppExit::Success);
         }
