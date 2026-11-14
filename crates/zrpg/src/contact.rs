@@ -3,9 +3,10 @@
 //! over it. No light here casts shadows (WebGL2 has no room for shadow
 //! maps), so this is painted: a small round picture made in code, darkest
 //! at its heart and falling away in a few soft bands, laid flat on the
-//! ground and blended over it. Pools are drawn before every other blended
-//! thing ([`POOLS_FIRST`]): the mist lies over them, never they over the
-//! mist.
+//! ground and blended over it, wider across your view than it is deep, as
+//! the shade of something standing is. Pools are drawn before every other
+//! blended thing ([`POOLS_FIRST`]): the mist lies over them, never they
+//! over the mist.
 //!
 //! ## For props
 //!
@@ -33,16 +34,21 @@ use crate::level::{GroundHeights, smoothstep};
 /// The pool's picture, in pixels across.
 const POOL_PX: u32 = 32;
 /// How dark a pool is at its heart (the alpha of black)...
-const HEART: f32 = 0.62;
+const HEART: f32 = 0.8;
 /// ...and the bands it falls away in, from the heart out: (how far out
-/// each ends, of the radius; how much of the heart's dark it keeps).
+/// each ends, of the radius; how much of the heart's dark it keeps). The
+/// heart is wide: most of it shows round the feet that stand in it.
 const BANDS: [(f32, f32); 5] = [
-    (0.3, 1.0),
-    (0.5, 0.78),
-    (0.68, 0.52),
-    (0.84, 0.28),
+    (0.45, 1.0),
+    (0.65, 0.8),
+    (0.78, 0.52),
+    (0.9, 0.28),
     (1.0, 0.1),
 ];
+/// A pool is this much wider across your view than its radius, and this
+/// much shallower along it: an ellipse of about 1.4 to 1.
+const WIDE: f32 = 1.18;
+const SHALLOW: f32 = 0.84;
 /// A pool's place among blended things (a material's `depth_bias`: see
 /// `mist::MIST_FIRST`): before the mist, which lies over it.
 pub const POOLS_FIRST: f32 = -200.0;
@@ -160,13 +166,24 @@ fn step(strength: f32) -> Option<usize> {
 }
 
 /// Where a pool lies and how large and dark it is, for a thing at `at`
-/// over ground at height `ground`.
-fn pool_under(shadow: &ContactShadow, at: Vec3, ground: f32) -> (Transform, f32) {
+/// over ground at height `ground`, seen from `eye`: its long side lies
+/// across the line from the eye to it.
+fn pool_under(shadow: &ContactShadow, at: Vec3, ground: f32, eye: Vec3) -> (Transform, f32) {
     let lifted = (at.y - ground).max(0.0);
     let size = (shadow.radius + lifted * 0.5) * 2.0;
     let strength = shadow.strength * (1.0 - 0.5 * smoothstep(0.0, FAINT_AT, lifted));
+    // Its own Z along the line of sight (as the eye is right over it, any
+    // way will do).
+    let toward = (at - eye).with_y(0.0);
+    let turn = if toward.length_squared() > 1e-6 {
+        Quat::from_rotation_y(toward.x.atan2(toward.z))
+    } else {
+        Quat::IDENTITY
+    };
     (
-        Transform::from_xyz(at.x, ground + LIFT, at.z).with_scale(Vec3::new(size, 1.0, size)),
+        Transform::from_xyz(at.x, ground + LIFT, at.z)
+            .with_rotation(turn)
+            .with_scale(Vec3::new(size * WIDE, 1.0, size * SHALLOW)),
         strength,
     )
 }
@@ -177,6 +194,7 @@ fn follow(
     mut commands: Commands,
     assets: Res<ContactAssets>,
     ground: Res<GroundHeights>,
+    eyes: Query<&GlobalTransform, With<crate::view::PlayerCamera>>,
     owners: Query<(Entity, &ContactShadow, &GlobalTransform)>,
     mut pools: Query<(
         Entity,
@@ -187,6 +205,11 @@ fn follow(
     )>,
     mut pool_of: Local<HashMap<Entity, Entity>>,
 ) {
+    // Where you look from (with no camera, as in a test, from far south).
+    let eye = eyes
+        .iter()
+        .next()
+        .map_or(Vec3::new(0.0, 0.0, 1.0e4), |t| t.translation());
     for (entity, pool, mut transform, mut material, mut visibility) in &mut pools {
         let Ok((_, shadow, at)) = owners.get(pool.owner) else {
             pool_of.remove(&pool.owner);
@@ -194,7 +217,7 @@ fn follow(
             continue;
         };
         let at = at.translation();
-        let (place, strength) = pool_under(shadow, at, ground.at(at));
+        let (place, strength) = pool_under(shadow, at, ground.at(at), eye);
         *transform = place;
         match step(strength) {
             Some(i) => {
@@ -213,7 +236,7 @@ fn follow(
             continue;
         }
         let at = at.translation();
-        let (place, _) = pool_under(shadow, at, ground.at(at));
+        let (place, _) = pool_under(shadow, at, ground.at(at), eye);
         let pool = commands
             .spawn((
                 Pool { owner },
@@ -256,18 +279,33 @@ mod tests {
     #[test]
     fn a_pool_lies_on_the_ground_under_its_owner() {
         let shadow = ContactShadow::new(0.3);
-        let (place, strength) = pool_under(&shadow, Vec3::new(4.5, 0.0, 7.5), 0.0);
+        // Seen from the south, looking north.
+        let eye = Vec3::new(4.5, 0.5, 10.5);
+        let (place, strength) = pool_under(&shadow, Vec3::new(4.5, 0.0, 7.5), 0.0, eye);
         assert_eq!(place.translation, Vec3::new(4.5, LIFT, 7.5));
-        assert_eq!(place.scale, Vec3::new(0.6, 1.0, 0.6));
+        assert_eq!(place.scale, Vec3::new(0.6 * WIDE, 1.0, 0.6 * SHALLOW));
         assert_eq!(strength, 1.0);
+        // An ellipse of about 1.4 to 1, its long side across the view:
+        // east to west from here, north to south seen from the east.
+        assert!((1.3..1.5).contains(&(WIDE / SHALLOW)));
+        let long = |t: &Transform| (t.rotation * Vec3::X).abs();
+        assert!(long(&place).x > 0.99, "{:?}", long(&place));
+        let from_east = Vec3::new(9.5, 0.5, 7.5);
+        let (turned, _) = pool_under(&shadow, Vec3::new(4.5, 0.0, 7.5), 0.0, from_east);
+        assert!(long(&turned).z > 0.99, "{:?}", long(&turned));
+        // It stays flat on the ground however it is turned.
+        assert!((turned.rotation * Vec3::Y).y > 0.999);
         // Lifted off the ground (a hovering wraith, a body drifting up),
         // the pool stays on the ground, wider and fainter.
-        let (place, strength) = pool_under(&shadow, Vec3::new(4.5, 0.2, 7.5), 0.0);
+        let (place, strength) = pool_under(&shadow, Vec3::new(4.5, 0.2, 7.5), 0.0, eye);
         assert_eq!(place.translation.y, LIFT);
-        assert!(place.scale.x > 0.6 && (0.5..0.8).contains(&strength));
-        // On raised ground it lies on that ground.
-        let (place, _) = pool_under(&shadow, Vec3::new(1.0, 0.4, 1.0), 0.4);
+        assert!(place.scale.x > 0.6 * WIDE && (0.5..0.8).contains(&strength));
+        // On raised ground it lies on that ground; right under the eye it
+        // lies any way round.
+        let at = Vec3::new(1.0, 0.4, 1.0);
+        let (place, _) = pool_under(&shadow, at, 0.4, at + Vec3::Y);
         assert!((place.translation.y - (0.4 + LIFT)).abs() < 1e-6);
+        assert_eq!(place.rotation, Quat::IDENTITY);
     }
 
     #[test]

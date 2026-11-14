@@ -85,7 +85,7 @@ const VIEW_HYSTERESIS: f32 = 0.15;
 const HOVER_HEIGHT: f32 = 0.06;
 /// The pool of shade under a creature (`contact.rs`) reaches this far from
 /// under its feet, as a share of its height.
-const SHADOW_REACH: f32 = 0.3;
+const SHADOW_REACH: f32 = 0.45;
 
 /// One action on a sheet: a row of six frames.
 pub struct Clip {

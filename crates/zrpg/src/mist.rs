@@ -1,6 +1,6 @@
 //! Low air: mist lying on the floors of the damp stages (the haunted
 //! halls, the catacombs, the crypt) and a faint veil of heat low in the
-//! ember deep.
+//! ember deep, gathered round its vents.
 //!
 //! It is two thin sheets just above the floor, over every cell you can
 //! walk, wearing one small cloud picture made in code that drifts across
@@ -29,7 +29,8 @@ use zrpg_core::rng::mix64;
 use zrpg_core::{Floor, GridPos, Place, Theme};
 
 use crate::atmosphere::{GradedMaterial, Look};
-use crate::level::{QuadBuilder, smoothstep};
+use crate::level::{QuadBuilder, cell_center, smoothstep};
+use crate::rig::{self, Kind};
 use crate::{Frame, Run, textures};
 
 /// The cloud picture, in pixels across (a power of two: it has mips).
@@ -62,6 +63,10 @@ struct Air {
     drift: Vec2,
     /// Gone nearer the eye than the first distance, whole from the second.
     near: (f32, f32),
+    /// It gathers round the stage's lava vents: whole within the first
+    /// distance of one (across the ground), thinned to the last number's
+    /// share of itself from the second on. `None`: even over the floor.
+    gathers: Option<(f32, f32, f32)>,
 }
 
 impl Air {
@@ -74,12 +79,17 @@ impl Air {
             cells: 2.5,
             drift: Vec2::new(0.012, 0.007),
             near: (0.9, 2.6),
+            gathers: None,
         };
         match theme {
-            // Cold and pale, the thickest: the moon lies on it.
+            // Cold and pale, the thickest, and it comes nearer: the moon
+            // lies on it, and an unlit hall has it for its middle ground
+            // (no nearer or thicker, or it greys the crimson of a rug two
+            // steps ahead).
             Theme::Haunted => Some(Air {
                 color: [0.5, 0.6, 0.85],
-                opacity: 0.5,
+                opacity: 0.6,
+                near: (0.8, 2.4),
                 ..mist
             }),
             // Thin, teal-grey, creeping.
@@ -90,23 +100,25 @@ impl Air {
                 drift: Vec2::new(0.008, 0.005),
                 ..mist
             }),
-            // A little grey damp over the flags.
+            // Grey damp over the flags, where the candles reach it.
             Theme::Crypt => Some(Air {
                 color: [0.6, 0.58, 0.66],
-                opacity: 0.32,
+                opacity: 0.45,
                 heights: [0.04, 0.09],
                 ..mist
             }),
-            // Heat, not mist: a faint red veil that glows a little by
-            // itself and moves faster.
+            // Heat, not mist: a thin red veil that glows by itself, moves
+            // faster, and gathers round the vents; away from them there is
+            // next to none, so the floor's dark stays dark.
             Theme::EmberDeep => Some(Air {
-                color: [1.0, 0.4, 0.14],
-                opacity: 0.2,
-                glow: 0.35,
+                color: [1.0, 0.3, 0.08],
+                opacity: 0.12,
+                glow: 0.7,
                 heights: [0.035, 0.085],
                 cells: 2.0,
                 drift: Vec2::new(0.03, 0.02),
                 near: (0.7, 2.2),
+                gathers: Some((0.6, 2.0, 0.2)),
             }),
             // Dry places: gilded dust and ash are the air there.
             Theme::Tombs | Theme::FallenKeep => None,
@@ -189,19 +201,32 @@ fn load(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 
 /// The two sheets over every walkable cell of `floor` but the stairs'
 /// (where the floor falls away, the mist thins out to nothing at the
-/// cell's edge).
-fn sheets(floor: &Floor, air: &Air) -> QuadBuilder {
+/// cell's edge). Where the air gathers round the vents (`Air::gathers`),
+/// `vents` are their places.
+fn sheets(floor: &Floor, air: &Air, vents: &[Vec3]) -> QuadBuilder {
     debug_assert!(air.heights.iter().all(|&y| y <= MIST_TOP));
     let map = &floor.map;
     let mut b = QuadBuilder::default();
     let open = |p: GridPos| map.is_walkable(p) && p != floor.stairs;
     // Whole where every cell round a grid point holds mist or is rock;
-    // nothing at the stairs' edge.
+    // nothing at the stairs' edge; thinner away from the vents, where it
+    // gathers round them.
     let thick = |x: i32, z: i32| {
         let by_stairs = [(x - 1, z - 1), (x, z - 1), (x - 1, z), (x, z)]
             .into_iter()
             .any(|(cx, cz)| GridPos::new(cx, cz) == floor.stairs);
-        if by_stairs { 0.0 } else { 1.0 }
+        if by_stairs {
+            return 0.0;
+        }
+        let Some((whole, thin, least)) = air.gathers else {
+            return 1.0;
+        };
+        let at = Vec3::new(x as f32, 0.0, z as f32);
+        let nearest = vents
+            .iter()
+            .map(|v| v.with_y(0.0).distance(at))
+            .fold(f32::MAX, f32::min);
+        1.0 - (1.0 - least) * smoothstep(whole, thin, nearest)
     };
     for p in map.positions().filter(|&p| open(p)) {
         for (layer, &y) in air.heights.iter().enumerate() {
@@ -253,7 +278,18 @@ fn lay(
     let Some(air) = Air::of(stage.theme) else {
         return;
     };
-    let sheets = sheets(floor, &air);
+    // The vents it gathers round, as the floor's rig has them (`rig::plan`
+    // is pure: these are the ones `level.rs` built).
+    let vents: Vec<Vec3> = if air.gathers.is_some() {
+        rig::plan(floor, rig::floor_seed(run.run_seed, run.depth), stage.theme)
+            .iter()
+            .filter(|f| f.kind == Kind::LavaVent)
+            .map(|f| cell_center(f.cell))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let sheets = sheets(floor, &air, &vents);
     if sheets.is_empty() {
         return;
     }
@@ -337,9 +373,14 @@ mod tests {
             if let Some(air) = air {
                 assert!(air.heights.iter().all(|&y| y > 0.02 && y <= MIST_TOP));
                 assert!(air.near.0 < air.near.1 && air.near.0 >= 0.5);
-                assert!(air.opacity <= 0.5);
-                // Only the ember deep's glows.
+                assert!(air.opacity <= 0.7);
+                // Only the ember deep's glows, and gathers round the vents:
+                // a veil of heat far thinner than any mist.
                 assert_eq!(air.glow > 0.0, theme == Theme::EmberDeep);
+                assert_eq!(air.gathers.is_some(), theme == Theme::EmberDeep);
+                if theme == Theme::EmberDeep {
+                    assert!(air.opacity <= 0.15);
+                }
             }
         }
     }
@@ -361,12 +402,44 @@ mod tests {
     }
 
     #[test]
+    fn heat_gathers_round_the_vents() {
+        let params = GenParams::default();
+        let floor = Floor::for_depth(5, 28, &params);
+        let air = Air::of(Theme::EmberDeep).unwrap();
+        let (_, _, least) = air.gathers.unwrap();
+        // With no vent anywhere it is at its thinnest all over (but for
+        // the stairs' edge, where it is gone).
+        let none = sheets(&floor, &air, &[]);
+        assert!(
+            none.colors
+                .iter()
+                .all(|c| c[3] == 0.0 || (c[3] - least).abs() < 1e-6)
+        );
+        // Whole right at a vent, thinner with every step away from it.
+        let start = cell_center(floor.start);
+        let b = sheets(&floor, &air, &[start]);
+        let alpha_at = |d: f32| {
+            b.positions
+                .iter()
+                .zip(&b.colors)
+                .filter(|(p, c)| {
+                    c[3] > 0.0
+                        && (Vec3::new(p[0], 0.0, p[2]).distance(start.with_y(0.0)) - d).abs() < 0.3
+                })
+                .map(|(_, c)| c[3])
+                .fold(0.0, f32::max)
+        };
+        assert!(alpha_at(0.7) > 0.9, "{}", alpha_at(0.7));
+        assert!(alpha_at(3.0) < least + 1e-6);
+    }
+
+    #[test]
     fn the_sheets_cover_the_floor_but_not_the_stairs() {
         let params = GenParams::default();
         for run in 0..20 {
             let floor = Floor::for_depth(run, 18, &params);
             let air = Air::of(Theme::Haunted).unwrap();
-            let b = sheets(&floor, &air);
+            let b = sheets(&floor, &air, &[]);
             let map = &floor.map;
             let cells = map
                 .positions()
