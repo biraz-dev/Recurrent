@@ -1,0 +1,68 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T04:15:07+00:00",
+ "api_created": 1794629677,
+ "request_id": "req_805b9ffa80354b6683e096327c9fb397",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "mainline_instructions": "Call the image tool once. Its prompt is the user's text, passed on as written: do not summarise, reorder or reword it, and add nothing to it, above all no genre, game, studio, artist or franchise names or labels.",
+ "response_id": "resp_02fa65c62a4f6e69006af7e02dc77c87d1945785dffeeb9d78",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1280x960",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A first-person weapon overlay: the viewer's own right hand holding a plain sword, seen through the viewer's own eyes, on a transparent background.\n\nThe attached images are our own first-person sword overlays: a 4:3 screen with the arm entering from the lower right. Paint the same sword, hand and sleeve in the new pose described below: the same narrow, straight, plain steel blade, the short straight steel crossguard, the dark brown leather grip, the small rounded steel pommel, the bare tan right hand and the plain charcoal wool sleeve; the same painting style, pixel scale, thin dark outline, lighting and sword size as the attached frames. One sword only, its blade straight and true.\n\nFraming: the whole canvas is one 4:3 screen, and anything outside it is simply cut off by the canvas edge. The viewer's right forearm, in the charcoal wool sleeve, always enters from the lower right or the bottom edge. The bare right hand grips the sword in a firm fist, all five fingers closed around the grip. Nothing else in the frame: no scenery, no floor, no cast shadow, no second hand, no border.\n\nPose, the end of an overhead chop, the sword carried low: the forearm reaches forward from the lower right corner, and the fist is low, a little right of centre, about 58% across and 70% down the screen, the back of the hand toward the viewer. The blade points down from the fist and a little toward the viewer, foreshortened so it looks shorter than at rest, its point near the bottom edge at the bottom centre of the screen; the crossguard sits just below the fist. On top of the fist, the small round steel pommel ball, the same grey steel as the crossguard; no leather or wood on the pommel. The upper half of the screen is empty.\n\nOne light, upper left. The steel catches it along its upper-left edge in a pale, slightly cool highlight. Shadows turn toward a cool slate blue; deepest darks low in colour. One small accent: the warm brown leather of the grip. About 32 colours. Clean clustered pixels with the same thin dark outline as the attached frames. A held pose, no motion streaks, no blur, no glow, no sparkle. No text.",
+ "references": [
+  {
+   "path": "art/generated/sword-chop-a/sword-chop-a-20261114-031050-1.png",
+   "sha256": "3c8e324070812010cc4f7541b0eefd303e42d9dc38f3d94c20cb0d1175a24d67",
+   "size": [
+    1280,
+    960
+   ]
+  },
+  {
+   "path": "art/generated/sword-chop-b-2/sword-chop-b-2-20261114-035349-1.png",
+   "sha256": "d6b0568cee59b9b738360865aa0e4d1dc277f8ca065fb737a94b03e4d129ff26",
+   "size": [
+    1280,
+    960
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/sword-chop-c-2/sword-chop-c-2-20261114-041437-1.png",
+   "sha256": "324a6b32d1dbc49ea905dcac43bbc84cfd89fcd09a508501609acf80f2390fae",
+   "size": [
+    1280,
+    960
+   ],
+   "revised_prompt": "Low-resolution hand-painted pixel art. A first-person weapon overlay: the viewer's own right hand holding a plain sword, seen through the viewer's own eyes, on a transparent background.\n\nThe attached images are our own first-person sword overlays: a 4:3 screen with the arm entering from the lower right. Paint the same sword, hand and sleeve in the new pose described below: the same narrow, straight, plain steel blade, the short straight steel crossguard, the dark brown leather grip, the small rounded steel pommel, the bare tan right hand and the plain charcoal wool sleeve; the same painting style, pixel scale, thin dark outline, lighting and sword size as the attached frames. One sword only, its blade straight and true.\n\nFraming: the whole canvas is one 4:3 screen, and anything outside it is simply cut off by the canvas edge. The viewer's right forearm, in the charcoal wool sleeve, always enters from the lower right or the bottom edge. The bare right hand grips the sword in a firm fist, all five fingers closed around the grip. Nothing else in the frame: no scenery, no floor, no cast shadow, no second hand, no border.\n\nPose, the end of an overhead chop, the sword carried low: the forearm reaches forward from the lower right corner, and the fist is low, a little right of centre, about 58% across and 70% down the screen, the back of the hand toward the viewer. The blade points down from the fist and a little toward the viewer, foreshortened so it looks shorter than at rest, its point near the bottom edge at the bottom centre of the screen; the crossguard sits just below the fist. On top of the fist, the small round steel pommel ball, the same grey steel as the crossguard; no leather or wood on the pommel. The upper half of the screen is empty.\n\nOne light, upper left. The steel catches it along its upper-left edge in a pale, slightly cool highlight. Shadows turn toward a cool slate blue; deepest darks low in colour. One small accent: the warm brown leather of the grip. About 32 colours. Clean clustered pixels with the same thin dark outline as the attached frames. A held pose, no motion streaks, no blur, no glow, no sparkle. No text."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 5728,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cached_tokens": 0
+  },
+  "output_tokens": 511,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 6239
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 30.7
+}

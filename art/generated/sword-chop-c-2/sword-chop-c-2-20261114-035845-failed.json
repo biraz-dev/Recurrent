@@ -1,0 +1,39 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T04:13:49+00:00",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "mainline_instructions": "Call the image tool once. Its prompt is the user's text, passed on as written: do not summarise, reorder or reword it, and add nothing to it, above all no genre, game, studio, artist or franchise names or labels.",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1280x960",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A first-person weapon overlay: the viewer's own right hand holding a plain sword, seen through the viewer's own eyes, on a transparent background.\n\nThe attached images are our own first-person sword overlays: a 4:3 screen with the arm entering from the lower right. Paint the same sword, hand and sleeve in the new pose described below: the same narrow, straight, plain steel blade, the short straight steel crossguard, the dark brown leather grip, the small rounded steel pommel, the bare tan right hand and the plain charcoal wool sleeve; the same painting style, pixel scale, thin dark outline, lighting and sword size as the attached frames. One sword only, its blade straight and true.\n\nFraming: the whole canvas is one 4:3 screen, and anything outside it is simply cut off by the canvas edge. The viewer's right forearm, in the charcoal wool sleeve, always enters from the lower right or the bottom edge. The bare right hand grips the sword in a firm fist, all five fingers closed around the grip. Nothing else in the frame: no scenery, no floor, no cast shadow, no second hand, no border.\n\nPose, the end of an overhead chop, the sword carried low: the forearm reaches forward from the lower right corner, and the fist is low, a little right of centre, about 58% across and 70% down the screen, the back of the hand toward the viewer. The blade points down from the fist and a little toward the viewer, foreshortened so it looks shorter than at rest, its point near the bottom edge at the bottom centre of the screen; the crossguard sits just below the fist. On top of the fist, the small round steel pommel ball, the same grey steel as the crossguard; no leather or wood on the pommel. The upper half of the screen is empty.\n\nOne light, upper left. The steel catches it along its upper-left edge in a pale, slightly cool highlight. Shadows turn toward a cool slate blue; deepest darks low in colour. One small accent: the warm brown leather of the grip. About 32 colours. Clean clustered pixels with the same thin dark outline as the attached frames. A held pose, no motion streaks, no blur, no glow, no sparkle. No text.",
+ "references": [
+  {
+   "path": "art/generated/sword-chop-a/sword-chop-a-20261114-031050-1.png",
+   "sha256": "3c8e324070812010cc4f7541b0eefd303e42d9dc38f3d94c20cb0d1175a24d67",
+   "size": [
+    1280,
+    960
+   ]
+  },
+  {
+   "path": "art/generated/sword-chop-b-2/sword-chop-b-2-20261114-035349-1.png",
+   "sha256": "d6b0568cee59b9b738360865aa0e4d1dc277f8ca065fb737a94b03e4d129ff26",
+   "size": [
+    1280,
+    960
+   ]
+  }
+ ],
+ "failed": {
+  "status": null,
+  "error": "still queued after 900 s (response resp_0b2733c18b3dc6b2006af7dc75b46887d19678cd7e0304c2c1)",
+  "request_id": "req_47997650577c4cd8950e748d8287b6b2"
+ },
+ "seconds": 903.9
+}
