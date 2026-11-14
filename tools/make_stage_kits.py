@@ -117,6 +117,9 @@ TRIM_FROM_WALL = ("bone-cavern",)
 # Kits whose stage textures are made elsewhere (tools/make_crypt_stage.py):
 # the files under OUT are read as they stand, a ceiling among them.
 PAINTED = ("crypt-catacombs",)
+# ...and the band of their structure their trims and members show (its
+# bottom V): drawn for it, not looked for.
+OWN_BAND = {"crypt-catacombs": 0.5}
 LUMA = np.array([0.2126, 0.7152, 0.0722])
 
 
@@ -471,7 +474,9 @@ def main() -> None:
         if not own:
             save_png(Image.fromarray(arch(wall, structure)), OUT / f"{kid}/arch.png")
         band, ratio = best_band(structure)
-        from_wall = ratio > WRAP_LIMIT or kid in TRIM_FROM_WALL
+        if own:
+            band = OWN_BAND[kid]
+        from_wall = not own and (ratio > WRAP_LIMIT or kid in TRIM_FROM_WALL)
         if from_wall:
             band = busiest_band(wall)
         kits.append((theme, kid, pooled, band, from_wall, own))

@@ -1591,7 +1591,7 @@ impl LevelGeometry {
             let into = match bays.surface() {
                 Surface::Wall => &mut geo.walls[0],
                 Surface::Timber => &mut geo.walls[2],
-                Surface::Trim => &mut geo.trims,
+                Surface::Trim | Surface::Dressed => &mut geo.trims,
             };
             bays.build(into, seed);
         }
@@ -2468,7 +2468,7 @@ mod tests {
                 let count = |g: &LevelGeometry| match bays.surface() {
                     Surface::Wall => g.walls[0].positions.len(),
                     Surface::Timber => g.walls[2].positions.len(),
-                    Surface::Trim => g.trims.positions.len(),
+                    Surface::Trim | Surface::Dressed => g.trims.positions.len(),
                 };
                 assert!(count(&geo) > count(&plain), "{theme:?}: no bays built");
                 assert!(geo.ceilings.positions.len() > plain.ceilings.positions.len() * 9);
@@ -3016,11 +3016,15 @@ mod tests {
 
     #[test]
     fn the_crypts_members_are_cut_clear_of_the_bed_joints() {
-        // The crypt's ribs, pilasters and posts, like its trims, show one
-        // band of its dressed stone running along them. Whatever their
-        // width, they read rows that lie inside one course: none is a bed
-        // joint, which would run down a pilaster as a dark line.
-        let stone = textures::embedded(KITS[Theme::Crypt as usize].textures[2]);
+        // The crypt's ribs, pilasters and posts, like its trims, show its
+        // dressed stone running along them, texel for texel, from the
+        // trims' band up. A member up to 0.19 wide (a pilaster is 0.18)
+        // reads rows that lie inside one course: none is a bed joint,
+        // which would run down a pilaster as a dark line.
+        let kit = &KITS[Theme::Crypt as usize];
+        assert_eq!(kit.trim_band, 0.5, "the band the members' rows are counted from");
+        assert!(!kit.trim_from_wall);
+        let stone = textures::embedded(kit.textures[2]);
         let (w, h) = (stone.width() as usize, stone.height() as usize);
         let data = stone.data.as_ref().unwrap();
         let rows: Vec<f32> = (0..h)
@@ -3037,11 +3041,11 @@ mod tests {
         let (darkest, median) = (sorted[0], sorted[h / 2]);
         // The stone does have bed joints: rows far darker than its blocks.
         assert!(darkest < median * 0.6, "{darkest} against {median}");
-        assert_eq!(depth::surface_of(Theme::Crypt), Surface::Trim);
+        assert_eq!(depth::surface_of(Theme::Crypt), Surface::Dressed);
         let mut read = std::collections::BTreeSet::new();
-        for step in 0..=100 {
+        for step in 1..=38 {
             let across = step as f32 * 0.005;
-            let [_, v] = Surface::Trim.uv(0.3, across);
+            let [_, v] = Surface::Dressed.uv(0.3, across);
             let y = ((v * h as f32) as usize).min(h - 1);
             assert!(
                 rows[y] > median * 0.8,
@@ -3052,6 +3056,11 @@ mod tests {
         }
         // And more than a row or two of it: a member has a face.
         assert!(read.len() >= 16, "{} rows", read.len());
+        // The trims read the same band (`add_trim`: V runs up from 0.5).
+        for step in 1..=26 {
+            let y = (((0.5 - step as f32 * 0.005) * h as f32) as usize).min(h - 1);
+            assert!(rows[y] > median * 0.8, "a trim reads row {y}, a joint");
+        }
     }
 
     #[test]

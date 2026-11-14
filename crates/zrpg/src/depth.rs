@@ -118,6 +118,11 @@ pub(crate) enum Surface {
     /// The band the trims show: dressed stone, its mouldings along the
     /// member.
     Trim,
+    /// Dressed stone drawn for the members (the crypt's), at its own
+    /// size: a course of blocks runs along the member, their end joints
+    /// crossing it (a pilaster is drums, a rib voussoirs), and a face
+    /// wider than that course shows the next one too.
+    Dressed,
 }
 
 impl Surface {
@@ -127,6 +132,8 @@ impl Surface {
             Surface::Wall => [along, 0.37 + across],
             // The trims' band lies just under V 0.5 (see `level::add_trim`).
             Surface::Trim => [along, 0.5 - (across * 0.45).min(0.15)],
+            // Texel for texel, up from the same band.
+            Surface::Dressed => [along, 0.5 - across],
             // One plank of the oak, its iron straps crossing the member.
             Surface::Timber => [0.03 + (across * 0.8).min(0.15), along],
         }
@@ -299,7 +306,7 @@ fn style(theme: Theme) -> Style {
         // the ashlar's brushwork, enlarged, was a blur.
         Theme::Crypt => Style {
             form: Form::Round,
-            surface: Surface::Trim,
+            surface: Surface::Dressed,
             thick: [0.16, 0.14],
             proud: [0.1, 0.1],
             half: [0.09, 0.09],

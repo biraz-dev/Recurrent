@@ -35,7 +35,7 @@ pub const KITS: [StageKit; 6] = [
             "../assets/stages/crypt-catacombs/ceiling.png"
         )),
         arch: include_bytes!("../assets/stages/crypt-catacombs/arch.png"),
-        trim_band: 0.1719,
+        trim_band: 0.5000,
         trim_from_wall: false,
     },
     // Theme::Catacombs
