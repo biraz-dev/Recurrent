@@ -658,6 +658,14 @@ enum Part {
     Shaft { at: Vec3 },
 }
 
+/// The way a wall fixture's wall lies from its cell's middle.
+fn wall_dir(fixture: &Fixture) -> Vec3 {
+    match fixture.mount {
+        Mount::Wall(dir) | Mount::Corner(dir) => grid_dir(dir),
+        Mount::Floor | Mount::Ceiling => Vec3::NEG_Z,
+    }
+}
+
 /// What a fixture draws, by kind: its flames, crystal, halo or moonbeam.
 fn parts(fixture: &Fixture) -> Vec<Part> {
     let at = fixture.anchor();
@@ -696,6 +704,28 @@ fn parts(fixture: &Fixture) -> Vec<Part> {
                 ),
                 halo(on_cup(CANDLE_FLAME), 0.17),
             ]
+        }
+        Kind::CandleLedge => {
+            // A small flame on each candle's wick, each at its own pace,
+            // and one glow over the cluster.
+            let (c, f) = (cell_center(fixture.cell), wall_dir(fixture));
+            let along = f.cross(Vec3::Y);
+            let foot = c + f * (0.5 - rig::at::LEDGE_CANDLES_OUT) + Vec3::Y * rig::at::LEDGE_TOP;
+            let mut parts: Vec<Part> = rig::at::LEDGE_CANDLES
+                .iter()
+                .enumerate()
+                .map(|(i, &(x, tall, size))| {
+                    let wick = foot + along * x + Vec3::Y * tall;
+                    flame(
+                        wick + Vec3::Y * rig::at::FLAME_BASE * size,
+                        size,
+                        1.0 + 0.09 * i as f32,
+                        i == 2,
+                    )
+                })
+                .collect();
+            parts.push(halo(at - Vec3::Y * 0.03, 0.18));
+            parts
         }
         Kind::Brazier => vec![flame(at, 1.5, 0.9, true), halo(at + Vec3::Y * 0.04, 0.28)],
         // A small flame inside the cage: the lantern's hot core.
@@ -1262,6 +1292,44 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn ledge_flames_stand_on_their_wicks() {
+        // A candle ledge's flames: one to a candle, each with its foot on
+        // its candle's top, over the ledge and no wider than it, and far
+        // enough out that a flame turning to face you never cuts into the
+        // wall behind it. Only one of them crackles.
+        let north = zrpg_core::Facing::North;
+        let mut fixture = Fixture::classic_torch(zrpg_core::GridPos::new(3, 4), north);
+        fixture.kind = Kind::CandleLedge;
+        let wall = cell_center(fixture.cell) + grid_dir(north) * 0.5;
+        let flames: Vec<(Vec3, f32, bool)> = parts(&fixture)
+            .into_iter()
+            .filter_map(|p| match p {
+                Part::Flame {
+                    at, size, crackles, ..
+                } => Some((at, size, crackles)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(flames.len(), rig::at::LEDGE_CANDLES.len());
+        assert_eq!(flames.iter().filter(|f| f.2).count(), 1);
+        for ((at, size, _), (along, tall, flame)) in flames.iter().zip(rig::at::LEDGE_CANDLES) {
+            assert_eq!(*size, flame);
+            let foot = at.y - rig::at::FLAME_BASE * size;
+            assert!((foot - (rig::at::LEDGE_TOP + tall)).abs() < 1e-5, "{foot}");
+            let out = (wall - *at).dot(grid_dir(north));
+            assert!((out - rig::at::LEDGE_CANDLES_OUT).abs() < 1e-5);
+            assert!(out > FLAME_SIZE.x * size * 0.5, "a flame cuts its wall");
+            assert!(out < rig::at::LEDGE_DEPTH, "a flame hangs off the ledge");
+            let across = (*at - wall).dot(grid_dir(north.right()));
+            assert!((across - along).abs() < 1e-5);
+            assert!(across.abs() + rig::at::CANDLE_WIDTH * 0.5 < rig::at::LEDGE_WIDTH * 0.5);
+        }
+        // The fixture's heart is its tallest candle's flame.
+        let tallest = flames.iter().map(|f| f.0.y).fold(0.0, f32::max);
+        assert!((fixture.anchor().y - tallest).abs() < 1e-5);
     }
 
     #[test]

@@ -168,6 +168,26 @@ pub mod at {
     pub const SHELF_TOP: f32 = 0.42;
     pub const CRYSTAL_HEIGHT: f32 = 0.2;
     pub const CRYSTAL_LIGHT_OUT: f32 = 0.2;
+    /// A candle ledge: a stone shelf this wide and deep on a corbel, its
+    /// top at this height, and on it wax candles of uneven heights, each
+    /// (how far along the wall from the ledge's middle, how tall, how big
+    /// its flame against a torch's): the tallest near the middle, one burnt
+    /// almost down. They stand near the ledge's front edge, this far out
+    /// from the wall (as far as a sconce holds its flame, so a pilaster
+    /// along the wall never hides them), and are this thick.
+    pub const LEDGE_WIDTH: f32 = 0.36;
+    pub const LEDGE_DEPTH: f32 = 0.13;
+    pub const LEDGE_TOP: f32 = 0.36;
+    pub const LEDGE_THICK: f32 = 0.035;
+    pub const LEDGE_CANDLES: [(f32, f32, f32); 5] = [
+        (-0.135, 0.07, 0.3),
+        (-0.07, 0.13, 0.34),
+        (0.0, 0.175, 0.4),
+        (0.065, 0.045, 0.27),
+        (0.125, 0.1, 0.32),
+    ];
+    pub const LEDGE_CANDLES_OUT: f32 = 0.088;
+    pub const CANDLE_WIDTH: f32 = 0.026;
 }
 
 /// What a fixture is.
@@ -177,6 +197,8 @@ pub enum Kind {
     WallTorch,
     /// The sconce, holding two small candle flames.
     Candles,
+    /// Wax candles of uneven heights on a stone ledge on the wall.
+    CandleLedge,
     /// A fire box standing in the corner of a room.
     Brazier,
     /// Cracked rock glowing with lava, set into the floor.
@@ -205,9 +227,10 @@ enum Mounting {
 
 impl Kind {
     #[cfg(test)]
-    pub const ALL: [Kind; 9] = [
+    pub const ALL: [Kind; 10] = [
         Kind::WallTorch,
         Kind::Candles,
+        Kind::CandleLedge,
         Kind::Brazier,
         Kind::LavaVent,
         Kind::CeilingLantern,
@@ -221,6 +244,7 @@ impl Kind {
         match self {
             Kind::WallTorch
             | Kind::Candles
+            | Kind::CandleLedge
             | Kind::ColdWindow
             | Kind::GhostLight
             | Kind::Crystal => Mounting::Wall,
@@ -244,9 +268,11 @@ impl Kind {
     /// How its light moves.
     pub fn motion(self) -> Motion {
         match self {
-            Kind::WallTorch | Kind::Candles | Kind::Brazier | Kind::CeilingLantern => {
-                Motion::Flicker
-            }
+            Kind::WallTorch
+            | Kind::Candles
+            | Kind::CandleLedge
+            | Kind::Brazier
+            | Kind::CeilingLantern => Motion::Flicker,
             Kind::LavaVent | Kind::GhostLight | Kind::Crystal => Motion::Breath,
             Kind::MoonGrate | Kind::ColdWindow => Motion::Steady,
         }
@@ -394,6 +420,12 @@ impl Fixture {
                 sconce_foot(c, f()) + up(SCONCE_SIZE.y * SCONCE_RIM + at::FLAME_BASE)
                     - f() * (at::FLAME_OUT - DECAL_OFFSET * 2.0)
             }
+            // The tallest candle's flame (the cluster's heart).
+            Kind::CandleLedge => {
+                let (_, tall, size) = at::LEDGE_CANDLES[2];
+                c + f() * (0.5 - at::LEDGE_CANDLES_OUT)
+                    + up(at::LEDGE_TOP + tall + at::FLAME_BASE * size)
+            }
             Kind::ColdWindow => c + f() * (0.5 - DECAL_OFFSET) + up(at::WINDOW_MIDDLE),
             Kind::GhostLight => c + f() * (0.5 - at::WISP_OUT) + up(at::WISP_HEIGHT),
             Kind::Crystal => {
@@ -417,6 +449,7 @@ impl Fixture {
         };
         match self.kind {
             Kind::WallTorch | Kind::Candles => out(at::FLAME_OUT + at::TORCH_STANDOFF),
+            Kind::CandleLedge => out(at::LEDGE_CANDLES_OUT + at::TORCH_STANDOFF),
             Kind::ColdWindow => out(at::WINDOW_LIGHT_OUT),
             Kind::GhostLight => out(at::WISP_LIGHT_OUT),
             Kind::Crystal => out(at::CRYSTAL_LIGHT_OUT),
@@ -441,6 +474,7 @@ impl Fixture {
             }
             Kind::WallTorch
             | Kind::Candles
+            | Kind::CandleLedge
             | Kind::Brazier
             | Kind::LavaVent
             | Kind::CeilingLantern
@@ -489,9 +523,11 @@ pub struct Motif {
     pub fill_corridors_only: bool,
 }
 
-/// Candle flame, as the crypt's niches and the haunted halls' candelabra
-/// burn it.
+/// Candle flame, as the haunted halls' candelabra burn it.
 pub const CANDLE: Color = Color::srgb(1.0, 0.72, 0.42);
+/// The crypt's wax candles burn paler: on its lavender limestone an orange
+/// light is mud, a pale one is cream.
+pub const WAX_CANDLE: Color = Color::srgb(1.0, 0.79, 0.52);
 /// The cold of a night sky, through the fallen keep's windows...
 pub const WINDOW_SKY: Color = Color::srgb(0.6, 0.75, 1.0);
 /// ...and the moon over the haunted halls.
@@ -555,14 +591,17 @@ pub fn motif(theme: Theme) -> Motif {
     use Kind::*;
     match theme {
         Theme::Crypt => Motif {
-            key: spec(Candles, CANDLE, 3400.0, 2.6, None),
+            // Wax candles on stone ledges, a cluster to a room: each a
+            // pool of warm light in the cold dark, bright on its own wall
+            // and gone within three cells.
+            key: spec(CandleLedge, WAX_CANDLE, 5600.0, 3.2, None),
             // The crypt's torches burn the candles' colour, and only where
             // the long lines end: everywhere else its light is candles, in
             // clusters on the walls.
-            focal: torch(5500.0, 3.0),
+            focal: torch(6000.0, 3.2),
             max_focal: MAX_FOCAL,
             accent: accent(GhostLight, GHOST, 1000.0, None),
-            fill: Some(spec(Candles, CANDLE, 2800.0, 2.8, None)),
+            fill: Some(spec(CandleLedge, WAX_CANDLE, 4200.0, 3.0, None)),
             max_fill: MAX_LIGHTS,
             fill_corridors_only: false,
         },
@@ -1086,7 +1125,14 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme) -> Vec<Fixture> {
     // light the floor, not the arch; a moonbeam over the steps would end in
     // mid air; a dim window lights only the floor before it).
     let (way_down, role) = match motif.fill {
-        Some(fill) if matches!(fill.kind, Kind::WallTorch | Kind::Candles) => (fill, Role::Fill),
+        Some(fill)
+            if matches!(
+                fill.kind,
+                Kind::WallTorch | Kind::Candles | Kind::CandleLedge
+            ) =>
+        {
+            (fill, Role::Fill)
+        }
         _ => (motif.focal, Role::Focal),
     };
     let (cell, dir) = stairs;

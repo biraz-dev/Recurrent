@@ -136,17 +136,19 @@ fn kit_sampler(mut image: Image, repeat: bool) -> Image {
     image
 }
 
-/// Add a full mip chain to a square, power-of-two sRGB RGBA image, so tiled
-/// surfaces far away show their average colour instead of shimmering as you
-/// move. Pixels are averaged in linear light, so distance doesn't darken.
+/// Add a full mip chain to a power-of-two sRGB RGBA image (square, or a
+/// strip longer one way: its short side stops at one pixel while the long
+/// one halves on), so tiled surfaces far away show their average colour
+/// instead of shimmering as you move. Pixels are averaged in linear light,
+/// so distance doesn't darken.
 pub fn with_mipmaps(mut image: Image) -> Image {
-    let size = image.width();
+    let (width, height) = (image.width() as usize, image.height() as usize);
     assert!(
-        size.is_power_of_two() && image.height() == size,
-        "square power of two"
+        width.is_power_of_two() && height.is_power_of_two(),
+        "power of two"
     );
     let data = image.data.take().expect("decoded image has data");
-    assert_eq!(data.len(), (size * size * 4) as usize, "RGBA8");
+    assert_eq!(data.len(), width * height * 4, "RGBA8");
     let to_linear = |c: u8| (c as f32 / 255.0).powf(2.2);
     let to_srgb = |c: f32| (c.powf(1.0 / 2.2) * 255.0).round() as u8;
     let mut level: Vec<[f32; 4]> = data
@@ -161,14 +163,16 @@ pub fn with_mipmaps(mut image: Image) -> Image {
         })
         .collect();
     let mut all = data;
-    let (mut s, mut levels) = (size as usize, 1);
-    while s > 1 {
-        let half = s / 2;
-        level = (0..half * half)
+    let (mut w, mut h, mut levels) = (width, height, 1);
+    while w > 1 || h > 1 {
+        // Each side halves until it is one pixel.
+        let (sx, sy) = ((w > 1) as usize, (h > 1) as usize);
+        let (hw, hh) = (w >> sx, h >> sy);
+        level = (0..hw * hh)
             .map(|i| {
-                let (x, y) = (i % half * 2, i / half * 2);
-                let px =
-                    [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)].map(|(x, y)| level[y * s + x]);
+                let (x, y) = ((i % hw) << sx, (i / hw) << sy);
+                let px = [(x, y), (x + sx, y), (x, y + sy), (x + sx, y + sy)]
+                    .map(|(x, y)| level[y * w + x]);
                 core::array::from_fn(|c| px.iter().map(|p| p[c]).sum::<f32>() / 4.0)
             })
             .collect();
@@ -180,7 +184,7 @@ pub fn with_mipmaps(mut image: Image) -> Image {
                 (p[3] * 255.0).round() as u8,
             ]);
         }
-        s = half;
+        (w, h) = (hw, hh);
         levels += 1;
     }
     image.texture_descriptor.mip_level_count = levels;
@@ -322,6 +326,32 @@ mod tests {
             TextureFormat::Rgba8UnormSrgb,
             RenderAssetUsages::RENDER_WORLD,
         )
+    }
+
+    #[test]
+    fn a_strip_gets_mips_down_to_one_pixel() {
+        // A 4 x 2 strip, its left half white and its right half black:
+        // 2 x 1 (white, black), then 1 x 1 (their mean in linear light).
+        let (white, black) = ([255, 255, 255, 255], [0, 0, 0, 255]);
+        let strip = rgba(
+            4,
+            2,
+            &[white, white, black, black, white, white, black, black],
+        );
+        let image = with_mipmaps(strip);
+        assert_eq!(image.texture_descriptor.mip_level_count, 3);
+        let data = image.data.as_ref().unwrap();
+        assert_eq!(data.len(), (8 + 2 + 1) * 4);
+        assert_eq!(&data[32..40], &[255, 255, 255, 255, 0, 0, 0, 255]);
+        let grey = (0.5f32.powf(1.0 / 2.2) * 255.0).round() as u8;
+        assert_eq!(&data[40..44], &[grey, grey, grey, 255]);
+        // A square keeps the chain it always had.
+        let square = with_mipmaps(rgba(2, 2, &[white, black, black, white]));
+        assert_eq!(square.texture_descriptor.mip_level_count, 2);
+        assert_eq!(
+            &square.data.as_ref().unwrap()[16..],
+            &[grey, grey, grey, 255]
+        );
     }
 
     #[test]

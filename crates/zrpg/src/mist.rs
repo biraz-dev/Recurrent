@@ -100,11 +100,14 @@ impl Air {
                 drift: Vec2::new(0.008, 0.005),
                 ..mist
             }),
-            // Grey damp over the flags, where the candles reach it.
+            // Grey damp over the flags, where the candles reach it: thin
+            // (the crypt's cold fill lights it three times as much as any
+            // other stage's would, and its flags are to be counted, not
+            // veiled), and low.
             Theme::Crypt => Some(Air {
-                color: [0.6, 0.58, 0.66],
-                opacity: 0.45,
-                heights: [0.04, 0.09],
+                color: [0.5, 0.5, 0.62],
+                opacity: 0.2,
+                heights: [0.035, 0.08],
                 ..mist
             }),
             // Heat, not mist: a thin red veil that glows by itself, moves

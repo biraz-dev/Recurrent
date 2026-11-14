@@ -221,6 +221,9 @@ struct Style {
     /// How light its ceilings are baked, out in the open (a wall's top is
     /// 0.46, a floor 1).
     ceiling: f32,
+    /// How many cells its wall, floor and ceiling paintings cover before
+    /// they repeat (a kit's are a cell square; the crypt's own are two).
+    repeat: i32,
 }
 
 impl Style {
@@ -266,13 +269,22 @@ impl Style {
     }
 }
 
+/// How many cells a stage's wall, floor and ceiling paintings cover before
+/// they repeat: `level.rs` scales their materials' UVs by it, and the baked
+/// faces ([`Shade`]) step theirs on from cell to cell.
+pub(crate) fn repeat(theme: Theme) -> i32 {
+    style(theme).repeat
+}
+
 fn style(theme: Theme) -> Style {
     match theme {
         // Dressed lavender limestone: round ribs, pilasters with capitals,
-        // burial shelves; moss low on the damp walls.
+        // burial shelves; moss low on the damp walls. Its members are built
+        // of the walls' own ashlar, block on block: a course of it runs
+        // along each, so its joints cross them.
         Theme::Crypt => Style {
             form: Form::Round,
-            surface: Surface::Trim,
+            surface: Surface::Wall,
             thick: [0.13, 0.12],
             proud: [0.08, 0.08],
             half: [0.07, 0.07],
@@ -286,6 +298,7 @@ fn style(theme: Theme) -> Style {
             grime: (0.45, [0.78, 0.9, 0.74]),
             damp: 0.0,
             ceiling: 0.6,
+            repeat: 2,
         },
         // Teal rock: rough ribs on lumps of it, rough shelves, wet floors.
         Theme::Catacombs => Style {
@@ -304,6 +317,7 @@ fn style(theme: Theme) -> Style {
             grime: (0.5, [0.7, 0.82, 0.84]),
             damp: 0.16,
             ceiling: 0.6,
+            repeat: 1,
         },
         // Ochre stone: heavy lintels on battered piers, offering niches,
         // half of them lit from within; sand-dark low on the walls.
@@ -323,6 +337,7 @@ fn style(theme: Theme) -> Style {
             grime: (0.35, [0.86, 0.76, 0.62]),
             damp: 0.0,
             ceiling: 0.6,
+            repeat: 1,
         },
         // Basalt: teeth across the ceiling on short columns, fissures with
         // embers in them; ash low on the walls.
@@ -344,6 +359,7 @@ fn style(theme: Theme) -> Style {
             grime: (0.5, [0.62, 0.56, 0.55]),
             damp: 0.0,
             ceiling: 0.6,
+            repeat: 1,
         },
         // Silver-blue ashlar: pointed ribs on tall pilasters, barred
         // grates with the night beyond; damp flags.
@@ -363,6 +379,7 @@ fn style(theme: Theme) -> Style {
             grime: (0.4, [0.7, 0.78, 0.92]),
             damp: 0.12,
             ceiling: 0.6,
+            repeat: 1,
         },
         // Slate and oak: joists on posts with knee braces, barred cells.
         Theme::FallenKeep => Style {
@@ -382,6 +399,7 @@ fn style(theme: Theme) -> Style {
             damp: 0.0,
             // Its planks are its best surface.
             ceiling: 0.65,
+            repeat: 1,
         },
     }
 }
@@ -1665,6 +1683,8 @@ impl<'a> Shade<'a> {
                 let at = f.anchor();
                 let (from, radius, dark) = match f.kind {
                     Kind::WallTorch | Kind::Candles => (at.y, 0.17, 0.6),
+                    // A row of small flames: a wider, fainter smudge.
+                    Kind::CandleLedge => (at.y, 0.22, 0.7),
                     Kind::Brazier => (at.y + 0.1, 0.24, 0.6),
                     Kind::CeilingLantern => (WALL_HEIGHT - 0.2, 0.2, 0.45),
                     Kind::LavaVent
@@ -1707,6 +1727,13 @@ impl<'a> Shade<'a> {
 
     fn rock(&self, p: GridPos) -> bool {
         !self.map.is_walkable(p)
+    }
+
+    /// How many whole cells into its stage's painting the cell (or face)
+    /// numbered `i` along an axis starts: nothing where a painting is a
+    /// cell's.
+    fn step(&self, i: i32) -> f32 {
+        i.rem_euclid(self.style.repeat) as f32
     }
 
     /// How much light is left at `q` (in cell `p`, on its floor or ceiling)
@@ -1826,16 +1853,18 @@ impl<'a> Shade<'a> {
                 .to_array()
         };
         let cuts = &CELL_CUTS;
+        // Where in its painting this cell lies (U east, V south).
+        let (du, dv) = (self.step(p.x), self.step(p.y));
         for j in 0..cuts.len() - 1 {
             for i in 0..cuts.len() - 1 {
                 let at = |u: f32, v: f32| o + eu * u + ev * v;
                 let (u0, u1, v0, v1) = (cuts[i], cuts[i + 1], cuts[j], cuts[j + 1]);
                 let corners = [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)];
                 let uvs = [
-                    [u0, 1.0 - v0],
-                    [u1, 1.0 - v0],
-                    [u1, 1.0 - v1],
-                    [u0, 1.0 - v1],
+                    [u0 + du, 1.0 - v0 + dv],
+                    [u1 + du, 1.0 - v0 + dv],
+                    [u1 + du, 1.0 - v1 + dv],
+                    [u0 + du, 1.0 - v1 + dv],
                 ];
                 let mid = at((u0 + u1) * 0.5, (v0 + v1) * 0.5);
                 let into = if self.dampness(mid) > 0.25 {
@@ -1880,16 +1909,18 @@ impl<'a> Shade<'a> {
             (self.drift(q, 1) * light).extend(1.0).to_array()
         };
         let cuts = &CELL_CUTS;
+        // Where in its painting this cell lies (U east, V north).
+        let (du, dv) = (self.step(p.x), -self.step(p.y));
         for j in 0..cuts.len() - 1 {
             for i in 0..cuts.len() - 1 {
                 let at = |u: f32, v: f32| o + Vec3::X * u + Vec3::Z * v;
                 let (u0, u1, v0, v1) = (cuts[i], cuts[i + 1], cuts[j], cuts[j + 1]);
                 let corners = [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)];
                 let uvs = [
-                    [u0, 1.0 - v0],
-                    [u1, 1.0 - v0],
-                    [u1, 1.0 - v1],
-                    [u0, 1.0 - v1],
+                    [u0 + du, 1.0 - v0 + dv],
+                    [u1 + du, 1.0 - v0 + dv],
+                    [u1 + du, 1.0 - v1 + dv],
+                    [u0 + du, 1.0 - v1 + dv],
                 ];
                 into.quad_rgba(corners, uvs, corners.map(color));
             }
@@ -1901,8 +1932,18 @@ impl<'a> Shade<'a> {
     /// ceiling, in inside corners and behind pilasters, bright at an
     /// outside corner, sooted over a flame, grimed low if it is one of the
     /// grimy ones, and of its own value and hue.
-    pub fn wall(&self, into: &mut QuadBuilder, p: GridPos, dir: Facing) {
+    ///
+    /// `tiles`: the face shows the stage's own wall, whose painting may
+    /// cover more cells than one (a panel is always a cell's).
+    pub fn wall(&self, into: &mut QuadBuilder, p: GridPos, dir: Facing, tiles: bool) {
         let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
+        // Where along its painting this face lies: on by one for each cell
+        // to the right along the wall.
+        let du = if tiles {
+            self.step(p.x * r.x.round() as i32 + p.y * r.z.round() as i32)
+        } else {
+            0.0
+        };
         let left = cell_center(p) + f * 0.5 - r * 0.5;
         let ends = wall_ends(self.map, p, dir);
         let recess = self.bays.recess(p, dir);
@@ -2029,10 +2070,10 @@ impl<'a> Shade<'a> {
                 into.quad_rgba(
                     [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)],
                     [
-                        [u0, 1.0 - v0],
-                        [u1, 1.0 - v0],
-                        [u1, 1.0 - v1],
-                        [u0, 1.0 - v1],
+                        [u0 + du, 1.0 - v0],
+                        [u1 + du, 1.0 - v0],
+                        [u1 + du, 1.0 - v1],
+                        [u0 + du, 1.0 - v1],
                     ],
                     [color(u0, v0), color(u1, v0), color(u1, v1), color(u0, v1)],
                 );
@@ -2127,6 +2168,11 @@ mod tests {
             Kind::WallTorch | Kind::Candles => {
                 let (lo, hi) = around(Vec3::new(0.1, 0.0, 0.1));
                 (lo.with_y(level::SCONCE_BOTTOM), hi.with_y(at.y + 0.2))
+            }
+            // The ledge and its corbel, the candles and their flames.
+            Kind::CandleLedge => {
+                let (lo, hi) = around(Vec3::splat(rig::at::LEDGE_WIDTH * 0.5));
+                (lo.with_y(rig::at::LEDGE_TOP - 0.1), hi.with_y(at.y + 0.1))
             }
             Kind::Brazier => {
                 let (lo, hi) = around(Vec3::splat(rig::at::BRAZIER_WIDTH * 0.5));
@@ -2392,7 +2438,10 @@ mod tests {
                 let Mount::Wall(dir) = f.mount else {
                     continue;
                 };
-                if !matches!(f.kind, Kind::WallTorch | Kind::Candles | Kind::GhostLight) {
+                if !matches!(
+                    f.kind,
+                    Kind::WallTorch | Kind::Candles | Kind::CandleLedge | Kind::GhostLight
+                ) {
                     continue;
                 }
                 let (fwd, right) = (grid_dir(dir), grid_dir(dir.right()));
@@ -2503,6 +2552,78 @@ mod tests {
     }
 
     #[test]
+    fn paintings_run_on_from_cell_to_cell() {
+        // A stage whose wall, floor and ceiling paintings cover more cells
+        // than one steps on through them: where two cells' floors or
+        // ceilings, or two stretches of one wall, share a point, their
+        // texture coordinates there differ by whole paintings (so the
+        // picture runs on across the join), and neighbours show different
+        // parts of it. Where a painting is a cell's, every face keeps the
+        // coordinates it always had: 0 to 1.
+        let mut stepped = 0;
+        for case in cases().step_by(7) {
+            let map = &case.floor.map;
+            let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
+            let n = repeat(case.theme);
+            assert_eq!(n, if case.theme == Theme::Crypt { 2 } else { 1 });
+            let (mut floor, mut wet, mut ceiling, mut walls, mut panels) = (
+                QuadBuilder::default(),
+                QuadBuilder::default(),
+                QuadBuilder::default(),
+                QuadBuilder::default(),
+                QuadBuilder::default(),
+            );
+            for p in map.positions().filter(|&p| map.is_walkable(p)) {
+                shade.floor(&mut floor, &mut wet, p);
+                shade.ceiling(&mut ceiling, p);
+                for dir in Facing::ALL {
+                    if !map.is_walkable(p + dir) {
+                        shade.wall(&mut walls, p, dir, true);
+                        shade.wall(&mut panels, p, dir, false);
+                    }
+                }
+            }
+            floor.positions.extend(&wet.positions);
+            floor.normals.extend(&wet.normals);
+            floor.uvs.extend(&wet.uvs);
+            // A panel is always a cell's.
+            for uv in &panels.uvs {
+                assert!(
+                    uv.iter().all(|c| (-1e-6..=1.0 + 1e-6).contains(c)),
+                    "{uv:?}"
+                );
+            }
+            for (what, b) in [("floor", &floor), ("ceiling", &ceiling), ("wall", &walls)] {
+                let mut seen: HashMap<[i32; 6], [f32; 2]> = HashMap::new();
+                for ((p, norm), uv) in b.positions.iter().zip(&b.normals).zip(&b.uvs) {
+                    if n == 1 {
+                        assert!(
+                            uv.iter().all(|c| (-1e-6..=1.0 + 1e-6).contains(c)),
+                            "{}: the {what} at {p:?} has {uv:?}",
+                            case.name()
+                        );
+                        continue;
+                    }
+                    let key = [p[0], p[1], p[2], norm[0], norm[1], norm[2]]
+                        .map(|v| (v * 1000.0).round() as i32);
+                    let first = *seen.entry(key).or_insert(*uv);
+                    for k in 0..2 {
+                        let apart = (first[k] - uv[k]).abs();
+                        let whole = (apart / n as f32).round() * n as f32;
+                        assert!(
+                            (apart - whole).abs() < 1e-4,
+                            "{}: the {what}'s painting breaks at {p:?}: {first:?} and {uv:?}",
+                            case.name()
+                        );
+                    }
+                    stepped += usize::from(uv[0] > 1.0 + 1e-4);
+                }
+            }
+        }
+        assert!(stepped > 0, "no face ever showed a painting's second cell");
+    }
+
+    #[test]
     fn baked_shade_meets_without_seams() {
         // Where two cells' floors or ceilings, or two stretches of one
         // wall, share a point, they give it the same colour.
@@ -2520,7 +2641,7 @@ mod tests {
                 shade.ceiling(&mut ceiling, p);
                 for dir in Facing::ALL {
                     if !map.is_walkable(p + dir) {
-                        shade.wall(&mut walls, p, dir);
+                        shade.wall(&mut walls, p, dir, true);
                     }
                 }
             }
@@ -2555,7 +2676,7 @@ mod tests {
             let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
             for r in &case.bays.recesses {
                 let mut wall = QuadBuilder::default();
-                shade.wall(&mut wall, r.cell, r.dir);
+                shade.wall(&mut wall, r.cell, r.dir, true);
                 // The wall's quads cover the face but for the recess: their
                 // areas add up to the rest of it.
                 let area: f32 = wall

@@ -1,0 +1,64 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T15:10:34+00:00",
+ "api_created": 1794668986,
+ "request_id": "req_647a4a91d6a44a1a87c41c2f0b3fc144",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "mainline_instructions": "Call the image tool once. Its prompt is the user's text, passed on as written: do not summarise, reorder or reword it, and add nothing to it, above all no genre, game, studio, artist or franchise names or labels.",
+ "response_id": "resp_0b3c9cf135a5ba40006af879bae56487d1b35a6bec78beb8a7",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1024x1024",
+ "quality": "high",
+ "background": "opaque",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Hand-painted pixel art texture: a flat material swatch of an old burial-crypt floor of large limestone flagstones, seen from exactly straight above (a plan view: no perspective, no walls, no frame). The picture is only the floor surface, filling the whole image edge to edge.\n\nPaving: irregular rectangular slabs of clearly different sizes, laid in a loose unaligned pattern with staggered joints (not a regular grid, not a checkerboard, no long joint running the whole way across). About sixteen slabs in the image: the largest about a third of the image wide, the smallest about an eighth. Each slab clearly its own stone that could be counted.\n\nEach slab is painted as its own thing and they differ plainly in value: most a mid lavender-grey, four or five darker slate-violet, three or four paler and a little warmer; each worn smooth in its middle, with a thin light bevel along its top and left edges and a darker edge along its bottom and right. Joints deep violet-dark, crisp and narrow, a few packed with dark earth, two or three with a thin line of dull grey-green moss. Wear with restraint: two slabs cracked right across, a few chipped corners, one slab with a shallow worn hollow, a couple of faint dark stains.\n\nThe texture tiles seamlessly in both directions: slabs cut by the left edge continue exactly at the right edge, and slabs cut by the top edge continue exactly at the bottom edge.\n\nStyle: as if painted by hand at a small size and enlarged: chunky visible square pixels, crisp edges, flat painterly planes of colour with a few deliberate brush marks per stone; no speckle, no noise, no grain, no dithering, no smooth gradients, no blur, no soft haze. About 24 colours in the whole image: a ramp of lavender-greys from pale to deep violet shadow, a few blue-greys, a couple of muted warm greys, two dull lichen greens. Even, neutral, shadowless light across the whole image: no light pool, no vignette, no dark corners, the same brightness at every edge. No text, letters, numerals, glyphs, symbols, carvings, emblems or objects. The reference image shows the place this surface belongs to: take its stone colours and its paint handling only; do not copy its scene, its perspective or its lighting.",
+ "references": [
+  {
+   "path": "/home/user/Recurant/art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Essentials/themes/crypt-catacombs/concept/reference_native_320x240.png",
+   "sha256": "2bdb11a8e221bdca6f965112f8c7bc007ba4dfb8d0560a81c21e042a05e17526",
+   "size": [
+    320,
+    240
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/stage-crypt-floor/stage-crypt-floor-20261114-150945-1.png",
+   "sha256": "ca5908c0d1075cfd62d64e64c281a4537d2337066ac6b9dfac97aee0eaf6a431",
+   "size": [
+    1024,
+    1024
+   ],
+   "revised_prompt": "Hand-painted pixel art texture: a flat material swatch of an old burial-crypt floor of large limestone flagstones, seen from exactly straight above (a plan view: no perspective, no walls, no frame). The picture is only the floor surface, filling the whole image edge to edge.\n\nPaving: irregular rectangular slabs of clearly different sizes, laid in a loose unaligned pattern with staggered joints (not a regular grid, not a checkerboard, no long joint running the whole way across). About sixteen slabs in the image: the largest about a third of the image wide, the smallest about an eighth. Each slab clearly its own stone that could be counted.\n\nEach slab is painted as its own thing and they differ plainly in value: most a mid lavender-grey, four or five darker slate-violet, three or four paler and a little warmer; each worn smooth in its middle, with a thin light bevel along its top and left edges and a darker edge along its bottom and right. Joints deep violet-dark, crisp and narrow, a few packed with dark earth, two or three with a thin line of dull grey-green moss. Wear with restraint: two slabs cracked right across, a few chipped corners, one slab with a shallow worn hollow, a couple of faint dark stains.\n\nThe texture tiles seamlessly in both directions: slabs cut by the left edge continue exactly at the right edge, and slabs cut by the top edge continue exactly at the bottom edge.\n\nStyle: as if painted by hand at a small size and enlarged: chunky visible square pixels, crisp edges, flat painterly planes of colour with a few deliberate brush marks per stone; no speckle, no noise, no grain, no dithering, no smooth gradients, no blur, no soft haze. About 24 colours in the whole image: a ramp of lavender-greys from pale to deep violet shadow, a few blue-greys, a couple of muted warm greys, two dull lichen greens. Even, neutral, shadowless light across the whole image: no light pool, no vignette, no dark corners, the same brightness at every edge. No text, letters, numerals, glyphs, symbols, carvings, emblems or objects. The reference image shows the place this surface belongs to: take its stone colours and its paint handling only; do not copy its scene, its perspective or its lighting."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 2741,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cache_write_tokens_details": {
+    "ttl_12h_tokens": 0,
+    "ttl_30m_tokens": 0
+   },
+   "cached_tokens": 0
+  },
+  "output_tokens": 516,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 3257
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 49.1
+}
