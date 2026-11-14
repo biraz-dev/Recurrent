@@ -1546,7 +1546,7 @@ impl LevelGeometry {
         // The stage's ribs, pilasters and posts, in its own stone or timber.
         if let Some(bays) = bays {
             let into = match bays.surface() {
-                Surface::Wall => &mut geo.walls[0],
+                Surface::Wall | Surface::Ashlar => &mut geo.walls[0],
                 Surface::Timber => &mut geo.walls[2],
                 Surface::Trim => &mut geo.trims,
             };
@@ -2395,7 +2395,7 @@ mod tests {
                     None,
                 );
                 let count = |g: &LevelGeometry| match bays.surface() {
-                    Surface::Wall => g.walls[0].positions.len(),
+                    Surface::Wall | Surface::Ashlar => g.walls[0].positions.len(),
                     Surface::Timber => g.walls[2].positions.len(),
                     Surface::Trim => g.trims.positions.len(),
                 };
@@ -2922,6 +2922,45 @@ mod tests {
             let image = textures::embedded(png);
             assert_eq!((image.width(), image.height()), (64, 64));
         }
+    }
+
+    #[test]
+    fn the_crypts_members_are_cut_from_one_course() {
+        // The crypt's ribs, pilasters and posts show its ashlar with a
+        // course running along them. Whatever their width, they read
+        // rows of the wall's painting that lie inside one course: none
+        // is a bed joint, which would run down a pilaster as a dark line.
+        let wall = textures::embedded(KITS[Theme::Crypt as usize].textures[0]);
+        let (w, h) = (wall.width() as usize, wall.height() as usize);
+        let data = wall.data.as_ref().unwrap();
+        let rows: Vec<f32> = (0..h)
+            .map(|y| {
+                let row = &data[y * w * 4..(y + 1) * w * 4];
+                row.chunks_exact(4)
+                    .map(|p| p[0] as f32 + p[1] as f32 + p[2] as f32)
+                    .sum::<f32>()
+                    / w as f32
+            })
+            .collect();
+        let mut sorted = rows.clone();
+        sorted.sort_by(f32::total_cmp);
+        let (darkest, median) = (sorted[0], sorted[h / 2]);
+        // The painting does have bed joints: rows far darker than its stone.
+        assert!(darkest < median * 0.6, "{darkest} against {median}");
+        let mut read = std::collections::BTreeSet::new();
+        for step in 0..=100 {
+            let across = step as f32 * 0.005;
+            let [_, v] = Surface::Ashlar.uv(0.3, across);
+            let y = ((v * h as f32) as usize).min(h - 1);
+            assert!(
+                rows[y] > median * 0.8,
+                "a member {across} wide reads row {y}, a joint ({} against {median})",
+                rows[y]
+            );
+            read.insert(y);
+        }
+        // And more than a row or two of it: a member has a face.
+        assert!(read.len() >= 16, "{} rows", read.len());
     }
 
     #[test]

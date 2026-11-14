@@ -594,14 +594,14 @@ pub fn motif(theme: Theme) -> Motif {
             // Wax candles on stone ledges, a cluster to a room: each a
             // pool of warm light in the cold dark, bright on its own wall
             // and gone within three cells.
-            key: spec(CandleLedge, WAX_CANDLE, 5600.0, 3.2, None),
+            key: spec(CandleLedge, WAX_CANDLE, 6800.0, 3.3, None),
             // The crypt's torches burn the candles' colour, and only where
             // the long lines end: everywhere else its light is candles, in
             // clusters on the walls.
-            focal: torch(6000.0, 3.2),
+            focal: torch(7000.0, 3.3),
             max_focal: MAX_FOCAL,
             accent: accent(GhostLight, GHOST, 1000.0, None),
-            fill: Some(spec(CandleLedge, WAX_CANDLE, 4200.0, 3.0, None)),
+            fill: Some(spec(CandleLedge, WAX_CANDLE, 5000.0, 3.1, None)),
             max_fill: MAX_LIGHTS,
             fill_corridors_only: false,
         },

@@ -7,8 +7,8 @@ game embeds.
 The crypt is built of three surfaces painted for it (tools/paint.py; each
 painting's prompt and provenance is kept beside it under art/generated/):
 
-    stage-crypt-wall      coursed ashlar, two metres of wall by one course
-                          short of the painting's four
+    stage-crypt-wall      coursed ashlar: four courses of blocks, relaid
+                          here as five courses to the metre
     stage-crypt-floor     two metres square of flagstones
     stage-crypt-ceiling   two metres square of vault stones, eight courses
 
@@ -23,6 +23,15 @@ painted. This writes, under crates/zrpg/assets/stages/crypt-catacombs/:
     detail.png     128 x 128   the kit's carved panel, calmed
     arch.png       128 x 128   the stairs' arch: the new wall, its doorway
                                ringed by voussoirs drawn here
+
+The wall is relaid (`relay`): the painting's blocks are a third of a metre
+high at 128 px a metre, three courses to a wall, and at the game's 320 x 240
+so few and so large that a wall is mostly the inside of a block. Its four
+courses are cut apart at their joints, and five courses a metre are laid
+from runs of their blocks (each run cut at the blocks' own end joints, a
+metre long or as near as its blocks allow, then fitted), each course
+shifted so that no end joint stands over another: the painter's blocks,
+at the size a mason would lay them.
 
 Each painting is cropped to whole courses (so that it wraps on a joint of
 one joint's width), reduced with a box filter to 128 px a metre, and graded:
@@ -66,10 +75,33 @@ PX = 128
 # The paintings: file, the rows kept (whole courses, wrapping on one joint),
 # and the size they are reduced to.
 SOURCES = {
-    "wall": ("stage-crypt-wall/stage-crypt-wall-20261114-150945-1.png", (244, 1012), (2 * PX, PX)),
+    "wall": ("stage-crypt-wall/stage-crypt-wall-20261114-150945-1.png", (5, 1000), (2 * PX, PX)),
     "ground": ("stage-crypt-floor/stage-crypt-floor-20261114-150945-1.png", (0, 1014), (2 * PX, 2 * PX)),
     "ceiling": ("stage-crypt-ceiling/stage-crypt-ceiling-20261114-150945-1.png", (3, 1021), (2 * PX, 2 * PX)),
 }
+# The wall as relaid: the painting's courses lie between these rows (the
+# middles of its bed joints); each course of the wall is two runs of blocks,
+# (painting's course, which of its end joints the run starts at), each run
+# RUN painting pixels long or as near as its blocks allow; the courses'
+# heights in texels; and how far each is shifted along the wall.
+BEDS = (5, 250, 498, 743, 1000)
+# An end joint is a column of a course this much darker (luma, 0 to 255)
+# than the mean of the columns this far to either side.
+JOINT_DARKER = 28
+JOINT_AROUND = 30
+# A run of blocks starts this many painting pixels before its first end
+# joint's middle: the whole joint comes with it.
+JOINT_BEFORE = 6
+RUN = 1240
+COURSES = (
+    ((0, 0), (2, 2)),
+    ((1, 2), (3, 2)),
+    ((2, 0), (0, 3)),
+    ((3, 1), (1, 0)),
+    ((0, 2), (1, 3)),
+)
+COURSE_HEIGHTS = (26, 25, 26, 25, 26)
+COURSE_SHIFTS = (0, 53, 108, 27, 81)
 # One palette for the three painted surfaces.
 PALETTE = 32
 # How much of its painted chroma each surface keeps (OKLab), how much
@@ -127,28 +159,87 @@ def from_oklab(lab: np.ndarray) -> np.ndarray:
     return kits.to_srgb((lms**3) @ np.linalg.inv(M1).T)
 
 
-def meet(a: np.ndarray) -> np.ndarray:
+def meet(a: np.ndarray, over: int = SEAM) -> np.ndarray:
     """Make a painting's left and right edges meet: where the stone that
     wraps round them is a shade lighter on one side than the other, both
-    sides are eased toward the middle value over SEAM texels, row by row.
+    sides are eased toward the middle value over `over` texels, row by row.
     (A row where a joint stands on one edge and stone on the other is left
     alone: that is a joint, not a seam.)"""
     out = a.copy()
     step = a[:, :2].mean(1) - a[:, -2:].mean(1)
     step = (np.roll(step, 1, 0) + step + np.roll(step, -1, 0)) / 3
     step[np.abs(step).max(1) > SEAM_MOST] = 0.0
-    for i in range(SEAM):
-        k = 0.5 * (1 - i / SEAM)
+    for i in range(over):
+        k = 0.5 * (1 - i / over)
         out[:, i] -= step * k
         out[:, -1 - i] += step * k
     return np.clip(out, 0.0, 1.0)
 
 
+def end_joints(course: np.ndarray) -> list[int]:
+    """Where a course's end joints are (the middle column of each): the
+    columns much darker than the stone to either side of them, taken over
+    the middle half of the course's height (a dark block is not a joint;
+    a joint is narrow)."""
+    h = course.shape[0]
+    l = (course[h // 4 : 3 * h // 4] @ kits.LUMA).mean(0)
+    n = len(l)
+    around = sum(np.roll(l, d) for d in range(-JOINT_AROUND, JOINT_AROUND + 1)) / (2 * JOINT_AROUND + 1)
+    dark = l < around - JOINT_DARKER
+    # The course wraps: start counting from a column that is stone.
+    start = int(np.argmin(dark))
+    joints, run = [], []
+    for i in range(n + 1):
+        if i < n and dark[(start + i) % n]:
+            run.append(start + i)
+        elif run:
+            joints.append(int(round(sum(run) / len(run))) % n)
+            run = []
+    # Two dark runs a few pixels apart are one joint's two edges.
+    joints.sort()
+    merged = [joints[0]]
+    for j in joints[1:]:
+        if j - merged[-1] <= JOINT_AROUND:
+            merged[-1] = (merged[-1] + j) // 2
+        else:
+            merged.append(j)
+    return merged
+
+
+def relay(painting: np.ndarray) -> np.ndarray:
+    """The wall's painting (uint8, its whole width) relaid as COURSES (see
+    the top): two metres by one, sRGB 0 to 1."""
+    strips = [painting[BEDS[i] : BEDS[i + 1]] for i in range(len(BEDS) - 1)]
+    joints = [end_joints(s) for s in strips]
+    width = painting.shape[1]
+    rows = []
+    for runs, height, shift in zip(COURSES, COURSE_HEIGHTS, COURSE_SHIFTS):
+        halves = []
+        for course, first in runs:
+            js = joints[course]
+            # A run starts just before its first joint and stops just
+            # before another: each brings one whole joint with it.
+            x0 = js[first % len(js)] - JOINT_BEFORE
+            # The end joint that leaves the run nearest RUN long.
+            ends = [(js[(first + n) % len(js)] - JOINT_BEFORE - x0 - 1) % width + 1 for n in range(1, len(js) + 1)]
+            length = min(ends, key=lambda e: abs(e - RUN))
+            run = np.take(strips[course], np.arange(x0, x0 + length) % width, axis=1)
+            halves.append(np.asarray(Image.fromarray(run).resize((PX, height), Image.BOX), dtype=np.float64) / 255)
+        rows.append(np.roll(np.concatenate(halves, axis=1), shift, axis=1))
+    return np.concatenate(rows, axis=0)
+
+
 def reduce(name: str) -> np.ndarray:
     """A painting cropped to its whole courses and reduced, its sides made
-    to meet (sRGB, 0 to 1)."""
+    to meet (sRGB, 0 to 1); the wall relaid."""
     file, (top, bottom), size = SOURCES[name]
     im = Image.open(ART / file).convert("RGB")
+    if name == "wall":
+        # The painting's own sides are made to meet first, at its size.
+        whole = meet(np.asarray(im, dtype=np.float64) / 255, SEAM * im.width // size[0])
+        laid = relay(np.round(whole * 255).astype(np.uint8))
+        assert laid.shape[:2] == (size[1], size[0]), laid.shape
+        return laid
     im = im.crop((0, top, im.width, bottom))
     return meet(np.asarray(im.resize(size, Image.BOX), dtype=np.float64) / 255)
 

@@ -113,6 +113,10 @@ const SALT_DAMP: u64 = 150;
 pub(crate) enum Surface {
     /// The wall's own stone or rock.
     Wall,
+    /// The wall where it is coursed ashlar: one course of it runs along
+    /// the member, so the blocks' end joints cross it and no bed joint
+    /// runs down it.
+    Ashlar,
     /// The structure surface, where it is timber: grain along the member.
     Timber,
     /// The band the trims show: dressed stone, its mouldings along the
@@ -122,9 +126,11 @@ pub(crate) enum Surface {
 
 impl Surface {
     /// Texture coordinates `along` a member and `across` it (world units).
-    fn uv(self, along: f32, across: f32) -> [f32; 2] {
+    pub(crate) fn uv(self, along: f32, across: f32) -> [f32; 2] {
         match self {
             Surface::Wall => [along, 0.37 + across],
+            // The crypt's third course lies between V 0.4 and 0.6.
+            Surface::Ashlar => [along, 0.415 + across.min(0.165)],
             // The trims' band lies just under V 0.5 (see `level::add_trim`).
             Surface::Trim => [along, 0.5 - (across * 0.45).min(0.15)],
             // One plank of the oak, its iron straps crossing the member.
@@ -284,7 +290,7 @@ fn style(theme: Theme) -> Style {
         // along each, so its joints cross them.
         Theme::Crypt => Style {
             form: Form::Round,
-            surface: Surface::Wall,
+            surface: Surface::Ashlar,
             thick: [0.13, 0.12],
             proud: [0.08, 0.08],
             half: [0.07, 0.07],
