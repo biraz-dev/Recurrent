@@ -360,6 +360,22 @@ enum Mouth {
     Underground,
 }
 
+impl Mouth {
+    /// A dungeon's way down from `p` along `dir`: through the arch where
+    /// rock stands beyond the stairs. The stairs are the farthest cell
+    /// from the start, but not always a dead end: where the floor goes on
+    /// past them there is no arch, and a doorway's tunnel would stand in
+    /// that floor as a box, so the flight goes on down under it instead,
+    /// as in the ruins.
+    fn beyond(map: &Map, p: GridPos, dir: Facing) -> Mouth {
+        if map.is_walkable(p + dir) {
+            Mouth::Underground
+        } else {
+            Mouth::Doorway
+        }
+    }
+}
+
 /// How a strip of trim ends at the edge of its wall.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TrimEnd {
@@ -1273,7 +1289,7 @@ impl LevelGeometry {
             );
             let stairs = map.get(p) == Tile::StairsDown;
             if stairs {
-                geo.add_stairs(p, stairs_dir, Mouth::Doorway);
+                geo.add_stairs(p, stairs_dir, Mouth::beyond(map, p, stairs_dir));
             } else {
                 let kind = usize::from(roll(seed, p, 1) < d.mossy_floor);
                 geo.floors[kind].quad_shaded(
@@ -1764,6 +1780,22 @@ impl LevelGeometry {
                 [[u0, v(nose)], [u1, v(nose)], [u1, v0], [u0, v0]],
                 light(a1) * NOSING_LIGHT,
             );
+            // A pit step's face, up to the step before it (or the floor):
+            // it faces on down the flight, so it shows only from past the
+            // stairs, where a floor goes on beyond them.
+            if k < STAIR_STEPS {
+                let above = y + drop;
+                self.stairs.quad_shaded(
+                    [
+                        at(a0, half, y),
+                        at(a0, -half, y),
+                        at(a0, -half, above),
+                        at(a0, half, above),
+                    ],
+                    [[u1, v0 + drop], [u0, v0 + drop], [u0, v0], [u1, v0]],
+                    [dark; 4],
+                );
+            }
             // Walls on both sides: the pit's up to the floor, the tunnel's
             // up to its ceiling.
             let (u_a, u_b) = ((a0 + 0.5) % 1.0, (a0 + 0.5) % 1.0 + run);
@@ -2497,14 +2529,22 @@ mod tests {
         let geo = LevelGeometry::build(&map, Facing::North, 3);
         let floors: usize = geo.floors.iter().map(|b| b.indices.len()).sum();
         assert_eq!(floors, 6, "only the corridor cell has a floor");
-        // Every step faces up, each further on and lower than the last, down
-        // to the lowest at the tunnel's end; no black lid closes the way.
-        assert!(geo.stairs.normals.iter().all(|n| *n == [0.0, 1.0, 0.0]));
-        let mut steps: Vec<(f32, f32)> = geo
-            .stairs
-            .positions
-            .chunks(4)
-            .map(|q| (q.iter().map(|p| p[2]).sum::<f32>() / 4.0, q[0][1]))
+        // Every tread faces up, each further on and lower than the last,
+        // down to the lowest at the tunnel's end; no black lid closes the
+        // way. The pit's steps' faces face on down the flight (north), where
+        // only someone past the stairs would see them.
+        let quads = || {
+            geo.stairs
+                .positions
+                .chunks(4)
+                .zip(geo.stairs.normals.chunks(4))
+        };
+        let risers = quads().filter(|(_, n)| n[0][2] < -0.999).count();
+        assert_eq!(risers, STAIR_STEPS);
+        assert!(quads().all(|(_, n)| n[0] == [0.0, 1.0, 0.0] || n[0][2] < -0.999));
+        let mut steps: Vec<(f32, f32)> = quads()
+            .filter(|(_, n)| n[0] == [0.0, 1.0, 0.0])
+            .map(|(q, _)| (q.iter().map(|p| p[2]).sum::<f32>() / 4.0, q[0][1]))
             .collect();
         steps.sort_by(|a, b| b.0.total_cmp(&a.0));
         assert!(steps.windows(2).all(|w| w[1].1 <= w[0].1), "{steps:?}");
@@ -2549,6 +2589,45 @@ mod tests {
             let cell = cell_center(GridPos::new(1, if center.z > 2.0 { 2 } else { 1 }));
             assert!(n.dot(cell - center) > 0.0, "wall at {center} faces out");
         }
+    }
+
+    #[test]
+    fn stairs_go_on_down_under_a_floor_beyond_them() {
+        // The corridor carries on past the stairs (1, 2), entered from the
+        // south, to (1, 1): no arch stands there, so the flight goes on
+        // down under that floor. Nothing of it stands in the corridor:
+        // outside the stairs' own cell, nothing rises above the floor.
+        let mut map = Map::filled(3, 5, Tile::Wall);
+        map.set(GridPos::new(1, 1), Tile::Floor);
+        map.set(GridPos::new(1, 2), Tile::StairsDown);
+        map.set(GridPos::new(1, 3), Tile::Floor);
+        let geo = LevelGeometry::build(&map, Facing::North, 3);
+        assert!(geo.arch.is_empty(), "an arch over the floor beyond");
+        let floors: usize = geo.floors.iter().map(|b| b.indices.len()).sum();
+        assert_eq!(floors, 12, "the cells either side keep their floors");
+        let in_stairs = |p: &[f32; 3]| (1.0..=2.0).contains(&p[0]) && (2.0..=3.0).contains(&p[2]);
+        let mut beyond = 0;
+        for b in [&geo.stairs, &geo.stair_walls] {
+            for p in &b.positions {
+                assert!(p[1] <= 1e-5, "{p:?} above the floor");
+                if !in_stairs(p) {
+                    assert!(
+                        (1.0..=2.0).contains(&p[0]) && (1.0..2.0).contains(&p[2]),
+                        "{p:?} outside the cell beyond"
+                    );
+                    beyond += 1;
+                }
+            }
+        }
+        assert!(beyond > 0, "the flight goes on under the floor beyond");
+        let lowest = geo
+            .stairs
+            .positions
+            .iter()
+            .map(|p| p[1])
+            .fold(0.0, f32::min);
+        let flight = (STAIR_STEPS + TUNNEL_STEPS) as f32;
+        assert!((lowest + flight * STEEP_DROP).abs() < 1e-5, "{lowest}");
     }
 
     #[test]
