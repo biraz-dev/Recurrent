@@ -23,7 +23,10 @@ Two routes. The default, --route responses, starts the painting in the
 background through the Responses API (a small mainline model calls the
 image tool) and then asks after it every few seconds, so no single request
 lasts long: some networks cut any request at about 30 s, which a
-high-quality painting outlasts. --route images calls the Images API
+high-quality painting outlasts. The mainline model writes the image tool's
+prompt itself, so it is told to pass the given prompt on as written, adding
+no labels of genre, game, studio or artist; the prompt it actually sent is
+kept as each output's revised_prompt. --route images calls the Images API
 directly, streaming the answer (one partial image) unless --no-stream;
 it is fine wherever long requests survive.
 
@@ -55,6 +58,14 @@ API = "https://api.openai.com/v1/images"
 RESPONSES = "https://api.openai.com/v1/responses"
 # The small model that calls the image tool on the responses route.
 MAINLINE = "gpt-5.4-mini-2026-03-17"
+# What it is told. Left to itself it rewrites the prompt and may add
+# generic labels ("classic RPG ..."); prompts here describe the look in
+# craft terms only.
+MAINLINE_INSTRUCTIONS = (
+    "Call the image tool once. Its prompt is the user's text, passed on as written: "
+    "do not summarise, reorder or reword it, and add nothing to it, above all no "
+    "genre, game, studio, artist or franchise names or labels."
+)
 # The dated snapshot keeps the look stable across a whole art pass.
 DEFAULT_MODEL = "gpt-image-2.5-sunburst-2026-09-08"
 # US dollars per million tokens for the GPT Image 2.x models: text input,
@@ -163,6 +174,7 @@ def via_responses(prompt: str, params: dict, refs: list[Path], key: str, mainlin
     body = {
         "model": mainline,
         "background": True,
+        "instructions": MAINLINE_INSTRUCTIONS,
         "input": [{"role": "user", "content": content}],
         "tools": [tool],
         "tool_choice": {"type": "image_generation"},
@@ -172,7 +184,13 @@ def via_responses(prompt: str, params: dict, refs: list[Path], key: str, mainlin
     deadline = time.time() + 900
     while resp.get("status") in ("queued", "in_progress"):
         if time.time() > deadline:
-            raise Failure(None, f"still {resp.get('status')} after 900 s (response {rid})", request_id)
+            # Cancel it, so a painting nobody will collect cannot start (and
+            # be billed) later.
+            try:
+                cancelled = request(f"{RESPONSES}/{rid}/cancel", key, {})[0].get("status")
+            except Failure as f:
+                cancelled = f"not cancelled: {f.error[:200]}"
+            raise Failure(None, f"still {resp.get('status')} after 900 s (response {rid}; {cancelled})", request_id)
         time.sleep(3)
         resp, _ = request(f"{RESPONSES}/{rid}", key)
     calls = [o for o in resp.get("output", []) if o.get("type") == "image_generation_call"]
@@ -259,7 +277,9 @@ def main() -> None:
         p.error("the responses route paints one image per run")
     refs = [{"path": rel(r), "sha256": sha256(r.read_bytes()), "size": png_size(r.read_bytes())} for r in a.ref]
     endpoint = "generations" if a.mode == "gen" else "edits"
-    route = {"route": a.route} | ({"mainline": a.mainline} if a.route == "responses" else {})
+    route = {"route": a.route} | (
+        {"mainline": a.mainline, "mainline_instructions": MAINLINE_INSTRUCTIONS} if a.route == "responses" else {}
+    )
     if a.dry_run:
         print(json.dumps({"endpoint": endpoint, "params": params, "refs": refs, "prompt": prompt}, indent=1))
         return
