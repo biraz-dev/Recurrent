@@ -1315,7 +1315,7 @@ const SILL_DEPTH: f32 = 0.05;
 const SILL_HEIGHT: f32 = 0.04;
 /// A moonbeam is this wide where it reaches the floor (it starts as wide as
 /// its grate).
-const SHAFT_FOOT: f32 = 0.8;
+pub(crate) const SHAFT_FOOT: f32 = 0.8;
 
 impl LevelGeometry {
     #[cfg(test)]
@@ -1804,7 +1804,7 @@ impl LevelGeometry {
     }
 
     /// Tracery set into the ceiling of `p`, glowing with the moon behind it
-    /// (its beam is `lighting.rs`'s, built by [`shaft_mesh`]).
+    /// (its beam is `lighting.rs`'s).
     fn add_grate(&mut self, p: GridPos) {
         let c = cell_center(p);
         let h = at::GRATE_SIZE * 0.5;
@@ -2112,40 +2112,6 @@ fn crown_shade(y: f32) -> f32 {
 }
 
 /// Unit world vector for a grid direction (north is -Z).
-/// The beam that falls from a moon grate, around a cell's centre on the
-/// floor: two crossed cards, as wide as the grate at the top, widening and
-/// fading out (vertex alpha) toward the floor.
-pub(crate) fn shaft_mesh() -> Mesh {
-    shaft().into_mesh()
-}
-
-fn shaft() -> QuadBuilder {
-    let mut b = QuadBuilder::default();
-    let (top, h, foot) = (
-        WALL_HEIGHT - DECAL_OFFSET * 2.0,
-        at::GRATE_SIZE * 0.5,
-        SHAFT_FOOT * 0.5,
-    );
-    for across in [Vec3::X, Vec3::Z] {
-        b.quad_rgba(
-            [
-                -across * foot,
-                across * foot,
-                across * h + Vec3::Y * top,
-                -across * h + Vec3::Y * top,
-            ],
-            UV,
-            [
-                [1.0, 1.0, 1.0, 0.0],
-                [1.0, 1.0, 1.0, 0.0],
-                [1.0, 1.0, 1.0, 1.0],
-                [1.0, 1.0, 1.0, 1.0],
-            ],
-        );
-    }
-    b
-}
-
 pub fn grid_dir(dir: Facing) -> Vec3 {
     let (dx, dy) = dir.delta();
     Vec3::new(dx as f32, 0.0, dy as f32)
@@ -2519,22 +2485,6 @@ mod tests {
                 "{theme:?}: windows"
             );
             assert!(sconces, "{theme:?}: sconces");
-        }
-    }
-
-    #[test]
-    fn moonbeams_fall_from_the_grate_and_fade_to_the_floor() {
-        let shaft = shaft();
-        let h = at::GRATE_SIZE * 0.5;
-        for (p, c) in shaft.positions.iter().zip(&shaft.colors) {
-            let (across, y) = (p[0].abs().max(p[2].abs()), p[1]);
-            if y > 0.5 {
-                // As wide as the grate at the top, and full there...
-                assert!((across - h).abs() < 1e-6 && c[3] == 1.0);
-            } else {
-                // ...wider and gone at the floor.
-                assert!((across - SHAFT_FOOT * 0.5).abs() < 1e-6 && c[3] == 0.0);
-            }
         }
     }
 

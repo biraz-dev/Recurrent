@@ -27,7 +27,7 @@ use bevy::pbr::FogFalloff;
 use bevy::prelude::*;
 
 use crate::atmosphere::Look;
-use crate::level::{self, cell_center, grid_dir, smoothstep};
+use crate::level::{self, QuadBuilder, cell_center, grid_dir, smoothstep};
 use crate::rig::{self, Fixture, Kind, Mount};
 use crate::textures::{self, env};
 use crate::view::PlayerCamera;
@@ -117,9 +117,9 @@ pub struct TorchAssets {
     halo_image: Handle<Image>,
     /// Plain torches' halo, in the place's torch colour.
     torch_halo: Handle<StandardMaterial>,
-    /// A moonbeam's crossed cards (`level::shaft_mesh`) and the picture
-    /// across them.
-    shaft_mesh: Handle<Mesh>,
+    /// A moonbeam's crossed cards ([`shaft_mesh`]) and the picture across
+    /// any shaft of light.
+    moonbeam_mesh: Handle<Mesh>,
     beam_image: Handle<Image>,
 }
 
@@ -238,9 +238,73 @@ impl Flame {
 #[derive(Component)]
 struct Card;
 
-/// A moonbeam under a grate, fading out as you come near (`SHAFT_FADE`).
-#[derive(Component)]
-struct Shaft;
+/// A shaft of light through the air (a moonbeam under a grate, the sun
+/// through a gap): in `color`, at `strength` where it comes in, fading out
+/// as you come near it, from the second distance of `fade` to the first,
+/// across the ground from its axis: standing in a beam, or beside it, it
+/// would veil the whole view.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct Shaft {
+    pub color: Color,
+    pub strength: f32,
+    pub fade: (f32, f32),
+    /// Across the ground, from its foot (where the entity is) to under its
+    /// top: nothing, for a beam that falls straight down.
+    lean: Vec2,
+}
+
+impl Shaft {
+    /// Its material's colour, `k` of the way to its full strength.
+    fn color_at(&self, k: f32) -> Color {
+        let c = self.color.to_linear() * (self.strength * k);
+        Color::LinearRgba(c.with_alpha(1.0))
+    }
+
+    /// How much of it is left (0 to 1, in sixteenths, so its material
+    /// changes only now and then as you walk) for an eye this far off its
+    /// foot, across the ground.
+    fn left(&self, eye: Vec2) -> f32 {
+        // How far from its axis: the nearest point of the line from its
+        // foot to under its top.
+        let along = if self.lean == Vec2::ZERO {
+            0.0
+        } else {
+            (eye.dot(self.lean) / self.lean.length_squared()).clamp(0.0, 1.0)
+        };
+        let d = eye.distance(self.lean * along);
+        (smoothstep(self.fade.0, self.fade.1, d) * 16.0).round() / 16.0
+    }
+}
+
+/// A shaft of light to spawn: from `top`, where it comes in at this width
+/// and at full strength, to `bottom`, where it is this wide and has faded
+/// to nothing. Slanted, if `top` is not right over `bottom`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShaftSpec {
+    pub top: Vec3,
+    pub bottom: Vec3,
+    pub width_top: f32,
+    pub width_bottom: f32,
+    pub color: Color,
+    pub strength: f32,
+    pub fade: (f32, f32),
+}
+
+impl ShaftSpec {
+    /// The beam that falls from a moon grate to the floor at `at`: as wide
+    /// as its grate at the top, widening toward the floor.
+    fn moonbeam(at: Vec3) -> ShaftSpec {
+        ShaftSpec {
+            top: at + Vec3::Y * (level::WALL_HEIGHT - level::DECAL_OFFSET * 2.0),
+            bottom: at,
+            width_top: rig::at::GRATE_SIZE,
+            width_bottom: level::SHAFT_FOOT,
+            color: rig::MOON,
+            strength: SHAFT_STRENGTH,
+            fade: SHAFT_FADE,
+        }
+    }
+}
 
 fn load_assets(
     mut commands: Commands,
@@ -264,7 +328,7 @@ fn load_assets(
         flame_material,
         crystal_mesh: meshes.add(Rectangle::new(CRYSTAL_SIZE.x, CRYSTAL_SIZE.y)),
         crystal_image: images.add(crystal_image()),
-        shaft_mesh: meshes.add(level::shaft_mesh()),
+        moonbeam_mesh: meshes.add(shaft_mesh(&ShaftSpec::moonbeam(Vec3::ZERO))),
         beam_image: images.add(beam_image()),
     });
 }
@@ -465,12 +529,12 @@ pub fn window_material() -> StandardMaterial {
     }
 }
 
-/// A moonbeam: additive, soft at both sides (its picture) and fading
-/// toward the floor (its mesh's alpha). It stays in the fog, whose dark
-/// haze takes far beams away. Each has its own, faded as you near it.
-fn shaft_material(image: &Handle<Image>) -> StandardMaterial {
+/// A shaft of light: additive, soft at both sides (its picture) and
+/// fading toward its foot (its mesh's alpha). It stays in the fog, whose
+/// dark haze takes far beams away. Each has its own, faded as you near it.
+fn shaft_material(image: &Handle<Image>, shaft: &Shaft) -> StandardMaterial {
     StandardMaterial {
-        base_color: shaft_color(1.0),
+        base_color: shaft.color_at(1.0),
         base_color_texture: Some(image.clone()),
         unlit: true,
         alpha_mode: AlphaMode::Add,
@@ -479,10 +543,65 @@ fn shaft_material(image: &Handle<Image>) -> StandardMaterial {
     }
 }
 
-/// A moonbeam's colour, `k` of the way to its full strength.
-fn shaft_color(k: f32) -> Color {
-    let c = rig::MOON.to_linear() * (SHAFT_STRENGTH * k);
-    Color::LinearRgba(c.with_alpha(1.0))
+/// A shaft's mesh, about its foot: two crossed cards along its axis, as
+/// wide as `width_top` where the light comes in and `width_bottom` at its
+/// foot, fading out (vertex alpha) toward the foot. A slanted shaft's
+/// cards stand along its slant and across it.
+pub fn shaft_mesh(spec: &ShaftSpec) -> Mesh {
+    shaft_cards(spec).into_mesh()
+}
+
+fn shaft_cards(spec: &ShaftSpec) -> QuadBuilder {
+    const UV: [[f32; 2]; 4] = [[0., 1.], [1., 1.], [1., 0.], [0., 0.]];
+    let mut b = QuadBuilder::default();
+    let rise = spec.top - spec.bottom;
+    let (top, foot) = (spec.width_top * 0.5, spec.width_bottom * 0.5);
+    // Along its slant across the ground (any way, for one that falls
+    // straight), and square to that.
+    let along = rise.with_y(0.0).try_normalize().unwrap_or(Vec3::Z);
+    for across in [Vec3::new(along.z, 0.0, -along.x), along] {
+        b.quad_rgba(
+            [
+                -across * foot,
+                across * foot,
+                rise + across * top,
+                rise - across * top,
+            ],
+            UV,
+            [
+                [1.0, 1.0, 1.0, 0.0],
+                [1.0, 1.0, 1.0, 0.0],
+                [1.0, 1.0, 1.0, 1.0],
+                [1.0, 1.0, 1.0, 1.0],
+            ],
+        );
+    }
+    b
+}
+
+/// A shaft of light, as a child of `parent`, with a material of its own.
+/// `mesh` is its mesh ([`shaft_mesh`], which depends on its shape alone:
+/// shafts of one shape can share one).
+pub fn spawn_shaft(
+    parent: &mut ChildSpawnerCommands,
+    assets: &TorchAssets,
+    materials: &mut Assets<StandardMaterial>,
+    mesh: Handle<Mesh>,
+    spec: ShaftSpec,
+) {
+    let shaft = Shaft {
+        color: spec.color,
+        strength: spec.strength,
+        fade: spec.fade,
+        lean: (spec.top - spec.bottom).xz(),
+    };
+    parent.spawn((
+        Mesh3d(mesh),
+        MeshMaterial3d(materials.add(shaft_material(&assets.beam_image, &shaft))),
+        Transform::from_translation(spec.bottom),
+        NotShadowCaster,
+        shaft,
+    ));
 }
 
 /// Across a beam of light: nothing at either side, full in the middle.
@@ -793,15 +912,13 @@ pub fn spawn_fixture(
                 };
                 spawn_halo_card(parent, assets, halo_material.clone(), halo);
             }
-            Part::Shaft { at } => {
-                parent.spawn((
-                    Shaft,
-                    Mesh3d(assets.shaft_mesh.clone()),
-                    MeshMaterial3d(materials.add(shaft_material(&assets.beam_image))),
-                    Transform::from_translation(at),
-                    NotShadowCaster,
-                ));
-            }
+            Part::Shaft { at } => spawn_shaft(
+                parent,
+                assets,
+                materials,
+                assets.moonbeam_mesh.clone(),
+                ShaftSpec::moonbeam(at),
+            ),
         }
     }
     let place = Transform::from_translation(fixture.light_at());
@@ -975,21 +1092,19 @@ fn breathe(
     }
 }
 
-/// Moonbeams fade out as you near them (`SHAFT_FADE`), in steps, so a
-/// beam's material changes only now and then as you walk.
+/// Shafts of light fade out as you near them ([`Shaft::fade`]), in steps,
+/// so a beam's material changes only now and then as you walk.
 fn fade_shafts(
     cams: Query<&GlobalTransform, With<PlayerCamera>>,
-    shafts: Query<(&GlobalTransform, &MeshMaterial3d<StandardMaterial>), With<Shaft>>,
+    shafts: Query<(&Shaft, &GlobalTransform, &MeshMaterial3d<StandardMaterial>)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let Ok(cam) = cams.single() else {
         return;
     };
     let eye = cam.translation().xz();
-    for (at, material) in &shafts {
-        let d = at.translation().xz().distance(eye);
-        let k = (smoothstep(SHAFT_FADE.0, SHAFT_FADE.1, d) * 16.0).round() / 16.0;
-        let color = shaft_color(k);
+    for (shaft, at, material) in &shafts {
+        let color = shaft.color_at(shaft.left(eye - at.translation().xz()));
         if materials
             .get(&material.0)
             .is_some_and(|m| m.base_color != color)
@@ -1064,6 +1179,93 @@ fn animate_flames(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moonbeams_fall_from_the_grate_and_fade_to_the_floor() {
+        let shaft = shaft_cards(&ShaftSpec::moonbeam(Vec3::ZERO));
+        let h = rig::at::GRATE_SIZE * 0.5;
+        assert_eq!(shaft.positions.len(), 8, "two crossed cards");
+        for (p, c) in shaft.positions.iter().zip(&shaft.colors) {
+            let (across, y) = (p[0].abs().max(p[2].abs()), p[1]);
+            if y > 0.5 {
+                // As wide as the grate at the top, and full there...
+                assert!((across - h).abs() < 1e-6 && c[3] == 1.0);
+            } else {
+                // ...wider and gone at the floor.
+                assert!((across - level::SHAFT_FOOT * 0.5).abs() < 1e-6 && c[3] == 0.0);
+            }
+        }
+        // One card across X and one across Z.
+        let (xs, zs): (Vec<f32>, Vec<f32>) = shaft.positions.iter().map(|p| (p[0], p[2])).unzip();
+        assert!(xs[..4].iter().all(|x| x.abs() > 0.1) && zs[..4].iter().all(|&z| z == 0.0));
+        assert!(zs[4..].iter().all(|z| z.abs() > 0.1) && xs[4..].iter().all(|&x| x == 0.0));
+    }
+
+    #[test]
+    fn a_moonbeam_keeps_its_colour_at_every_step_of_its_fade() {
+        // What a moonbeam's material was set to before shafts took any
+        // colour: the moon's, at 0.3 of its strength where it comes in,
+        // `k` of the way to full.
+        let old = |k: f32| {
+            let c = rig::MOON.to_linear() * (0.3 * k);
+            Color::LinearRgba(c.with_alpha(1.0))
+        };
+        let spec = ShaftSpec::moonbeam(Vec3::new(3.5, 0.0, 7.5));
+        let shaft = Shaft {
+            color: spec.color,
+            strength: spec.strength,
+            fade: spec.fade,
+            lean: (spec.top - spec.bottom).xz(),
+        };
+        assert_eq!(shaft.lean, Vec2::ZERO, "it falls straight down");
+        for step in 0..=16 {
+            let k = step as f32 / 16.0;
+            assert_eq!(shaft.color_at(k), old(k), "step {step}");
+        }
+        // And it fades over the same distances, in sixteenths: whole from
+        // 1.75 cells off, gone within 0.75.
+        for i in 0..=60 {
+            let d = i as f32 * 0.05;
+            let was = (smoothstep(0.75, 1.75, d) * 16.0).round() / 16.0;
+            assert_eq!(shaft.left(Vec2::new(d * 0.6, d * 0.8)), was, "{d} off");
+        }
+        assert_eq!(shaft.left(Vec2::ZERO), 0.0);
+        assert_eq!(shaft.left(Vec2::new(0.0, 3.0)), 1.0);
+    }
+
+    #[test]
+    fn a_slanted_shaft_stands_along_its_slant_and_fades_about_its_axis() {
+        let spec = ShaftSpec {
+            top: Vec3::new(2.0, 2.0, 0.0),
+            bottom: Vec3::ZERO,
+            width_top: 0.4,
+            width_bottom: 1.0,
+            color: Color::WHITE,
+            strength: 0.5,
+            fade: (0.5, 1.0),
+        };
+        let cards = shaft_cards(&spec);
+        // Every corner lies in one of two planes through its axis: the
+        // upright one along its slant (z = 0), or the one across it.
+        for p in &cards.positions {
+            let p = Vec3::from_array(*p);
+            let along_axis = p.dot(Vec3::new(1.0, 1.0, 0.0)) / 2.0;
+            let off = p - Vec3::new(1.0, 1.0, 0.0) * along_axis;
+            assert!(off.z.abs() < 1e-6 || (off.x.abs() < 0.6 && off.y.abs() < 1e-6));
+        }
+        let shaft = Shaft {
+            color: spec.color,
+            strength: spec.strength,
+            fade: spec.fade,
+            lean: (spec.top - spec.bottom).xz(),
+        };
+        // Under its top you are in it, as at its foot; beside its middle,
+        // out of it.
+        assert_eq!(shaft.left(Vec2::new(2.0, 0.0)), 0.0);
+        assert_eq!(shaft.left(Vec2::new(1.0, 0.0)), 0.0);
+        assert_eq!(shaft.left(Vec2::new(1.0, 1.5)), 1.0);
+        assert_eq!(shaft.left(Vec2::new(3.5, 0.0)), 1.0);
+    }
 
     /// The crypt's ghost light: its accent, a cold teal fire.
     fn ghost() -> Color {
