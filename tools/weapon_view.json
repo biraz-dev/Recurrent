@@ -1,0 +1,101 @@
+{
+ "about": "First-person weapon overlays, made by tools/make_weapon_view.py from paintings in art/generated/ (each with its prompt, references and model in the JSON beside it). Frames are listed in atlas order; frame 0 is the weapon at rest. ms and contact are proposals for the game's tables (see SWING in crates/zrpg/src/hud.rs). Nothing here is wired into the game yet.",
+ "screen": [320, 240],
+ "columns": 4,
+ "alpha_cut": 0.5,
+ "min_speck_px": 4,
+ "palette_size": 32,
+ "palette_weight_power": 0.6,
+ "value_match": {
+  "about": "Painted frames take the lightness range (Oklab L at these percentiles of solid pixels) of the sword kit's own frames; cell 11 repeats cell 0.",
+  "atlas": "crates/zrpg/assets/sword.png",
+  "cells": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+  "percentiles": [2, 98]
+ },
+ "timing": {
+  "about": "A melee swing lands the instant Attack is pressed and the next is allowed 500 ms later (450 ms with Quick Hands), so contact must show within about 110 ms and every attack ends by 450 ms.",
+  "contact_ms": [80, 110],
+  "max_total_ms": 450,
+  "cooldown_ms": 500
+ },
+ "weapons": [
+  {
+   "name": "mace",
+   "atlas": "crates/zrpg/assets/weapons/mace.png",
+   "design": {
+    "chosen": "a: a cage of gilded ribs over deep blue enamel, onion-shaped, with a small gold ball finial; gilt collar with gold on blue; dark leather-wrapped haft; gilt butt cap",
+    "why": "At 320 x 240 it reads best of the three: the onion and finial give the only silhouette that says scepter rather than blade or ball, the gold ribs catch the upper-left light as the brightest values on the weapon, and the deep blue between them is its one accent and holds value contrast against both the gold and a dark wall. (b), six scalloped steel flanges with a ball and spike, shrinks to a leaf-shaped blade that reads as a spearhead and shares the sword's steel greys; (c), the woven iron ball with gilt flutes, holds its shape but its weave falls to a mid-grey grid close in value to stone walls.",
+    "kept_for_later": {
+     "b": "art/generated/mace-idle-b/mace-idle-b-20261114-030522-1.png",
+     "c": "art/generated/mace-idle-c/mace-idle-c-20261114-030522-1.png"
+    }
+   },
+   "frames": [
+    {"name": "idle", "source": "art/generated/mace-idle-a/mace-idle-a-20261114-030408-1.png", "nudge": [8, 6], "note": "held low at the right edge, head up and leaning in, off the screen centre"},
+    {"name": "raise", "source": "art/generated/mace-raise/mace-raise-20261114-030854-1.png", "ms": 100, "note": "overhead raise, the head partly out of the top"},
+    {"name": "smash_contact", "source": "art/generated/mace-smash/mace-smash-20261114-030854-1.png", "ms": 50, "contact": true, "note": "the head driving down through the lower centre"},
+    {"name": "smash_follow", "source": "art/generated/mace-smash-follow/mace-smash-follow-20261114-030854-1.png", "ms": 60, "note": "low centre-left, the head at the bottom edge"},
+    {"name": "sweep_windup", "source": "art/generated/mace-sweep-windup/mace-sweep-windup-20261114-030938-1.png", "ms": 90, "note": "drawn back, the head out at the right edge at mid height"},
+    {"name": "sweep_contact", "source": "art/generated/mace-sweep/mace-sweep-20261114-030938-1.png", "ms": 50, "contact": true, "note": "the head crossing the centre, right to left"},
+    {"name": "sweep_follow", "source": "art/generated/mace-sweep-follow/mace-sweep-follow-20261114-030945-1.png", "ms": 60, "note": "the head leaving at the left edge"},
+    {"name": "return_low", "source": "art/generated/mace-idle-a/mace-idle-a-20261114-030408-1.png", "nudge": [8, 126], "ms": 60, "note": "derived: the rest pose lowered, the head just showing at the bottom right as it comes back up"},
+    {"name": "rise", "source": "art/generated/mace-idle-a/mace-idle-a-20261114-030408-1.png", "nudge": [8, 58], "ms": 60, "note": "derived: the rest pose, lower"},
+    {"name": "settle", "source": "art/generated/mace-idle-a/mace-idle-a-20261114-030408-1.png", "nudge": [8, 22], "ms": 50, "note": "derived: the rest pose, a little low"}
+   ],
+   "attacks": [
+    {"name": "smash", "about": "overhead smash: up, down through the lower centre, out at the bottom, back up at the right", "frames": ["raise", "smash_contact", "smash_follow", "return_low", "rise", "settle"]},
+    {"name": "sweep", "about": "side sweep, right to left at mid height, then back up at the right", "frames": ["sweep_windup", "sweep_contact", "sweep_follow", "return_low", "rise", "settle"]}
+   ]
+  },
+  {
+   "name": "sword_moves",
+   "atlas": "crates/zrpg/assets/weapons/sword_moves.png",
+   "about": "More cuts for the sword in crates/zrpg/assets/sword.png (unchanged), to vary its one broad swing. The kit's own rest, draw-back and recovery frames are copied in (through this weapon's palette) so each attack plays from this one sheet.",
+   "frames": [
+    {"name": "idle", "source": "crates/zrpg/assets/sword.png", "cell": 0, "note": "the kit's rest pose"},
+    {"name": "backhand_windup", "source": "art/generated/sword-backhand-a/sword-backhand-a-20261114-030711-1.png", "ms": 90, "note": "low at the left, the blade low across the bottom"},
+    {"name": "backhand_contact", "source": "art/generated/sword-backhand-b/sword-backhand-b-20261114-030711-1.png", "ms": 40, "contact": true, "note": "rising through the centre"},
+    {"name": "backhand_follow", "source": "art/generated/sword-backhand-c/sword-backhand-c-20261114-030711-1.png", "ms": 60, "note": "out at the top right"},
+    {"name": "chop_raised", "source": "art/generated/sword-chop-a/sword-chop-a-20261114-031050-1.png", "ms": 60, "note": "raised high, the blade over the top edge"},
+    {"name": "chop_contact", "source": "art/generated/sword-chop-b/sword-chop-b-20261114-031050-1.png", "ms": 40, "contact": true, "note": "the blade near vertical down the centre"},
+    {"name": "chop_low", "source": "art/generated/sword-chop-c/sword-chop-c-20261114-031051-1.png", "ms": 60, "note": "low, the point down near the bottom centre"},
+    {"name": "thrust_back", "source": "art/generated/sword-thrust-a/sword-thrust-a-20261114-031240-1.png", "ms": 90, "note": "drawn back, the blade foreshortened toward the centre"},
+    {"name": "thrust_out", "source": "art/generated/sword-thrust-b/sword-thrust-b-20261114-031240-1.png", "ms": 60, "contact": true, "note": "extended, the point driving into the screen centre"},
+    {"name": "kit_draw_back", "source": "crates/zrpg/assets/sword.png", "cell": 1, "ms": 60, "note": "the kit's draw-back: hand high right, blade up"},
+    {"name": "kit_lowered", "source": "crates/zrpg/assets/sword.png", "cell": 7, "ms": 50, "note": "the kit's lowered reset, below the view"},
+    {"name": "kit_return_low", "source": "crates/zrpg/assets/sword.png", "cell": 8, "ms": 60, "note": "the kit's return, rising at the right"},
+    {"name": "kit_raise", "source": "crates/zrpg/assets/sword.png", "cell": 9, "ms": 50},
+    {"name": "kit_settle", "source": "crates/zrpg/assets/sword.png", "cell": 10, "ms": 60}
+   ],
+   "attacks": [
+    {"name": "backhand", "about": "rising backhand, low left to high right, then down to rest", "frames": ["backhand_windup", "backhand_contact", "backhand_follow", {"frame": "kit_draw_back", "ms": 70}, {"frame": "kit_settle", "ms": 70}]},
+    {"name": "chop", "about": "overhead chop down the centre, then the kit's low recovery", "frames": [{"frame": "kit_draw_back", "ms": 40}, "chop_raised", "chop_contact", "chop_low", "kit_lowered", "kit_return_low", "kit_raise", {"frame": "kit_settle", "ms": 40}]},
+    {"name": "thrust", "about": "thrust into the centre and back", "frames": ["thrust_back", "thrust_out", {"frame": "thrust_back", "ms": 80}, "kit_settle"]}
+   ]
+  },
+  {
+   "name": "bow",
+   "atlas": "crates/zrpg/assets/weapons/bow.png",
+   "about": "The hunting bow: ash wood, gut string. Frame 0 is the bow raised with an arrow nocked.",
+   "not_used": {
+    "art/generated/bow-raised/bow-raised-20261114-031414-1.png": "the arrow is held upright beside the string, not across the bow",
+    "art/generated/bow-raised-2/bow-raised-2-20261114-032107-1.png": "it repeats the full draw",
+    "art/generated/bow-release/bow-release-20261114-031609-1.png": "the bow is shorter than in the draw"
+   },
+   "timing": {
+    "about": "The bow has its own cooldown (zrpg_core archery: 850 ms); the arrow leaves on the press, so the release shows within about 110 ms.",
+    "contact_ms": [80, 110],
+    "max_total_ms": 800,
+    "cooldown_ms": 850
+   },
+   "frames": [
+    {"name": "idle", "source": "art/generated/bow-raised-3/bow-raised-3-20261114-032247-1.png", "note": "raised, an arrow nocked, the string barely taken up"},
+    {"name": "draw", "source": "art/generated/bow-draw/bow-draw-20261114-031609-1.png", "ms": 100, "note": "full draw"},
+    {"name": "release", "source": "art/generated/bow-release-2/bow-release-2-20261114-032136-1.png", "ms": 240, "contact": true, "note": "loosed: string at rest, the hand open"}
+   ],
+   "attacks": [
+    {"name": "shot", "frames": ["draw", "release"]}
+   ]
+  }
+ ]
+}
