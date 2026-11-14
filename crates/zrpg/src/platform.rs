@@ -1,6 +1,7 @@
 //! The few things that differ between desktop, web and Android.
 
 use bevy::prelude::*;
+use bevy::window::WindowResolution;
 
 /// Window settings for this platform (title and size are set by the caller).
 pub fn window() -> Window {
@@ -26,6 +27,20 @@ pub fn window() -> Window {
     {
         Window::default()
     }
+}
+
+/// The window's size: the first canvas (320 x 240) at 3x, or on desktop
+/// `ZRPG_WINDOW=WxH` (window pixels), for looking at other shapes.
+pub fn window_resolution() -> WindowResolution {
+    let (w, h) = (crate::screen::WIDTH * 3, crate::screen::HEIGHT * 3);
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    if let Some((w, h)) = std::env::var("ZRPG_WINDOW").ok().and_then(|v| {
+        let (w, h) = v.split_once('x')?;
+        Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
+    }) {
+        return WindowResolution::new(w, h);
+    }
+    WindowResolution::new(w, h)
 }
 
 /// A seed chosen by the player: `--seed N` or `ZRPG_SEED` on desktop,

@@ -13,6 +13,13 @@
 //! way down in the ruins, the sanctum and each patchwork dream (from the
 //! cell before it), a wall torch from one and two cells off and from along
 //! its wall, a ghost light's cold flame, and a wall of the ruins.
+//!
+//! `--only a,b` visits just the views whose names contain one of those
+//! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
+//! a level, some Health and Chi spent) to look at it. `--steady` takes a
+//! sixtieth of a second a frame, whatever the frame takes to draw, so two
+//! runs (or two builds) give the same pictures. `ZRPG_WINDOW=WxH` sets the
+//! window's size.
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -36,10 +43,12 @@ struct View {
 
 #[derive(Resource)]
 struct Book {
-    views: Vec<View>,
+    /// The views to visit, each with its number among all the views.
+    views: Vec<(usize, View)>,
     next: usize,
     clock: Option<f32>,
     shots: Option<String>,
+    stock: bool,
 }
 
 fn main() {
@@ -54,6 +63,11 @@ fn main() {
         .and_then(|i| args.get(i + 1))
         .and_then(|s| s.parse().ok())
         .unwrap_or(5);
+    let only: Option<Vec<String>> = args
+        .iter()
+        .position(|a| a == "--only")
+        .and_then(|i| args.get(i + 1))
+        .map(|list| list.split(',').map(str::to_owned).collect());
     // The run's own seed (which dresses each floor) comes from --seed or
     // ZRPG_SEED; without either it would follow the clock.
     if std::env::var("ZRPG_SEED").is_err() {
@@ -61,11 +75,28 @@ fn main() {
         unsafe { std::env::set_var("ZRPG_SEED", seed.to_string()) };
     }
     let mut app = zrpg::app_unsaved();
+    if args.iter().any(|a| a == "--steady") {
+        // Every frame a sixtieth of a second, however long it takes to draw:
+        // the flicker and the breathing lights are then where they were in
+        // the last run at each picture, so two builds can be compared.
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs_f64(1.0 / 60.0),
+        ));
+    }
+    let chosen = views(seed)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, v)| {
+            only.as_ref()
+                .is_none_or(|names| names.iter().any(|n| v.name.contains(n.as_str())))
+        })
+        .collect();
     app.insert_resource(Book {
-        views: views(seed),
+        views: chosen,
         next: 0,
         clock: None,
         shots,
+        stock: args.iter().any(|a| a == "--stock"),
     })
     .add_systems(Update, show.in_set(Frame::Command));
     app.run();
@@ -309,7 +340,7 @@ fn show(
     mut run: ResMut<Run>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let Some(name) = book.views.get(book.next).map(|v| v.name.clone()) else {
+    let Some((number, name)) = book.views.get(book.next).map(|(i, v)| (*i, v.name.clone())) else {
         if book.shots.is_some() {
             exit.write(AppExit::Success);
         }
@@ -322,8 +353,8 @@ fn show(
     if first {
         // A fresh floor number makes the game rebuild the level and snap the
         // camera to the player.
-        let view = &book.views[book.next];
-        run.depth = depth_of(book.next);
+        let view = &book.views[book.next].1;
+        run.depth = depth_of(number);
         run.floor = view.floor.clone();
         run.player.pos = view.at;
         run.player.facing = view.facing;
@@ -333,11 +364,21 @@ fn show(
     run.drops.clear();
     run.flights.clear();
     run.player.hp = run.player.max_hp;
+    if book.stock {
+        let p = &mut run.player;
+        while p.bag.count(zrpg_core::Item::HealthPotion) < 2 {
+            p.bag.add(zrpg_core::Item::HealthPotion);
+        }
+        p.gold = 37;
+        p.xp = p.xp_needed() / 2;
+        p.hp = p.max_hp * 2 / 3;
+        p.energy = p.max_energy * 0.6;
+    }
     if let Some(dir) = book.shots.clone()
         && before < SHOT_AT
         && clock >= SHOT_AT
     {
-        let path = format!("{dir}/{:02}-{name}.png", book.next);
+        let path = format!("{dir}/{number:02}-{name}.png");
         commands
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk(path));

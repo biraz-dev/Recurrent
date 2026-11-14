@@ -270,6 +270,52 @@ pub fn hit(seed: u64) -> Vec<f32> {
     finish(buf)
 }
 
+/// A blow that breaks a wind-up: heavier than a hit and unlike it. A deep
+/// falling thud, a guard cracking, and a dull iron ring left hanging in the
+/// stone, so a stagger is heard as well as seen.
+pub fn stagger(seed: u64) -> Vec<f32> {
+    let mut noise = Noise::new(seed);
+    let (mut body, mut crack) = (LowPass::new(650.0), BandPass::new(0.6));
+    let mut osc = Osc::default();
+    let mut buf: Vec<f32> = (0..samples(0.6))
+        .map(|i| {
+            let t = time(i);
+            let n = noise.next();
+            let thud = osc.sine(48.0 + 70.0 * decay(t, 0.03)) * decay(t, 0.11);
+            thud + 1.3 * body.run(n) * decay(t, 0.05) + 0.7 * crack.run(n, 2100.0) * decay(t, 0.008)
+        })
+        .collect();
+    // The ring: low and inharmonic, a beat after the crack.
+    mix_in(&mut buf, &chime(196.0, 0.5), 0.012, 0.3);
+    mix_in(&mut buf, &chime(277.0, 0.4), 0.012, 0.18);
+    echo(&mut buf, 0.08, 0.3);
+    finish(buf)
+}
+
+/// Changing weapons: one slides from the belt with a short scrape of metal
+/// on leather, and settles into the grip with a soft knock.
+pub fn swap(seed: u64) -> Vec<f32> {
+    let mut noise = Noise::new(seed);
+    let mut band = BandPass::new(0.5);
+    let len = 0.14;
+    let mut buf: Vec<f32> = (0..samples(0.3))
+        .map(|i| {
+            let t = time(i);
+            band.run(noise.next(), 2400.0 + 2600.0 * (t / len).min(1.0)) * bell(t, len)
+        })
+        .collect();
+    let mut osc = Osc::default();
+    let knock: Vec<f32> = (0..samples(0.1))
+        .map(|i| {
+            let t = time(i);
+            osc.sine(150.0 - 300.0 * t) * decay(t, 0.02)
+        })
+        .collect();
+    mix_in(&mut buf, &knock, 0.13, 1.6);
+    mix_in(&mut buf, &chime(1480.0, 0.15), 0.12, 0.08);
+    finish(buf)
+}
+
 /// A zombie's blow landing on the player: heavier, lower, closer.
 pub fn hurt(seed: u64) -> Vec<f32> {
     let mut noise = Noise::new(seed);
@@ -897,6 +943,8 @@ pub fn all() -> Vec<(&'static str, Vec<f32>)> {
         ("thwack", thwack(33)),
         ("catch", catch(34)),
         ("zip", zip(35)),
+        ("stagger", stagger(36)),
+        ("swap", swap(37)),
     ]
 }
 

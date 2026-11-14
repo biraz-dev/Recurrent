@@ -5,7 +5,8 @@
 //! where they strike, and a flash on the walls; and the bursts where a
 //! hammer or a barrage spark lands. The hammers and sparks in the air are
 //! drawn with the arrows (`archery.rs`), the psionic blade in the hand by
-//! the HUD. The spell bar sits bottom right.
+//! the weapon view. The spell slots sit in the HUD's column at the top
+//! right.
 //!
 //! The art is in `assets/spells`, made by `tools/make_spell_art.py`:
 //! placeholder pixels, meant to be repainted at the same sizes.
@@ -65,7 +66,7 @@ impl Plugin for SpellsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Queue>()
             .add_systems(Startup, load)
-            .add_systems(PostStartup, spawn_bar)
+            .add_systems(PostStartup, spawn_bar.after(crate::hud::spawn_hud))
             .add_systems(
                 Update,
                 cast.after(crate::auto::think).before(Frame::Command),
@@ -229,7 +230,7 @@ struct Queue(Vec<(f32, Effect)>);
 
 /// Turn this frame's spell events into effects.
 fn queue_effects(
-    mut events: MessageReader<GameEvent>,
+    shown: Res<crate::weapon_view::Shown>,
     mut queue: ResMut<Queue>,
     cams: Query<&Transform, With<PlayerCamera>>,
     sprites: Query<(&EnemySprite, &GlobalTransform)>,
@@ -252,7 +253,7 @@ fn queue_effects(
             });
         feet + Vec3::Y * CHEST
     };
-    for GameEvent(event) in events.read() {
+    for event in shown.iter() {
         match *event {
             Event::SpellCast {
                 spell: Spell::PsionicBlade,
@@ -695,93 +696,30 @@ struct CooldownShade(usize);
 #[derive(Component)]
 struct SlotCount(usize);
 
+/// The spell slots, in the HUD's ability column (`hud.rs`): each spell's
+/// icon in a dark well, its key, the shade of its cooldown and, for the
+/// blade and the hammer, a count.
 fn spawn_bar(
     mut commands: Commands,
-    cams: Query<Entity, With<PlayerCamera>>,
+    wells: Query<Entity, With<crate::hud::SpellWells>>,
     assets: Res<SpellAssets>,
 ) {
-    let Ok(cam) = cams.single() else {
+    let Ok(column) = wells.single() else {
         return;
     };
-    commands
-        .spawn((
-            UiTargetCamera(cam),
-            Node {
-                position_type: PositionType::Absolute,
-                right: px(6),
-                bottom: px(6),
-                column_gap: px(3),
-                ..default()
-            },
-        ))
-        .with_children(|bar| {
-            for (i, icon) in assets.icons.iter().enumerate() {
-                bar.spawn((
-                    SpellSlot(i),
-                    Node {
-                        width: px(ICON + 4.0),
-                        height: px(ICON + 4.0),
-                        padding: UiRect::all(px(1)),
-                        border: UiRect::all(px(1)),
-                        ..default()
-                    },
-                    BorderColor::all(Color::srgba(0.6, 0.85, 1.0, 0.45)),
-                    BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.45)),
-                ))
-                .with_children(|slot| {
-                    slot.spawn(ImageNode::new(icon.clone()));
-                    slot.spawn((
-                        CooldownShade(i),
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: px(1),
-                            right: px(1),
-                            bottom: px(1),
-                            height: px(0),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
-                    ));
-                    slot.spawn((
-                        Text::new(KEYS[i]),
-                        TextFont {
-                            font_size: FontSize::Px(6.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.75, 0.85, 0.95)),
-                        TextShadow {
-                            offset: Vec2::new(1.0, 1.0),
-                            color: Color::srgba(0.0, 0.0, 0.0, 0.85),
-                        },
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: px(0),
-                            top: px(0),
-                            ..default()
-                        },
-                    ));
-                    slot.spawn((
-                        SlotCount(i),
-                        Text::new(""),
-                        TextFont {
-                            font_size: FontSize::Px(6.0),
-                            ..default()
-                        },
-                        TextColor(Color::WHITE),
-                        TextShadow {
-                            offset: Vec2::new(1.0, 1.0),
-                            color: Color::srgba(0.0, 0.0, 0.0, 0.85),
-                        },
-                        Node {
-                            position_type: PositionType::Absolute,
-                            right: px(0),
-                            bottom: px(-2),
-                            ..default()
-                        },
-                    ));
-                });
-            }
-        });
+    commands.entity(column).with_children(|bar| {
+        for (i, icon) in assets.icons.iter().enumerate() {
+            bar.spawn(crate::hud::key_row()).with_children(|row| {
+                row.spawn(crate::hud::key_beside(KEYS[i]));
+                row.spawn((SpellSlot(i), crate::hud::well()))
+                    .with_children(|slot| {
+                        slot.spawn(ImageNode::new(icon.clone()).with_color(crate::hud::ICON_TINT));
+                        slot.spawn(crate::hud::cooldown_shade(CooldownShade(i)));
+                        slot.spawn(crate::hud::corner_count(SlotCount(i)));
+                    });
+            });
+        }
+    });
 }
 
 /// Dim a spell you can't afford; shade it while it cools down; count the
@@ -820,9 +758,9 @@ fn update_bar(
         };
         let affordable = p.energy >= Spell::ALL[slot.0].cost();
         let tint = if affordable {
-            Color::WHITE
+            crate::hud::ICON_TINT
         } else {
-            Color::srgba(0.45, 0.45, 0.55, 0.8)
+            crate::hud::ICON_SPENT
         };
         if image.color != tint {
             image.color = tint;

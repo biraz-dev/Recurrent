@@ -10,6 +10,7 @@ mod atmosphere;
 mod audio;
 mod auto;
 mod automap;
+mod controls;
 mod dream_pool;
 mod dreamscape;
 mod enemies;
@@ -37,10 +38,10 @@ mod stage_kits;
 pub mod synth;
 mod textures;
 mod view;
+pub mod weapon_view;
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy::window::WindowResolution;
 use zrpg_core::{Event, Game};
 
 use crate::input::{Action, Actions};
@@ -172,7 +173,7 @@ fn build(saves: bool) -> App {
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "ZRPG".into(),
-                    resolution: WindowResolution::new(screen::WIDTH * 3, screen::HEIGHT * 3),
+                    resolution: platform::window_resolution(),
                     ..platform::window()
                 }),
                 ..default()
@@ -207,6 +208,8 @@ fn build(saves: bool) -> App {
         equipment::EquipmentPlugin,
         motes::MotesPlugin,
         archery::ArcheryPlugin,
+        weapon_view::WeaponViewPlugin,
+        controls::ControlsPlugin,
         notice::NoticePlugin,
         pause::PausePlugin,
     ))

@@ -1,7 +1,9 @@
-//! Auto mode: the game plays itself, using the bot in `zrpg_core::auto`.
-//! Toggle with P (gamepad: Y / North). Pressing any move or attack takes
-//! control back. Start in auto mode with `--auto`, `ZRPG_AUTO=1`, or `?auto`
-//! in the page URL on the web.
+//! Auto mode: the game plays itself, using the bot in `zrpg_core::auto`
+//! (with the sword: see `weapon_view`). Toggle with P (gamepad: Y / North).
+//! Pressing any key that plays (a move, an attack, a change of weapon, a
+//! spell, the bow or the belt) takes control back; the map, the equipment
+//! screen, sound and the controls card do not. Start in auto mode with
+//! `--auto`, `ZRPG_AUTO=1`, or `?auto` in the page URL on the web.
 //!
 //! The bot decides once a frame, and its command arrives as the very key a
 //! player would press for it ([`Bot::presses`]): each system that answers
@@ -43,13 +45,14 @@ pub fn press_for(cmd: Command) -> Option<Action> {
         Command::Attack => Action::Attack,
         Command::Cast(spell) => Action::SPELLS[spell.index()],
         Command::Shoot => Action::Shoot,
+        Command::Swap => Action::Swap,
         Command::UseItem(item) => Action::ITEMS[item.index()],
         Command::Descend | Command::Choose(_) => return None,
     })
 }
 
-/// Actions that mean "I'll play now".
-const TAKE_OVER: [Action; 7] = [
+/// Actions that mean "I'll play now" (the AUTO label says any key).
+const TAKE_OVER: [Action; 16] = [
     Action::Forward,
     Action::Back,
     Action::StrafeLeft,
@@ -57,6 +60,15 @@ const TAKE_OVER: [Action; 7] = [
     Action::TurnLeft,
     Action::TurnRight,
     Action::Attack,
+    Action::Swap,
+    Action::Shoot,
+    Action::Item1,
+    Action::Spell1,
+    Action::Spell2,
+    Action::Spell3,
+    Action::Spell4,
+    Action::Spell5,
+    Action::Spell6,
 ];
 
 pub struct AutoPlugin;
@@ -140,6 +152,7 @@ mod tests {
         }
         assert_eq!(press_for(Command::Attack), Some(Action::Attack));
         assert_eq!(press_for(Command::Shoot), Some(Action::Shoot));
+        assert_eq!(press_for(Command::Swap), Some(Action::Swap));
         assert_eq!(press_for(Command::Descend), None);
         assert_eq!(
             Bot(Some(Command::Shoot)).presses(Action::Shoot),

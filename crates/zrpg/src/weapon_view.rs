@@ -1,0 +1,2185 @@
+//! The weapons in hand, drawn over the view.
+//!
+//! A weapon is one or more sheets of whole-screen 320 x 240 overlays
+//! (atlases, as `tools/make_sword.py` and `tools/make_weapon_view.py` make
+//! them) and a small table, [`Weapon`]: the gear it is, its sheets, the
+//! frame it rests on, where that frame sits at rest, and its attacks, each a
+//! timeline of (frame, seconds) on one sheet with the step where the blow
+//! lands.
+//!
+//! Frames are drawn as painted, never stretched. Each sits with its
+//! bottom-right corner at the canvas's, where the arm enters; on a canvas
+//! shorter than a frame it is centred up and down instead, so what was
+//! painted at the view's centre stays there. On a wider canvas, a frame
+//! whose painting runs off its left edge (a swing leaving the view) is
+//! anchored at the canvas's left, so it leaves by the canvas's own edge;
+//! and while an attack plays, every frame with nothing but the sleeve
+//! running off its right edge moves in by the canvas's margin, so the blow
+//! lands at the centre, where the creature stands. On a taller canvas, a
+//! frame that runs off its top rises to meet the canvas's top. Each frame is
+//! loaded padded to the right and below with its sleeve carried on past the
+//! painting's edge ([`PAD`]), so a frame moved in or up still has its arm
+//! reaching the canvas's edge.
+//!
+//! The sword has four attacks (the kit's forehand, a rising backhand, an
+//! overhead chop and a thrust), the gilded scepter two (a smash and a
+//! sweep). Each swing plays the next of a sequence seeded by the run, never
+//! the same one twice running. The psionic blade swings the sword's cuts in
+//! violet light, whatever is in hand.
+//!
+//! The core lands a blow the instant Attack is pressed; the weapon is seen
+//! to land it a moment later, at its attack's contact frame. So what the
+//! blow did (the creature's flinch and its death, the sounds, the gold, the
+//! XP, the blade coming apart) is held back until then: presentation reads
+//! [`Shown`], this frame's events as the player sees them, not the core's.
+//! The core's state moves at once. When the blow lands the contact frame
+//! holds a moment (a hit-stop), longer for a stagger, and the frames after
+//! it quicken to be over before the next swing. While a screen holds the
+//! game (`Hold`), all of this holds still too.
+//!
+//! At rest the weapon is drawn lower and further right than painted: the
+//! blade or head sits low at the right edge, below the view's centre, with
+//! the hand out of view; it is seen whole only in a swing. A swing lifts the
+//! weapon that swings into place in 40 ms and it settles back over 150 ms
+//! after; a layer whose weapon is not swinging stays at rest. Changing
+//! weapons lowers one out of view and raises the other; a shot of the bow
+//! puts the weapon in hand away at once while the bow is drawn and loosed,
+//! and raises it after. It is lit by the place (the colour of its light and
+//! the flicker of the torch in your hand) at a steady strength, sways as you
+//! breathe and bobs as you walk. The psionic blade is the sword's frames in
+//! violet light, drawn over the steel.
+
+use std::cmp::Ordering;
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+use bevy::asset::RenderAssetUsages;
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use zrpg_core::archery::{Missile, tuning as arrow_tuning};
+use zrpg_core::game::tuning;
+use zrpg_core::{Command, EnemyId, Event, Gear, GridPos, Place};
+
+use crate::atmosphere::Look;
+use crate::auto::AutoMode;
+use crate::input::{Action, Actions};
+use crate::screen::{self, Canvas};
+use crate::view::PlayerCamera;
+use crate::{Frame, GameEvent, Run, publish, textures};
+
+/// A sheet of whole-screen 320 x 240 overlays, row-major, transparent
+/// wherever nothing is painted.
+#[derive(Clone, Copy, Debug)]
+pub struct Sheet {
+    pub png: &'static [u8],
+    /// The same sheet in the psionic blade's violet light, if made.
+    pub psionic: Option<&'static [u8]>,
+    /// Frames across and down.
+    pub grid: (u32, u32),
+}
+
+/// One attack: the frames it plays and when the blow lands.
+#[derive(Clone, Copy, Debug)]
+pub struct Attack {
+    pub name: &'static str,
+    /// Which of its weapon's sheets the frames are on.
+    pub sheet: usize,
+    /// (frame, seconds), played in order.
+    pub timeline: &'static [(usize, f32)],
+    /// The step of the timeline that shows the blow landing.
+    pub contact: usize,
+}
+
+impl Attack {
+    /// Seconds from the first frame to the end of the last, as painted.
+    pub fn duration(&self) -> f32 {
+        self.timeline.iter().map(|f| f.1).sum()
+    }
+
+    /// When the blow is first seen to land.
+    pub fn contact_at(&self) -> f32 {
+        self.timeline[..self.contact].iter().map(|f| f.1).sum()
+    }
+
+    /// Seconds to the end of the contact frame, and of the frames after it.
+    fn split(&self) -> (f32, f32) {
+        let before: f32 = self.timeline[..=self.contact].iter().map(|f| f.1).sum();
+        (before, self.duration() - before)
+    }
+
+    /// How much faster than painted the frames after contact play (1 to
+    /// [`MAX_PACE`]), with the contact frame held `stop` seconds longer, to
+    /// be over `by` seconds in.
+    fn pace(&self, stop: f32, by: f32) -> f32 {
+        let (before, after) = self.split();
+        if after <= 0.0 {
+            return 1.0;
+        }
+        (after / (by - before - stop).max(f32::EPSILON)).clamp(1.0, MAX_PACE)
+    }
+
+    /// Seconds until it is over, holding the contact frame `stop` seconds
+    /// longer and quickening what follows to be over by `by` if it can.
+    pub fn end(&self, stop: f32, by: f32) -> f32 {
+        let (before, after) = self.split();
+        before + stop + after / self.pace(stop, by)
+    }
+
+    /// The frame `t` seconds in, or `None` once it is over; played as
+    /// [`Attack::end`] says.
+    pub fn frame_at(&self, t: f32, stop: f32, by: f32) -> Option<usize> {
+        let pace = self.pace(stop, by);
+        let mut end = 0.0;
+        self.timeline
+            .iter()
+            .enumerate()
+            .find_map(|(step, &(frame, secs))| {
+                end += match step.cmp(&self.contact) {
+                    Ordering::Less => secs,
+                    Ordering::Equal => secs + stop,
+                    Ordering::Greater => secs / pace,
+                };
+                (t < end).then_some(frame)
+            })
+    }
+}
+
+/// A weapon as the view draws it.
+#[derive(Clone, Copy, Debug)]
+pub struct Weapon {
+    pub name: &'static str,
+    /// The gear it is in the core: the view draws this weapon while it is
+    /// in the right hand (see [`index_of`]).
+    pub gear: Gear,
+    pub sheets: &'static [Sheet],
+    /// The frame shown when no attack plays, on the first sheet.
+    pub idle: usize,
+    /// How far right and down of where it was painted the idle frame rests,
+    /// in canvas pixels.
+    pub rest: Vec2,
+    pub attacks: &'static [Attack],
+    /// Seconds from one swing to the next in the core (before Quick Hands):
+    /// every attack is over sooner.
+    pub cooldown: f32,
+}
+
+impl Weapon {
+    /// The attacks the psionic blade can swing in this weapon's shape.
+    fn psionic_attacks(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.attacks.len()).filter(|&a| self.sheets[self.attacks[a].sheet].psionic.is_some())
+    }
+}
+
+/// The kit's broad swing, high right to low left, then back up:
+/// (frame, seconds).
+///
+/// The kit proposes 830 ms with contact at 240 ms. But a swing lands the
+/// instant you press Attack (`zrpg_core`), and the next one is allowed
+/// 500 ms later. So the wind-up is cut short, showing contact 110 ms in, and
+/// the whole swing fits inside the cooldown; the kit's order of frames and
+/// its fast-cut, slower-recovery rhythm are kept.
+const FOREHAND: [(usize, f32); 11] = [
+    (1, 0.05),  // draw back
+    (2, 0.04),  // windup
+    (3, 0.02),  // release
+    (4, 0.03),  // contact
+    (5, 0.03),  // follow-through
+    (6, 0.04),  // finish, offscreen
+    (7, 0.05),  // lowered reset
+    (8, 0.06),  // return low
+    (9, 0.05),  // raise
+    (10, 0.04), // settle
+    (11, 0.04), // idle again
+];
+
+/// The sword's other cuts, on `weapons/sword_moves.png`, with the timings
+/// `tools/weapon_view.json` gives them: frames 1-3 the backhand, 4-6 the
+/// chop, 7-8 the thrust, and 9-13 the kit's own draw-back and recovery.
+/// A rising backhand, low left to high right, then down to rest.
+const BACKHAND: [(usize, f32); 5] = [(1, 0.09), (2, 0.04), (3, 0.06), (9, 0.07), (13, 0.07)];
+/// An overhead chop down the centre, then the kit's low recovery.
+const CHOP: [(usize, f32); 8] = [
+    (9, 0.04),
+    (4, 0.06),
+    (5, 0.04),
+    (6, 0.06),
+    (10, 0.05),
+    (11, 0.06),
+    (12, 0.05),
+    (13, 0.04),
+];
+/// A thrust into the centre and back.
+const THRUST: [(usize, f32); 4] = [(7, 0.09), (8, 0.06), (7, 0.08), (13, 0.06)];
+
+/// The sword: the kit's twelve overlays in a 4 x 3 sheet (from
+/// `art/kits/first-person-sword-v02`, copied by `tools/make_sword.py`),
+/// frame 0 held at rest, and three more cuts; each sheet also in violet
+/// light for the psionic blade (made by `tools/make_spell_art.py`).
+pub const SWORD: Weapon = Weapon {
+    name: "sword",
+    gear: Gear::Sword,
+    sheets: &[
+        Sheet {
+            png: include_bytes!("../assets/sword.png"),
+            psionic: Some(include_bytes!("../assets/sword_psionic.png")),
+            grid: (4, 3),
+        },
+        Sheet {
+            png: include_bytes!("../assets/weapons/sword_moves.png"),
+            psionic: Some(include_bytes!("../assets/weapons/sword_moves_psionic.png")),
+            grid: (4, 4),
+        },
+    ],
+    idle: 0,
+    // The point just below the view's centre and right of where a creature
+    // a square ahead stands; the guard at the bottom edge, the hand below it.
+    rest: Vec2::new(54.0, 46.0),
+    attacks: &[
+        Attack {
+            name: "forehand",
+            sheet: 0,
+            timeline: &FOREHAND,
+            contact: 3,
+        },
+        Attack {
+            name: "backhand",
+            sheet: 1,
+            timeline: &BACKHAND,
+            contact: 1,
+        },
+        Attack {
+            name: "chop",
+            sheet: 1,
+            timeline: &CHOP,
+            contact: 2,
+        },
+        Attack {
+            name: "thrust",
+            sheet: 1,
+            timeline: &THRUST,
+            contact: 1,
+        },
+    ],
+    cooldown: tuning::ATTACK_COOLDOWN,
+};
+
+/// The scepter's two blows, on `weapons/mace.png`: frames 1-3 the smash,
+/// 4-6 the sweep, 7 empty (below the view), and 8-10 the rest pose coming
+/// back up. The manifest's timings, with the follow-through and the
+/// recovery held a little longer: it is heavy, and its next swing comes
+/// later anyway.
+/// Overhead: up, down through the lower centre, out at the bottom, back up
+/// at the right.
+const SMASH: [(usize, f32); 7] = [
+    (1, 0.10),
+    (2, 0.05),
+    (3, 0.07),
+    (7, 0.06),
+    (8, 0.07),
+    (9, 0.07),
+    (10, 0.06),
+];
+/// From the side: right to left at mid height, out at the left, back up at
+/// the right.
+const SWEEP: [(usize, f32); 7] = [
+    (4, 0.09),
+    (5, 0.05),
+    (6, 0.07),
+    (7, 0.06),
+    (8, 0.07),
+    (9, 0.07),
+    (10, 0.06),
+];
+
+/// The gilded scepter: eleven overlays in a 4 x 3 sheet, painted in the
+/// sword's hand and sleeve (`tools/make_weapon_view.py`).
+pub const SCEPTER: Weapon = Weapon {
+    name: "scepter",
+    gear: Gear::Scepter,
+    sheets: &[Sheet {
+        png: include_bytes!("../assets/weapons/mace.png"),
+        psionic: None,
+        grid: (4, 3),
+    }],
+    idle: 0,
+    // Its bright head wholly below the view's centre (finial and all), and
+    // right of where a creature a square ahead stands; the hand below view.
+    rest: Vec2::new(30.0, 46.0),
+    attacks: &[
+        Attack {
+            name: "smash",
+            sheet: 0,
+            timeline: &SMASH,
+            contact: 1,
+        },
+        Attack {
+            name: "sweep",
+            sheet: 0,
+            timeline: &SWEEP,
+            contact: 1,
+        },
+    ],
+    cooldown: tuning::SCEPTER_COOLDOWN,
+};
+
+/// The hunting bow, drawn only while a shot plays (its frame 0 is empty):
+/// the full draw, then loosed, the string at rest and the hand open. The
+/// core's arrow flies from the press, so the draw shows only a moment and
+/// the arrow is hidden until the release shows (`archery.rs`): never two
+/// arrows at once.
+const SHOT: [(usize, f32); 2] = [(1, 0.04), (2, 0.30)];
+pub const BOW: Weapon = Weapon {
+    name: "bow",
+    gear: Gear::HuntingBow,
+    sheets: &[Sheet {
+        png: include_bytes!("../assets/weapons/bow.png"),
+        psionic: None,
+        grid: (4, 1),
+    }],
+    idle: 0,
+    rest: Vec2::ZERO,
+    attacks: &[Attack {
+        name: "shot",
+        sheet: 0,
+        timeline: &SHOT,
+        contact: 1,
+    }],
+    cooldown: arrow_tuning::COOLDOWN,
+};
+
+/// The weapons the right hand can hold. Every right-hand gear needs one
+/// (a test checks); the HUD's weapon icons follow this list.
+pub const WEAPONS: [Weapon; 2] = [SWORD, SCEPTER];
+
+/// Which of [`WEAPONS`] the psionic blade takes the shape of, whatever is
+/// in hand: the sword, whose sheets have violet frames.
+pub const PSIONIC_FORM: usize = 0;
+const _: () = assert!(WEAPONS[PSIONIC_FORM].sheets[0].psionic.is_some());
+
+/// Which of [`WEAPONS`] is drawn for the gear in your right hand (the
+/// first, if nothing is).
+pub fn index_of(gear: Option<Gear>) -> usize {
+    WEAPONS
+        .iter()
+        .position(|w| Some(w.gear) == gear)
+        .unwrap_or(0)
+}
+
+/// Seconds to lift the weapon from rest into its painted place as a swing
+/// starts, and to settle it back after.
+const LIFT_SECS: f32 = 0.04;
+const SETTLE_SECS: f32 = 0.15;
+/// Seconds for the psionic blade to form in the hand, and to come apart.
+const BLADE_FORMS_SECS: f32 = 0.25;
+const BLADE_FADES_SECS: f32 = 0.45;
+/// The hit-stop: how much longer the contact frame holds when the blow
+/// lands, and when it staggers.
+pub const HIT_STOP: f32 = 0.05;
+pub const STAGGER_STOP: f32 = 0.09;
+/// The frames after contact play at most this much faster than painted.
+const MAX_PACE: f32 = 2.0;
+/// Every attack is over this long before the next swing is allowed.
+const END_MARGIN: f32 = 0.02;
+/// After a shot of the bow the weapon in hand comes back up this fast.
+const RAISE_SECS: f32 = 0.12;
+/// Put down, a weapon goes this far below the view.
+const DROP_MARGIN: f32 = 4.0;
+/// At rest the weapon sways a pixel or two as you breathe and bobs with
+/// each step; (pixels across, pixels down) at most.
+const SWAY_PX: (f32, f32) = (1.6, 1.4);
+const BOB_PX: (f32, f32) = (2.5, 4.0);
+const BOB_SECS: f32 = 0.32;
+/// In sunlight the weapon is barely tinted.
+const SUNLIT: Color = Color::srgb(1.0, 0.98, 0.93);
+/// Elsewhere it takes the colour of the place's light (its torches', with a
+/// share of its fill, so the sanctum's crystals and each dream room colour
+/// it too) this far, at this brightness, flickering with the torch in your
+/// hand: lit by the scene, and still the brightest thing near you.
+const PLACE_TINT: f32 = 0.55;
+const FILL_SHARE: f32 = 0.35;
+const BRIGHTNESS: f32 = 0.95;
+/// How opaque a painted pixel must be to count as touching a frame's edge.
+const SOLID: u8 = 128;
+/// Salt for the sequence of attacks.
+const ATTACK_SALT: u64 = 0x5717_C4E5_A77A_C4E5;
+/// A blow is due once this close: the frames' seconds add up a hair off.
+const DUE_SLACK: f32 = 1e-4;
+
+/// The frame as painted, in canvas pixels.
+const FRAME: UVec2 = UVec2::new(screen::WIDTH, screen::HEIGHT);
+/// Each frame is loaded with this much room to its right and below it,
+/// where the sleeve is carried on past the painting's edge: as far as the
+/// widest canvas's margin (2.4 times 240 rows) and a tall canvas's extra
+/// rows.
+pub const PAD: UVec2 = UVec2::new(128, 48);
+/// What counts as an arm leaving a frame by an edge: sleeve-coloured
+/// pixels reaching it at least this wide, looked at this far in, with at
+/// least this many pixels in that band for each where it crosses (a thin
+/// outline running along the edge is not an arm).
+const ARM_CROSSING: usize = 6;
+const ARM_BAND: usize = 48;
+const ARM_DEPTH: usize = 6;
+
+pub struct WeaponViewPlugin;
+
+impl Plugin for WeaponViewPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<WeaponView>()
+            .init_resource::<Shown>()
+            .init_resource::<Reach>()
+            .add_systems(PostStartup, spawn)
+            .add_systems(
+                Update,
+                change.after(crate::auto::toggle).before(Frame::Command),
+            )
+            .add_systems(Update, react.after(Frame::Simulate).before(Frame::Present))
+            .add_systems(Update, carry.in_set(Frame::Present));
+    }
+}
+
+/// This frame's game events as the player sees them: the core's, except
+/// that what a swing did waits for its contact frame. The creatures, the
+/// sounds, the HUD's flashes and the spells' light read these.
+#[derive(Resource, Default)]
+pub struct Shown(Vec<Event>);
+
+impl Shown {
+    pub fn iter(&self) -> impl Iterator<Item = &Event> {
+        self.0.iter()
+    }
+}
+
+/// An attack playing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Playing {
+    /// Which of [`WEAPONS`] swings it, and which of its attacks.
+    weapon: usize,
+    attack: usize,
+    /// Swung by the psionic blade.
+    psionic: bool,
+    /// Seconds in.
+    t: f32,
+    /// How much longer its contact frame holds: the hit-stop, once the blow
+    /// is seen to land.
+    stop: f32,
+    /// Seconds by which it is over: before the next swing.
+    by: f32,
+}
+
+impl Playing {
+    fn attack(&self) -> &'static Attack {
+        &WEAPONS[self.weapon].attacks[self.attack]
+    }
+
+    fn frame(&self) -> Option<usize> {
+        self.attack().frame_at(self.t, self.stop, self.by)
+    }
+}
+
+/// What a swing did, waiting to be seen.
+#[derive(Clone, Debug, PartialEq)]
+struct Blow {
+    /// Seconds until the contact frame shows.
+    due: f32,
+    events: Vec<Event>,
+}
+
+/// What the hands are doing.
+#[derive(Resource, Default)]
+pub struct WeaponView {
+    /// Which of [`WEAPONS`] is in hand, as drawn (it changes halfway
+    /// through a change of weapons, out of view).
+    weapon: usize,
+    playing: Option<Playing>,
+    /// The attack played last, (weapon, attack), and swings so far, in the
+    /// run the sequence is seeded by.
+    last: Option<(usize, usize)>,
+    swings: u32,
+    run: Option<u64>,
+    /// The next attack, if one was asked for by name (scripts and tools).
+    chosen: Option<String>,
+    /// How settled into the rest pose the weapon in hand is, and the
+    /// psionic blade: 0 lifted into its painted place for a swing, 1 at
+    /// rest. Each settles on its own: one swinging leaves the other at rest.
+    steel_rest: f32,
+    blade_rest: f32,
+    /// Seconds into the current step's bob, and steps taken (the bob
+    /// alternates sides).
+    step: Option<f32>,
+    steps: u32,
+    /// How far the psionic blade has replaced the steel (0..1).
+    psionic: f32,
+    /// Seconds into changing weapons.
+    swap: Option<f32>,
+    /// Seconds into a shot of the bow, and how far down the weapon in hand
+    /// has gone for it (0 in place, 1 out of view).
+    shot: Option<f32>,
+    dropped: f32,
+    blow: Option<Blow>,
+}
+
+/// Move a rest value on by `dt` seconds: down to 0 (lifted) while its
+/// layer swings, back up to 1 (at rest) after.
+fn settle(rest: f32, swinging: bool, dt: f32) -> f32 {
+    if swinging {
+        (rest - dt / LIFT_SECS).max(0.0)
+    } else {
+        (rest + dt / SETTLE_SECS).min(1.0)
+    }
+}
+
+impl WeaponView {
+    /// The weapon in hand, as drawn.
+    pub fn weapon(&self) -> &'static Weapon {
+        &WEAPONS[self.weapon]
+    }
+
+    /// Whether an attack is playing.
+    pub fn attacking(&self) -> bool {
+        self.playing.is_some()
+    }
+
+    /// The attack playing: its weapon, the attack, and seconds in.
+    pub fn playing(&self) -> Option<(&'static Weapon, &'static Attack, f32)> {
+        self.playing.map(|p| (&WEAPONS[p.weapon], p.attack(), p.t))
+    }
+
+    /// Whether the bow is drawn and not yet seen loosed: the arrow it looses
+    /// is in the core's air already, but not in the player's.
+    pub fn drawing_the_bow(&self) -> bool {
+        self.shot.is_some_and(|s| s < BOW.attacks[0].contact_at())
+    }
+
+    /// Whether what lies at `at` was dropped by a blow not yet seen to land
+    /// (so it is not shown yet either).
+    pub fn hides_loot_at(&self, at: GridPos) -> bool {
+        self.blow.as_ref().is_some_and(|b| {
+            b.events
+                .iter()
+                .any(|e| matches!(e, Event::GoldDropped { at: a, .. } if *a == at))
+        })
+    }
+
+    /// Play the attack called `name` on the next swing, instead of the next
+    /// in turn, if the weapon that swings has one (for scripts and tools).
+    pub fn choose(&mut self, name: &str) {
+        self.chosen = Some(name.to_owned());
+    }
+
+    /// Take up the weapon at this index of [`WEAPONS`], at rest.
+    pub fn wield(&mut self, weapon: usize) {
+        if weapon < WEAPONS.len() && weapon != self.weapon {
+            self.weapon = weapon;
+            if self.playing.is_some_and(|p| !p.psionic) {
+                self.playing = None;
+            }
+            self.steel_rest = 1.0;
+        }
+    }
+
+    /// The weapon in hand is swinging (the steel plays the psionic blade's
+    /// cuts too, under the violet, when the sword is in hand).
+    fn steel_swings(&self) -> bool {
+        self.playing.is_some_and(|p| p.weapon == self.weapon)
+    }
+
+    /// The psionic blade is swinging.
+    fn blade_swings(&self) -> bool {
+        self.playing.is_some_and(|p| p.psionic)
+    }
+
+    /// Stop the attack playing, if any, for a change of weapons or a shot:
+    /// the weapon goes down from its rest pose, not from mid-swing.
+    fn cut_short(&mut self) {
+        self.playing = None;
+        self.steel_rest = 1.0;
+        self.blade_rest = 1.0;
+    }
+
+    /// Start the next attack from its first frame (a new swing cuts the last
+    /// one short), to be over `cooldown` seconds on: the psionic blade's,
+    /// or the weapon in hand's.
+    fn strike(&mut self, psionic: bool, seed: u64, cooldown: f32) {
+        let weapon = if psionic { PSIONIC_FORM } else { self.weapon };
+        let table = &WEAPONS[weapon];
+        let can: Vec<usize> = if psionic {
+            table.psionic_attacks().collect()
+        } else {
+            (0..table.attacks.len()).collect()
+        };
+        if can.is_empty() {
+            return;
+        }
+        let chosen = self
+            .chosen
+            .take()
+            .and_then(|name| can.iter().copied().find(|&a| table.attacks[a].name == name));
+        let last = self
+            .last
+            .filter(|l| l.0 == weapon)
+            .and_then(|l| can.iter().position(|&a| a == l.1));
+        let attack = chosen.unwrap_or_else(|| can[next_attack(can.len(), last, seed, self.swings)]);
+        self.swings = self.swings.wrapping_add(1);
+        self.last = Some((weapon, attack));
+        // A swing puts the bow away at once.
+        self.shot = None;
+        self.dropped = 0.0;
+        self.playing = Some(Playing {
+            weapon,
+            attack,
+            psionic,
+            t: 0.0,
+            stop: 0.0,
+            by: cooldown - END_MARGIN,
+        });
+    }
+
+    /// The blow waiting is seen to land: what it did is shown, and if it
+    /// struck, the contact frame holds (longer for a stagger).
+    fn land(&mut self, shown: &mut Vec<Event>) {
+        let Some(blow) = self.blow.take() else {
+            return;
+        };
+        let staggered = blow.events.iter().find_map(|e| match e {
+            Event::EnemyHurt { staggered, .. } => Some(*staggered),
+            _ => None,
+        });
+        if let (Some(staggered), Some(p)) = (staggered, self.playing.as_mut()) {
+            p.stop = if staggered { STAGGER_STOP } else { HIT_STOP };
+        }
+        shown.extend(blow.events);
+    }
+
+    /// Move everything on by `dt` seconds.
+    fn advance(&mut self, dt: f32) {
+        if let Some(p) = self.playing.as_mut() {
+            p.t += dt;
+        }
+        if self.playing.is_some_and(|p| p.frame().is_none()) {
+            self.playing = None;
+        }
+        if let Some(b) = self.blow.as_mut() {
+            b.due -= dt;
+        }
+        self.steel_rest = settle(self.steel_rest, self.steel_swings(), dt);
+        self.blade_rest = settle(self.blade_rest, self.blade_swings(), dt);
+        self.step = self.step.map(|s| s + dt).filter(|&s| s < BOB_SECS);
+        self.swap = self.swap.map(|s| s + dt).filter(|&s| s < tuning::SWAP_SECS);
+        let shot = BOW.attacks[0].duration();
+        self.shot = self.shot.map(|s| s + dt).filter(|&s| s < shot);
+        if self.shot.is_none() {
+            self.dropped = (self.dropped - dt / RAISE_SECS).max(0.0);
+        }
+    }
+
+    /// Take in this frame's events, after `dt` seconds: start attacks,
+    /// changes and shots, hold back what each swing did until it is seen to
+    /// land, and show the rest. `blade` is the psionic blade's swings left,
+    /// `cooldown` the seconds until the next swing.
+    fn take_in(
+        &mut self,
+        events: &[Event],
+        dt: f32,
+        blade: u8,
+        seed: u64,
+        cooldown: f32,
+        shown: &mut Vec<Event>,
+    ) {
+        // A new run: its swings are counted afresh, and a blow from the
+        // last one is never seen.
+        if self.run != Some(seed) {
+            *self = WeaponView {
+                run: Some(seed),
+                weapon: self.weapon,
+                chosen: self.chosen.take(),
+                steel_rest: 1.0,
+                blade_rest: 1.0,
+                ..default()
+            };
+        }
+        self.advance(dt);
+        if self.blow.as_ref().is_some_and(|b| b.due <= DUE_SLACK) {
+            self.land(shown);
+        }
+        let mut i = 0;
+        while let Some(&event) = events.get(i) {
+            i += 1;
+            match event {
+                Event::Swung { hit } => {
+                    // A blow still waiting is seen first: a swing never
+                    // hides the last.
+                    self.land(shown);
+                    shown.push(event);
+                    let mut did = Vec::new();
+                    while let Some(&next) = events.get(i).filter(|&&e| part_of_the_blow(e, hit)) {
+                        did.push(next);
+                        i += 1;
+                    }
+                    let psionic = blade > 0 || did.contains(&Event::BladeFaded);
+                    self.strike(psionic, seed, cooldown);
+                    if !did.is_empty() {
+                        let due = self.playing.map_or(0.0, |p| p.attack().contact_at());
+                        self.blow = Some(Blow { due, events: did });
+                    }
+                }
+                Event::Swapped { .. } => {
+                    self.swap = Some(0.0);
+                    self.cut_short();
+                    shown.push(event);
+                }
+                Event::Launched {
+                    missile: Missile::Arrow,
+                    ..
+                } => {
+                    // The weapon in hand is put away at once: the bow is
+                    // drawn on this very frame, and one right hand shows.
+                    self.shot = Some(0.0);
+                    self.dropped = 1.0;
+                    self.cut_short();
+                    shown.push(event);
+                }
+                Event::Moved { .. } => {
+                    self.step = Some(0.0);
+                    self.steps += 1;
+                    shown.push(event);
+                }
+                _ => shown.push(event),
+            }
+        }
+    }
+
+    /// How far the weapon in hand is put down, 0 in place to 1 out of view:
+    /// halfway through a change of weapons, and through a shot of the bow.
+    fn put_down(&self) -> f32 {
+        let half = tuning::SWAP_SECS / 2.0;
+        let swap = self
+            .swap
+            .map_or(0.0, |s| ease(1.0 - (s - half).abs() / half));
+        swap.max(ease(self.dropped))
+    }
+
+    /// The sway of breath and step, in canvas pixels, at `t` seconds.
+    fn sway(&self, t: f32) -> Vec2 {
+        let mut sway = Vec2::new(
+            SWAY_PX.0 * (t * 1.1).sin(),
+            SWAY_PX.1 * (0.5 + 0.5 * (t * 2.2).sin()),
+        );
+        if let Some(s) = self.step {
+            let k = (s / BOB_SECS * std::f32::consts::PI).sin();
+            let side = if self.steps.is_multiple_of(2) {
+                1.0
+            } else {
+                -1.0
+            };
+            sway += Vec2::new(BOB_PX.0 * k * side, BOB_PX.1 * k);
+        }
+        sway
+    }
+}
+
+/// Whether `event`, following a swing that struck `hit`, is part of what
+/// the swing did. The core lists those right after the swing: the creature
+/// hurt and perhaps killed, its gold and XP, a level gained, the psionic
+/// blade's last swing.
+fn part_of_the_blow(event: Event, hit: Option<EnemyId>) -> bool {
+    match event {
+        Event::EnemyHurt { id, .. } | Event::EnemyDied { id, .. } => hit == Some(id),
+        Event::GoldDropped { .. }
+        | Event::GainedXp { .. }
+        | Event::LeveledUp { .. }
+        | Event::BladeFaded => true,
+        _ => false,
+    }
+}
+
+/// The attack for the `n`th swing of the run seeded `seed`, out of
+/// `count`, after `last`: never the same one twice running.
+fn next_attack(count: usize, last: Option<usize>, seed: u64, n: u32) -> usize {
+    let roll = zrpg_core::rng::mix64(seed ^ ATTACK_SALT ^ (u64::from(n) << 32)) as usize;
+    match last {
+        Some(last) if count > 1 => {
+            let k = roll % (count - 1);
+            k + usize::from(k >= last)
+        }
+        _ => roll % count.max(1),
+    }
+}
+
+/// How a frame sits on a canvas, worked out from its painting.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Fit {
+    /// The painting runs off these edges of the frame.
+    top: bool,
+    left: bool,
+    right: bool,
+    bottom: bool,
+    /// Nothing but an arm runs off its right edge (or nothing does): it can
+    /// move in from the canvas's right edge, the padding carrying the arm on.
+    aims: bool,
+    /// Nothing but an arm runs off its bottom edge: it can rise, the padding
+    /// carrying the arm on below it.
+    rises: bool,
+}
+
+impl Fit {
+    /// Anchored at the canvas's left: it runs off its left edge, not its
+    /// right.
+    fn at_left(self) -> bool {
+        self.left && !self.right
+    }
+
+    /// Anchored at the canvas's top: it runs off its top edge, not its
+    /// bottom.
+    fn at_top(self) -> bool {
+        self.top && !self.bottom
+    }
+}
+
+/// Where a frame's top-left corner goes on a canvas `canvas` pixels in
+/// size, moved by `offset` and in from the right edge by `aim` (0 to 1) of
+/// the canvas's margin, as the module's documentation describes.
+fn corner(canvas: Vec2, fit: Fit, offset: Vec2, aim: f32) -> Vec2 {
+    let spare = canvas - FRAME.as_vec2();
+    let pad = PAD.as_vec2();
+    let mut offset = offset;
+    // A painting never moves away from an edge it runs off, which would
+    // show where it ends.
+    if fit.left {
+        offset.x = offset.x.min(0.0);
+    }
+    if fit.top {
+        offset.y = offset.y.min(0.0);
+    }
+    let x = if fit.at_left() {
+        0.0
+    } else if fit.aims {
+        spare.x - (spare.x.max(0.0) / 2.0).min(pad.x) * aim.clamp(0.0, 1.0)
+    } else {
+        spare.x
+    };
+    let y = if spare.y < 0.0 {
+        spare.y / 2.0
+    } else if fit.at_top() {
+        0.0
+    } else if fit.top && fit.rises {
+        (spare.y - pad.y).max(0.0)
+    } else {
+        spare.y
+    };
+    Vec2::new(x, y) + offset
+}
+
+/// A sleeve's colour: dark and greyish (the charcoal sleeve and its
+/// outline), not the hand, the gold or the lit steel.
+fn sleeve(px: &[u8]) -> bool {
+    let (hi, lo) = (px[0].max(px[1]).max(px[2]), px[0].min(px[1]).min(px[2]));
+    px[3] > 0 && hi <= 120 && hi - lo <= 28
+}
+
+/// An arm leaving a frame: its pixels near the edges (by label) and the
+/// way it goes, outward.
+struct Arm {
+    label: u16,
+    way: Vec2,
+}
+
+/// One frame's painting, surveyed: how it sits, and the arms leaving it.
+struct Survey {
+    fit: Fit,
+    labels: Vec<u16>,
+    arms: Vec<Arm>,
+}
+
+/// Survey the frame whose painting's top-left pixel is at `origin` in
+/// `data` (rows `width` pixels long).
+fn survey(data: &[u8], width: usize, origin: (usize, usize)) -> Survey {
+    let (w, h) = (FRAME.x as usize, FRAME.y as usize);
+    let px = |x: usize, y: usize| {
+        let i = ((origin.1 + y) * width + origin.0 + x) * 4;
+        &data[i..i + 4]
+    };
+    let solid = |x: usize, y: usize| px(x, y)[3] >= SOLID;
+    let near_edge = |x: usize, y: usize| x + ARM_BAND >= w || y + ARM_BAND >= h;
+    // The sleeve pixels near the right and bottom edges, in pieces that
+    // reach one of them.
+    let mut labels = vec![0u16; w * h];
+    let mut pieces: Vec<Vec<(usize, usize)>> = Vec::new();
+    let seeds = (0..h).map(|y| (w - 1, y)).chain((0..w).map(|x| (x, h - 1)));
+    for seed in seeds {
+        if labels[seed.1 * w + seed.0] != 0 || !sleeve(px(seed.0, seed.1)) {
+            continue;
+        }
+        let label = pieces.len() as u16 + 1;
+        let mut piece = Vec::new();
+        let mut queue = VecDeque::from([seed]);
+        labels[seed.1 * w + seed.0] = label;
+        while let Some((x, y)) = queue.pop_front() {
+            piece.push((x, y));
+            let next = [
+                (x.wrapping_sub(1), y),
+                (x + 1, y),
+                (x, y.wrapping_sub(1)),
+                (x, y + 1),
+            ];
+            for (nx, ny) in next {
+                if nx < w
+                    && ny < h
+                    && near_edge(nx, ny)
+                    && labels[ny * w + nx] == 0
+                    && sleeve(px(nx, ny))
+                {
+                    labels[ny * w + nx] = label;
+                    queue.push_back((nx, ny));
+                }
+            }
+        }
+        pieces.push(piece);
+    }
+    // The pieces wide and deep enough to be an arm, each going the way its
+    // pixels at the edge lie from those a little way in.
+    let mut arms = Vec::new();
+    for (i, piece) in pieces.iter().enumerate() {
+        let right = piece.iter().filter(|p| p.0 == w - 1).count();
+        let bottom = piece.iter().filter(|p| p.1 == h - 1).count();
+        let crossing = right + bottom;
+        if crossing < ARM_CROSSING || piece.len() < crossing * ARM_DEPTH {
+            continue;
+        }
+        let depth = |&(x, y): &(usize, usize)| {
+            let to_right = if right > 0 { w - 1 - x } else { usize::MAX };
+            let to_bottom = if bottom > 0 { h - 1 - y } else { usize::MAX };
+            to_right.min(to_bottom)
+        };
+        let mean = |pick: &dyn Fn(usize) -> bool| {
+            let (sum, n) = piece
+                .iter()
+                .filter(|&&p| pick(depth(&p)))
+                .fold((Vec2::ZERO, 0.0), |(s, n), &(x, y)| {
+                    (s + Vec2::new(x as f32, y as f32), n + 1.0)
+                });
+            (n > 0.0).then(|| sum / n)
+        };
+        let fallback = Vec2::new(f32::from(right > 0), f32::from(bottom > 0)).normalize();
+        let way = match (mean(&|d| d == 0), mean(&|d| (8..=16).contains(&d))) {
+            (Some(edge), Some(inner)) => (edge - inner).normalize_or(fallback),
+            _ => fallback,
+        };
+        // Outward: across the edge it leaves by, or across either for an
+        // arm leaving by the corner, never back into the frame.
+        let outward = match (right > 0, bottom > 0) {
+            (true, false) => way.x > 0.15,
+            (false, true) => way.y > 0.15,
+            _ => way.min_element() > -0.05 && way.max_element() > 0.15,
+        };
+        let way = if outward { way } else { fallback };
+        arms.push(Arm {
+            label: i as u16 + 1,
+            way,
+        });
+    }
+    let is_arm = |x: usize, y: usize| {
+        let label = labels[y * w + x];
+        label != 0 && arms.iter().any(|a| a.label == label)
+    };
+    let fit = Fit {
+        top: (0..w).any(|x| solid(x, 0)),
+        left: (0..h).any(|y| solid(0, y)),
+        right: (0..h).any(|y| solid(w - 1, y)),
+        bottom: (0..w).any(|x| solid(x, h - 1)),
+        aims: (0..h).all(|y| !solid(w - 1, y) || is_arm(w - 1, y)),
+        rises: (0..w).all(|x| !solid(x, h - 1) || is_arm(x, h - 1)),
+    };
+    Survey { fit, labels, arms }
+}
+
+impl Survey {
+    /// The painting's pixel a padding pixel `p` (frame pixels, right of or
+    /// below the painting) carries on: the arm's pixel at the edge it
+    /// crosses, back along its way from `p`.
+    fn source(&self, p: Vec2) -> Option<(usize, usize)> {
+        let (w, h) = (FRAME.x as usize, FRAME.y as usize);
+        let last = FRAME.as_vec2() - 1.0;
+        self.arms.iter().find_map(|arm| {
+            let mut t: f32 = 0.0;
+            if p.x > last.x {
+                if arm.way.x <= 0.05 {
+                    return None;
+                }
+                t = t.max((p.x - last.x) / arm.way.x);
+            }
+            if p.y > last.y {
+                if arm.way.y <= 0.05 {
+                    return None;
+                }
+                t = t.max((p.y - last.y) / arm.way.y);
+            }
+            let q = (p - arm.way * t).round().min(last);
+            if q.x < 0.0 || q.y < 0.0 {
+                return None;
+            }
+            let (x, y) = (q.x as usize, q.y as usize);
+            ((x == w - 1 || y == h - 1) && self.labels[y * w + x] == arm.label).then_some((x, y))
+        })
+    }
+}
+
+/// A sheet with each frame in a padded cell (its painting at the cell's
+/// top left, [`PAD`] to its right and below), the arms carried on into the
+/// padding; and how each frame sits. `colours` is the sheet to copy from,
+/// `shape` the steel sheet its arms are found on (the psionic sheet's own
+/// sleeve is partly recoloured).
+fn padded(colours: &Image, shape: &Image, grid: (u32, u32)) -> (Image, Vec<Fit>) {
+    let cell = FRAME + PAD;
+    let (width, height) = (grid.0 * cell.x, grid.1 * cell.y);
+    let mut out = vec![0u8; (width * height * 4) as usize];
+    let mut fits = Vec::new();
+    let (Some(from), Some(steel)) = (colours.data.as_ref(), shape.data.as_ref()) else {
+        return (rgba(width, height, out), fits);
+    };
+    let src_width = colours.width() as usize;
+    for i in 0..grid.0 * grid.1 {
+        let (col, row) = (i % grid.0, i / grid.0);
+        let painted = ((col * FRAME.x) as usize, (row * FRAME.y) as usize);
+        let at = ((col * cell.x) as usize, (row * cell.y) as usize);
+        let seen = survey(steel, shape.width() as usize, painted);
+        let copy = |out: &mut [u8], to: (usize, usize), src: (usize, usize)| {
+            let s = ((painted.1 + src.1) * src_width + painted.0 + src.0) * 4;
+            let d = ((at.1 + to.1) * width as usize + at.0 + to.0) * 4;
+            out[d..d + 4].copy_from_slice(&from[s..s + 4]);
+        };
+        for y in 0..cell.y as usize {
+            for x in 0..cell.x as usize {
+                if x < FRAME.x as usize && y < FRAME.y as usize {
+                    copy(&mut out, (x, y), (x, y));
+                } else if let Some(src) = seen.source(Vec2::new(x as f32, y as f32)) {
+                    copy(&mut out, (x, y), src);
+                }
+            }
+        }
+        fits.push(seen.fit);
+    }
+    (rgba(width, height, out), fits)
+}
+
+fn rgba(width: u32, height: u32, data: Vec<u8>) -> Image {
+    Image::new(
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+}
+
+/// Which pixels of a padded sheet are painted, to tell where the hands
+/// are (see [`Reach`]).
+struct Mask {
+    /// Cells across, and the sheet's width in pixels.
+    columns: u32,
+    width: u32,
+    bits: Vec<u64>,
+}
+
+impl Mask {
+    fn of(image: &Image, grid: (u32, u32)) -> Mask {
+        let width = image.width();
+        let mut bits = vec![0u64; (width * image.height()) as usize / 64 + 1];
+        if let Some(data) = image.data.as_ref() {
+            for (i, px) in data.chunks_exact(4).enumerate() {
+                if px[3] >= SOLID {
+                    bits[i / 64] |= 1 << (i % 64);
+                }
+            }
+        }
+        Mask {
+            columns: grid.0,
+            width,
+            bits,
+        }
+    }
+
+    /// Whether frame `frame`'s pixel `p` (within its padded cell) is painted.
+    fn painted(&self, frame: usize, p: IVec2) -> bool {
+        let cell = (FRAME + PAD).as_ivec2();
+        if p.x < 0 || p.y < 0 || p.x >= cell.x || p.y >= cell.y {
+            return false;
+        }
+        let corner = IVec2::new(
+            (frame as u32 % self.columns) as i32,
+            (frame as u32 / self.columns) as i32,
+        ) * cell;
+        let at = corner + p;
+        let i = at.y as usize * self.width as usize + at.x as usize;
+        self.bits
+            .get(i / 64)
+            .is_some_and(|b| (b >> (i % 64)) & 1 == 1)
+    }
+}
+
+/// One sheet, ready to draw.
+struct SheetArt {
+    layout: Handle<TextureAtlasLayout>,
+    steel: Handle<Image>,
+    psionic: Option<Handle<Image>>,
+    fits: Vec<Fit>,
+    mask: Arc<Mask>,
+}
+
+/// A weapon's sheets, ready to draw, and how far it goes down to be out of
+/// view from its rest pose.
+struct WeaponArt {
+    sheets: Vec<SheetArt>,
+    drop: f32,
+}
+
+#[derive(Resource)]
+struct Sheets {
+    weapons: Vec<WeaponArt>,
+    bow: WeaponArt,
+}
+
+/// A layer of the hands on screen: the weapon in hand, the psionic blade
+/// over it, or the bow.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum Overlay {
+    Steel,
+    Psionic,
+    Bow,
+}
+
+/// Where the hands are on the canvas this frame, so the HUD can make way
+/// for them (`hud.rs`).
+#[derive(Resource, Default)]
+pub struct Reach(Vec<(Arc<Mask>, usize, IVec2)>);
+
+impl Reach {
+    /// How many canvas pixels in `rect` the hands cover.
+    pub fn covers(&self, rect: Rect) -> u32 {
+        let (min, max) = (rect.min.floor().as_ivec2(), rect.max.ceil().as_ivec2());
+        let mut n = 0;
+        for y in min.y..max.y {
+            for x in min.x..max.x {
+                let p = IVec2::new(x, y);
+                let held = self
+                    .0
+                    .iter()
+                    .any(|(mask, frame, at)| mask.painted(*frame, p - *at));
+                n += u32::from(held);
+            }
+        }
+        n
+    }
+}
+
+/// The top row of the idle frame of a weapon's first sheet, if anything is
+/// painted in it.
+fn idle_top(image: &Image, grid: (u32, u32), idle: usize) -> Option<u32> {
+    let data = image.data.as_ref()?;
+    let width = image.width() as usize;
+    let (w, h) = (FRAME.x as usize, FRAME.y as usize);
+    let (x0, y0) = (
+        (idle as u32 % grid.0) as usize * w,
+        (idle as u32 / grid.0) as usize * h,
+    );
+    (0..h)
+        .find(|&y| (0..w).any(|x| data[((y0 + y) * width + x0 + x) * 4 + 3] >= SOLID))
+        .map(|y| y as u32)
+}
+
+fn load(
+    weapon: &Weapon,
+    images: &mut Assets<Image>,
+    layouts: &mut Assets<TextureAtlasLayout>,
+) -> WeaponArt {
+    let mut top = None;
+    let sheets = weapon
+        .sheets
+        .iter()
+        .enumerate()
+        .map(|(i, sheet)| {
+            let steel = textures::embedded(sheet.png);
+            if i == 0 {
+                top = idle_top(&steel, sheet.grid, weapon.idle);
+            }
+            let (padded_steel, fits) = padded(&steel, &steel, sheet.grid);
+            let mask = Arc::new(Mask::of(&padded_steel, sheet.grid));
+            let psionic = sheet
+                .psionic
+                .map(|png| images.add(padded(&textures::embedded(png), &steel, sheet.grid).0));
+            SheetArt {
+                layout: layouts.add(TextureAtlasLayout::from_grid(
+                    FRAME + PAD,
+                    sheet.grid.0,
+                    sheet.grid.1,
+                    None,
+                    None,
+                )),
+                steel: images.add(padded_steel),
+                psionic,
+                fits,
+                mask,
+            }
+        })
+        .collect();
+    let lowest = top.unwrap_or(0) as f32 + weapon.rest.y;
+    WeaponArt {
+        sheets,
+        drop: screen::HEIGHT as f32 - lowest + DROP_MARGIN,
+    }
+}
+
+fn spawn(
+    mut commands: Commands,
+    cams: Query<Entity, With<PlayerCamera>>,
+    mut images: ResMut<Assets<Image>>,
+    mut layouts: ResMut<Assets<TextureAtlasLayout>>,
+) {
+    let Ok(cam) = cams.single() else {
+        return;
+    };
+    let sheets = Sheets {
+        weapons: WEAPONS
+            .iter()
+            .map(|w| load(w, &mut images, &mut layouts))
+            .collect(),
+        bow: load(&BOW, &mut images, &mut layouts),
+    };
+    let first = &sheets.weapons[0].sheets[0];
+    let frame = |image: Handle<Image>| {
+        ImageNode::from_atlas_image(
+            image,
+            TextureAtlas {
+                layout: first.layout.clone(),
+                index: SWORD.idle,
+            },
+        )
+        .with_color(Color::NONE)
+    };
+    let cell = FRAME + PAD;
+    let placed = Node {
+        position_type: PositionType::Absolute,
+        width: px(cell.x),
+        height: px(cell.y),
+        ..default()
+    };
+    commands
+        .spawn((
+            UiTargetCamera(cam),
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                height: percent(100),
+                ..default()
+            },
+        ))
+        .with_children(|root| {
+            // Beneath every other piece of the HUD, with the psionic blade
+            // and then the vignette just above it.
+            for (overlay, z) in [
+                (Overlay::Steel, -3),
+                (Overlay::Bow, -3),
+                (Overlay::Psionic, -2),
+            ] {
+                root.spawn((
+                    overlay,
+                    frame(first.steel.clone()),
+                    placed.clone(),
+                    GlobalZIndex(z),
+                ));
+            }
+        });
+    commands.insert_resource(sheets);
+}
+
+/// T (pad RT) changes weapons, on the equipment screen too (which shows
+/// the change), but not while anything else holds the game. In auto mode
+/// the bot fights with the sword, so it takes the sword back up.
+fn change(
+    actions: Res<Actions>,
+    auto: Res<AutoMode>,
+    hold: crate::Hold,
+    sheet: Res<crate::equipment::Sheet>,
+    mut run: ResMut<Run>,
+    mut writer: MessageWriter<GameEvent>,
+    mut buf: Local<Vec<Event>>,
+) {
+    let held = hold.holds_the_game() && !sheet.is_open();
+    if held || !run.player.is_alive() {
+        return;
+    }
+    let bot_wants_the_sword = auto.0 && run.player.weapon() == Some(Gear::Scepter);
+    if actions.just_pressed(Action::Swap) || bot_wants_the_sword {
+        run.apply(Command::Swap, &mut buf);
+    }
+    publish(&mut buf, &mut writer);
+}
+
+/// Swings start attacks and hold back what they did until it is seen;
+/// changes of weapon and shots put the weapon down; steps bob it. Then the
+/// weapon in hand follows the core's, and the psionic blade forms or fades.
+/// While a screen holds the game, all of it holds still.
+fn react(
+    time: Res<Time>,
+    run: Res<Run>,
+    hold: crate::Hold,
+    mut events: MessageReader<GameEvent>,
+    mut view: ResMut<WeaponView>,
+    mut shown: ResMut<Shown>,
+) {
+    let dt = if hold.holds_the_game() {
+        0.0
+    } else {
+        time.delta_secs()
+    };
+    let events: Vec<Event> = events.read().map(|e| e.0).collect();
+    shown.0.clear();
+    // The cooldown the swing just set (less any tick since).
+    let cooldown = run.player.attack_cooldown + dt;
+    view.take_in(
+        &events,
+        dt,
+        run.player.blade,
+        run.run_seed,
+        cooldown,
+        &mut shown.0,
+    );
+    // The weapon in hand follows the core's, changing hands out of view.
+    let want = index_of(run.player.weapon());
+    let half = tuning::SWAP_SECS / 2.0;
+    if want != view.weapon && view.swap.is_none_or(|s| s >= half) {
+        view.wield(want);
+    }
+    // The blade lasts while the core says, and until its last blow is seen.
+    let lit = run.player.blade > 0
+        || view
+            .blow
+            .as_ref()
+            .is_some_and(|b| b.events.contains(&Event::BladeFaded));
+    view.psionic = if lit {
+        (view.psionic + dt / BLADE_FORMS_SECS).min(1.0)
+    } else {
+        (view.psionic - dt / BLADE_FADES_SECS).max(0.0)
+    };
+}
+
+/// Smoothstep: eases in and out.
+fn ease(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The colour the weapon is drawn in, at `t` seconds: the place's light at
+/// a steady strength, flickering with the torch in your hand; `fill` is the
+/// light that fills the place where you stand.
+fn place_light(look: &Look, sunlit: bool, fill: Color, t: f32) -> Color {
+    if sunlit {
+        return SUNLIT;
+    }
+    // A colour at luminance 1: its hue and saturation, no brightness.
+    let unit = |c: Color| {
+        let c = c.to_linear();
+        let y = c.luminance().max(1e-4);
+        LinearRgba::rgb(c.red / y, c.green / y, c.blue / y)
+    };
+    let light = unit(look.torch).mix(&unit(fill), FILL_SHARE);
+    let tint = LinearRgba::WHITE.mix(&light, PLACE_TINT);
+    let k = BRIGHTNESS * crate::lighting::hand_torch_flicker(t);
+    Color::LinearRgba(LinearRgba::rgb(tint.red * k, tint.green * k, tint.blue * k))
+}
+
+/// What one layer shows: which weapon's art, which sheet and frame, how
+/// settled into the rest pose, how far moved in from the right edge, and
+/// how far put down.
+struct Pose<'a> {
+    art: &'a WeaponArt,
+    table: &'static Weapon,
+    sheet: usize,
+    frame: usize,
+    settled: f32,
+    aim: f32,
+    down: f32,
+}
+
+/// Play the attacks, settle into the rest pose, sway and bob, light the
+/// weapon by the place and form or fade the psionic blade; and note where
+/// the hands are for the HUD.
+#[allow(clippy::too_many_arguments)]
+fn carry(
+    time: Res<Time>,
+    run: Res<Run>,
+    canvas: Res<Canvas>,
+    hold: crate::Hold,
+    map: Res<crate::automap::MapMode>,
+    sheets: Option<Res<Sheets>>,
+    view: Res<WeaponView>,
+    mut reach: ResMut<Reach>,
+    cams: Query<&AmbientLight, With<PlayerCamera>>,
+    mut overlays: Query<(&Overlay, &mut ImageNode, &mut Node, &mut Visibility)>,
+) {
+    reach.0.clear();
+    let Some(sheets) = sheets else {
+        return;
+    };
+    let t = time.elapsed_secs();
+    let look = Look::of(&run.floor);
+    let fill = cams
+        .single()
+        .map_or(look.ambient_color, |ambient| ambient.color);
+    let light = place_light(&look, run.floor.place == Place::Ruins, fill, t);
+    // Put the weapon down while a screen covers the view or the map fills
+    // it, and when you fall.
+    let busy = hold.covers_the_view() || *map == crate::automap::MapMode::Full;
+    let able = run.player.is_alive() && !busy;
+    let shimmer = 0.85 + 0.15 * (t * 9.0).sin();
+    let down = view.put_down();
+    let sway = view.sway(t);
+    let in_hand = view.weapon;
+    let size = Vec2::new(canvas.width as f32, canvas.height as f32);
+
+    for (overlay, mut image, mut node, mut visibility) in &mut overlays {
+        // The weapon in hand plays its own attacks; the psionic blade, the
+        // sword's in violet; the bow only its shot. A layer whose weapon is
+        // not swinging stays at rest.
+        let (pose, color) = match *overlay {
+            Overlay::Steel => {
+                let (sheet, frame) = match view.playing {
+                    Some(p) if p.weapon == in_hand => {
+                        (p.attack().sheet, p.frame().unwrap_or(WEAPONS[in_hand].idle))
+                    }
+                    _ => (0, WEAPONS[in_hand].idle),
+                };
+                let settled = ease(view.steel_rest);
+                let pose = Pose {
+                    art: &sheets.weapons[in_hand],
+                    table: &WEAPONS[in_hand],
+                    sheet,
+                    frame,
+                    settled,
+                    aim: 1.0 - settled,
+                    down,
+                };
+                (Some(pose), light.with_alpha(1.0 - view.psionic))
+            }
+            Overlay::Psionic => {
+                let form = &WEAPONS[PSIONIC_FORM];
+                let (sheet, frame) = match view.playing {
+                    Some(p) if p.psionic => (p.attack().sheet, p.frame().unwrap_or(form.idle)),
+                    _ => (0, form.idle),
+                };
+                let settled = ease(view.blade_rest);
+                let pose = Pose {
+                    art: &sheets.weapons[PSIONIC_FORM],
+                    table: form,
+                    sheet,
+                    frame,
+                    settled,
+                    aim: 1.0 - settled,
+                    down,
+                };
+                let glow = Color::srgba(1.0, 1.0, 1.0, view.psionic * shimmer);
+                ((view.psionic > 0.0).then_some(pose), glow)
+            }
+            Overlay::Bow => {
+                let frame = view
+                    .shot
+                    .and_then(|s| BOW.attacks[0].frame_at(s, 0.0, f32::INFINITY));
+                let pose = frame.map(|frame| Pose {
+                    art: &sheets.bow,
+                    table: &BOW,
+                    sheet: 0,
+                    frame,
+                    settled: 0.0,
+                    aim: 1.0,
+                    down: 0.0,
+                });
+                (pose, light)
+            }
+        };
+        let shown = match &pose {
+            Some(_) if able => Visibility::Inherited,
+            _ => Visibility::Hidden,
+        };
+        if *visibility != shown {
+            *visibility = shown;
+        }
+        let Some(pose) = pose else {
+            continue;
+        };
+        let art = &pose.art.sheets[pose.sheet];
+        let psionic = *overlay == Overlay::Psionic;
+        let sheet_image = match (&art.psionic, psionic) {
+            (Some(glow), true) => glow,
+            _ => &art.steel,
+        };
+        if image.image != *sheet_image {
+            image.image = sheet_image.clone();
+        }
+        if let Some(atlas) = image.texture_atlas.as_mut() {
+            if atlas.layout != art.layout {
+                atlas.layout = art.layout.clone();
+            }
+            if atlas.index != pose.frame {
+                atlas.index = pose.frame;
+            }
+        }
+        if image.color != color {
+            image.color = color;
+        }
+
+        // Where the frame goes: see `corner`; the rest pose eased, with the
+        // breath and the step on top, and put down out of view as asked.
+        let fit = art.fits.get(pose.frame).copied().unwrap_or_default();
+        let mut offset = (pose.table.rest + sway) * pose.settled;
+        offset.y += pose.art.drop * pose.down;
+        let at = corner(size, fit, offset, pose.aim).round();
+        let (left, top) = (px(at.x), px(at.y));
+        if node.left != left || node.top != top {
+            node.left = left;
+            node.top = top;
+        }
+        if shown == Visibility::Inherited && color.alpha() > 0.05 {
+            reach.0.push((art.mask.clone(), pose.frame, at.as_ivec2()));
+        }
+    }
+}
+
+/// Where a weapon's idle frame sits at rest on a canvas `canvas` pixels in
+/// size (no sway): its top-left corner, and how it sits.
+#[cfg(test)]
+fn rest_corner(weapon: &Weapon, canvas: Vec2) -> (Vec2, Fit) {
+    let sheet = weapon.sheets[0];
+    let steel = textures::embedded(sheet.png);
+    let fit = padded(&steel, &steel, sheet.grid).1[weapon.idle];
+    (corner(canvas, fit, weapon.rest, 0.0).round(), fit)
+}
+
+/// Every opaque pixel of frame `frame` of a sheet placed with its top-left
+/// corner at `at`, in canvas pixels, within a canvas of `canvas` pixels;
+/// the padding included.
+#[cfg(test)]
+fn placed_pixels(sheet: &Sheet, frame: usize, at: Vec2, canvas: Vec2) -> Vec<(i32, i32)> {
+    let steel = textures::embedded(sheet.png);
+    let (image, _) = padded(&steel, &steel, sheet.grid);
+    let mask = Mask::of(&image, sheet.grid);
+    let cell = (FRAME + PAD).as_ivec2();
+    let at = at.as_ivec2();
+    let mut out = Vec::new();
+    for y in 0..cell.y {
+        for x in 0..cell.x {
+            let p = at + IVec2::new(x, y);
+            let inside = p.x >= 0 && p.y >= 0 && p.x < canvas.x as i32 && p.y < canvas.y as i32;
+            if inside && mask.painted(frame, IVec2::new(x, y)) {
+                out.push((p.x, p.y));
+            }
+        }
+    }
+    out
+}
+
+/// The top row of the weapon at rest on a canvas `canvas` pixels in size,
+/// within the `width` columns at its right edge, or `None` if it shows none
+/// there.
+#[cfg(test)]
+pub(crate) fn rest_top_at_right(weapon: &Weapon, canvas: Vec2, width: i32) -> Option<i32> {
+    let (at, _) = rest_corner(weapon, canvas);
+    placed_pixels(&weapon.sheets[0], weapon.idle, at, canvas)
+        .into_iter()
+        .filter(|&(x, _)| x >= canvas.x as i32 - width)
+        .map(|(_, y)| y)
+        .min()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every table: the weapons in hand and the bow.
+    fn every_weapon() -> impl Iterator<Item = &'static Weapon> {
+        WEAPONS.iter().chain([&BOW])
+    }
+
+    /// The canvases worth looking at: the first, 16:9 at 1080 and 1440 rows,
+    /// the common laptop's, 4:3 at 1080 rows, a 20:9 phone and an ultrawide.
+    const CANVASES: [(u32, u32); 7] = [
+        (960, 720),
+        (1920, 1080),
+        (2560, 1440),
+        (1366, 768),
+        (1440, 1080),
+        (2400, 1080),
+        (3440, 1440),
+    ];
+
+    fn canvases() -> impl Iterator<Item = Vec2> {
+        CANVASES.iter().map(|&(w, h)| {
+            let c = Canvas::for_window(w, h);
+            Vec2::new(c.width as f32, c.height as f32)
+        })
+    }
+
+    #[test]
+    fn every_attack_lands_early_and_is_over_before_the_next() {
+        for weapon in every_weapon() {
+            for attack in weapon.attacks {
+                let what = format!("{} {}", weapon.name, attack.name);
+                // Contact shows by about 110 ms, as the core lands the blow
+                // at the press.
+                let contact = attack.contact_at();
+                assert!(contact <= 0.11 + 1e-6, "{what}: contact at {contact}");
+                let total = attack.duration();
+                assert!(total < weapon.cooldown, "{what}: {total} s outlasts it");
+                // Even after a stagger's hit-stop, it is over in time.
+                let by = weapon.cooldown - END_MARGIN;
+                let end = attack.end(STAGGER_STOP, by);
+                assert!(end <= weapon.cooldown, "{what}: ends at {end}");
+                assert_eq!(attack.frame_at(0.0, 0.0, by), Some(attack.timeline[0].0));
+                assert_eq!(
+                    attack.frame_at(end + 0.001, STAGGER_STOP, by),
+                    None,
+                    "{what}"
+                );
+                // The contact frame shows from contact, for its own time and
+                // the stop.
+                let (frame, secs) = attack.timeline[attack.contact];
+                for stop in [0.0, HIT_STOP, STAGGER_STOP] {
+                    for t in [contact + 0.001, contact + secs + stop - 0.001] {
+                        assert_eq!(attack.frame_at(t, stop, by), Some(frame), "{what} {t}");
+                    }
+                }
+                let sheet = weapon.sheets[attack.sheet];
+                let frames = sheet.grid.0 * sheet.grid.1;
+                assert!(
+                    attack.timeline.iter().all(|f| (f.0 as u32) < frames),
+                    "{what}: a frame off the sheet"
+                );
+            }
+        }
+        assert!((SWORD.attacks[0].contact_at() - 0.11).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_quicker_next_swing_quickens_the_recovery() {
+        let forehand = &SWORD.attacks[0];
+        // As painted when there is time.
+        assert!((forehand.end(0.0, 0.48) - forehand.duration()).abs() < 1e-5);
+        // Quick Hands at its most: over by 0.3 s, at most twice as fast.
+        let quick = forehand.end(0.0, 0.28);
+        assert!(
+            quick < forehand.duration() && quick >= 0.28 - 1e-4,
+            "{quick}"
+        );
+        let (before, after) = forehand.split();
+        assert!(forehand.end(0.0, 0.0) >= before + after / MAX_PACE - 1e-6);
+    }
+
+    #[test]
+    fn no_attack_comes_twice_running_and_runs_repeat() {
+        let sequence = |weapon: usize, seed: u64| {
+            let mut view = WeaponView {
+                weapon,
+                ..default()
+            };
+            (0..200)
+                .map(|_| {
+                    view.strike(false, seed, 0.5);
+                    view.playing.expect("playing").attack
+                })
+                .collect::<Vec<_>>()
+        };
+        for (weapon, table) in WEAPONS.iter().enumerate() {
+            for seed in [1, 5, 99] {
+                let s = sequence(weapon, seed);
+                assert!(s.windows(2).all(|w| w[0] != w[1]), "{}: {s:?}", table.name);
+                for a in 0..table.attacks.len() {
+                    assert!(s.contains(&a), "{}: never {}", table.name, a);
+                }
+                assert_eq!(s, sequence(weapon, seed), "{}: not repeatable", table.name);
+            }
+        }
+        // Each run has its own sequence.
+        assert_ne!(sequence(0, 1)[..20], sequence(0, 2)[..20]);
+        // The scepter's two take turns.
+        let s = sequence(1, 7);
+        assert!(s.windows(2).all(|w| w[0] + w[1] == 1));
+    }
+
+    #[test]
+    fn every_right_hand_gear_has_a_weapon_drawn() {
+        for gear in Gear::ALL.into_iter().filter(|g| g.is_weapon()) {
+            let i = index_of(Some(gear));
+            assert_eq!(
+                WEAPONS[i].gear, gear,
+                "{gear:?} draws as {}",
+                WEAPONS[i].name
+            );
+        }
+        assert_eq!(index_of(None), 0);
+        assert_eq!(WEAPONS[PSIONIC_FORM].gear, Gear::Sword);
+    }
+
+    #[test]
+    fn the_blade_swings_only_frames_it_has_in_violet() {
+        let mut view = WeaponView {
+            weapon: 1,
+            ..default()
+        };
+        let mut seen = Vec::new();
+        for _ in 0..40 {
+            view.strike(true, 3, 0.5);
+            let p = view.playing.expect("playing");
+            assert_eq!(p.weapon, PSIONIC_FORM, "the blade is the sword's shape");
+            assert!(SWORD.sheets[p.attack().sheet].psionic.is_some());
+            seen.push(p.attack);
+        }
+        // Every cut has its violet frames, so the blade varies its blows too.
+        assert!((0..SWORD.attacks.len()).all(|a| seen.contains(&a)));
+        assert!(seen.windows(2).all(|w| w[0] != w[1]));
+    }
+
+    #[test]
+    fn a_chosen_attack_plays_next() {
+        let mut view = WeaponView::default();
+        view.choose("chop");
+        view.strike(false, 1, 0.5);
+        assert_eq!(view.playing.map(|p| p.attack().name), Some("chop"));
+        view.choose("smash");
+        view.strike(false, 1, 0.5);
+        assert_ne!(view.playing.map(|p| p.attack().name), Some("smash"));
+    }
+
+    /// Run frames of `dt` seconds until `secs` have passed, collecting
+    /// what is shown.
+    fn play(view: &mut WeaponView, secs: f32, blade: u8, shown: &mut Vec<Event>) {
+        let dt = 1.0 / 60.0;
+        for _ in 0..(secs / dt).round() as usize {
+            view.take_in(&[], dt, blade, 1, 0.5, shown);
+        }
+    }
+
+    #[test]
+    fn a_blow_is_seen_when_the_weapon_lands_it_once() {
+        let at = GridPos::new(3, 1);
+        let kill = [
+            Event::Swung { hit: Some(4) },
+            Event::EnemyHurt {
+                id: 4,
+                damage: 3,
+                staggered: true,
+            },
+            Event::EnemyDied { id: 4, at },
+            Event::GoldDropped { at, amount: 5 },
+            Event::GainedXp { xp: 2 },
+            // The next command's: shown at once.
+            Event::Moved { from: at, to: at },
+        ];
+        let mut view = WeaponView::default();
+        let mut shown = Vec::new();
+        view.take_in(&kill, 1.0 / 60.0, 0, 1, 0.5, &mut shown);
+        assert_eq!(shown, [kill[0], kill[5]]);
+        // Its gold lies unseen until then.
+        assert!(view.hides_loot_at(at) && !view.hides_loot_at(GridPos::new(9, 9)));
+        let contact = view.playing.expect("swinging").attack().contact_at();
+        // Nothing more until the contact frame.
+        play(&mut view, contact - 0.02, 0, &mut shown);
+        assert_eq!(shown.len(), 2);
+        play(&mut view, 0.04, 0, &mut shown);
+        assert_eq!(shown[2..], kill[1..5]);
+        assert!(!view.hides_loot_at(at));
+        // The contact frame holds for a stagger's hit-stop.
+        let p = view.playing.expect("still swinging");
+        assert_eq!(p.stop, STAGGER_STOP);
+        assert_eq!(p.frame(), Some(p.attack().timeline[p.attack().contact].0));
+        // And it is never shown again.
+        play(&mut view, 1.0, 0, &mut shown);
+        assert_eq!(shown.len(), 6);
+        assert!(!view.attacking());
+    }
+
+    #[test]
+    fn the_blow_is_seen_on_the_frame_its_contact_shows() {
+        let dt = 1.0 / 60.0;
+        for (weapon, table) in WEAPONS.iter().enumerate() {
+            for (a, attack) in table.attacks.iter().enumerate() {
+                let mut view = WeaponView {
+                    weapon,
+                    ..default()
+                };
+                let mut shown = Vec::new();
+                view.choose(attack.name);
+                let hurt = Event::EnemyHurt {
+                    id: 2,
+                    damage: 1,
+                    staggered: false,
+                };
+                // The run's first frame, then the swing.
+                view.take_in(&[], dt, 0, 1, 0.5, &mut shown);
+                view.take_in(
+                    &[Event::Swung { hit: Some(2) }, hurt],
+                    dt,
+                    0,
+                    1,
+                    1.0,
+                    &mut shown,
+                );
+                assert_eq!(view.playing.map(|p| p.attack), Some(a));
+                let contact = attack.timeline[attack.contact].0;
+                for _ in 0..30 {
+                    let seen = shown.contains(&hurt);
+                    let showing = view.playing.and_then(|p| p.frame());
+                    assert_eq!(seen, showing == Some(contact) || seen, "{}", attack.name);
+                    if showing == Some(contact) {
+                        assert!(seen, "{}: contact shown, blow not seen", attack.name);
+                        break;
+                    }
+                    assert!(!seen, "{}: blow seen before contact", attack.name);
+                    view.take_in(&[], dt, 0, 1, 1.0, &mut shown);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_swing_shows_the_last_blow_first() {
+        let first = [
+            Event::Swung { hit: Some(1) },
+            Event::EnemyHurt {
+                id: 1,
+                damage: 2,
+                staggered: false,
+            },
+        ];
+        let second = [
+            Event::Swung { hit: Some(1) },
+            Event::EnemyHurt {
+                id: 1,
+                damage: 2,
+                staggered: false,
+            },
+        ];
+        let mut view = WeaponView::default();
+        let mut shown = Vec::new();
+        view.take_in(&first, 0.01, 0, 1, 0.5, &mut shown);
+        view.take_in(&second, 0.01, 0, 1, 0.5, &mut shown);
+        assert_eq!(shown, [first[0], first[1], second[0]]);
+        // A miss holds nothing back, and a swap or a shot never loses a
+        // blow: it is seen on time.
+        let mut view = WeaponView::default();
+        let mut shown = Vec::new();
+        view.take_in(&[Event::Swung { hit: None }], 0.01, 0, 1, 0.5, &mut shown);
+        assert!(view.blow.is_none());
+        view.take_in(&first, 0.01, 0, 1, 0.5, &mut shown);
+        view.take_in(
+            &[Event::Swapped {
+                weapon: Gear::Scepter,
+            }],
+            0.01,
+            0,
+            1,
+            0.5,
+            &mut shown,
+        );
+        play(&mut view, 0.2, 0, &mut shown);
+        assert_eq!(
+            shown
+                .iter()
+                .filter(|e| matches!(e, Event::EnemyHurt { .. }))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn the_blades_last_swing_fades_when_it_lands() {
+        let last = [Event::Swung { hit: None }, Event::BladeFaded];
+        let mut view = WeaponView::default();
+        let mut shown = Vec::new();
+        view.take_in(&last, 0.01, 0, 1, 0.5, &mut shown);
+        let p = view.playing.expect("swinging");
+        assert!(p.psionic, "the blade swings its last");
+        assert_eq!(shown, [last[0]]);
+        play(&mut view, 0.15, 0, &mut shown);
+        assert_eq!(shown, last);
+    }
+
+    #[test]
+    fn only_the_layer_that_swings_leaves_its_rest() {
+        let dt = 1.0 / 60.0;
+        let mut shown = Vec::new();
+        // The scepter in hand, the blade swinging: the scepter stays at
+        // rest throughout, the blade lifts and settles back after.
+        let mut view = WeaponView {
+            weapon: 1,
+            ..default()
+        };
+        view.take_in(&[], dt, 1, 1, 0.5, &mut shown);
+        view.take_in(&[Event::Swung { hit: None }], dt, 1, 1, 0.5, &mut shown);
+        play(&mut view, 0.1, 1, &mut shown);
+        assert_eq!(view.steel_rest, 1.0, "the scepter moved");
+        assert_eq!(view.blade_rest, 0.0, "the blade did not lift");
+        play(&mut view, 0.6, 0, &mut shown);
+        assert!(!view.attacking());
+        assert_eq!((view.steel_rest, view.blade_rest), (1.0, 1.0));
+        // The sword swinging while the blade forms: the blade stays at rest.
+        let mut view = WeaponView::default();
+        view.take_in(&[], dt, 0, 1, 0.5, &mut shown);
+        view.take_in(&[Event::Swung { hit: None }], dt, 0, 1, 0.5, &mut shown);
+        play(&mut view, 0.1, 0, &mut shown);
+        assert_eq!((view.steel_rest, view.blade_rest), (0.0, 1.0));
+        // A change of weapons or a shot mid-swing: back at rest at once,
+        // so it goes down from there.
+        let shot = Event::Launched {
+            id: 0,
+            missile: Missile::Arrow,
+            from: GridPos::new(1, 1),
+            dir: zrpg_core::Facing::North,
+        };
+        let swap = Event::Swapped {
+            weapon: Gear::Scepter,
+        };
+        for cut in [shot, swap] {
+            view.take_in(&[Event::Swung { hit: None }], dt, 0, 1, 0.5, &mut shown);
+            play(&mut view, 0.1, 0, &mut shown);
+            assert_eq!(view.steel_rest, 0.0);
+            view.take_in(&[cut], dt, 0, 1, 0.5, &mut shown);
+            assert!(!view.attacking());
+            assert_eq!((view.steel_rest, view.blade_rest), (1.0, 1.0), "{cut:?}");
+            play(&mut view, 1.0, 0, &mut shown);
+        }
+    }
+
+    #[test]
+    fn changing_weapons_and_shooting_put_the_weapon_down_and_back() {
+        let mut view = WeaponView::default();
+        let mut shown = Vec::new();
+        let swap = [Event::Swapped {
+            weapon: Gear::Scepter,
+        }];
+        view.take_in(&swap, 0.0, 0, 1, 0.5, &mut shown);
+        play(&mut view, tuning::SWAP_SECS / 2.0, 0, &mut shown);
+        assert!(view.put_down() > 0.95);
+        play(&mut view, tuning::SWAP_SECS / 2.0 + 0.02, 0, &mut shown);
+        assert_eq!(view.put_down(), 0.0);
+        // The bow: the weapon in hand is out of view on the shot's own
+        // frame, and up again after.
+        let shot = [Event::Launched {
+            id: 0,
+            missile: Missile::Arrow,
+            from: GridPos::new(1, 1),
+            dir: zrpg_core::Facing::North,
+        }];
+        view.take_in(&shot, 0.0, 0, 1, 0.5, &mut shown);
+        assert_eq!(view.put_down(), 1.0);
+        assert!(view.drawing_the_bow());
+        play(&mut view, BOW.attacks[0].contact_at() + 0.01, 0, &mut shown);
+        assert!(!view.drawing_the_bow(), "loosed");
+        assert_eq!(view.put_down(), 1.0);
+        play(
+            &mut view,
+            BOW.attacks[0].duration() + RAISE_SECS,
+            0,
+            &mut shown,
+        );
+        assert_eq!(view.put_down(), 0.0);
+        assert!(view.shot.is_none());
+    }
+
+    #[test]
+    fn the_bow_is_loosed_as_the_arrow_flies() {
+        // The release shows within three frames of the press.
+        assert!(BOW.attacks[0].contact_at() <= 0.05);
+    }
+
+    #[test]
+    fn every_weapon_rests_low_at_the_right_off_the_vanishing_point() {
+        for weapon in &WEAPONS {
+            for canvas in canvases() {
+                let what = format!("{} on {canvas}", weapon.name);
+                let (at, _) = rest_corner(weapon, canvas);
+                let pixels = placed_pixels(&weapon.sheets[0], weapon.idle, at, canvas);
+                assert!(pixels.len() > 600, "{what}: hardly shows");
+                let centre = canvas / 2.0;
+                // Below the view's centre, the tip or the head too, and
+                // right of where a creature ahead stands.
+                let top = pixels.iter().map(|p| p.1).min().unwrap_or(0);
+                assert!(top as f32 > centre.y, "{what}: from row {top}");
+                let left = pixels.iter().map(|p| p.0).min().unwrap_or(0);
+                assert!(left as f32 > centre.x + 40.0, "{what}: from column {left}");
+                // Held from below: it reaches the bottom edge.
+                let bottom = pixels.iter().map(|p| p.1).max().unwrap_or(0);
+                assert_eq!(bottom, canvas.y as i32 - 1, "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn frames_run_off_where_they_should() {
+        let fits = |weapon: &Weapon, sheet: usize| {
+            let s = weapon.sheets[sheet];
+            let steel = textures::embedded(s.png);
+            padded(&steel, &steel, s.grid).1
+        };
+        let steel = textures::embedded(SWORD.sheets[0].png);
+        assert_eq!(idle_top(&steel, SWORD.sheets[0].grid, SWORD.idle), Some(78));
+        let kit = fits(&SWORD, 0);
+        assert_eq!(kit.len(), 12);
+        // The follow-through and the finish leave by the left.
+        assert!(kit[5].at_left() && kit[6].at_left());
+        for i in [0, 1, 2, 3, 4, 7, 8, 9, 10, 11] {
+            assert!(!kit[i].at_left() && !kit[i].top, "frame {i}");
+        }
+        // The wind-up's fist runs off the right: it stays at the edge. The
+        // rest, the contact and the recovery move in.
+        assert!(!kit[2].aims);
+        for i in [0, 1, 3, 4, 8, 9, 10, 11] {
+            assert!(kit[i].aims, "frame {i}");
+        }
+        let moves = fits(&SWORD, 1);
+        // The backhand's wind-up comes from the left; its follow-through
+        // leaves by the top right, blade first.
+        assert!(moves[1].at_left() && !moves[3].aims);
+        // The chop's raise runs off the top and rises on a taller canvas.
+        assert!(moves[4].top && moves[4].rises && moves[4].aims);
+        let scepter = fits(&SCEPTER, 0);
+        assert!(scepter[6].at_left());
+        // The smash's raise runs off the top too; the sweep's wind-up
+        // has the head at the right edge.
+        assert!(scepter[1].top && scepter[1].rises);
+        assert!(!scepter[4].aims);
+        // The bow's first frame is empty: nothing at rest.
+        let bow = textures::embedded(BOW.sheets[0].png);
+        assert_eq!(idle_top(&bow, BOW.sheets[0].grid, BOW.idle), None);
+    }
+
+    #[test]
+    fn no_painted_edge_ever_shows() {
+        // Wherever a frame goes, on any canvas, mid-swing or at rest, where
+        // its painting runs off an edge of the frame that edge is beyond
+        // the canvas's, or the padding carries the arm on to it.
+        for weapon in every_weapon() {
+            for (s, sheet) in weapon.sheets.iter().enumerate() {
+                let steel = textures::embedded(sheet.png);
+                let (_, fits) = padded(&steel, &steel, sheet.grid);
+                for (frame, fit) in fits.iter().enumerate() {
+                    for canvas in canvases() {
+                        for (offset, aim) in [(Vec2::ZERO, 1.0), (weapon.rest, 0.0)] {
+                            let at = corner(canvas, *fit, offset, aim);
+                            let what =
+                                format!("{} sheet {s} frame {frame} on {canvas}", weapon.name);
+                            let pad = PAD.as_vec2();
+                            if fit.top {
+                                assert!(at.y <= 0.0, "{what}: its top at {}", at.y);
+                            }
+                            if fit.left {
+                                assert!(at.x <= 0.0, "{what}: its left at {}", at.x);
+                            }
+                            if fit.right {
+                                let reach =
+                                    at.x + FRAME.x as f32 + if fit.aims { pad.x } else { 0.0 };
+                                assert!(reach >= canvas.x, "{what}: right edge at {reach}");
+                            }
+                            if fit.bottom {
+                                let reach =
+                                    at.y + FRAME.y as f32 + if fit.rises { pad.y } else { 0.0 };
+                                assert!(reach >= canvas.y, "{what}: bottom edge at {reach}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_blow_lands_at_the_centre_on_any_canvas() {
+        // Mid-swing, each attack's contact frame has the weapon across the
+        // canvas's middle columns (centre +- 40), where a creature a square
+        // ahead stands, on wide canvases as on the first.
+        for weapon in &WEAPONS {
+            for attack in weapon.attacks {
+                let sheet = &weapon.sheets[attack.sheet];
+                let frame = attack.timeline[attack.contact].0;
+                let steel = textures::embedded(sheet.png);
+                let fit = padded(&steel, &steel, sheet.grid).1[frame];
+                assert!(
+                    fit.aims,
+                    "{} {}: stays at the edge",
+                    weapon.name, attack.name
+                );
+                for canvas in canvases() {
+                    let at = corner(canvas, fit, Vec2::ZERO, 1.0).round();
+                    let middle = placed_pixels(sheet, frame, at, canvas)
+                        .into_iter()
+                        .filter(|&(x, y)| {
+                            (x as f32 - canvas.x / 2.0).abs() <= 40.0
+                                && (y as f32) < canvas.y - 16.0
+                        })
+                        .count();
+                    assert!(
+                        middle > 150,
+                        "{} {} on {canvas}: {middle} px in the middle",
+                        weapon.name,
+                        attack.name
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_padding_carries_the_arm_on() {
+        // The forehand's contact, moved in on a 20:9 canvas: its sleeve
+        // still reaches the canvas's right edge.
+        let sheet = &SWORD.sheets[0];
+        let steel = textures::embedded(sheet.png);
+        let fit = padded(&steel, &steel, sheet.grid).1[4];
+        let canvas = Vec2::new(480.0, 216.0);
+        let at = corner(canvas, fit, Vec2::ZERO, 1.0);
+        assert_eq!(at.x, 80.0);
+        let pixels = placed_pixels(sheet, 4, at, canvas);
+        assert!(pixels.iter().any(|&(x, _)| x == 479), "the arm stops short");
+        // And the chop's raise, up on a taller canvas: down to its bottom.
+        let sheet = &SWORD.sheets[1];
+        let steel = textures::embedded(sheet.png);
+        let fit = padded(&steel, &steel, sheet.grid).1[4];
+        let canvas = Vec2::new(456.0, 256.0);
+        let at = corner(canvas, fit, Vec2::ZERO, 1.0);
+        assert_eq!(at.y, 0.0);
+        let pixels = placed_pixels(sheet, 4, at, canvas);
+        assert!(pixels.iter().any(|&(_, y)| y == 255), "the arm stops short");
+        assert!(pixels.iter().any(|&(_, y)| y == 0), "the blade stops short");
+    }
+
+    #[test]
+    fn the_reach_is_where_the_frame_is_painted() {
+        let sheet = &SWORD.sheets[0];
+        let steel = textures::embedded(sheet.png);
+        let (image, _) = padded(&steel, &steel, sheet.grid);
+        let mask = Arc::new(Mask::of(&image, sheet.grid));
+        // The kit's draw-back at the first canvas: its fist high at the
+        // right, its point near the top.
+        let reach = Reach(vec![(mask, 1, IVec2::ZERO)]);
+        assert!(reach.covers(Rect::new(290.0, 180.0, 318.0, 200.0)) > 100);
+        assert_eq!(reach.covers(Rect::new(0.0, 0.0, 100.0, 100.0)), 0);
+    }
+
+    #[test]
+    fn light_is_steady_and_coloured_by_the_place() {
+        let crypt = Look::stage(zrpg_core::Theme::Crypt);
+        let lit = place_light(&crypt, false, crypt.ambient_color, 0.0).to_linear();
+        // Warm, as the candles burn, and bright: never the dim brown of a
+        // small torch's share.
+        assert!(lit.red > lit.blue, "{lit:?}");
+        assert!(lit.luminance() > 0.7, "{lit:?}");
+        // The same in every stage, whatever torch is in your hand.
+        for theme in zrpg_core::Theme::ALL {
+            let look = Look::stage(theme);
+            let c = place_light(&look, false, look.ambient_color, 0.0).to_linear();
+            assert!(c.luminance() > 0.7, "{theme:?}: {c:?}");
+        }
+        assert_eq!(place_light(&Look::RUINS, true, Color::WHITE, 3.0), SUNLIT);
+    }
+}

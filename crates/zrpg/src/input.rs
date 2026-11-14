@@ -74,12 +74,15 @@ pub enum Action {
     Gear,
     /// Loose an arrow.
     Shoot,
+    /// Change weapons. On a pad, the right trigger: every button had a use,
+    /// and Attack had two (A and RT), so it gave up the trigger.
+    Swap,
     /// Pause or resume (Esc).
     Pause,
 }
 
 impl Action {
-    pub const ALL: [Action; 21] = [
+    pub const ALL: [Action; 22] = [
         Action::Forward,
         Action::Back,
         Action::StrafeLeft,
@@ -100,6 +103,7 @@ impl Action {
         Action::Spell6,
         Action::Gear,
         Action::Shoot,
+        Action::Swap,
         Action::Pause,
     ];
 
@@ -115,7 +119,7 @@ impl Action {
         Action::Spell6,
     ];
 
-    fn keys(self) -> &'static [KeyCode] {
+    pub(crate) fn keys(self) -> &'static [KeyCode] {
         use KeyCode::*;
         match self {
             Action::Forward => &[KeyW, ArrowUp, Numpad8],
@@ -124,7 +128,7 @@ impl Action {
             Action::StrafeRight => &[KeyD, Numpad6, android::R1],
             Action::TurnLeft => &[KeyQ, ArrowLeft, Numpad7],
             Action::TurnRight => &[KeyE, ArrowRight, Numpad9],
-            Action::Attack => &[Space, KeyF, Numpad5, Numpad0, android::A, android::R2],
+            Action::Attack => &[Space, KeyF, Numpad5, Numpad0, android::A],
             Action::Restart => &[KeyR, android::SELECT],
             Action::Auto => &[KeyP, android::Y],
             Action::Mute => &[KeyM],
@@ -138,11 +142,12 @@ impl Action {
             Action::Spell6 => &[KeyG],
             Action::Gear => &[KeyI, android::START],
             Action::Shoot => &[KeyV, android::X],
+            Action::Swap => &[KeyT, android::R2],
             Action::Pause => &[Escape],
         }
     }
 
-    fn buttons(self) -> &'static [GamepadButton] {
+    pub(crate) fn buttons(self) -> &'static [GamepadButton] {
         use GamepadButton::*;
         match self {
             Action::Forward => &[DPadUp],
@@ -151,7 +156,7 @@ impl Action {
             Action::StrafeRight => &[RightTrigger],
             Action::TurnLeft => &[DPadLeft],
             Action::TurnRight => &[DPadRight],
-            Action::Attack => &[South, RightTrigger2],
+            Action::Attack => &[South],
             Action::Restart => &[Select],
             Action::Auto => &[North],
             Action::Mute => &[],
@@ -159,6 +164,7 @@ impl Action {
             Action::Spell1 => &[East],
             Action::Gear => &[Start],
             Action::Shoot => &[West],
+            Action::Swap => &[RightTrigger2],
             Action::Spell4 => &[RightThumb],
             Action::Spell5 => &[LeftThumb],
             Action::Item1 | Action::Spell2 | Action::Spell3 | Action::Spell6 | Action::Pause => &[],
@@ -193,7 +199,7 @@ impl Action {
     }
 
     /// Left stick moves/turns, right stick strafes. Returns `(axis, sign)`.
-    fn stick(self) -> Option<(GamepadAxis, f32)> {
+    pub(crate) fn stick(self) -> Option<(GamepadAxis, f32)> {
         use GamepadAxis::*;
         match self {
             Action::Forward => Some((LeftStickY, 1.0)),
@@ -221,6 +227,7 @@ fn key_name(key: KeyCode) -> &'static str {
         KeyE => "E",
         KeyF => "F",
         KeyG => "G",
+        KeyH => "H",
         KeyI => "I",
         KeyM => "M",
         KeyN => "N",
@@ -228,6 +235,7 @@ fn key_name(key: KeyCode) -> &'static str {
         KeyQ => "Q",
         KeyR => "R",
         KeyS => "S",
+        KeyT => "T",
         KeyV => "V",
         KeyW => "W",
         KeyX => "X",

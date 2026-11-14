@@ -3,7 +3,7 @@
 //! This draws whatever is in the air, leaving from the off hand and flying
 //! true down the line: arrows, magic hammers (tumbling end over end, out
 //! and home again) and barrage sparks (a spray of little glowing motes).
-//! It also keeps the bow's slot on the HUD (left of the spells) with the
+//! It also keeps the bow's slot on the HUD (under the spells) with the
 //! arrows left.
 //!
 //! The arrow and hammer are built from a few simple shapes here; the icons
@@ -19,7 +19,6 @@ use zrpg_core::{Command, Event};
 use crate::atmosphere::Look;
 use crate::input::{Action, Actions};
 use crate::level::{GroundHeights, cell_center};
-use crate::view::PlayerCamera;
 use crate::{Frame, GameEvent, Run, publish, textures};
 
 const BOW_PNG: &[u8] = include_bytes!("../assets/equipment/gear/bow.png");
@@ -39,7 +38,7 @@ pub struct ArcheryPlugin;
 impl Plugin for ArcheryPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, load)
-            .add_systems(PostStartup, spawn_slot)
+            .add_systems(PostStartup, spawn_slot.after(crate::hud::spawn_hud))
             .add_systems(
                 Update,
                 shoot.after(crate::auto::think).before(Frame::Command),
@@ -138,14 +137,18 @@ pub(crate) fn shoot(
     publish(&mut buf, &mut writer);
 }
 
-/// Keep one missile for each flight in the core, where it has got to.
+/// Keep one missile for each flight in the core, where it has got to. An
+/// arrow shows once the bow is seen loosed (`weapon_view`), a moment after
+/// the core looses it, so the arrow on the string and the one in the air
+/// never show together.
 fn fly(
     mut commands: Commands,
     run: Res<Run>,
+    hands: Res<crate::weapon_view::WeaponView>,
     assets: Res<ArrowAssets>,
     ground: Res<GroundHeights>,
     arrows: Query<(Entity, &ArrowInFlight)>,
-    mut transforms: Query<&mut Transform, With<ArrowInFlight>>,
+    mut transforms: Query<(&mut Transform, &mut Visibility), With<ArrowInFlight>>,
 ) {
     for (entity, arrow) in &arrows {
         if !run.flights.iter().any(|f| f.id == arrow.0) {
@@ -153,7 +156,13 @@ fn fly(
         }
     }
     let eye = Look::of(&run.floor).eye_height - FLIGHT_DROP;
+    let loosed = !hands.drawing_the_bow();
     for f in &run.flights {
+        let seen = if matches!(f.missile, Missile::Arrow) && !loosed {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
         let (dx, dz) = f.dir.delta();
         let dir = Vec3::new(dx as f32, 0.0, dz as f32);
         let right = dir.cross(Vec3::Y);
@@ -181,12 +190,15 @@ fn fly(
             }
         }
         if let Some((entity, _)) = arrows.iter().find(|(_, a)| a.0 == f.id) {
-            if let Ok(mut t) = transforms.get_mut(entity) {
+            if let Ok((mut t, mut visibility)) = transforms.get_mut(entity) {
                 *t = place;
+                if *visibility != seen {
+                    *visibility = seen;
+                }
             }
             continue;
         }
-        let mut flying = commands.spawn((ArrowInFlight(f.id), place, Visibility::default()));
+        let mut flying = commands.spawn((ArrowInFlight(f.id), place, seen));
         match f.missile {
             Missile::Arrow => {}
             Missile::Hammer => {
@@ -257,88 +269,30 @@ struct BowShade;
 #[derive(Component)]
 struct ArrowCount;
 
-/// The bow's slot, left of the spell bar: the bow, its key, the arrows left.
+/// The bow's slot, under the spells in the HUD's ability column
+/// (`hud.rs`): the bow, its key, the arrows left.
 fn spawn_slot(
     mut commands: Commands,
-    cams: Query<Entity, With<PlayerCamera>>,
+    wells: Query<Entity, With<crate::hud::BowWell>>,
     assets: Res<ArrowAssets>,
 ) {
-    let Ok(cam) = cams.single() else {
+    let Ok(column) = wells.single() else {
         return;
     };
-    // The spell slots (ICON + 4 each, with gaps of 3), then a little room.
-    let spells = zrpg_core::Spell::ALL.len() as f32;
-    let right = 6.0 + spells * (ICON + 4.0) + (spells - 1.0) * 3.0 + 6.0;
-    let tiny = |text: &str, color: Color, place: Node| {
-        (
-            Text::new(text),
-            TextFont {
-                font_size: FontSize::Px(6.0),
-                ..default()
-            },
-            TextColor(color),
-            TextShadow {
-                offset: Vec2::new(1.0, 1.0),
-                color: Color::srgba(0.0, 0.0, 0.0, 0.85),
-            },
-            place,
-        )
-    };
-    commands
-        .spawn((
-            BowSlot,
-            UiTargetCamera(cam),
-            Node {
-                position_type: PositionType::Absolute,
-                right: px(right),
-                bottom: px(6),
-                width: px(ICON + 4.0),
-                height: px(ICON + 4.0),
-                padding: UiRect::all(px(1)),
-                border: UiRect::all(px(1)),
-                ..default()
-            },
-            BorderColor::all(Color::srgba(0.9, 0.75, 0.5, 0.45)),
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.45)),
-        ))
-        .with_children(|slot| {
-            slot.spawn((BowIcon, ImageNode::new(assets.bow_icon.clone())));
-            slot.spawn((
-                BowShade,
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(1),
-                    right: px(1),
-                    bottom: px(1),
-                    height: px(0),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
-            ));
-            slot.spawn(tiny(
-                "V",
-                Color::srgb(0.95, 0.85, 0.65),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(0),
-                    top: px(0),
-                    ..default()
-                },
-            ));
-            slot.spawn((
-                ArrowCount,
-                tiny(
-                    "",
-                    Color::WHITE,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        right: px(0),
-                        bottom: px(-2),
-                        ..default()
-                    },
-                ),
-            ));
+    commands.entity(column).with_children(|column| {
+        column.spawn(crate::hud::key_row()).with_children(|row| {
+            row.spawn(crate::hud::key_beside("V"));
+            row.spawn((BowSlot, crate::hud::well()))
+                .with_children(|slot| {
+                    slot.spawn((
+                        BowIcon,
+                        ImageNode::new(assets.bow_icon.clone()).with_color(crate::hud::ICON_TINT),
+                    ));
+                    slot.spawn(crate::hud::cooldown_shade(BowShade));
+                    slot.spawn(crate::hud::corner_count(ArrowCount));
+                });
         });
+    });
 }
 
 /// Arrows left; dim with none; shade while the bow is drawn again.
@@ -351,9 +305,9 @@ fn update_slot(
     let p = &run.player;
     for mut image in &mut icon {
         let tint = if p.arrows > 0 {
-            Color::WHITE
+            crate::hud::ICON_TINT
         } else {
-            Color::srgba(0.45, 0.45, 0.55, 0.8)
+            crate::hud::ICON_SPENT
         };
         if image.color != tint {
             image.color = tint;

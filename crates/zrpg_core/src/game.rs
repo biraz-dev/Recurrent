@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use crate::archery::{Flight, Missile, tuning as arrow_tuning};
 use crate::dungeon::{Floor, GenParams, Place};
 use crate::enemy::{Enemy, EnemyId, EnemyKind, EnemyState, tuning as enemy_tuning};
-use crate::equipment::Equipment;
+use crate::equipment::{Equipment, Gear, Slot};
 use crate::grid::{Facing, GridPos, Step, Turn};
 use crate::items::{Bag, Item, tuning as item_tuning};
 use crate::map::Tile;
@@ -24,10 +24,21 @@ pub mod tuning {
     pub const MAX_ENERGY: f32 = 10.0;
     /// Energy regained per second.
     pub const ENERGY_REGEN: f32 = 2.0;
+    /// The sword's swing: its Chi, the seconds until the next, its damage.
     pub const ATTACK_COST: f32 = 3.0;
     pub const ATTACK_COOLDOWN: f32 = 0.5;
     pub const DAMAGE_MIN: i32 = 2;
     pub const DAMAGE_MAX: i32 = 4;
+    /// The gilded scepter's, beside the sword's: heavier, so a swing costs a
+    /// little more Chi and the next comes later, but it lands half as hard
+    /// again, and a blow during a wind-up staggers this much longer.
+    pub const SCEPTER_COST: f32 = 3.5;
+    pub const SCEPTER_COOLDOWN: f32 = 0.75;
+    pub const SCEPTER_DAMAGE_MIN: i32 = 3;
+    pub const SCEPTER_DAMAGE_MAX: i32 = 6;
+    pub const SCEPTER_STAGGER: f32 = 0.35;
+    /// Seconds to change weapons, during which you cannot swing.
+    pub const SWAP_SECS: f32 = 0.25;
     /// Health restored on reaching a new floor: a small reward for pressing on.
     pub const DESCEND_HEAL: i32 = 5;
 }
@@ -65,6 +76,8 @@ pub enum Command {
     Cast(Spell),
     /// Loose an arrow straight ahead.
     Shoot,
+    /// Change weapons: the spare into the right hand.
+    Swap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,6 +236,10 @@ pub enum Event {
     ArrowsTaken {
         amount: u32,
     },
+    /// Changed weapons: `weapon` is now in hand.
+    Swapped {
+        weapon: Gear,
+    },
 }
 
 /// Why an item was kept rather than used.
@@ -301,13 +318,33 @@ impl Player {
         self.perks.count(perk)
     }
 
+    /// The weapon in your right hand.
+    pub fn weapon(&self) -> Option<Gear> {
+        self.equipment.get(Slot::RightHand)
+    }
+
+    /// Whether the next swing is the scepter's (the psionic blade, while it
+    /// lasts, swings as lightly as the sword).
+    pub fn swings_the_scepter(&self) -> bool {
+        self.blade == 0 && self.weapon() == Some(Gear::Scepter)
+    }
+
     pub fn attack_cost(&self) -> f32 {
-        tuning::ATTACK_COST - perk_tuning::LIGHT_BLADE_COST * self.stacks(Perk::LightBlade) as f32
+        let cost = if self.swings_the_scepter() {
+            tuning::SCEPTER_COST
+        } else {
+            tuning::ATTACK_COST
+        };
+        cost - perk_tuning::LIGHT_BLADE_COST * self.stacks(Perk::LightBlade) as f32
     }
 
     pub fn attack_cooldown_secs(&self) -> f32 {
-        tuning::ATTACK_COOLDOWN
-            - perk_tuning::QUICK_HANDS_COOLDOWN * self.stacks(Perk::QuickHands) as f32
+        let cooldown = if self.swings_the_scepter() {
+            tuning::SCEPTER_COOLDOWN
+        } else {
+            tuning::ATTACK_COOLDOWN
+        };
+        cooldown - perk_tuning::QUICK_HANDS_COOLDOWN * self.stacks(Perk::QuickHands) as f32
     }
 
     fn energy_regen(&self) -> f32 {
@@ -328,8 +365,8 @@ impl Player {
         self.hp > 0
     }
 
-    /// The least and most a swing does, before Crushing Blow: the sword's,
-    /// or the psionic blade's while it lasts.
+    /// The least and most a swing does, before Crushing Blow: the weapon
+    /// in hand's, or the psionic blade's while it lasts.
     pub fn swing_damage(&self) -> (i32, i32) {
         let edge = self.stacks(Perk::KeenEdge) as i32;
         if self.blade > 0 {
@@ -338,8 +375,22 @@ impl Player {
                 spell_tuning::BLADE_DAMAGE_MIN + edge + bonus,
                 spell_tuning::BLADE_DAMAGE_MAX + edge + bonus,
             )
+        } else if self.swings_the_scepter() {
+            (
+                tuning::SCEPTER_DAMAGE_MIN + edge,
+                tuning::SCEPTER_DAMAGE_MAX + edge,
+            )
         } else {
             (tuning::DAMAGE_MIN + edge, tuning::DAMAGE_MAX + edge)
+        }
+    }
+
+    /// Seconds a swing adds to a stagger: the scepter's weight.
+    fn swing_stagger(&self) -> f32 {
+        if self.swings_the_scepter() {
+            tuning::SCEPTER_STAGGER
+        } else {
+            0.0
         }
     }
 
@@ -600,6 +651,20 @@ impl Game {
             Command::UseItem(item) => self.use_item(item, out),
             Command::Cast(spell) => self.cast(spell, out),
             Command::Shoot => self.shoot(out),
+            Command::Swap => self.swap(out),
+        }
+    }
+
+    /// Change weapons. The new one takes a moment to come up: no swing
+    /// until it has.
+    fn swap(&mut self, out: &mut Vec<Event>) {
+        let p = &mut self.player;
+        if !p.equipment.swap_weapons() {
+            return;
+        }
+        p.attack_cooldown = p.attack_cooldown.max(tuning::SWAP_SECS);
+        if let Some(weapon) = p.weapon() {
+            out.push(Event::Swapped { weapon });
         }
     }
 
@@ -618,6 +683,7 @@ impl Game {
         }
         p.attack_cooldown = p.attack_cooldown_secs();
         let (low, high) = p.swing_damage();
+        let heft = p.swing_stagger();
         // Every swing wears the blade, hit or miss.
         p.blade = p.blade.saturating_sub(1);
         let fades = psionic && p.blade == 0;
@@ -644,23 +710,23 @@ impl Game {
         out.push(Event::Swung {
             hit: Some(self.enemies[i].id),
         });
-        self.hurt_enemy(i, damage, out);
+        self.hurt_enemy(i, damage, heft, out);
         if fades {
             out.push(Event::BladeFaded);
         }
     }
 
     /// Hurt enemy `i`: a hit wakes it, a hit during its wind-up staggers
-    /// it, and a killing hit leaves loot and gives XP. Returns whether it
-    /// died (and so left the list).
-    fn hurt_enemy(&mut self, i: usize, damage: i32, out: &mut Vec<Event>) -> bool {
+    /// it (for `heft` seconds more than usual), and a killing hit leaves
+    /// loot and gives XP. Returns whether it died (and so left the list).
+    fn hurt_enemy(&mut self, i: usize, damage: i32, heft: f32, out: &mut Vec<Event>) -> bool {
         let concussion = self.player.stacks(Perk::Concussion) as f32 * perk_tuning::CONCUSSION_SECS;
         let enemy = &mut self.enemies[i];
         enemy.hp -= damage;
         let staggered = enemy.is_winding_up();
         if staggered {
             enemy.state = EnemyState::Recover {
-                left: enemy_tuning::STAGGER + concussion,
+                left: enemy_tuning::STAGGER + concussion + heft,
             };
         } else if enemy.state == EnemyState::Dormant {
             enemy.state = EnemyState::Chasing;
@@ -840,7 +906,7 @@ impl Game {
                 ) + bonus
             }
         };
-        self.hurt_enemy(e, damage, out);
+        self.hurt_enemy(e, damage, 0.0, out);
         match f.missile {
             Missile::Arrow if self.rng.chance(arrow_tuning::KEPT_HIT_PERCENT) => {
                 self.leave(Drop {
@@ -1054,7 +1120,7 @@ impl Game {
                 at,
                 order: order as u8,
             });
-            self.hurt_enemy(i, damage, out);
+            self.hurt_enemy(i, damage, 0.0, out);
         }
     }
 
@@ -1389,6 +1455,132 @@ mod tests {
                 .any(|e| matches!(e, Event::EnemyStruck { .. }))
         );
         assert_eq!(g.player.hp, hp);
+    }
+
+    /// The corridor with the scepter in hand.
+    fn with_the_scepter(mut g: Game) -> Game {
+        let mut out = Vec::new();
+        g.apply(Command::Swap, &mut out);
+        assert_eq!(
+            out,
+            [Event::Swapped {
+                weapon: Gear::Scepter
+            }]
+        );
+        g.player.attack_cooldown = 0.0;
+        g
+    }
+
+    #[test]
+    fn the_scepter_is_heavier_than_the_sword() {
+        let sword = corridor(2).player;
+        let scepter = with_the_scepter(corridor(2)).player;
+        assert!(scepter.swings_the_scepter() && !sword.swings_the_scepter());
+        // Half as hard again, a slower swing, a little more Chi.
+        let (lo, hi) = scepter.swing_damage();
+        let (slo, shi) = sword.swing_damage();
+        assert_eq!(
+            (lo, hi),
+            (tuning::SCEPTER_DAMAGE_MIN, tuning::SCEPTER_DAMAGE_MAX)
+        );
+        assert_eq!((lo + hi) * 2, (slo + shi) * 3);
+        assert_eq!(scepter.attack_cooldown_secs(), tuning::SCEPTER_COOLDOWN);
+        assert!(scepter.attack_cooldown_secs() > sword.attack_cooldown_secs());
+        assert!(scepter.attack_cost() > sword.attack_cost());
+        // Its blows land within its range, and cost what it says.
+        let mut g = with_the_scepter(corridor(2));
+        g.enemies[0].hp = 1000;
+        g.enemies[0].state = EnemyState::Recover { left: 100.0 };
+        let mut out = Vec::new();
+        for _ in 0..40 {
+            out.clear();
+            g.player.energy = tuning::MAX_ENERGY;
+            g.apply(Command::Attack, &mut out);
+            assert_eq!(g.player.energy, tuning::MAX_ENERGY - tuning::SCEPTER_COST);
+            assert_eq!(g.player.attack_cooldown, tuning::SCEPTER_COOLDOWN);
+            let damage = out.iter().find_map(|e| match e {
+                Event::EnemyHurt { damage, .. } => Some(*damage),
+                _ => None,
+            });
+            assert!(damage.is_some_and(|d| (lo..=hi).contains(&d)), "{damage:?}");
+            g.player.attack_cooldown = 0.0;
+        }
+    }
+
+    #[test]
+    fn the_scepter_staggers_longer() {
+        let staggered_for = |g: &mut Game| {
+            run(g, DT * 2.0);
+            assert!(g.enemies[0].is_winding_up());
+            let mut out = Vec::new();
+            g.apply(Command::Attack, &mut out);
+            assert!(out.iter().any(|e| matches!(
+                e,
+                Event::EnemyHurt {
+                    staggered: true,
+                    ..
+                }
+            )));
+            match g.enemies[0].state {
+                EnemyState::Recover { left } => left,
+                other => panic!("{other:?}"),
+            }
+        };
+        let mut sword = corridor(2);
+        sword.enemies[0].hp = 100;
+        let mut scepter = with_the_scepter(corridor(2));
+        scepter.enemies[0].hp = 100;
+        let (a, b) = (staggered_for(&mut sword), staggered_for(&mut scepter));
+        assert_eq!(a, enemy_tuning::STAGGER);
+        assert_eq!(b, enemy_tuning::STAGGER + tuning::SCEPTER_STAGGER);
+        // Spells and arrows stagger as before, whatever is in hand.
+        scepter.enemies[0].state = EnemyState::WindUp { left: 0.3 };
+        scepter.hurt_enemy(0, 1, 0.0, &mut Vec::new());
+        assert_eq!(
+            scepter.enemies[0].state,
+            EnemyState::Recover {
+                left: enemy_tuning::STAGGER
+            }
+        );
+    }
+
+    #[test]
+    fn changing_weapons_takes_a_moment() {
+        let mut g = corridor(2);
+        g.enemies[0].state = EnemyState::Recover { left: 100.0 };
+        let mut out = Vec::new();
+        g.apply(Command::Swap, &mut out);
+        assert_eq!(g.player.weapon(), Some(Gear::Scepter));
+        assert_eq!(g.player.equipment.spare(), Some(Gear::Sword));
+        // No swing until it is in hand.
+        assert!(!g.player.can_attack());
+        out.clear();
+        g.apply(Command::Attack, &mut out);
+        assert!(out.is_empty());
+        out.clear();
+        run(&mut g, tuning::SWAP_SECS + DT);
+        g.apply(Command::Attack, &mut out);
+        assert_eq!(out[0], Event::Swung { hit: Some(7) });
+        // A swap never shortens a cooldown already running.
+        g.apply(Command::Swap, &mut out);
+        assert_eq!(g.player.attack_cooldown, tuning::SCEPTER_COOLDOWN);
+        assert_eq!(g.player.weapon(), Some(Gear::Sword));
+        // Nothing happens without a spare.
+        g.player.equipment.stow(None);
+        out.clear();
+        g.apply(Command::Swap, &mut out);
+        assert!(out.is_empty());
+        assert_eq!(g.player.weapon(), Some(Gear::Sword));
+    }
+
+    #[test]
+    fn the_psionic_blade_swings_lightly_in_either_hand() {
+        let mut g = with_the_scepter(corridor(2));
+        g.player.blade = 2;
+        assert!(!g.player.swings_the_scepter());
+        assert_eq!(g.player.attack_cooldown_secs(), tuning::ATTACK_COOLDOWN);
+        g.player.blade = 0;
+        assert!(g.player.swings_the_scepter());
     }
 
     #[test]
