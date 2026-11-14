@@ -1754,6 +1754,9 @@ impl<'a> Shade<'a> {
                     Kind::CandleLedge => (at.y, 0.22, 0.7),
                     Kind::Brazier => (at.y + 0.1, 0.24, 0.6),
                     Kind::CeilingLantern => (WALL_HEIGHT - 0.2, 0.2, 0.45),
+                    // A ring of flames close under the vault: a wide
+                    // smudge over it.
+                    Kind::CandleRing => (at.y, 0.34, 0.5),
                     Kind::LavaVent
                     | Kind::MoonGrate
                     | Kind::ColdWindow
@@ -2290,6 +2293,10 @@ mod tests {
             Kind::CeilingLantern => {
                 let (lo, hi) = around(Vec3::splat(rig::at::LANTERN_WIDTH * 0.5));
                 (lo.with_y(rig::at::LANTERN_BOTTOM), hi.with_y(WALL_HEIGHT))
+            }
+            Kind::CandleRing => {
+                let (lo, hi) = around(Vec3::splat(rig::at::RING_WIDTH * 0.5));
+                (lo.with_y(rig::at::RING_BOTTOM - 0.02), hi.with_y(WALL_HEIGHT))
             }
             // The grate, and its beam down to the floor.
             Kind::MoonGrate => {

@@ -1395,6 +1395,10 @@ pub(crate) fn mid_wall(map: &Map, p: GridPos, dir: Facing) -> bool {
 
 /// Lantern parts: the cage's lid and floor are this thick, and its corner
 /// posts this wide; the chain is this wide.
+/// A candle ring's iron, baked dark whatever its stage's stone: its flanks
+/// (lower edge, upper edge) and its underside.
+const RING_IRON: [f32; 2] = [0.2, 0.1];
+const RING_UNDER: f32 = 0.14;
 const LANTERN_PLATE: f32 = 0.03;
 const LANTERN_POST: f32 = 0.022;
 const CHAIN_WIDTH: f32 = 0.016;
@@ -1698,6 +1702,7 @@ impl LevelGeometry {
             Kind::Brazier => self.add_brazier(f.cell, wall()),
             Kind::LavaVent => self.add_vent(f.cell),
             Kind::CeilingLantern => self.add_lantern(f.cell),
+            Kind::CandleRing => self.add_candle_ring(f.cell),
             Kind::MoonGrate => self.add_grate(f.cell),
         }
         self.fixtures.push(*f);
@@ -1996,6 +2001,106 @@ impl LevelGeometry {
                 Vec2::splat(LANTERN_POST * 0.5),
                 [bottom + LANTERN_PLATE, top - LANTERN_PLATE],
                 sides([0.45, 0.55]),
+            );
+        }
+    }
+
+    /// A candle ring hanging over the middle of `p`: an eight-sided iron
+    /// hoop on four spokes, a hub and a chain, dark against the vault, and
+    /// a wax candle on a drip pan at each of its corners
+    /// (`rig::at::RING_CANDLES`; their flames are `lighting.rs`'s). All of
+    /// it hangs above your eyes: undersides show, lids never do.
+    fn add_candle_ring(&mut self, p: GridPos) {
+        let c = cell_center(p).with_y(0.0);
+        let (y0, y1) = (at::RING_BOTTOM, at::RING_BOTTOM + at::RING_BAND);
+        let corner = |i: usize| {
+            let (x, z) = at::ring_corner(i % 8);
+            c + Vec3::new(x, 0.0, z)
+        };
+        // A quad wound to face `toward`.
+        let facing = |q: [Vec3; 4], toward: Vec3| {
+            if (q[1] - q[0]).cross(q[2] - q[0]).dot(toward) >= 0.0 {
+                q
+            } else {
+                [q[1], q[0], q[3], q[2]]
+            }
+        };
+        let uv = [[0.2, 0.3], [0.3, 0.3], [0.3, 0.2], [0.2, 0.2]];
+        let (up0, up1) = (Vec3::Y * y0, Vec3::Y * y1);
+        let iron = &mut self.walls[2];
+        // A bar from `a` to `b`, `half` thick each way: its two flanks
+        // (the lower edge catching the candles' light from the floor's
+        // bounce, the upper lost against the vault) and its underside.
+        let mut bar = |a: Vec3, b: Vec3, half: f32, shade: [f32; 2]| {
+            let n = Vec3::Y.cross(b - a).normalize() * half;
+            for side in [n, -n] {
+                iron.quad_shaded(
+                    facing([a + side + up0, b + side + up0, b + side + up1, a + side + up1], side),
+                    uv,
+                    [shade[0], shade[0], shade[1], shade[1]],
+                );
+            }
+            iron.quad_shaded(
+                facing([a - n + up0, b - n + up0, b + n + up0, a + n + up0], Vec3::NEG_Y),
+                uv,
+                [RING_UNDER; 4],
+            );
+        };
+        for i in 0..8 {
+            bar(corner(i), corner(i + 1), at::RING_THICK * 0.5, RING_IRON);
+        }
+        for i in 0..4 {
+            bar(corner(i), corner(i + 4), at::RING_THICK * 0.3, RING_IRON);
+        }
+        let sides = |sides| BoxShade {
+            sides,
+            lid: None,
+            base: None,
+        };
+        // The hub, and the chain up from it.
+        add_box(
+            iron,
+            c,
+            Vec2::splat(at::RING_THICK),
+            [y0 - 0.012, y1 + 0.02],
+            BoxShade {
+                sides: RING_IRON,
+                lid: None,
+                base: Some(RING_UNDER),
+            },
+        );
+        add_box(
+            iron,
+            c,
+            Vec2::splat(CHAIN_WIDTH * 0.5),
+            [y1 + 0.02, WALL_HEIGHT],
+            sides([RING_IRON[1], RING_IRON[0]]),
+        );
+        for (i, (tall, _)) in at::RING_CANDLES.into_iter().enumerate() {
+            let foot = corner(i);
+            // The drip pan, in iron, and the candle on it: dull at its
+            // foot, glowing under the flame.
+            add_box(
+                &mut self.walls[2],
+                foot,
+                Vec2::splat(at::RING_CANDLE_WIDTH * 0.8),
+                [y1, y1 + 0.007],
+                BoxShade {
+                    sides: RING_IRON,
+                    lid: None,
+                    base: Some(RING_UNDER),
+                },
+            );
+            add_box(
+                &mut self.wax,
+                foot,
+                Vec2::splat(at::RING_CANDLE_WIDTH * 0.5),
+                [y1 + 0.007, y1 + 0.007 + tall],
+                BoxShade {
+                    sides: [0.4, 1.0],
+                    lid: None,
+                    base: None,
+                },
             );
         }
     }
@@ -2615,7 +2720,7 @@ mod tests {
                 for (i, a) in rig.iter().enumerate() {
                     for b in &rig[i + 1..] {
                         assert!(
-                            a.cell.manhattan(b.cell) >= rig::SPACING,
+                            a.cell.manhattan(b.cell) >= rig::spacing(a.kind, b.kind),
                             "{theme:?} seed {seed}: fixtures too close"
                         );
                     }

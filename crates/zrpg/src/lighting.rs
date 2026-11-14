@@ -761,6 +761,28 @@ fn parts(fixture: &Fixture) -> Vec<Part> {
             parts
         }
         Kind::Brazier => vec![flame(at, 1.5, 0.9, true), halo(at + Vec3::Y * 0.04, 0.28)],
+        Kind::CandleRing => {
+            // A flame on each candle of the ring, each at its own pace,
+            // and one glow over them all.
+            let c = cell_center(fixture.cell).with_y(0.0);
+            let top = rig::at::RING_BOTTOM + rig::at::RING_BAND + 0.007;
+            let mut parts: Vec<Part> = rig::at::RING_CANDLES
+                .iter()
+                .enumerate()
+                .map(|(i, &(tall, size))| {
+                    let (x, z) = rig::at::ring_corner(i);
+                    let wick = c + Vec3::new(x, top + tall, z);
+                    flame(
+                        wick + Vec3::Y * rig::at::FLAME_BASE * size,
+                        size,
+                        0.95 + 0.07 * i as f32,
+                        i == 0,
+                    )
+                })
+                .collect();
+            parts.push(halo(at, 0.3));
+            parts
+        }
         // A small flame inside the cage: the lantern's hot core.
         Kind::CeilingLantern => vec![flame(at, 0.5, 1.0, false), halo(at, 0.16)],
         Kind::GhostLight => vec![flame(at, 0.9, 0.3, false), halo(at, GHOST_HALO_RADIUS)],

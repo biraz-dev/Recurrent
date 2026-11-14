@@ -250,6 +250,7 @@ impl LitDust {
             Kind::WallTorch
             | Kind::Candles
             | Kind::CandleLedge
+            | Kind::CandleRing
             | Kind::Brazier
             | Kind::LavaVent
             | Kind::ColdWindow

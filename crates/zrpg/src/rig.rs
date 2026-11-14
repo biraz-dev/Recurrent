@@ -44,6 +44,23 @@ use crate::level::{
 pub const MAX_LIGHTS: usize = 10;
 /// Fixtures stand at least this far apart, counted in cells (manhattan).
 pub const SPACING: i32 = 3;
+/// ...but a candle ring, which hangs over the middle of its room, and a
+/// light on a wall need only be in different cells: the ring lights the
+/// floor under it, the other its own wall, and a long view that ends on
+/// that wall still ends on a flame.
+pub const RING_SPACING: i32 = 1;
+
+/// How far apart fixtures of kinds `a` and `b` stand at least, in cells
+/// (manhattan).
+pub fn spacing(a: Kind, b: Kind) -> i32 {
+    let ring = |k: Kind| k == Kind::CandleRing;
+    let on_wall = |k: Kind| matches!(k.mounting(), Mounting::Wall | Mounting::Corner);
+    if (ring(a) && on_wall(b)) || (ring(b) && on_wall(a)) {
+        RING_SPACING
+    } else {
+        SPACING
+    }
+}
 /// A light that leak control leaves with less reach than this is not worth
 /// hanging: the next spot is tried instead.
 pub const MIN_RANGE: f32 = 1.2;
@@ -188,6 +205,39 @@ pub mod at {
     ];
     pub const LEDGE_CANDLES_OUT: f32 = 0.088;
     pub const CANDLE_WIDTH: f32 = 0.026;
+    /// A candle ring: an iron hoop this wide hanging level on a chain from
+    /// the ceiling, the underside of its band at this height and the band
+    /// this tall and thick, with a spoke to each of its eight corners. On
+    /// each corner stands a wax candle (how tall, how big its flame against
+    /// a torch's), this thick. Its light burns in the ring's middle, this
+    /// high: below the candles, so the pool on the flags under it is as
+    /// bright as the vault over it.
+    pub const RING_WIDTH: f32 = 0.42;
+    pub const RING_BOTTOM: f32 = 0.74;
+    pub const RING_BAND: f32 = 0.026;
+    pub const RING_THICK: f32 = 0.018;
+    pub const RING_CANDLES: [(f32, f32); 8] = [
+        (0.08, 0.42),
+        (0.05, 0.36),
+        (0.095, 0.44),
+        (0.035, 0.34),
+        (0.07, 0.4),
+        (0.1, 0.45),
+        (0.045, 0.36),
+        (0.06, 0.4),
+    ];
+    pub const RING_CANDLE_WIDTH: f32 = 0.034;
+    pub const RING_LIGHT: f32 = 0.62;
+
+    /// Where the `i`th corner of a candle ring is, from its middle (x, z):
+    /// the corners of an octagon, the first a sixteenth of a turn round
+    /// from east, so that no candle hides behind another looking along
+    /// either axis.
+    pub fn ring_corner(i: usize) -> (f32, f32) {
+        let turn = (i as f32 + 0.5) * std::f32::consts::FRAC_PI_4;
+        let r = RING_WIDTH * 0.5 - RING_THICK * 0.5;
+        (r * turn.cos(), r * turn.sin())
+    }
 }
 
 /// What a fixture is.
@@ -205,6 +255,8 @@ pub enum Kind {
     LavaVent,
     /// A lantern hanging from the ceiling on a chain, shining down.
     CeilingLantern,
+    /// An iron hoop of wax candles hanging level from the ceiling.
+    CandleRing,
     /// Moonlight falling through tracery set into the ceiling.
     MoonGrate,
     /// A slit of cold night sky in the wall.
@@ -227,13 +279,14 @@ enum Mounting {
 
 impl Kind {
     #[cfg(test)]
-    pub const ALL: [Kind; 10] = [
+    pub const ALL: [Kind; 11] = [
         Kind::WallTorch,
         Kind::Candles,
         Kind::CandleLedge,
         Kind::Brazier,
         Kind::LavaVent,
         Kind::CeilingLantern,
+        Kind::CandleRing,
         Kind::MoonGrate,
         Kind::ColdWindow,
         Kind::GhostLight,
@@ -250,7 +303,7 @@ impl Kind {
             | Kind::Crystal => Mounting::Wall,
             Kind::Brazier => Mounting::Corner,
             Kind::LavaVent => Mounting::Floor,
-            Kind::CeilingLantern | Kind::MoonGrate => Mounting::Ceiling,
+            Kind::CeilingLantern | Kind::CandleRing | Kind::MoonGrate => Mounting::Ceiling,
         }
     }
 
@@ -272,7 +325,8 @@ impl Kind {
             | Kind::Candles
             | Kind::CandleLedge
             | Kind::Brazier
-            | Kind::CeilingLantern => Motion::Flicker,
+            | Kind::CeilingLantern
+            | Kind::CandleRing => Motion::Flicker,
             Kind::LavaVent | Kind::GhostLight | Kind::Crystal => Motion::Breath,
             Kind::MoonGrate | Kind::ColdWindow => Motion::Steady,
         }
@@ -435,6 +489,8 @@ impl Fixture {
             Kind::Brazier => corner_spot(c, self.wall()) + up(at::BRAZIER_HEIGHT + 0.07),
             Kind::LavaVent => c + up(DECAL_OFFSET),
             Kind::CeilingLantern => c + up((at::LANTERN_BOTTOM + at::LANTERN_TOP) * 0.5),
+            // The middle of the ring, as high as its flames burn.
+            Kind::CandleRing => c + up(at::RING_BOTTOM + at::RING_BAND + 0.1),
             Kind::MoonGrate => c + up(level::WALL_HEIGHT - DECAL_OFFSET),
         }
     }
@@ -460,6 +516,7 @@ impl Fixture {
             }
             Kind::LavaVent => c + Vec3::Y * at::VENT_LIGHT,
             Kind::CeilingLantern => c + Vec3::Y * at::LANTERN_TOP,
+            Kind::CandleRing => c + Vec3::Y * at::RING_LIGHT,
             Kind::MoonGrate => c + Vec3::Y * at::GRATE_LIGHT,
         }
     }
@@ -478,6 +535,7 @@ impl Fixture {
             | Kind::Brazier
             | Kind::LavaVent
             | Kind::CeilingLantern
+            | Kind::CandleRing
             | Kind::MoonGrate
             | Kind::GhostLight
             | Kind::Crystal => Vec3::NEG_Y,
@@ -591,15 +649,18 @@ pub fn motif(theme: Theme) -> Motif {
     use Kind::*;
     match theme {
         Theme::Crypt => Motif {
-            // Wax candles on stone ledges, a cluster to a room: each a
-            // pool of warm light in the cold dark, bright on its own wall
-            // and its floor, and gone within four cells.
-            key: spec(CandleLedge, WAX_CANDLE, 14000.0, 4.0, None),
+            // A ring of wax candles hanging over the middle of a room: a
+            // pool of warm light on the flags under it in the cold dark,
+            // the vault lit over it, the walls round it in half light,
+            // and gone within four cells.
+            key: spec(CandleRing, WAX_CANDLE, 9000.0, 4.0, None),
             // Where the long lines end, a cluster as bright as a room's:
             // the crypt has no torches, all its light is candles (the
             // stubs left burning in its burial shelves too, `depth.rs`).
             focal: spec(CandleLedge, WAX_CANDLE, 14000.0, 4.0, None),
-            max_focal: MAX_FOCAL,
+            // Two more than the other stages: a ring's room keeps the
+            // ledge that ends a long view into it.
+            max_focal: MAX_FOCAL + 2,
             accent: accent(GhostLight, GHOST, 1000.0, None),
             fill: Some(spec(CandleLedge, WAX_CANDLE, 9500.0, 3.6, None)),
             max_fill: MAX_LIGHTS,
@@ -958,7 +1019,10 @@ impl Rig<'_> {
         if self.full(role)
             || !spec.kind.fits(mount)
             || !self.map.is_walkable(cell)
-            || self.placed.iter().any(|f| f.cell.manhattan(cell) < SPACING)
+            || self
+                .placed
+                .iter()
+                .any(|f| f.cell.manhattan(cell) < spacing(f.kind, spec.kind))
             || (cell == stairs && !matches!(mount, Mount::Wall(d) if d != stairs_dir))
             || self.arrival.too_close(role, cell)
         {
@@ -1065,6 +1129,22 @@ fn key_spots(
             spots
                 .into_iter()
                 .map(|(_, _, p)| (p, Mount::Floor))
+                .collect()
+        }
+        // A candle ring hangs over the middle of its room: the cell
+        // nearest the middle of the room's cells first (twice the distance
+        // each way, so the sums stay whole), the luckier of two as near.
+        Mounting::Ceiling if kind == Kind::CandleRing => {
+            let n = room.len().max(1) as i32;
+            let (sx, sy) = room.iter().fold((0, 0), |(x, y), p| (x + p.x, y + p.y));
+            let off = |p: GridPos| (p.x * n - sx).abs() + (p.y * n - sy).abs();
+            let mut spots: Vec<(i32, f32, GridPos)> = cells()
+                .map(|p| (off(p), level::roll(seed, p, SALT_CELL), p))
+                .collect();
+            spots.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            spots
+                .into_iter()
+                .map(|(_, _, p)| (p, Mount::Ceiling))
                 .collect()
         }
         // Over a way into the room, so its light pools where you enter.
@@ -1500,7 +1580,7 @@ mod tests {
                 assert!(floor.map.is_walkable(a.cell), "{at}: fixture in rock");
                 for b in &rig[i + 1..] {
                     assert!(
-                        a.cell.manhattan(b.cell) >= SPACING,
+                        a.cell.manhattan(b.cell) >= spacing(a.kind, b.kind),
                         "{at}: {a:?} and {b:?} too close"
                     );
                 }
