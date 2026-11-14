@@ -29,6 +29,7 @@ mod screen;
 mod script;
 mod sheets;
 mod spells;
+mod stage_kits;
 pub mod synth;
 mod textures;
 mod view;

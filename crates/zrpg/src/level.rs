@@ -9,20 +9,27 @@
 //! grow and torches burn) is picked from a hash of the floor seed and the
 //! cell, so a floor always looks the same.
 //!
-//! Surfaces are lit (see `lighting.rs`): every material has a normal map and a
-//! roughness map, and the meshes carry tangents so the normal maps line up.
+//! Each dungeon stage wears its own painted kit (`stage_kits.rs`): walls,
+//! ground, carved panels and structure from one Dreamscape theme, graded by
+//! that stage's own [`Look`]. The kits are diffuse art only, so their
+//! surfaces have no normal or roughness maps; only the classic set (the
+//! original dungeon, and the stairs in the ruins and dreams) has them, and
+//! the meshes carry tangents so those line up. Every surface is lit (see
+//! `lighting.rs`).
 
 use bevy::asset::RenderAssetUsages;
+use bevy::math::Affine2;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use zrpg_core::rng::mix64;
-use zrpg_core::{Facing, GridPos, Map, Place, Theme, Tile};
+use zrpg_core::{Facing, Floor, GridPos, Map, Place, Theme, Tile};
 
 use crate::Run;
-use crate::atmosphere::{GradedMaterial, graded};
+use crate::atmosphere::{GradedMaterial, Look};
 use crate::dreamscape::{self, DreamAssets};
 use crate::lighting::{self, TorchAssets};
 use crate::ruins::{self, RuinsAssets};
+use crate::stage_kits::{self, KITS, StageKit};
 use crate::textures::{self, Maps, env};
 
 pub const WALL_HEIGHT: f32 = 1.0;
@@ -47,6 +54,8 @@ const VINES_BOTTOM: f32 = 0.35;
 const DECAL_OFFSET: f32 = 0.004;
 const FERN: f32 = 0.2;
 const FERN_SIZE: f32 = 0.42;
+/// A panel set into the floor: this wide, centred in its cell.
+const INSET: f32 = 0.6;
 /// Wall torches: candidates per wall face, how many per floor at most, and
 /// how far apart (in cells) they must be.
 const TORCH: f32 = 0.1;
@@ -63,6 +72,11 @@ pub struct Dressing {
     vines: f32,
     fern: f32,
     torch: f32,
+    /// Panels set into the floor of open cells.
+    inset: f32,
+    /// Carved panels only on a whole stretch of wall (both trim ends flush),
+    /// never where a torch might hang, and without vines over them.
+    panels_mid_wall: bool,
 }
 
 impl Dressing {
@@ -75,67 +89,195 @@ impl Dressing {
         vines: VINES,
         fern: FERN,
         torch: TORCH,
+        inset: 0.0,
+        panels_mid_wall: false,
     };
 
+    /// A stage's mix, for its painted kit: carved stands for the kit's
+    /// detail panels, cracked for its structure surface. No moss (the kits
+    /// paint their own weathering); torch shares are the original ones.
     pub fn for_theme(theme: Theme) -> Dressing {
-        let c = Dressing::CLASSIC;
+        let kit = |carved, cracked, inset, vines, fern, torch| Dressing {
+            carved,
+            cracked,
+            mossy_wall: 0.0,
+            mossy_floor: 0.0,
+            vines,
+            fern,
+            torch,
+            inset,
+            panels_mid_wall: true,
+        };
         match theme {
-            // Damp and green.
-            Theme::Crypt => Dressing {
-                mossy_wall: 0.35,
-                mossy_floor: 0.45,
-                vines: 0.35,
-                ..c
-            },
-            // Old, split stone; little grows.
-            Theme::Catacombs => Dressing {
-                cracked: 0.4,
-                mossy_wall: 0.05,
-                mossy_floor: 0.1,
-                vines: 0.08,
-                fern: 0.05,
-                ..c
-            },
-            // Carved, cared-for walls, well lit.
-            Theme::Tombs => Dressing {
-                carved: 0.3,
-                cracked: 0.06,
-                mossy_wall: 0.04,
-                mossy_floor: 0.08,
-                vines: 0.05,
-                fern: 0.04,
-                torch: 0.16,
-            },
-            // Scorched: cracked, bare, many fires.
-            Theme::EmberDeep => Dressing {
-                carved: 0.02,
-                cracked: 0.45,
-                mossy_wall: 0.0,
-                mossy_floor: 0.0,
-                vines: 0.0,
-                fern: 0.0,
-                torch: 0.18,
-            },
-            // Overgrown and dim.
-            Theme::Haunted => Dressing {
-                mossy_wall: 0.3,
-                vines: 0.45,
-                fern: 0.3,
-                torch: 0.06,
-                ..c
-            },
-            // A fortress: carved and cracked stone, torches on the walls.
-            Theme::FallenKeep => Dressing {
-                carved: 0.15,
-                cracked: 0.25,
-                mossy_wall: 0.08,
-                vines: 0.12,
-                torch: 0.15,
-                ..c
-            },
+            // Damp burial vaults: frieze panels, ferns and vines.
+            Theme::Crypt => kit(0.2, 0.1, 0.2, 0.3, 0.18, 0.1),
+            // Bone-lined tunnels: ribs of bone, little grows.
+            Theme::Catacombs => kit(0.15, 0.3, 0.15, 0.05, 0.03, 0.1),
+            // Sealed royal tombs: gilded panels, well lit.
+            Theme::Tombs => kit(0.3, 0.08, 0.15, 0.03, 0.02, 0.16),
+            // Hot, cracked depths: bare, many fires.
+            Theme::EmberDeep => kit(0.12, 0.15, 0.0, 0.0, 0.0, 0.18),
+            // Cold gothic halls, not a jungle.
+            Theme::Haunted => kit(0.25, 0.1, 0.25, 0.15, 0.08, 0.06),
+            // A buried fortress: iron-banded oak, torches on the walls.
+            Theme::FallenKeep => kit(0.2, 0.15, 0.15, 0.1, 0.04, 0.15),
         }
     }
 }
+
+/// Which of a stage kit's four textures (`StageKit::textures` order).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+    Wall = 0,
+    Ground = 1,
+    Structure = 2,
+    Detail = 3,
+}
+
+/// Linear brightness gains that bring a kit's painted values near the
+/// original dungeon's (tools/make_stage_kits.py prints them).
+struct Gains {
+    wall: f32,
+    ground: f32,
+    /// Structure shown as a wall face.
+    structure: f32,
+    /// Detail panels, on walls and set into floors.
+    detail: f32,
+    trim: f32,
+    ceiling: f32,
+    stairs: f32,
+}
+
+/// How a stage wears its kit.
+struct SkinStyle {
+    /// Which texture the ceiling and the stairs take.
+    ceiling: Role,
+    stairs: Role,
+    gain: Gains,
+    /// Roughness of wall, ground, structure and detail surfaces.
+    roughness: [f32; 4],
+    /// Albedo saturation of the same four (1 as painted).
+    saturation: [f32; 4],
+    /// How much the ground glows by its own colour (lava paving).
+    ground_glow: f32,
+    /// The tint of vines and ferns.
+    foliage: Color,
+}
+
+/// The stages' styles, in `Theme::ALL` order.
+const STYLES: [SkinStyle; 6] = [
+    // Crypt: grey-lavender limestone, lavender slate, a leaf frieze.
+    SkinStyle {
+        ceiling: Role::Wall,
+        stairs: Role::Structure,
+        gain: Gains {
+            wall: 0.96,
+            ground: 0.88,
+            structure: 0.78,
+            detail: 0.78,
+            trim: 0.84,
+            ceiling: 0.64,
+            stairs: 0.81,
+        },
+        roughness: [0.88, 0.78, 0.85, 0.85],
+        saturation: [1.0; 4],
+        ground_glow: 0.0,
+        foliage: Color::WHITE,
+    },
+    // Catacombs: deep teal rock, teal tiles with ivory inlay, rib bone.
+    SkinStyle {
+        ceiling: Role::Wall,
+        stairs: Role::Structure,
+        gain: Gains {
+            wall: 1.47,
+            ground: 1.06,
+            structure: 0.62,
+            detail: 0.6,
+            trim: 0.67,
+            ceiling: 0.99,
+            stairs: 0.64,
+        },
+        roughness: [0.9, 0.75, 0.7, 0.75],
+        saturation: [0.8, 0.9, 1.0, 1.0],
+        ground_glow: 0.0,
+        foliage: Color::srgb(0.9, 0.88, 0.7),
+    },
+    // Tombs: ochre glyph ashlar, terracotta flags, gilded panels.
+    SkinStyle {
+        ceiling: Role::Wall,
+        stairs: Role::Structure,
+        gain: Gains {
+            wall: 0.71,
+            ground: 0.62,
+            structure: 0.95,
+            detail: 0.76,
+            trim: 1.03,
+            ceiling: 0.6,
+            stairs: 0.98,
+        },
+        roughness: [0.9, 0.92, 0.88, 0.8],
+        saturation: [0.75, 0.75, 0.85, 1.0],
+        ground_glow: 0.0,
+        foliage: Color::srgb(0.95, 0.9, 0.7),
+    },
+    // EmberDeep: basalt over glowing lava paving, a pumice ceiling,
+    // rust-crust stairs that never glow.
+    SkinStyle {
+        ceiling: Role::Structure,
+        stairs: Role::Detail,
+        gain: Gains {
+            wall: 1.77,
+            ground: 1.57,
+            structure: 1.56,
+            detail: 1.52,
+            trim: 1.7,
+            ceiling: 1.05,
+            stairs: 1.58,
+        },
+        roughness: [0.9, 0.85, 0.95, 0.8],
+        saturation: [1.0; 4],
+        ground_glow: 0.25,
+        foliage: Color::WHITE,
+    },
+    // Haunted: silver-blue ashlar, grid tiles that catch the light,
+    // gothic tracery, crimson damask panels.
+    SkinStyle {
+        ceiling: Role::Wall,
+        stairs: Role::Structure,
+        gain: Gains {
+            wall: 0.92,
+            ground: 0.66,
+            structure: 0.97,
+            detail: 1.5,
+            trim: 1.05,
+            ceiling: 0.62,
+            stairs: 1.01,
+        },
+        roughness: [0.85, 0.55, 0.8, 0.95],
+        saturation: [1.0; 4],
+        ground_glow: 0.0,
+        foliage: Color::srgb(0.72, 0.85, 0.82),
+    },
+    // FallenKeep: slate ashlar, crazy-paved flags, an oak-and-iron ceiling,
+    // gunmetal panels.
+    SkinStyle {
+        ceiling: Role::Structure,
+        stairs: Role::Structure,
+        gain: Gains {
+            wall: 1.49,
+            ground: 1.33,
+            structure: 2.0,
+            detail: 1.93,
+            trim: 2.0,
+            ceiling: 1.67,
+            stairs: 2.0,
+        },
+        roughness: [0.85, 0.8, 0.75, 0.6],
+        saturation: [1.0; 4],
+        ground_glow: 0.0,
+        foliage: Color::srgb(0.85, 0.9, 0.85),
+    },
+];
 const TORCH_SPACING: i32 = 4;
 /// The sconce (bracket and torch) on the wall: size and height of its foot.
 const SCONCE_SIZE: Vec2 = Vec2::new(0.2, 0.3);
@@ -199,10 +341,12 @@ impl Plugin for LevelPlugin {
     }
 }
 
-#[derive(Resource)]
-struct LevelMaterials {
+/// One look's materials for everything `LevelGeometry` builds.
+struct Skin {
     walls: [Handle<GradedMaterial>; WALL_KINDS],
     floors: [Handle<GradedMaterial>; FLOOR_KINDS],
+    /// Panels set into the floor.
+    inset: Handle<GradedMaterial>,
     ceiling: Handle<GradedMaterial>,
     stairs: Handle<GradedMaterial>,
     arch: Handle<GradedMaterial>,
@@ -210,6 +354,24 @@ struct LevelMaterials {
     vines: Handle<GradedMaterial>,
     fern: Handle<GradedMaterial>,
     sconce: Handle<GradedMaterial>,
+}
+
+#[derive(Resource)]
+struct LevelMaterials {
+    /// The original dungeon's set, also for the stairs in the ruins and the
+    /// dreams.
+    classic: Skin,
+    /// Each stage's painted kit, in `Theme::ALL` order.
+    stages: [Skin; 6],
+}
+
+impl LevelMaterials {
+    fn skin(&self, floor: &Floor) -> &Skin {
+        match (floor.place, floor.stage) {
+            (Place::Dungeon, Some(stage)) => &self.stages[stage.theme as usize],
+            _ => &self.classic,
+        }
+    }
 }
 
 /// How high the ground is anywhere on the current floor, for the camera and
@@ -259,20 +421,36 @@ struct LevelRoot {
     depth: u32,
 }
 
-fn load_materials(
-    mut commands: Commands,
-    mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<GradedMaterial>>,
-) {
-    // Cutouts (vines, ferns, sconces) are alpha-masked and visible from both
-    // sides. The ORM map serves as both occlusion and roughness (glTF packing).
-    let mut make = |maps: Maps, cutout: bool| {
-        let orm = images.add(textures::embedded_linear(maps.orm));
-        materials.add(graded(StandardMaterial {
-            base_color_texture: Some(images.add(textures::embedded(maps.color))),
-            normal_map_texture: Some(images.add(textures::embedded_linear(maps.normal))),
-            metallic_roughness_texture: Some(orm.clone()),
-            occlusion_texture: Some(orm),
+/// The classic set's three maps for one surface, decoded once.
+struct EnvImages {
+    color: Handle<Image>,
+    normal: Handle<Image>,
+    orm: Handle<Image>,
+}
+
+impl EnvImages {
+    fn decode(maps: Maps, images: &mut Assets<Image>) -> Self {
+        Self {
+            color: images.add(textures::embedded(maps.color)),
+            normal: images.add(textures::embedded_linear(maps.normal)),
+            orm: images.add(textures::embedded_linear(maps.orm)),
+        }
+    }
+
+    /// A material in `look`'s grading. Cutouts (vines, ferns, sconces) are
+    /// alpha-masked and visible from both sides. The ORM map serves as both
+    /// occlusion and roughness (glTF packing).
+    fn material(
+        &self,
+        cutout: bool,
+        look: &Look,
+        materials: &mut Assets<GradedMaterial>,
+    ) -> Handle<GradedMaterial> {
+        materials.add(look.graded(StandardMaterial {
+            base_color_texture: Some(self.color.clone()),
+            normal_map_texture: Some(self.normal.clone()),
+            metallic_roughness_texture: Some(self.orm.clone()),
+            occlusion_texture: Some(self.orm.clone()),
             perceptual_roughness: 1.0,
             metallic: 0.0,
             reflectance: 0.3,
@@ -288,18 +466,151 @@ fn load_materials(
             },
             ..default()
         }))
+    }
+}
+
+/// Every PNG is decoded once, here: the classic set and the six stage kits.
+fn load_materials(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<GradedMaterial>>,
+) {
+    let sconce = EnvImages::decode(env::SCONCE, &mut images);
+    let classic = classic_skin(&sconce, &mut images, &mut materials);
+    let foliage =
+        [stage_kits::VINES, stage_kits::FERN].map(|png| images.add(textures::embedded(png)));
+    let stages = core::array::from_fn(|i| {
+        kit_skin(
+            Theme::ALL[i],
+            &KITS[i],
+            &STYLES[i],
+            &foliage,
+            &sconce,
+            &mut images,
+            &mut materials,
+        )
+    });
+    commands.insert_resource(LevelMaterials { classic, stages });
+}
+
+/// The original dungeon's set, graded as the plain dungeon.
+fn classic_skin(
+    sconce: &EnvImages,
+    images: &mut Assets<Image>,
+    materials: &mut Assets<GradedMaterial>,
+) -> Skin {
+    let look = Look::DUNGEON;
+    let sconce = sconce.material(true, &look, materials);
+    let mut make = |maps: Maps, cutout: bool| {
+        EnvImages::decode(maps, images).material(cutout, &look, materials)
     };
-    commands.insert_resource(LevelMaterials {
-        walls: env::WALLS.map(|maps| make(maps, false)),
-        floors: env::FLOORS.map(|maps| make(maps, false)),
+    let walls = env::WALLS.map(|maps| make(maps, false));
+    let floors = env::FLOORS.map(|maps| make(maps, false));
+    Skin {
+        // The classic dressing sets nothing into its floors.
+        inset: floors[0].clone(),
         ceiling: make(env::CEILING, false),
         stairs: make(env::STAIRS, false),
         arch: make(env::ARCH, false),
         trim: make(env::TRIM, false),
         vines: make(env::VINES, true),
         fern: make(env::FERN, true),
-        sconce: make(env::SCONCE, true),
-    });
+        sconce,
+        walls,
+        floors,
+    }
+}
+
+/// A stage's skin from its painted kit, graded by the stage's own look.
+/// Kit surfaces carry base colour only (no normal, ORM or occlusion maps:
+/// the kit contract), brightened by the style's gains.
+fn kit_skin(
+    theme: Theme,
+    kit: &StageKit,
+    style: &SkinStyle,
+    foliage: &[Handle<Image>; 2],
+    sconce: &EnvImages,
+    images: &mut Assets<Image>,
+    materials: &mut Assets<GradedMaterial>,
+) -> Skin {
+    let look = Look::stage(theme);
+    debug!("stage {theme:?} wears the {} kit", kit.id);
+    // Walls and grounds tile; structure and detail are panels.
+    let tex: [Handle<Image>; 4] =
+        core::array::from_fn(|r| images.add(textures::kit_image(kit.textures[r], r < 2)));
+    let arch_image = images.add(textures::kit_image(kit.arch, false));
+    let sconce = sconce.material(true, &look, materials);
+    let mut surface = |image: &Handle<Image>, role: Role, gain: f32, glow: f32, uv: Affine2| {
+        let mut look = look.clone();
+        look.set_saturation(style.saturation[role as usize]);
+        materials.add(look.graded(StandardMaterial {
+            base_color: Color::linear_rgb(gain, gain, gain),
+            base_color_texture: Some(image.clone()),
+            emissive: LinearRgba::rgb(glow, glow, glow),
+            emissive_texture: (glow > 0.0).then(|| image.clone()),
+            perceptual_roughness: style.roughness[role as usize],
+            metallic: 0.0,
+            reflectance: 0.25,
+            uv_transform: uv,
+            ..default()
+        }))
+    };
+    let (g, plain) = (&style.gain, Affine2::IDENTITY);
+    let wall = surface(&tex[0], Role::Wall, g.wall, 0.0, plain);
+    let ground = surface(&tex[1], Role::Ground, g.ground, style.ground_glow, plain);
+    let structure = surface(&tex[2], Role::Structure, g.structure, 0.0, plain);
+    let detail = surface(&tex[3], Role::Detail, g.detail, 0.0, plain);
+    // Trims read one band of a texture: V = band - (distance along the
+    // profile), so the band sits where the trim's own V would be 0.5.
+    let band = Affine2::from_translation(Vec2::new(0.0, kit.trim_band - 0.5));
+    let trim_role = if kit.trim_from_wall {
+        Role::Wall
+    } else {
+        Role::Structure
+    };
+    let trim = surface(&tex[trim_role as usize], trim_role, g.trim, 0.0, band);
+    let ceiling = surface(
+        &tex[style.ceiling as usize],
+        style.ceiling,
+        g.ceiling,
+        0.0,
+        plain,
+    );
+    // Stairs never glow, even where the ground does.
+    let stairs = surface(
+        &tex[style.stairs as usize],
+        style.stairs,
+        g.stairs,
+        0.0,
+        plain,
+    );
+    let arch = surface(&arch_image, Role::Wall, g.wall, 0.0, plain);
+    let mut cutout = |image: &Handle<Image>| {
+        materials.add(look.graded(StandardMaterial {
+            base_color: style.foliage,
+            base_color_texture: Some(image.clone()),
+            perceptual_roughness: 0.9,
+            metallic: 0.0,
+            reflectance: 0.25,
+            alpha_mode: AlphaMode::Mask(0.5),
+            cull_mode: None,
+            ..default()
+        }))
+    };
+    Skin {
+        // Mossy walls and floors are never drawn in a stage; their slots
+        // hold the plain surfaces.
+        walls: [wall.clone(), wall, structure, detail.clone()],
+        floors: [ground.clone(), ground],
+        inset: detail,
+        ceiling,
+        stairs,
+        arch,
+        trim,
+        vines: cutout(&foliage[0]),
+        fern: cutout(&foliage[1]),
+        sconce,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -326,6 +637,7 @@ fn rebuild_level(
 
     let seed = mix64(run.run_seed ^ mix64(run.depth as u64));
     let place = run.floor.place;
+    let skin = mats.skin(&run.floor);
     let geo = match place {
         Place::Dungeon => {
             *ground = GroundHeights::default();
@@ -378,16 +690,17 @@ fn rebuild_level(
             let parts = geo
                 .walls
                 .into_iter()
-                .zip(&mats.walls)
-                .chain(geo.floors.into_iter().zip(&mats.floors))
+                .zip(&skin.walls)
+                .chain(geo.floors.into_iter().zip(&skin.floors))
                 .chain([
-                    (geo.ceilings, &mats.ceiling),
-                    (geo.stairs, &mats.stairs),
-                    (geo.arch, &mats.arch),
-                    (geo.trims, &mats.trim),
-                    (geo.vines, &mats.vines),
-                    (geo.ferns, &mats.fern),
-                    (geo.sconces, &mats.sconce),
+                    (geo.insets, &skin.inset),
+                    (geo.ceilings, &skin.ceiling),
+                    (geo.stairs, &skin.stairs),
+                    (geo.arch, &skin.arch),
+                    (geo.trims, &skin.trim),
+                    (geo.vines, &skin.vines),
+                    (geo.ferns, &skin.fern),
+                    (geo.sconces, &skin.sconce),
                 ]);
             for (builder, material) in parts {
                 if !builder.is_empty() {
@@ -516,6 +829,8 @@ fn quad_tangent(corners: [Vec3; 4], uvs: [[f32; 2]; 4], normal: Vec3) -> Vec4 {
 struct LevelGeometry {
     walls: [QuadBuilder; WALL_KINDS],
     floors: [QuadBuilder; FLOOR_KINDS],
+    /// Detail panels set into the floor.
+    insets: QuadBuilder,
     ceilings: QuadBuilder,
     stairs: QuadBuilder,
     /// The wall the stairs lead under.
@@ -566,6 +881,10 @@ impl LevelGeometry {
                     UV,
                     [sw, se, ne, nw].map(|s| s * FLOOR_BRIGHTNESS),
                 );
+                let open = Facing::ALL.into_iter().all(|f| map.is_walkable(p + f));
+                if open && roll(seed, p, 50) < d.inset {
+                    geo.add_inset(p, (nw + ne + se + sw) * 0.25 * FLOOR_BRIGHTNESS);
+                }
             }
             geo.ceilings.quad_shaded(
                 [
@@ -605,20 +924,29 @@ impl LevelGeometry {
                     continue;
                 }
                 let salt = 10 + dir as u64;
-                let kind = match roll(seed, p, salt) {
+                let mut kind = match roll(seed, p, salt) {
                     r if r < d.carved => 3,
                     r if r < d.carved + d.cracked => 2,
                     r if r < d.carved + d.cracked + d.mossy_wall => 1,
                     _ => 0,
                 };
+                let t = roll(seed, p, salt + 30);
+                // A kit's panel needs a whole stretch of wall, and never sits
+                // where a torch might hang; the torches stay where they were.
+                if d.panels_mid_wall
+                    && kind == 3
+                    && (crown_ends != [TrimEnd::Flush; 2] || t < d.torch)
+                {
+                    kind = 0;
+                }
                 let foot = light * WALL_FOOT_SHADE;
                 let top = light * WALL_TOP_SHADE;
                 geo.walls[kind].quad_shaded(wall, UV, [foot, foot, top, top]);
-                let t = roll(seed, p, salt + 30);
                 if t < d.torch {
                     torch_spots.push((t, p, dir));
                 }
-                if roll(seed, p, salt + 10) < d.vines {
+                let panel = d.panels_mid_wall && kind == 3;
+                if !panel && roll(seed, p, salt + 10) < d.vines {
                     let lift = -forward * DECAL_OFFSET;
                     let (l, r) = (l + lift, r + lift);
                     let bottom = Vec3::Y * VINES_BOTTOM;
@@ -689,6 +1017,22 @@ impl LevelGeometry {
             );
             arc += len;
         }
+    }
+
+    /// A detail panel set into the floor of cell `p`, lit as the floor
+    /// around it.
+    fn add_inset(&mut self, p: GridPos, light: f32) {
+        let c = cell_center(p) + Vec3::Y * DECAL_OFFSET;
+        let h = INSET * 0.5;
+        self.insets.quad(
+            [
+                c + Vec3::new(-h, 0.0, h),
+                c + Vec3::new(h, 0.0, h),
+                c + Vec3::new(h, 0.0, -h),
+                c + Vec3::new(-h, 0.0, -h),
+            ],
+            light,
+        );
     }
 
     /// A sconce on the wall of cell `p` facing `dir`, and its flame.
@@ -1050,6 +1394,137 @@ mod tests {
                 n.y.abs() > 0.99 || n.dot(inward) > 0.0,
                 "trim face turned into the wall"
             );
+        }
+    }
+
+    /// A 12x12 block with a 10x10 room in it.
+    fn room() -> Map {
+        let mut map = Map::filled(12, 12, Tile::Wall);
+        for y in 1..11 {
+            for x in 1..11 {
+                map.set(GridPos::new(x, y), Tile::Floor);
+            }
+        }
+        map
+    }
+
+    /// The cell and facing of a wall quad, from its centre and normal (the
+    /// normal points back into the cell).
+    fn wall_of(center: Vec3, normal: Vec3) -> (GridPos, Facing) {
+        let dir = Facing::ALL
+            .into_iter()
+            .find(|&f| grid_dir(f).dot(-normal) > 0.99)
+            .expect("walls face a grid direction");
+        let c = center - grid_dir(dir) * 0.5;
+        (GridPos::new(c.x.floor() as i32, c.z.floor() as i32), dir)
+    }
+
+    #[test]
+    fn theme_order_indexes_the_stage_tables() {
+        for (i, theme) in Theme::ALL.into_iter().enumerate() {
+            assert_eq!(theme as usize, i);
+        }
+    }
+
+    #[test]
+    fn kit_dressing_follows_the_kit() {
+        let map = room();
+        for theme in Theme::ALL {
+            let d = Dressing::for_theme(theme);
+            let (mut panels, mut insets) = (0, 0);
+            for seed in 0..12 {
+                let geo = LevelGeometry::dress(&map, Facing::North, seed, &d);
+                assert!(
+                    geo.walls[1].is_empty() && geo.floors[1].is_empty(),
+                    "{theme:?}: no moss"
+                );
+                // Panels only on a whole stretch of wall.
+                let panel_faces: Vec<(GridPos, Facing)> = geo.walls[3]
+                    .positions
+                    .chunks(4)
+                    .zip(geo.walls[3].normals.chunks(4))
+                    .map(|(ps, ns)| {
+                        let center = ps.iter().map(|p| Vec3::from(*p)).sum::<Vec3>() / 4.0;
+                        wall_of(center, Vec3::from(ns[0]))
+                    })
+                    .collect();
+                for &(p, dir) in &panel_faces {
+                    assert_eq!(trim_ends(&map, p, dir, |_, _| true), [TrimEnd::Flush; 2]);
+                }
+                panels += panel_faces.len();
+                // Insets only in open cells, on the floor.
+                for ps in geo.insets.positions.chunks(4) {
+                    let center = ps.iter().map(|p| Vec3::from(*p)).sum::<Vec3>() / 4.0;
+                    assert!((center.y - DECAL_OFFSET).abs() < 1e-6);
+                    let p = GridPos::new(center.x.floor() as i32, center.z.floor() as i32);
+                    assert!(Facing::ALL.into_iter().all(|f| map.is_walkable(p + f)));
+                    insets += 1;
+                }
+                // No torch burns in front of a panel.
+                for torch in &geo.torches {
+                    let p = torch.flame + torch.facing * 0.2;
+                    let cell = GridPos::new(p.x.floor() as i32, p.z.floor() as i32);
+                    let face = Facing::ALL
+                        .into_iter()
+                        .find(|&f| grid_dir(f).dot(-torch.facing) > 0.99)
+                        .unwrap();
+                    assert!(
+                        !panel_faces.contains(&(cell, face)),
+                        "{theme:?}: torch on a panel"
+                    );
+                }
+                // The same seed dresses the same way, and panels never move
+                // a torch.
+                let again = LevelGeometry::dress(&map, Facing::North, seed, &d);
+                let counts = |g: &LevelGeometry| {
+                    (
+                        g.walls.each_ref().map(|w| w.indices.len()),
+                        g.insets.indices.len(),
+                        g.vines.indices.len(),
+                    )
+                };
+                assert_eq!(counts(&geo), counts(&again));
+                let plain = Dressing {
+                    panels_mid_wall: false,
+                    ..d
+                };
+                let without = LevelGeometry::dress(&map, Facing::North, seed, &plain);
+                assert_eq!(
+                    geo.torches, without.torches,
+                    "{theme:?}: panels moved a torch"
+                );
+            }
+            assert!(panels > 0, "{theme:?}: no panels in 12 rooms");
+            assert_eq!(insets > 0, d.inset > 0.0, "{theme:?}: insets");
+        }
+    }
+
+    #[test]
+    fn stage_kits_decode() {
+        for kit in &KITS {
+            for png in kit.textures.iter().chain([&kit.arch]) {
+                let image = textures::embedded(png);
+                assert_eq!((image.width(), image.height()), (128, 128), "{}", kit.id);
+            }
+            assert!(
+                (0.17..=1.0).contains(&kit.trim_band),
+                "{}: trim band",
+                kit.id
+            );
+            // A kit the dreams already carry is embedded once.
+            if let Some(dream) = crate::dream_pool::THEMES.iter().find(|t| t.id == kit.id) {
+                for (a, b) in kit.textures.iter().zip(&dream.textures) {
+                    assert!(
+                        std::ptr::eq(a.as_ptr(), b.as_ptr()),
+                        "{}: embedded twice",
+                        kit.id
+                    );
+                }
+            }
+        }
+        for png in [stage_kits::VINES, stage_kits::FERN] {
+            let image = textures::embedded(png);
+            assert_eq!((image.width(), image.height()), (64, 64));
         }
     }
 

@@ -18,7 +18,6 @@
 //! cards, no collision, clear of the cell centres you walk through); the
 //! pools drift; and a sky dome fades from the haze at the horizon to blue.
 
-use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
 use bevy::prelude::*;
 use zrpg_core::rng::mix64;
@@ -120,17 +119,8 @@ pub fn load(
 ) {
     let look = Look::RUINS;
     let mut material = |png: &[u8], roughness: f32| {
-        let mut image = textures::with_mipmaps(textures::embedded(png));
         // Tiles repeat: one texture per 2 m, so 4 m walls show it twice.
-        // Crisp pixels up close; mipmaps calm the shimmer far away.
-        image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-            address_mode_u: ImageAddressMode::Repeat,
-            address_mode_v: ImageAddressMode::Repeat,
-            mag_filter: ImageFilterMode::Nearest,
-            min_filter: ImageFilterMode::Nearest,
-            mipmap_filter: ImageFilterMode::Linear,
-            ..default()
-        });
+        let image = textures::kit_image(png, true);
         materials.add(look.graded(StandardMaterial {
             base_color_texture: Some(images.add(image)),
             perceptual_roughness: roughness,

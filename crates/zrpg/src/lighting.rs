@@ -1,7 +1,9 @@
 //! Light. The player carries a torch, and some walls hold torches in
-//! sconces; all of them flicker. Every surface has a normal map and a
-//! roughness map, so as the light moves, it rakes across block edges, joints
-//! and carvings, and glints on worn floor tiles and damp moss.
+//! sconces; all of them flicker. The classic surfaces have normal and
+//! roughness maps, so as the light moves it rakes across block edges, joints
+//! and carvings; the stages' painted kits carry their relief in the paint
+//! itself (base colour only, as the kit contract asks) and differ only in
+//! roughness, so grids of tiles catch the light more than rough rock.
 //!
 //! Everything else stays cheap: no shadow maps, a handful of point lights per
 //! floor, and a dim warm ambient so unlit corners never go fully black.

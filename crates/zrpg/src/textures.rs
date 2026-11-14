@@ -4,7 +4,10 @@
 //! platform loads files at runtime.
 
 use bevy::asset::RenderAssetUsages;
-use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
+use bevy::image::{
+    CompressedImageFormats, ImageAddressMode, ImageFilterMode, ImageSampler,
+    ImageSamplerDescriptor, ImageType,
+};
 use bevy::prelude::*;
 
 /// One surface's maps: colour (sRGB), tangent-space normals and packed
@@ -66,6 +69,27 @@ fn decode(png: &[u8], srgb: bool) -> Image {
         RenderAssetUsages::RENDER_WORLD,
     )
     .expect("embedded textures are valid PNGs")
+}
+
+/// Decode a painted kit texture (sRGB) with its mips and the kits' sampler:
+/// crisp pixels up close, mip levels blended far off so tiles don't shimmer.
+/// `repeat` for tiling surfaces (walls, grounds); panels clamp at the edge.
+pub fn kit_image(png: &[u8], repeat: bool) -> Image {
+    let mut image = with_mipmaps(embedded(png));
+    let address = if repeat {
+        ImageAddressMode::Repeat
+    } else {
+        ImageAddressMode::ClampToEdge
+    };
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: address,
+        address_mode_v: address,
+        mag_filter: ImageFilterMode::Nearest,
+        min_filter: ImageFilterMode::Nearest,
+        mipmap_filter: ImageFilterMode::Linear,
+        ..default()
+    });
+    image
 }
 
 /// Add a full mip chain to a square, power-of-two sRGB RGBA image, so tiled

@@ -17,7 +17,6 @@
 //! Crossing from one room of a patchwork into the next, the haze, the sky
 //! colour and the ambient light blend into the new room's ([`thresholds`]).
 
-use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use zrpg_core::dream::{DreamId, SANCTUM};
 
@@ -105,21 +104,7 @@ fn role_material(
     images: &mut Assets<Image>,
     materials: &mut Assets<GradedMaterial>,
 ) -> Handle<GradedMaterial> {
-    let mut image = textures::with_mipmaps(textures::embedded(png));
-    let address = if REPEATS[role] {
-        ImageAddressMode::Repeat
-    } else {
-        ImageAddressMode::ClampToEdge
-    };
-    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        address_mode_u: address,
-        address_mode_v: address,
-        mag_filter: ImageFilterMode::Nearest,
-        min_filter: ImageFilterMode::Nearest,
-        mipmap_filter: ImageFilterMode::Linear,
-        ..default()
-    });
-    let texture = images.add(image);
+    let texture = images.add(textures::kit_image(png, REPEATS[role]));
     let glow = GLOW[role];
     materials.add(look.graded(StandardMaterial {
         base_color_texture: Some(texture.clone()),

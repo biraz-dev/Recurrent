@@ -35,6 +35,11 @@ const DARKEN: f32 = 0.35;
 /// Far colours drain toward a cool grey, not a neutral one.
 const DRAIN_TINT: Vec3 = Vec3::new(0.82, 0.9, 1.05);
 
+/// A surface as painted: full albedo saturation; the split-tone band
+/// (illumination 0.3 to 1.5, used from the light model on); bright pixels
+/// don't resist distance grading.
+const SURFACE: Vec4 = Vec4::new(1.0, 0.3, 1.5, 0.0);
+
 /// The haze. Also the background colour, so open space reads as deep haze.
 pub const FOG_COLOR: Color = Color::srgb(0.045, 0.047, 0.058);
 /// Exponential-squared: clear up close, thick at the far end of a corridor.
@@ -42,11 +47,6 @@ pub const FOG: FogFalloff = FogFalloff::ExponentialSquared { density: 0.26 };
 
 /// A standard PBR material with depth grading on top.
 pub type GradedMaterial = ExtendedMaterial<StandardMaterial, DepthGrade>;
-
-/// Wrap a standard material in the dungeon's depth grading.
-pub fn graded(base: StandardMaterial) -> GradedMaterial {
-    Look::DUNGEON.graded(base)
-}
 
 /// Everything about how a place looks at a distance, and how it is lit
 /// when no torch is near.
@@ -74,6 +74,7 @@ impl Look {
             params: Vec4::new(GRADE_NEAR, GRADE_FAR, DESATURATE, DARKEN),
             tint: Vec4::new(DRAIN_TINT.x, DRAIN_TINT.y, DRAIN_TINT.z, 1.0),
             dream: Vec4::ZERO,
+            surface: SURFACE,
         },
         ambient_color: crate::lighting::AMBIENT_COLOR,
         ambient_brightness: crate::lighting::AMBIENT_BRIGHTNESS,
@@ -91,6 +92,7 @@ impl Look {
             params: Vec4::new(5.0, 22.0, 0.45, 0.9),
             tint: Vec4::new(1.06, 1.0, 0.86, 1.0),
             dream: Vec4::ZERO,
+            surface: SURFACE,
         },
         ambient_color: Color::srgb(0.7, 0.82, 0.76),
         ambient_brightness: 70.0,
@@ -113,6 +115,7 @@ impl Look {
             params: Vec4::new(3.0, 13.0, 0.5, 0.55),
             tint: Vec4::new(0.95, 0.82, 1.18, 1.0),
             dream: Vec4::ZERO,
+            surface: SURFACE,
         },
         ambient_color: Color::srgb(0.72, 0.62, 0.98),
         ambient_brightness: 60.0,
@@ -135,8 +138,9 @@ impl Look {
         }
     }
 
-    /// Each stage tints the dungeon's haze, shadows and torchlight.
-    fn stage(theme: Theme) -> Look {
+    /// Each stage tints the dungeon's haze, shadows and torchlight, in
+    /// keeping with its painted kit.
+    pub(crate) fn stage(theme: Theme) -> Look {
         let d = Look::DUNGEON;
         let tint = |sky: Color, ambient: Color, torch: Color, drain: Vec3| Look {
             sky,
@@ -149,14 +153,19 @@ impl Look {
             ..d.clone()
         };
         match theme {
-            // The original dungeon.
-            Theme::Crypt => d,
-            // Bone-dust: a dry, warm grey.
+            // Lavender limestone: a cool lavender fill.
+            Theme::Crypt => tint(
+                d.sky,
+                Color::srgb(0.74, 0.74, 0.9),
+                d.torch,
+                Vec3::new(0.95, 0.9, 1.04),
+            ),
+            // Teal rock and old bone: a deep teal haze under warm lanterns.
             Theme::Catacombs => tint(
-                Color::srgb(0.055, 0.05, 0.045),
-                Color::srgb(0.82, 0.78, 0.72),
+                Color::srgb(0.028, 0.05, 0.052),
+                Color::srgb(0.64, 0.84, 0.86),
                 Color::srgb(1.0, 0.86, 0.66),
-                Vec3::new(0.95, 0.92, 0.88),
+                Vec3::new(0.8, 1.03, 1.06),
             ),
             // Gilded dust and bright flames.
             Theme::Tombs => tint(
@@ -201,6 +210,12 @@ impl Look {
     /// Set the colour distance drains toward.
     pub fn set_tint(&mut self, tint: Vec3) {
         self.grade.tint = tint.extend(1.0);
+    }
+
+    /// Set how much of its painted colour a surface keeps before it is lit:
+    /// 1 as painted, 0 grey.
+    pub fn set_saturation(&mut self, saturation: f32) {
+        self.grade.surface.x = saturation;
     }
 
     /// Wrap a standard material in this place's depth grading.
@@ -274,6 +289,11 @@ pub struct DepthGradeUniform {
     /// the size of the pixel grid it breaks up on. A blow landing: z its
     /// force, already fading (0 none, 1 the hardest), w seconds since.
     dream: Vec4,
+    /// x: albedo saturation (1 as painted); y, z: the illumination band of
+    /// the split tone between shadow and key (for the light model); w: how
+    /// much bright pixels resist distance grading (0 not at all). A whole
+    /// vec4 keeps the uniform in 16-byte rows, as WebGL2 needs.
+    surface: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -324,8 +344,17 @@ mod tests {
     }
 
     #[test]
+    fn the_uniform_keeps_whole_rows() {
+        assert_eq!(DepthGradeUniform::min_size().get(), 64);
+    }
+
+    #[test]
     fn haze_meets_the_sky() {
-        for look in [Look::DUNGEON, Look::RUINS] {
+        let stages = Theme::ALL.map(Look::stage);
+        for look in [Look::DUNGEON, Look::RUINS, Look::SANCTUM]
+            .iter()
+            .chain(&stages)
+        {
             let sky = look.sky.to_linear();
             let fog = tonemap(look.fog_color().to_linear());
             for (a, b) in [

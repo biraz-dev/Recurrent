@@ -35,6 +35,10 @@ struct DepthGrade {
     // x: how far it has dissolved (0..1), y: the pixel grid it breaks up on,
     // z: the force of a blow landing (0..1, already fading), w: seconds since.
     dream: vec4<f32>,
+    // x: albedo saturation (1 = as painted); y, z: the split tone's
+    // illumination band (for the light model); w: how much bright pixels
+    // resist distance grading (0 = not at all).
+    surface: vec4<f32>,
 }
 
 // Where on a sprite blows land, in its quad's UVs: about the chest.
@@ -76,6 +80,24 @@ fn fragment(
 #endif
     var pbr_input = pbr_input_from_standard_material(bent_in, is_front);
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
+    // How much of its painted colour a surface keeps before it is lit.
+    let albedo = pbr_input.material.base_color.rgb;
+    let albedo_luma = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+    pbr_input.material.base_color = vec4<f32>(
+        mix(vec3<f32>(albedo_luma), albedo, grade.surface.x),
+        pbr_input.material.base_color.a,
+    );
+#ifndef PREPASS_PIPELINE
+#ifdef VERTEX_COLORS
+    // Bevy adds emission after the light and never shades it by vertex
+    // colour; without this a glowing floor would ignore its baked corner
+    // shading.
+    pbr_input.material.emissive = vec4<f32>(
+        pbr_input.material.emissive.rgb * in.color.rgb,
+        pbr_input.material.emissive.a,
+    );
+#endif
+#endif
 
     // Dissolving like a dream: pixels drop out in a fixed random order; the
     // ones about to go glow pale first.

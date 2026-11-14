@@ -162,6 +162,23 @@ the mindglass sanctum and more) chained through ordinary doorways.
 One is hand-laid from a single kit: the **Mindglass Sanctum**, dark violet
 stone and crystal, where an astral ring stands over the way down.
 
+The dungeon's six stages wear kits too, one each, so a single glance tells
+you where you are (`tools/make_stage_kits.py`):
+
+| Stage | Kit | What you see |
+|---|---|---|
+| Crypt | crypt-catacombs | grey-lavender limestone, lavender slate, a leaf frieze, rosette panels |
+| Catacombs | bone-cavern | deep teal rock, teal tiles inlaid with ivory, ribs of bone |
+| Tombs | desert-life-sanctuary | ochre glyph ashlar, terracotta flags, gilded tree-of-life panels |
+| EmberDeep | volcanic-wildlands | basalt over glowing lava paving, a pumice ceiling |
+| Haunted | gothic-night-castle | silver-blue ashlar, grid tiles, tracery, crimson damask |
+| FallenKeep | armory | slate ashlar, crazy-paved flags, an oak-and-iron ceiling, gunmetal panels |
+
+Carved panels hang only on a whole stretch of wall, never where a torch
+might, and some open floors carry a panel set into them; the stairs open
+under an arch built from each kit's wall and structure, and the trims are
+cut from a band of the kit that wraps without a seam.
+
 `tools/make_patchwork.py` builds the patchworks (and `make_dreamscape.py`
 the sanctum) from the kits' modules, following their contract: metres and
 pivots as authored, materials bound by role name (organic modules take
@@ -281,6 +298,9 @@ cargo run -p zrpg --example spellbook        # cast every spell at a row of crea
 cargo run -p zrpg --example visit -- --depth 2  # start a run on any floor (the sanctum is 2)
 python3 tools/make_dreamscape.py             # Dreamscape kit -> the Mindglass Sanctum
 python3 tools/make_patchwork.py              # Dreamscape kits -> the patchwork dreams
+python3 tools/make_stage_kits.py             # Dreamscape kits -> the six stages' skins + src/stage_kits.rs
+python3 tools/look_metrics.py BEFORE AFTER   # light and colour of lookbook shots, compared
+python3 tools/paint.py gen NAME --prompt-file P   # paint art with OpenAI's image models (keeps provenance)
 python3 tools/make_spell_art.py              # placeholder spell and potion art
 python3 tools/make_equipment_art.py          # placeholder equipment screen art
 python3 tools/make_archery_art.py            # placeholder bow, quiver and arrows
