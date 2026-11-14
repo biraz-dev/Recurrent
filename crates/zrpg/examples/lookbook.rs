@@ -19,9 +19,9 @@
 //! for each stage, one of its recesses (a glowing one, if it has any) seen
 //! face on from two cells off. After those come the props' views: for
 //! each stage, on one dressing of its first floor, its signature seen
-//! from your way, a row from its line's start and its vignette (each
-//! where the floor has one); then the ruins', the dream rooms' and small
-//! life's (none yet).
+//! from your way, a row from its line's start, its vignette and a wide
+//! piece seen along its wall (each where the floor has one); then the
+//! ruins', the dream rooms' and small life's (none yet).
 //!
 //! `--only a,b` visits just the views whose names contain one of those
 //! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
@@ -376,8 +376,9 @@ fn views(seed: u64) -> Vec<View> {
 
 /// The stages' props, where each stage shows them best: its signature
 /// from the cell of your way that sees it, a row from its line's start,
-/// and its vignette, all on one dressing of the stage's first floor (as
-/// the game plans its props when it is shown as the first of them).
+/// its vignette, and a wide piece seen along its wall, all on one
+/// dressing of the stage's first floor (as the game plans its props when
+/// it is shown as the first of them).
 /// `stages` holds each stage's name, the number of its open view and its
 /// first floor.
 fn props_views(seed: u64, stages: &[(String, usize, Floor)], out: &mut Vec<View>) {
@@ -387,7 +388,7 @@ fn props_views(seed: u64, stages: &[(String, usize, Floor)], out: &mut Vec<View>
         else {
             continue;
         };
-        for shot in ["signature", "row", "vignette"] {
+        for shot in ["signature", "row", "vignette", "wide"] {
             if let Some(view) = props.view(shot) {
                 out.push(View {
                     dress_as: Some(first),
