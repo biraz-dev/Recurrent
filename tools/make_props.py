@@ -30,7 +30,13 @@ Per prop:
     the foot of a broken urn stay with it). The manifest names an object by
     a point inside it ("pick": [x, y] in source pixels) or gives a box
     ("box": [x0, y0, x1, y1]) to cut by hand. --measure SOURCE lists the
-    objects a sheet splits into, with their boxes and centres.
+    objects a sheet splits into, with their boxes and centres. A piece of
+    a larger painted object (a bowl standing in a painted recess) is cut
+    out of it with "crop": [x0, y0, x1, y1], a box inside the object, and
+    "key_dark": what is darker than that (Oklab L) and joined to the box's
+    edge through such dark paint is the shade behind the piece, and goes.
+    Where the shade is not one darkness, "key_dark" is a list of
+    [row, L]: each L holds for the source rows above its row.
   - Reduce. The cut is reduced by area (premultiplied, so no dark fringe)
     to 128 atlas pixels per metre, the stage kits' own scale: its size in
     metres times 128 is its cell in the atlas, and the cut is fitted into
@@ -55,14 +61,18 @@ Per place, over all its props together:
     for them only the dark end moves. Hanging props are used as dark near
     silhouettes against lit pools, so a hanging prop whose upper quartile
     is lighter than "hanging_max" is darkened as a whole until it is not.
+    A prop's own "desaturate": k takes that share of its colour away
+    (0 = as painted, 1 = grey), for paint the game colours with its light.
   - Palette. One palette of at most 32 colours for the place, found in
     Oklab from all its props (median cut, then k-means; every prop counts
     for the same whatever its size, small details count for more than their
     area alone, and a small accent that the palette would lose, such as a
     pink flower among sandstone, is given a colour of its own). Every pixel
     takes its nearest colour.
-  - Atlas. The props are packed in rows with one clear pixel between them
-    and around the edge.
+  - Atlas. The props are packed in rows with eight clear pixels between
+    them and around the edge, and the atlas's sides are multiples of
+    eight: the game draws them with four mip levels, and at the smallest
+    (an eighth) no prop's pixels reach a neighbour's.
 
 The same input gives byte-identical output.
 
@@ -97,6 +107,9 @@ CELL = 4
 # may be and still count as part of the patch when it is cut out.
 FLOOR_LEVELS = 3
 FLOOR_EDGE = 0.12
+# Clear pixels between the props of an atlas and around its edge; its sides
+# are multiples of this too. Two to the power of the last mip level drawn.
+GUTTER = 8
 # The preview ground and label colours.
 PREVIEW_BG = (58, 60, 66)
 PREVIEW_INK = (214, 214, 206)
@@ -198,6 +211,37 @@ def bounds(mask: np.ndarray) -> tuple[int, int, int, int]:
     return int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
 
 
+def key_dark(src: np.ndarray, crop: list, key) -> np.ndarray:
+    """The pixels of `crop` (a box of the sheet) that are the shade behind a
+    piece: darker than `key` (Oklab L; or a list of [row, L], each L for the
+    source rows above its row) and joined to the box's edge through such
+    pixels, by their sides. A mask the size of the sheet."""
+    x0, y0, x1, y1 = crop
+    L = oklab(src[y0:y1, x0:x1, :3])[..., 0]
+    h, w = L.shape
+    bands = [(y1, key)] if isinstance(key, (int, float)) else [(int(r), float(v)) for r, v in key]
+    limit = np.zeros(h)
+    for row in range(h):
+        limit[row] = next((v for r, v in bands if y0 + row < r), bands[-1][1])
+    dark = L < limit[:, None]
+    gone = np.zeros((h, w), dtype=bool)
+    queue: deque = deque()
+    for y in range(h):
+        for x in range(w):
+            if (x in (0, w - 1) or y in (0, h - 1)) and dark[y, x]:
+                gone[y, x] = True
+                queue.append((y, x))
+    while queue:
+        cy, cx = queue.popleft()
+        for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
+            if 0 <= ny < h and 0 <= nx < w and dark[ny, nx] and not gone[ny, nx]:
+                gone[ny, nx] = True
+                queue.append((ny, nx))
+    out = np.zeros(src.shape[:2], dtype=bool)
+    out[y0:y1, x0:x1] = gone
+    return out
+
+
 def cut_out(src: np.ndarray, labels_for, prop: dict) -> np.ndarray:
     """One prop's pixels from its sheet, cropped to what is painted. Pixels
     of other objects that fall inside the crop are cleared."""
@@ -214,6 +258,13 @@ def cut_out(src: np.ndarray, labels_for, prop: dict) -> np.ndarray:
         if not label:
             raise SystemExit(f"{prop['place']}/{prop['name']}: nothing painted at pick {prop['pick']}")
         keep = object_mask(labels, label, alpha.shape)
+    if "crop" in prop:
+        x0, y0, x1, y1 = prop["crop"]
+        inside = np.zeros(alpha.shape, dtype=bool)
+        inside[y0:y1, x0:x1] = True
+        keep &= inside
+        if "key_dark" in prop:
+            keep &= ~key_dark(src, prop["crop"], prop["key_dark"])
     painted = keep & (alpha >= edge)
     if not painted.any():
         raise SystemExit(f"{prop['place']}/{prop['name']}: nothing painted in its cut")
@@ -450,25 +501,26 @@ def to_palette(lab: np.ndarray, palette_lab: np.ndarray) -> np.ndarray:
 
 
 def pack(sizes: list) -> tuple[list, tuple[int, int]]:
-    """Place cells of the given (w, h) in rows, tallest first, one clear
-    pixel between them and around the edge. Returns each cell's (x, y) and
-    the atlas size. Of a few atlas widths it takes the squarest."""
+    """Place cells of the given (w, h) in rows, tallest first, GUTTER clear
+    pixels between them and around the edge. Returns each cell's (x, y) and
+    the atlas size, its sides rounded up to multiples of GUTTER. Of a few
+    atlas widths it takes the squarest."""
     order = sorted(range(len(sizes)), key=lambda i: (-sizes[i][1], -sizes[i][0], i))
-    widest = max(w for w, _ in sizes) + 2
+    widest = max(w for w, _ in sizes) + 2 * GUTTER
     best = None
     for width in (64, 96, 128, 160, 192, 224, 256, 320, 384, 448, 512, 640, 768, 1024):
         if width < widest:
             continue
-        spots, x, y, row = [None] * len(sizes), 1, 1, 0
+        spots, x, y, row = [None] * len(sizes), GUTTER, GUTTER, 0
         for i in order:
             w, h = sizes[i]
-            if x + w + 1 > width:
-                x, y, row = 1, y + row + 1, 0
+            if x + w + GUTTER > width:
+                x, y, row = GUTTER, y + row + GUTTER, 0
             spots[i] = (x, y)
-            x += w + 1
+            x += w + GUTTER
             row = max(row, h)
-        height = y + row + 1
-        used = max(sx + sizes[i][0] for i, (sx, _) in enumerate(spots)) + 1
+        height = -(-(y + row + GUTTER) // GUTTER) * GUTTER
+        used = -(-(max(sx + sizes[i][0] for i, (sx, _) in enumerate(spots)) + GUTTER) // GUTTER) * GUTTER
         score = (max(used, height), used * height)
         if best is None or score < best[0]:
             best = (score, spots, (used, height))
@@ -716,6 +768,8 @@ def main() -> None:
             anchor = {"standing": "bottom", "hanging": "top"}.get(p["kind"], "centre")
             colour, alpha = finish_alpha(reduce_cut(p.pop("cut"), p["scale"], p["cell"], anchor), p, manifest)
             p["lab"], p["alpha"] = oklab(colour), alpha
+            # Less of its colour, for paint the game colours with its light.
+            p["lab"][..., 1:] *= 1.0 - p.get("desaturate", 0.0)
 
         note = match_lightness(props, place, manifest)
 
