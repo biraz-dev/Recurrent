@@ -292,15 +292,49 @@ and a seed always produces the same sequence of floors.
 
 ## Sound
 
-Every sound is synthesized in code at startup, from oscillators, noise and
-filters (`crates/zrpg/src/synth.rs`); no audio files ship with the game.
-Footsteps on stone, the sword's whoosh and its impact on bone, a tired breath
-when you're out of Chi, footsteps echoing down the stairs, a low room tone
-with distant drips, and torches that crackle. Zombie sounds come from where
-the zombie is (panned, fading with distance): a hiss when one notices you, a
-shuffle as it comes, and a rasping groan for exactly as long as its wind-up,
-so you can dodge by ear. `cargo run -p zrpg --example sfx` writes them all to
-`target/sfx/` to listen to.
+Every sound is synthesized in code, from oscillators, noise and filters
+(`crates/zrpg/src/synth.rs`); no audio files ship with the game. Footsteps on
+stone, the sword's whoosh and its impact on bone, a tired breath when you're
+out of Chi, footsteps echoing down the stairs, and torches that crackle.
+Zombie sounds come from where the zombie is (panned, fading with distance): a
+hiss when one notices you, a shuffle as it comes, and a rasping groan for
+exactly as long as its wind-up, so you can dodge by ear.
+
+Under it all, each place has a quiet sound bed of its own. A bed is air,
+water, stone, timber, metal and tone, and never a voice or anything like
+one:
+
+| Place | Always there | Now and then |
+|---|---|---|
+| Ruins | a light wind | gusts, dry leaves stirring, the pool lapping |
+| Tombs | a very low tone in dry, still air | sand trickling; the stone itself sounding, deep and rare |
+| Crypt | cold air and a faint low drone | single slow drips with a short echo |
+| Catacombs | a low cave resonance, water trickling far off | drips at uneven intervals with long tails; a drop into water |
+| Haunted halls | a thin cold draught and a glassy shimmer, barely there | the draught swelling; rarely a chain, or old iron, a long way off |
+| Fallen keep | a soft wind through the gaps | timbers ticking and settling, gusts; rarely a far clink of metal |
+| Ember deep | a deep rumble, vents hissing | the rumble swelling, a vent letting go, rock ticking as it cools |
+| Sanctum and dream rooms | a slow, warm tone | soft glints of glass; the tone swelling |
+
+What is always there is one long loop (24 to 32 seconds, of steady stuff
+only, so neither its join nor its coming round is heard; its level wanders a
+little, with no period). What comes now and then is played at random
+moments, in varied takes, pitch and loudness, from somewhere around you, far
+ones duller: never more than two at once, never the same take twice
+running, so nothing repeats on a beat. The beds are quiet, 11 dB or more
+under a footstep. Taking the stairs cross-fades one place's bed into the
+next over a second and a half; a pause stops the bed and resuming brings it
+back; M mutes it with everything else. On the web it starts, from silence,
+with the first key or tap, as all sound does there.
+
+The effects are synthesized at startup. A bed is synthesized when its place
+is entered (10 to 50 ms on a desktop, 20 to 110 ms in a browser, while the
+screen is dark on the stairs) and let go once the next has taken over, so
+only one is held: 26 to 65 seconds of sound, 2.3 to 5.7 MB as 32-bit
+samples.
+
+`cargo run -p zrpg --example sfx` writes every effect to `target/sfx/` to
+listen to, with a minute of each bed as the game plays it (`bed_ruins.wav`
+and so on, in stereo), each bed's loop and each of its one-shots.
 
 ## Auto mode
 
@@ -337,7 +371,7 @@ Gameplay never touches Bevy; Bevy never decides gameplay.
 cargo test                                   # rules, bot, mesh sanity checks
 cargo run -p zrpg_core --example ascii 7     # print generated floors as ASCII
 ZRPG_SCRIPT="w e shot quit" cargo run        # scripted input + screenshot (zrpg-0.png)
-cargo run -p zrpg --example sfx              # write every sound effect to target/sfx/
+cargo run -p zrpg --example sfx              # write every sound, and a minute of each sound bed, to target/sfx/
 cargo run -p zrpg --example bestiary         # parade every creature (--shots DIR saves stills)
 cargo run -p zrpg --example spellbook        # cast every spell at a row of creatures
 cargo run -p zrpg --example visit -- --depth 2  # start a run on any floor (the sanctum is 2)

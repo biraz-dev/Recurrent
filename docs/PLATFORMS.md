@@ -39,7 +39,11 @@ python3 -m http.server --directory target/web 8000  # then open http://localhost
 - Gamepads work through the browser's Gamepad API (press a button first;
   browsers hide pads until then).
 - Sound starts on the first click, tap or key press: browsers keep audio
-  suspended until then, and the page resumes it.
+  suspended until then, and the page resumes it. The place's sound bed waits
+  for that (the game asks the page, `zrpg.sound()`, whether its sound is
+  running, and failing that waits for the first input it sees itself), then
+  fades in from silence; nothing of it is started into suspended sound, to
+  pile up and play all at once later.
 - Size: about 26 MB, about 6.5 MB gzipped (most of it is Bevy's renderer and
   text stack). Serve it compressed. Don't run Ubuntu's old `wasm-opt`
   (binaryen 108) on it; it breaks wasm-bindgen's reference table.
