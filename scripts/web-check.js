@@ -314,8 +314,10 @@ async function keysAroundHelp(page, problems) {
 // button can't either), there is nothing to check.
 async function fullScreenKey(page, problems) {
   const full = () => page.evaluate(() => !!document.fullscreenElement);
+  // The change lands at the browser's next frames, and a full-screen canvas
+  // under software WebGL takes seconds over each: wait up to twenty.
   const settle = async (want) => {
-    for (let i = 0; i < 10 && (await full()) !== want; i++) await sleep(100);
+    for (let i = 0; i < 200 && (await full()) !== want; i++) await sleep(100);
     return (await full()) === want;
   };
   const shown = await page.evaluate(() => !document.getElementById('fs').hidden);
