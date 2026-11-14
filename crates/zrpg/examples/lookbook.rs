@@ -12,7 +12,12 @@
 //! keeps every earlier picture's number: after the vent come close-ups, the
 //! way down in the ruins, the sanctum and each patchwork dream (from the
 //! cell before it), a wall torch from one and two cells off and from along
-//! its wall, a ghost light's cold flame, and a wall of the ruins.
+//! its wall, a ghost light's cold flame, and a wall of the ruins. Last, for
+//! each stage, a walk of six steps down its longest corridor (one picture a
+//! step, all on one dressing of the floor) and its most open spot again with
+//! two of its residents standing awake in view; and after all of those,
+//! for each stage, one of its recesses (a glowing one, if it has any) seen
+//! face on from two cells off.
 //!
 //! `--only a,b` visits just the views whose names contain one of those
 //! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
@@ -26,7 +31,8 @@ use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use zrpg::rig::{self, Kind, Mount};
 use zrpg::{Frame, Run};
 use zrpg_core::dungeon::{GenParams, Slot, slot};
-use zrpg_core::{Facing, Floor, GridPos, Map, Theme, Tile};
+use zrpg_core::rng::mix64;
+use zrpg_core::{Enemy, EnemyKind, EnemyState, Facing, Floor, GridPos, Map, Theme, Tile};
 
 /// Seconds per view, and when in it to take the picture (after the fade in).
 const STAY: f32 = 3.0;
@@ -39,6 +45,24 @@ struct View {
     floor: Floor,
     at: GridPos,
     facing: Facing,
+    /// Dressed and lit as this view's floor is: the steps of a walk share
+    /// one dressing.
+    dress_as: Option<usize>,
+    /// Who stands in view, awake but still (no one, in most views).
+    residents: Vec<(EnemyKind, GridPos)>,
+}
+
+impl View {
+    fn new(name: impl Into<String>, floor: Floor, at: GridPos, facing: Facing) -> View {
+        View {
+            name: name.into(),
+            floor,
+            at,
+            facing,
+            dress_as: None,
+            residents: Vec::new(),
+        }
+    }
 }
 
 #[derive(Resource)]
@@ -49,6 +73,8 @@ struct Book {
     clock: Option<f32>,
     shots: Option<String>,
     stock: bool,
+    /// The run's own seed, noted at the first view.
+    seed: Option<u64>,
 }
 
 fn main() {
@@ -97,6 +123,7 @@ fn main() {
         clock: None,
         shots,
         stock: args.iter().any(|a| a == "--stock"),
+        seed: None,
     })
     .add_systems(Update, show.in_set(Frame::Command));
     app.run();
@@ -154,24 +181,20 @@ fn facing_a_vent(name: &str, seed: u64, view: usize, floor: &Floor) -> Option<Vi
     [2, 1].into_iter().find_map(|back| {
         Facing::ALL.into_iter().find_map(|dir| {
             let at = (0..back).fold(vent.cell, |p, _| p + dir.back());
-            (map.is_walkable(at) && map.in_sight(at, vent.cell)).then(|| View {
-                name: format!("{name}-vent"),
-                floor: floor.clone(),
-                at,
-                facing: dir,
-            })
+            (map.is_walkable(at) && map.in_sight(at, vent.cell))
+                .then(|| View::new(format!("{name}-vent"), floor.clone(), at, dir))
         })
     })
 }
 
 /// The way down of `floor`, from the cell before it.
 fn facing_the_stairs(name: &str, floor: &Floor) -> View {
-    View {
-        name: format!("{name}-stairs"),
-        at: floor.stairs + floor.stairs_dir.back(),
-        facing: floor.stairs_dir,
-        floor: floor.clone(),
-    }
+    View::new(
+        format!("{name}-stairs"),
+        floor.clone(),
+        floor.stairs + floor.stairs_dir.back(),
+        floor.stairs_dir,
+    )
 }
 
 /// The first wall fixture of `kind` in `floor`'s light rig (as the game
@@ -206,12 +229,8 @@ fn facing_a_fixture(
         } else {
             ((0..back).fold(f.cell, |p, _| p + dir.back()), dir)
         };
-        (map.is_walkable(at) && map.in_sight(at, f.cell)).then(|| View {
-            name: name.to_string(),
-            floor: floor.clone(),
-            at,
-            facing,
-        })
+        (map.is_walkable(at) && map.in_sight(at, f.cell))
+            .then(|| View::new(name, floor.clone(), at, facing))
     })
 }
 
@@ -219,18 +238,18 @@ fn facing_a_fixture(
 fn both(name: &str, floor: Floor) -> [View; 2] {
     let open = most_open(&floor.map);
     [
-        View {
-            name: format!("{name}-start"),
-            at: floor.start,
-            facing: longest(&floor.map, floor.start),
-            floor: floor.clone(),
-        },
-        View {
-            name: format!("{name}-open"),
-            at: open,
-            facing: longest(&floor.map, open),
-            floor,
-        },
+        View::new(
+            format!("{name}-start"),
+            floor.clone(),
+            floor.start,
+            longest(&floor.map, floor.start),
+        ),
+        View::new(
+            format!("{name}-open"),
+            floor.clone(),
+            open,
+            longest(&floor.map, open),
+        ),
     ]
 }
 
@@ -239,6 +258,8 @@ fn views(seed: u64) -> Vec<View> {
     let mut out: Vec<View> = Vec::new();
     let mut stairs: Vec<View> = Vec::new();
     let mut ember: Option<(String, Floor)> = None;
+    // Each stage's name, the number of its open view, and its floor.
+    let mut stages: Vec<(String, usize, Floor)> = Vec::new();
     out.extend(both("ruins", zrpg_core::ruins::floor()));
     // The first floor of each stage: generated floors 2, 6, 10, 14, 18, 22.
     for stage in 0..6u32 {
@@ -255,28 +276,24 @@ fn views(seed: u64) -> Vec<View> {
         if floor.stage.is_some_and(|s| s.theme == Theme::EmberDeep) {
             ember = Some((name.clone(), floor.clone()));
         }
-        stairs.push(View {
-            name: format!("{name}-stairs"),
-            at: floor.stairs + floor.stairs_dir.back(),
-            facing: floor.stairs_dir,
-            floor: floor.clone(),
-        });
+        stairs.push(facing_the_stairs(&name, &floor));
+        stages.push((name.clone(), out.len() + 1, floor.clone()));
         out.extend(both(&name, floor));
     }
     let sanctum = zrpg_core::dream::sanctum();
-    out.push(View {
-        name: "sanctum-start".into(),
-        at: sanctum.start,
-        facing: Facing::North,
-        floor: sanctum.clone(),
-    });
+    out.push(View::new(
+        "sanctum-start",
+        sanctum.clone(),
+        sanctum.start,
+        Facing::North,
+    ));
     // Up the reliquary, facing the ring over the way down.
-    out.push(View {
-        name: "sanctum-reliquary".into(),
-        at: GridPos::new(7, 4),
-        facing: Facing::North,
-        floor: sanctum,
-    });
+    out.push(View::new(
+        "sanctum-reliquary",
+        sanctum,
+        GridPos::new(7, 4),
+        Facing::North,
+    ));
     for id in DREAMS {
         out.extend(both(&format!("dream{id:02}"), zrpg_core::dream::floor(id)));
     }
@@ -324,13 +341,131 @@ fn views(seed: u64) -> Vec<View> {
         ghost(1).or_else(|| ghost(0))
     }));
     // A wall of the ruins' first corridor, two cells off.
-    out.push(View {
-        name: "ruins-wall".into(),
-        floor: zrpg_core::ruins::floor(),
-        at: GridPos::new(2, 14),
-        facing: Facing::East,
-    });
+    out.push(View::new(
+        "ruins-wall",
+        zrpg_core::ruins::floor(),
+        GridPos::new(2, 14),
+        Facing::East,
+    ));
+    // Each stage in motion and lived in: six steps down its longest
+    // corridor, then two residents in its most open view.
+    for (name, open_view, floor) in &stages {
+        let first = out.len();
+        out.extend(walk(name, floor).into_iter().map(|mut v| {
+            v.dress_as = Some(first);
+            v
+        }));
+        out.push(lived_in(name, *open_view, floor));
+    }
+    // A recess of each stage, face on.
+    for (name, _, floor) in &stages {
+        let view = out.len();
+        out.extend(facing_a_recess(name, seed, view, floor));
+    }
     out
+}
+
+/// Facing a recess of `floor`'s bays (as the game will plan them when the
+/// floor is shown as view `view`): a glowing one first, from two cells
+/// off, or one where two will not do.
+fn facing_a_recess(name: &str, seed: u64, view: usize, floor: &Floor) -> Option<View> {
+    let theme = floor.stage?.theme;
+    let dressed = rig::floor_seed(seed, depth_of(view));
+    let plan = rig::plan(floor, dressed, theme);
+    let bays = zrpg::depth::plan(floor, dressed, theme, &plan);
+    let map = &floor.map;
+    let mut recesses: Vec<&zrpg::depth::Recess> = bays.recesses.iter().collect();
+    recesses.sort_by_key(|r| r.glow == zrpg::depth::Glow::None);
+    [2, 1].into_iter().find_map(|back| {
+        recesses.iter().find_map(|r| {
+            let at = (0..back).fold(r.cell, |p, _| p + r.dir.back());
+            (map.is_walkable(at) && map.in_sight(at, r.cell) && map.get(at) != Tile::StairsDown)
+                .then(|| View::new(format!("{name}-recess"), floor.clone(), at, r.dir))
+        })
+    })
+}
+
+/// A walk of six steps through the longest straight corridor of `floor`
+/// (cells outside its rooms, the stairs left out): a view where you stand
+/// and one per step. Where the corridor is shorter than that, the walk
+/// starts back along its line, in what leads to it, and goes on out of its
+/// far end, as far as the floor lets it.
+fn walk(name: &str, floor: &Floor) -> Vec<View> {
+    let map = &floor.map;
+    let rooms = rig::rooms(map);
+    let open = |p: GridPos| map.is_walkable(p) && map.get(p) != Tile::StairsDown;
+    let corridor = |p: GridPos| open(p) && !rooms.iter().any(|r| r.contains(&p));
+    // How far `ok` cells go on from `p` toward `f`.
+    let run = |p: GridPos, f: Facing, ok: &dyn Fn(GridPos) -> bool| {
+        let (mut at, mut n) = (p, 0);
+        while n < 30 && ok(at + f) && map.can_step(at, f) {
+            at = at + f;
+            n += 1;
+        }
+        n
+    };
+    let runs: Vec<(GridPos, Facing, i32)> = map
+        .positions()
+        .filter(|&p| corridor(p))
+        .flat_map(|p| Facing::ALL.into_iter().map(move |f| (p, f)))
+        .filter(|&(p, f)| !corridor(p + f.back()))
+        .map(|(p, f)| (p, f, run(p, f, &corridor)))
+        .collect();
+    // The longest; of equals, the first in reading order.
+    let Some(&(from, facing, steps)) = runs.iter().rev().max_by_key(|&&(_, _, n)| n) else {
+        return Vec::new();
+    };
+    // Seven cells of its line with the corridor in their middle.
+    let (behind, beyond) = (
+        run(from, facing.back(), &open),
+        steps + run((0..steps).fold(from, |p, _| p + facing), facing, &open),
+    );
+    let lead = ((6 - steps).max(0) + 1) / 2;
+    let first = -lead.min(behind).max(6 - beyond).min(behind);
+    (first..=(first + 6).min(beyond))
+        .enumerate()
+        .map(|(i, k)| {
+            let at = (0..k.abs()).fold(from, |p, _| p + if k < 0 { facing.back() } else { facing });
+            View::new(format!("{name}-walk-{i}"), floor.clone(), at, facing)
+        })
+        .collect()
+}
+
+/// A stage's most open view (dressed as view `open_view` is) with two of
+/// its residents standing in it: one a cell ahead, one two cells ahead and
+/// to one side (or further on, in a corridor).
+fn lived_in(name: &str, open_view: usize, floor: &Floor) -> View {
+    let map = &floor.map;
+    let at = most_open(map);
+    let facing = longest(map, at);
+    let kinds = floor.stage.map(|s| s.theme.kinds()).unwrap_or(&[]);
+    let ahead = |n: i32, side: i32| {
+        let p = (0..n).fold(at, |p, _| p + facing);
+        match side {
+            0 => p,
+            s if s > 0 => p + facing.right(),
+            _ => p + facing.left(),
+        }
+    };
+    let spots = [
+        [(1, 0)].as_slice(),
+        [(2, 1), (2, -1), (3, 0), (2, 0)].as_slice(),
+    ];
+    let mut residents: Vec<(EnemyKind, GridPos)> = Vec::new();
+    for (i, choices) in spots.iter().enumerate() {
+        let spot = choices
+            .iter()
+            .map(|&(n, side)| ahead(n, side))
+            .find(|&p| map.is_walkable(p) && map.in_sight(at, p) && map.get(p) != Tile::StairsDown);
+        if let (Some(p), Some(&kind)) = (spot, kinds.get(i % kinds.len().max(1))) {
+            residents.push((kind, p));
+        }
+    }
+    View {
+        dress_as: Some(open_view),
+        residents,
+        ..View::new(format!("{name}-lived-in"), floor.clone(), at, facing)
+    }
 }
 
 fn show(
@@ -353,14 +488,33 @@ fn show(
     if first {
         // A fresh floor number makes the game rebuild the level and snap the
         // camera to the player.
+        let seed = *book.seed.get_or_insert(run.run_seed);
         let view = &book.views[book.next].1;
         run.depth = depth_of(number);
+        // Dressed as another view's floor: under a run seed that gives this
+        // floor number that view's dressing seed (`rig::floor_seed`), so
+        // the level comes out the same and the camera still snaps.
+        run.run_seed = match view.dress_as {
+            Some(other) => seed ^ mix64(depth_of(other) as u64) ^ mix64(depth_of(number) as u64),
+            None => seed,
+        };
         run.floor = view.floor.clone();
         run.player.pos = view.at;
         run.player.facing = view.facing;
         info!("lookbook: {name} at {:?} facing {:?}", view.at, view.facing);
     }
-    run.enemies.clear();
+    // Residents stand awake but never act.
+    run.enemies = book.views[book.next]
+        .1
+        .residents
+        .iter()
+        .enumerate()
+        .map(|(id, &(kind, at))| {
+            let mut enemy = Enemy::of_kind(id as u32, at, kind);
+            enemy.state = EnemyState::Recover { left: 1.0e9 };
+            enemy
+        })
+        .collect();
     run.drops.clear();
     run.flights.clear();
     run.player.hp = run.player.max_hp;

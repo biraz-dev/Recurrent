@@ -6,6 +6,7 @@
 // - desaturation: colours drain toward a tinted grey with distance;
 // - darkness: brightness falls away with distance (on top of light falloff).
 // Bright pixels resist both, so a lit room down a corridor keeps its colour.
+// Low mist (blended) also fades out toward the eye.
 //
 // Mirrors bevy_pbr's own `pbr.wgsl` fragment entry point; see
 // `atmosphere.rs` for the parameters.
@@ -46,6 +47,9 @@ struct DepthGrade {
     // reaches, w its strength; then the same for what it lights.
     shade: vec4<f32>,
     key: vec4<f32>,
+    // Low mist: gone nearer the eye than x, whole from y on (y = 0: not
+    // mist). z and w are spare.
+    air: vec4<f32>,
 }
 
 // Where on a sprite blows land, in its quad's UVs: about the chest.
@@ -149,6 +153,10 @@ fn fragment(
     out.color = vec4<f32>(out.color.rgb + vec3<f32>(0.7, 0.85, 1.0) * 1.6 * dream_glow, out.color.a);
     // The shockwave catches the light a little as it passes.
     out.color = vec4<f32>(out.color.rgb + vec3<f32>(1.0, 0.9, 0.8) * 0.35 * impact_glow, out.color.a);
+    // Mist lies ahead of you, never around you.
+    if (grade.air.y > 0.0) {
+        out.color = vec4<f32>(out.color.rgb, out.color.a * smoothstep(grade.air.x, grade.air.y, d));
+    }
 
     // Fog, alpha handling and in-shader tonemapping, as in the standard shader.
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);

@@ -36,7 +36,9 @@
 //!   resist, so a lit room seen down a corridor keeps its colour;
 //!
 //! then fog (an exponential-squared haze the colour of the sky) and
-//! tonemapping. Torch flames skip all of it, so they burn through.
+//! tonemapping. Torch flames skip all of it, so they burn through. Low mist
+//! (`mist.rs`) is drawn with the same shader, lit like any surface, and
+//! fades out toward the eye.
 //!
 //! Each [`Place`] has its own [`Look`].
 
@@ -83,6 +85,14 @@ pub struct HandTorch {
     pub lumens: f32,
     pub range: f32,
     pub held_at: Vec3,
+    /// Its light's cone, as (inner, outer) half-angles in radians: full
+    /// strength inside the first, nothing past the second, aimed where you
+    /// look. `None`: it shines all round, as a bare torch does.
+    pub cone: Option<(f32, f32)>,
+    /// What a hooded torch still spills all round, as (lumens, range): a
+    /// little light on the walls and the ceiling beside you, so they keep
+    /// their texture. A bare torch has none of its own.
+    pub spill: (f32, f32),
 }
 
 /// Held low, to the right and a little ahead, so it lights the floor and
@@ -94,6 +104,15 @@ const HELD_RIGHT: Vec3 = Vec3::new(0.28, -0.15, -0.28);
 /// wall beside you in every corridor, so that wall was the brightest thing
 /// in view; the light worth looking at is the rig's.
 const HELD_AT_CHEST: Vec3 = Vec3::new(0.1, -0.2, -0.3);
+
+/// The hooded torch's cone in the stages: full strength within 24 degrees
+/// of where you look, fading to nothing 60 degrees off. At the side edges
+/// of a 4:3 view (37 degrees off) about half of it is left, and a wall you
+/// face from a cell away is lit from its foot to its top.
+const HOOD: (f32, f32) = (0.42, 1.05);
+/// What the hooded torch spills all round: a sixth of its light, reaching
+/// the walls and the ceiling of your own cell and the next.
+const HOOD_SPILL: (f32, f32) = (500.0, 2.4);
 
 /// Everything about how a place looks at a distance, and how it is lit
 /// when no torch is near.
@@ -131,6 +150,7 @@ impl Look {
             surface: SURFACE,
             shade: NO_TINT,
             key: NO_TINT,
+            air: Vec4::ZERO,
         },
         ambient_color: crate::lighting::AMBIENT_COLOR,
         ambient_brightness: 30.0,
@@ -141,6 +161,8 @@ impl Look {
             lumens: 6000.0,
             range: 4.5,
             held_at: HELD_RIGHT,
+            cone: None,
+            spill: (0.0, 0.0),
         },
         sun_glow: Color::NONE,
         sun_glow_exponent: 8.0,
@@ -159,6 +181,7 @@ impl Look {
             surface: Vec4::new(1.0, 0.3, 1.5, 0.0),
             shade: NO_TINT,
             key: NO_TINT,
+            air: Vec4::ZERO,
         },
         // Daylight bounced from the sunlit court fills the roofed corridor:
         // there is no torch here, so the fill carries the shade.
@@ -176,6 +199,8 @@ impl Look {
             lumens: 3000.0,
             range: 4.0,
             held_at: HELD_RIGHT,
+            cone: None,
+            spill: (0.0, 0.0),
         },
         // The sun stands about 51 degrees up, so a tight glow would never
         // show at eye level.
@@ -197,6 +222,7 @@ impl Look {
             surface: SURFACE,
             shade: NO_TINT,
             key: NO_TINT,
+            air: Vec4::ZERO,
         },
         ambient_color: Color::srgb(0.72, 0.62, 0.98),
         ambient_brightness: 30.0,
@@ -208,6 +234,8 @@ impl Look {
             lumens: 4500.0,
             range: 3.2,
             held_at: HELD_RIGHT,
+            cone: None,
+            spill: (0.0, 0.0),
         },
         sun_glow: Color::NONE,
         sun_glow_exponent: 8.0,
@@ -242,7 +270,11 @@ impl Look {
     /// (`rig.rs`), a small share of the view. Fill levels are as before. The
     /// haze is no thicker than it must be to hide the far plane (thicker in
     /// the haunted halls), so a light at the end of a long line still lights
-    /// its wall, not just its flame.
+    /// its wall, not just its flame. In the damp stages (the haunted halls,
+    /// the catacombs) it is a little paler than the unlit dark, so the far
+    /// end of an unlit hall stands off from the ribs and pilasters before
+    /// it; in the dry ones the far plane is lost in a dark of another hue
+    /// than the near shade.
     pub(crate) fn stage(theme: Theme) -> Look {
         struct Air {
             sky: [f32; 3],
@@ -268,25 +300,30 @@ impl Look {
                 key: [1.15, 1.0, 0.82, 0.35],
                 drain: [0.97, 0.95, 1.0],
             },
-            // Teal rock and old bone: a neutral fill (the rock is teal
-            // enough), a deep teal haze, warm lanterns.
+            // Teal rock and old bone: a dim fill that leans green (what
+            // light there is down here has come a long way through wet
+            // rock), a teal haze a little paler than the dark so the far
+            // end of a tunnel stands off from the ribs before it, warm
+            // lanterns.
             Theme::Catacombs => Air {
-                sky: [0.05, 0.09, 0.11],
-                density: 0.15,
-                ambient: [0.76, 0.78, 0.76],
-                brightness: 20.0,
+                sky: [0.045, 0.1, 0.105],
+                density: 0.16,
+                ambient: [0.62, 0.8, 0.7],
+                brightness: 19.0,
                 torch: [1.0, 0.82, 0.58],
                 shade: [1.02, 1.0, 0.97, 0.35],
                 key: [1.15, 1.0, 0.8, 0.35],
                 drain: [0.8, 1.0, 1.08],
             },
             // Ochre and gold: a maroon-umber fill and red-leaning shadows,
-            // as the kit's concept has them; brazier light.
+            // as the kit's concept has them; brazier light. The haze is
+            // darker and cooler than the unlit stone, a deep violet, so
+            // the far end of a passage parts from the brown walls near you.
             Theme::Tombs => Air {
-                sky: [0.07, 0.035, 0.045],
+                sky: [0.03, 0.02, 0.05],
                 density: 0.16,
                 ambient: [0.88, 0.7, 0.6],
-                brightness: 17.0,
+                brightness: 21.0,
                 torch: [1.0, 0.72, 0.42],
                 shade: [1.15, 0.95, 0.85, 0.45],
                 key: [1.1, 0.97, 0.78, 0.3],
@@ -297,8 +334,8 @@ impl Look {
             Theme::EmberDeep => Air {
                 sky: [0.06, 0.04, 0.07],
                 density: 0.15,
-                ambient: [0.86, 0.68, 0.58],
-                brightness: 16.0,
+                ambient: [0.9, 0.62, 0.5],
+                brightness: 19.0,
                 torch: [1.0, 0.55, 0.28],
                 shade: [1.08, 0.98, 0.9, 0.45],
                 key: [1.2, 0.92, 0.65, 0.4],
@@ -307,8 +344,8 @@ impl Look {
             // Cold gothic halls: a blue fill; torches warmed from cyan so
             // the crimson damask doesn't turn grey.
             Theme::Haunted => Air {
-                sky: [0.035, 0.04, 0.08],
-                density: 0.18,
+                sky: [0.05, 0.062, 0.115],
+                density: 0.19,
                 ambient: [0.55, 0.62, 0.95],
                 brightness: 22.0,
                 torch: [0.75, 0.92, 1.0],
@@ -350,11 +387,18 @@ impl Look {
             view_distance: 12.0,
             torch: srgb(air.torch),
             // Half the dungeon's torch, at the chest: a weak, low fill under
-            // the stage's own lights (`rig.rs`).
+            // the stage's own lights (`rig.rs`). It is hooded: it shines
+            // ahead, on the floor before you and whatever stands there, and
+            // less on the walls beside you, which a bare torch made the
+            // brightest thing in view: they get its spill, enough to show
+            // their stone. The near walls are the dim frame a long view is
+            // seen through, never a black one.
             hand_torch: HandTorch {
                 lumens: 3000.0,
                 range: 4.0,
                 held_at: HELD_AT_CHEST,
+                cone: Some(HOOD),
+                spill: HOOD_SPILL,
             },
             ..d
         }
@@ -499,6 +543,9 @@ pub struct DepthGradeUniform {
     /// ...and of what it lights. Whole vec4s keep the uniform in 16-byte
     /// rows, as WebGL2 needs.
     key: Vec4,
+    /// For low mist (`mist.rs`): it is gone nearer the eye than x and whole
+    /// from y on (y of 0: not mist, nothing fades). z and w are spare.
+    air: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -529,6 +576,14 @@ impl DepthGrade {
     pub fn impact(&self) -> (f32, f32) {
         (self.grade.dream.z, self.grade.dream.w)
     }
+
+    /// Fade the surface out toward the eye: gone nearer than `from`, whole
+    /// from `to` on (world units). For mist, which lies ahead of you and
+    /// never around you.
+    pub fn set_near_fade(&mut self, from: f32, to: f32) {
+        self.grade.air.x = from;
+        self.grade.air.y = to;
+    }
 }
 
 impl MaterialExtension for DepthGrade {
@@ -558,7 +613,7 @@ mod tests {
 
     #[test]
     fn the_uniform_keeps_whole_rows() {
-        assert_eq!(DepthGradeUniform::min_size().get(), 96);
+        assert_eq!(DepthGradeUniform::min_size().get(), 112);
     }
 
     #[test]
@@ -567,6 +622,37 @@ mod tests {
         for look in every_look() {
             let s = look.grade.surface;
             assert!(s.y < s.z, "{:?}: split band {s:?}", look.sky);
+        }
+    }
+
+    #[test]
+    fn only_the_stages_hood_the_hand_torch() {
+        // The original dungeon, the ruins and the dreams hold a bare torch,
+        // as they always have; every stage a hooded one, aimed ahead: its
+        // cone runs forward, is narrower than a 4:3 view at full strength
+        // (so the near walls are dimmer) and wider than it at its edge (so
+        // nothing in view is cut off black), and it spills a little all
+        // round, far less than it throws ahead.
+        let half_view = (crate::view::FOV_DEGREES.to_radians() * 0.5).tan();
+        let side = (half_view * 4.0 / 3.0).atan();
+        for look in [Look::DUNGEON, Look::RUINS, Look::SANCTUM, Look::DREAM] {
+            assert_eq!(look.hand_torch.cone, None);
+            assert_eq!(look.hand_torch.spill, (0.0, 0.0));
+        }
+        for theme in 0..crate::dream_pool::THEMES.len() {
+            assert_eq!(crate::dreamscape::theme_look(theme).hand_torch.cone, None);
+        }
+        for theme in Theme::ALL {
+            let (inner, outer) = Look::stage(theme).hand_torch.cone.expect("hooded");
+            assert!(0.0 < inner && inner < side, "{theme:?}: {inner}");
+            assert!(
+                side < outer && outer < std::f32::consts::FRAC_PI_2,
+                "{theme:?}: {outer}"
+            );
+            let torch = Look::stage(theme).hand_torch;
+            let (spill, reach) = torch.spill;
+            assert!(spill > 0.0 && spill <= torch.lumens * 0.25, "{theme:?}");
+            assert!(reach > 1.0 && reach < torch.range, "{theme:?}");
         }
     }
 

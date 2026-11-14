@@ -11,7 +11,11 @@
 //! Everything else stays cheap: no shadow maps, a dozen lights a floor at
 //! most, and a dim fill so unlit corners never go fully black. How bright
 //! each light is follows the light model in `atmosphere.rs`; the torch in
-//! your hand is set by the place's [`Look`]. Sources are brighter than
+//! your hand is set by the place's [`Look`]: bare (it shines all round) in
+//! the original dungeon, the ruins and the dreams, hooded in the stages (a
+//! wide cone aimed where you look and a little spill all round, so the
+//! walls beside you are dimmer than what lies ahead, and frame the view).
+//! Sources are brighter than
 //! anything they light: flames, crystals and window glass are drawn several
 //! times over their painted values, so their cores reach near-white once
 //! tonemapped, and each wears a soft halo, an additive card that fades into
@@ -59,11 +63,18 @@ const WINDOW_HALO_RADIUS: f32 = 0.25;
 const GHOST_HALO_RADIUS: f32 = 0.18;
 /// The halo texture's size, in pixels.
 const HALO_PX: u32 = 32;
-/// A sconce's candle flames: this size against a torch's, either side of
-/// the middle of its cup by this much (their feet on its rim), one sunk
-/// this far into it.
+/// A hooded hand torch (`HandTorch::cone`) is aimed this far below where
+/// you look (radians): level, so a wall you face is lit as evenly above
+/// your eye as below it.
+const HOOD_DIP: f32 = 0.0;
+/// A sconce's candle flames, a cluster of three: the outer two this size
+/// against a torch's and the next (the taller one in the middle, the one
+/// burnt low), either side of the middle of its cup by this much (their
+/// feet on its rim), the low one sunk this far into it.
 const CANDLE_FLAME: f32 = 0.5;
-const CANDLES_APART: f32 = 0.022;
+const CANDLE_TALL: f32 = 0.62;
+const CANDLE_LOW: f32 = 0.42;
+const CANDLES_APART: f32 = 0.026;
 const CANDLE_SUNK: f32 = 0.012;
 
 pub struct LightingPlugin;
@@ -602,6 +613,29 @@ fn light_hand_torch(mut commands: Commands, cams: Query<Entity, With<PlayerCamer
             },
             Transform::from_translation(torch.held_at),
         ));
+        // The same torch hooded, for the places that hold it so
+        // (`HandTorch::cone`): a spot light aimed where you look. Where the
+        // torch is hooded, the bare light beside it burns low, as its spill
+        // (`HandTorch::spill`); where it is bare, the spot is out.
+        commands.entity(cam).with_child((
+            HandTorchLight,
+            SpotLight {
+                color: TORCH_COLOR,
+                intensity: torch.lumens,
+                range: torch.range,
+                radius: 0.05,
+                shadow_maps_enabled: false,
+                ..default()
+            },
+            Flicker {
+                base: torch.lumens,
+                phase: 0.0,
+                recolour: true,
+            },
+            Transform::from_translation(torch.held_at)
+                .with_rotation(Quat::from_rotation_x(-HOOD_DIP)),
+            Visibility::Hidden,
+        ));
     }
 }
 
@@ -637,22 +671,30 @@ fn parts(fixture: &Fixture) -> Vec<Part> {
     match fixture.kind {
         Kind::WallTorch => vec![flame(at, 1.0, 1.0, true), halo(at, TORCH_HALO_RADIUS)],
         Kind::Candles => {
-            // Two small flames side by side on the sconce's cup, where a
-            // torch's flame would stand, one sunk a little lower.
+            // A cluster of three small flames on the sconce's cup, where a
+            // torch's flame would stand: a taller one in the middle, the one
+            // on its right burnt lower and sunk a little into the cup.
             let along = match fixture.mount {
                 Mount::Wall(dir) | Mount::Corner(dir) => grid_dir(dir.right()),
                 Mount::Floor | Mount::Ceiling => Vec3::X,
             };
-            let on_cup = at - Vec3::Y * rig::at::FLAME_BASE * (1.0 - CANDLE_FLAME);
+            // Where a flame of `size` stands with its foot on the rim.
+            let on_cup = |size: f32| at - Vec3::Y * rig::at::FLAME_BASE * (1.0 - size);
             vec![
-                flame(on_cup - along * CANDLES_APART, CANDLE_FLAME, 1.2, true),
                 flame(
-                    on_cup + along * CANDLES_APART - Vec3::Y * CANDLE_SUNK,
+                    on_cup(CANDLE_FLAME) - along * CANDLES_APART,
                     CANDLE_FLAME,
                     1.2,
+                    true,
+                ),
+                flame(on_cup(CANDLE_TALL), CANDLE_TALL, 1.05, false),
+                flame(
+                    on_cup(CANDLE_LOW) + along * CANDLES_APART - Vec3::Y * CANDLE_SUNK,
+                    CANDLE_LOW,
+                    1.35,
                     false,
                 ),
-                halo(on_cup, 0.16),
+                halo(on_cup(CANDLE_FLAME), 0.17),
             ]
         }
         Kind::Brazier => vec![flame(at, 1.5, 0.9, true), halo(at + Vec3::Y * 0.04, 0.28)],
@@ -816,8 +858,24 @@ fn flicker(
     run: Res<Run>,
     assets: Res<TorchAssets>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut points: Query<(&Flicker, &mut PointLight, Has<HandTorchLight>)>,
-    mut spots: Query<(&Flicker, &mut SpotLight)>,
+    mut points: Query<
+        (
+            &Flicker,
+            &mut PointLight,
+            Has<HandTorchLight>,
+            &mut Visibility,
+        ),
+        Without<SpotLight>,
+    >,
+    mut spots: Query<
+        (
+            &Flicker,
+            &mut SpotLight,
+            Has<HandTorchLight>,
+            &mut Visibility,
+        ),
+        Without<PointLight>,
+    >,
     mut held: Query<&mut Transform, With<HandTorchLight>>,
 ) {
     let t = time.elapsed_secs();
@@ -827,11 +885,30 @@ fn flicker(
     // your hand its own way.
     let look = Look::of(&run.floor);
     let color = look.torch;
-    for (f, mut light, hand) in &mut points {
-        let base = if hand { look.hand_torch.lumens } else { f.base };
+    // The torch in your hand is bare (a point light) or hooded (a spot
+    // with the point light burning low beside it as its spill), as the
+    // place holds it.
+    let hood = look.hand_torch.cone;
+    let (spill, spill_range) = look.hand_torch.spill;
+    let lit = |on: bool| {
+        if on {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        }
+    };
+    for (f, mut light, hand, mut visibility) in &mut points {
+        let (base, range) = match (hand, hood) {
+            (false, _) => (f.base, light.range),
+            (true, None) => (look.hand_torch.lumens, look.hand_torch.range),
+            (true, Some(_)) => (spill, spill_range),
+        };
         light.intensity = base * f.factor(t) * fade;
-        if hand && light.range != look.hand_torch.range {
-            light.range = look.hand_torch.range;
+        if hand {
+            visibility.set_if_neq(lit(base > 0.0));
+            if light.range != range {
+                light.range = range;
+            }
         }
         if f.recolour && light.color != color {
             light.color = color;
@@ -842,8 +919,26 @@ fn flicker(
             tf.translation = look.hand_torch.held_at;
         }
     }
-    for (f, mut light) in &mut spots {
-        light.intensity = f.base * f.factor(t) * fade;
+    for (f, mut light, hand, mut visibility) in &mut spots {
+        if !hand {
+            light.intensity = f.base * f.factor(t) * fade;
+            continue;
+        }
+        visibility.set_if_neq(lit(hood.is_some()));
+        let Some((inner, outer)) = hood else {
+            continue;
+        };
+        light.intensity = look.hand_torch.lumens * f.factor(t) * fade;
+        if light.range != look.hand_torch.range {
+            light.range = look.hand_torch.range;
+        }
+        if (light.inner_angle, light.outer_angle) != (inner, outer) {
+            light.inner_angle = inner;
+            light.outer_angle = outer;
+        }
+        if light.color != color {
+            light.color = color;
+        }
     }
     // Plain torches' halos and flames burn in the same colour.
     let halo = halo_material(&assets.halo_image, color).base_color;
@@ -1107,8 +1202,8 @@ mod tests {
     fn sconce_flames_stand_on_the_cup() {
         // The sconce picture's highest painted row is its cup's rim; the
         // flame picture's lowest, the flame's foot. A torch's flame stands
-        // on the rim (within one of the flame's pixels), as do both of a
-        // sconce's candle flames, one sunk a little into the cup; all over
+        // on the rim (within one of the flame's pixels), as do all three of
+        // a sconce's candle flames, one sunk a little into the cup; all over
         // the cup, not beside it. Neither hangs down round the stem, nor
         // does the cup cross a flame's belly.
         let painted_rows = |image: &Image| {

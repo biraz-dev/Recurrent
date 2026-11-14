@@ -20,6 +20,12 @@
 //! A stage floor's lights follow its light rig (`rig.rs`): candles,
 //! braziers, lanterns, vents, grates, windows and the rest are built here
 //! from the stage's own surfaces. The original dungeon keeps its torches.
+//!
+//! A stage floor also has its bays (`depth.rs`): ribs across its ceilings,
+//! pilasters and posts on its walls, a few recesses set into them, and its
+//! floor, ceiling and walls cut finer than a quad a cell, every vertex
+//! baked with its shade. They are built into the same meshes as the rest;
+//! the original dungeon is built as it always was.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::math::Affine2;
@@ -30,6 +36,7 @@ use zrpg_core::{Facing, Floor, GridPos, Map, Place, Theme, Tile};
 
 use crate::Run;
 use crate::atmosphere::{GradedMaterial, Look};
+use crate::depth::{self, Bays, Shade, Surface};
 use crate::dreamscape::{self, DreamAssets};
 use crate::lighting::{self, TorchAssets};
 use crate::rig::{self, Fixture, Kind, Mount, at};
@@ -289,7 +296,7 @@ const STYLES: [SkinStyle; 6] = [
         },
         roughness: [0.9, 0.85, 0.95, 0.8],
         saturation: [1.0; 4],
-        ground_glow: 0.25,
+        ground_glow: 0.5,
         foliage: Color::WHITE,
     },
     // Haunted: silver-blue ashlar, grid tiles polished enough that the
@@ -405,6 +412,8 @@ pub struct LevelPlugin;
 impl Plugin for LevelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GroundHeights>()
+            .init_resource::<Bays>()
+            .init_resource::<rig::FloorRig>()
             .add_systems(Startup, (load_materials, ruins::load, dreamscape::load))
             .add_systems(
                 Update,
@@ -453,6 +462,10 @@ struct LevelMaterials {
     stages: [Skin; 6],
     /// Window slits: night sky, unlit, cold and bright.
     window: Handle<StandardMaterial>,
+    /// What glows at the back of a stage's recesses (`depth.rs`): plain
+    /// light in its mesh's colours, added over the stone behind it, and in
+    /// the haze like the stone round it.
+    glow: Handle<StandardMaterial>,
 }
 
 impl LevelMaterials {
@@ -638,6 +651,12 @@ fn load_materials(
         classic_dream,
         stages,
         window: plain.add(lighting::window_material()),
+        glow: plain.add(StandardMaterial {
+            base_color: Color::WHITE,
+            unlit: true,
+            alpha_mode: AlphaMode::Add,
+            ..default()
+        }),
     });
 }
 
@@ -682,6 +701,10 @@ const GRATE_GLOW: f32 = 5.0;
 /// luminance a pixel is all gap, above the next all bar.
 const GAP_DARK: f32 = 0.06;
 const GAP_LIGHT: f32 = 0.16;
+/// A damp patch of a stage's ground: smooth enough to mirror a light as a
+/// glint, and a little more of a mirror than dry stone.
+const WET_ROUGHNESS: f32 = 0.18;
+const WET_REFLECTANCE: f32 = 0.5;
 
 pub(crate) fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
@@ -858,6 +881,13 @@ fn kit_skin(
         unlit: true,
         ..default()
     }));
+    // The ground where it is damp (`depth.rs`): the same paint, wet enough
+    // to catch the lights.
+    let wet = materials.get(&ground).cloned().map(|mut m| {
+        m.base.perceptual_roughness = WET_ROUGHNESS;
+        m.base.reflectance = WET_REFLECTANCE;
+        materials.add(m)
+    });
     let mut cutout = |image: &Handle<Image>| {
         materials.add(look.graded(StandardMaterial {
             base_color: style.foliage,
@@ -871,10 +901,11 @@ fn kit_skin(
         }))
     };
     Skin {
-        // Mossy walls and floors are never drawn in a stage; their slots
-        // hold the plain surfaces.
+        // Mossy walls and floors are never drawn in a stage: the mossy
+        // wall's slot holds the plain wall, the mossy floor's the ground
+        // where it is damp.
         walls: [wall.clone(), wall, structure, detail.clone()],
-        floors: [ground.clone(), ground],
+        floors: [ground.clone(), wet.unwrap_or(ground)],
         inset: detail,
         ceiling,
         stairs,
@@ -922,6 +953,14 @@ fn rebuild_level(
                 // A stage floor is lit by its rig.
                 Some(stage) => {
                     let rig = rig::plan(floor, seed, stage.theme);
+                    let bays = depth::plan(floor, seed, stage.theme, &rig);
+                    info!(
+                        "bays: {} ribs, {} pilasters, {} posts, {} recesses",
+                        bays.ribs.len(),
+                        bays.pilasters.len(),
+                        bays.posts.len(),
+                        bays.recesses.len()
+                    );
                     let rig::Census {
                         keys,
                         focal,
@@ -930,18 +969,32 @@ fn rebuild_level(
                     } = rig::census(&rig);
                     info!("rig: {keys} keys, {focal} focal, {fill} fill, {accents} accent");
                     let dressing = Dressing::for_theme(stage.theme);
-                    LevelGeometry::dress(&floor.map, floor.stairs_dir, seed, &dressing, Some(&rig))
+                    let geo = LevelGeometry::dress(
+                        &floor.map,
+                        floor.stairs_dir,
+                        seed,
+                        &dressing,
+                        Some(&rig),
+                        Some(&bays),
+                    );
+                    commands.insert_resource(bays);
+                    geo
                 }
-                None => LevelGeometry::dress(
-                    &floor.map,
-                    floor.stairs_dir,
-                    seed,
-                    &Dressing::CLASSIC,
-                    None,
-                ),
+                None => {
+                    commands.insert_resource(Bays::default());
+                    LevelGeometry::dress(
+                        &floor.map,
+                        floor.stairs_dir,
+                        seed,
+                        &Dressing::CLASSIC,
+                        None,
+                        None,
+                    )
+                }
             }
         }
         Place::Ruins => {
+            commands.insert_resource(Bays::default());
             *ground = GroundHeights::new(&run.floor.map, ruins::surface);
             // The way down: dungeon stairs sunk into the ruin's floor.
             let mut geo = LevelGeometry::default();
@@ -951,12 +1004,14 @@ fn rebuild_level(
         Place::Dream(_) => {
             // Level floors; the way down sinks into the reliquary floor, as
             // in the ruins.
+            commands.insert_resource(Bays::default());
             *ground = GroundHeights::default();
             let mut geo = LevelGeometry::default();
             geo.add_stairs(run.floor.stairs, run.floor.stairs_dir, Mouth::Underground);
             geo
         }
     };
+    commands.insert_resource(rig::FloorRig(geo.fixtures.clone()));
     let mut dream = match place {
         Place::Dream(id) => Some(dreamscape::build(id, &dream_assets, &mut meshes)),
         _ => None,
@@ -1023,6 +1078,12 @@ fn rebuild_level(
                     MeshMaterial3d(mats.window.clone()),
                 ));
             }
+            if !geo.glows.is_empty() {
+                parent.spawn((
+                    Mesh3d(meshes.add(geo.glows.into_mesh())),
+                    MeshMaterial3d(mats.glow.clone()),
+                ));
+            }
             // WebGL2 shades a dozen lights at most, the hand torch aside.
             debug_assert!(
                 geo.fixtures.len() <= 12,
@@ -1064,17 +1125,17 @@ pub(crate) fn roll(seed: u64, p: GridPos, salt: u64) -> f32 {
 }
 
 #[derive(Default)]
-struct QuadBuilder {
-    positions: Vec<[f32; 3]>,
-    normals: Vec<[f32; 3]>,
+pub(crate) struct QuadBuilder {
+    pub(crate) positions: Vec<[f32; 3]>,
+    pub(crate) normals: Vec<[f32; 3]>,
     tangents: Vec<[f32; 4]>,
     uvs: Vec<[f32; 2]>,
-    colors: Vec<[f32; 4]>,
+    pub(crate) colors: Vec<[f32; 4]>,
     indices: Vec<u32>,
 }
 
 impl QuadBuilder {
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.indices.is_empty()
     }
 
@@ -1092,13 +1153,18 @@ impl QuadBuilder {
 
     /// Full control: a brightness per corner, interpolated across the face.
     /// That is how the baked shadows (see [`corner_shade`]) are drawn.
-    fn quad_shaded(&mut self, corners: [Vec3; 4], uvs: [[f32; 2]; 4], shade: [f32; 4]) {
+    pub(crate) fn quad_shaded(&mut self, corners: [Vec3; 4], uvs: [[f32; 2]; 4], shade: [f32; 4]) {
         self.quad_rgba(corners, uvs, shade.map(|b| [b, b, b, 1.0]));
     }
 
     /// A colour per corner, alpha included: for cards that fade out, like a
     /// moonbeam toward the floor.
-    fn quad_rgba(&mut self, corners: [Vec3; 4], uvs: [[f32; 2]; 4], colors: [[f32; 4]; 4]) {
+    pub(crate) fn quad_rgba(
+        &mut self,
+        corners: [Vec3; 4],
+        uvs: [[f32; 2]; 4],
+        colors: [[f32; 4]; 4],
+    ) {
         let normal = (corners[1] - corners[0])
             .cross(corners[2] - corners[0])
             .normalize();
@@ -1115,7 +1181,7 @@ impl QuadBuilder {
             .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
 
-    fn into_mesh(self) -> Mesh {
+    pub(crate) fn into_mesh(self) -> Mesh {
         Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::RENDER_WORLD,
@@ -1177,6 +1243,9 @@ struct LevelGeometry {
     vents: QuadBuilder,
     grates: QuadBuilder,
     windows: QuadBuilder,
+    /// The cold and warm lights at the backs of a stage's recesses
+    /// (`depth.rs`); the embers in a fissure are in `vents`.
+    glows: QuadBuilder,
     /// Every light on the floor, for `lighting.rs` to kindle.
     fixtures: Vec<Fixture>,
 }
@@ -1251,19 +1320,24 @@ const SHAFT_FOOT: f32 = 0.8;
 impl LevelGeometry {
     #[cfg(test)]
     fn build(map: &Map, stairs_dir: Facing, seed: u64) -> Self {
-        Self::dress(map, stairs_dir, seed, &Dressing::CLASSIC, None)
+        Self::dress(map, stairs_dir, seed, &Dressing::CLASSIC, None, None)
     }
 
     /// Dress a floor: `d` picks its walls, floors, foliage and panels. Its
     /// lights are its light `rig`'s fixtures on a stage floor; the original
     /// dungeon (no rig) keeps the luckiest of the dressing's torch
-    /// candidates, well apart, as it always has.
+    /// candidates, well apart, as it always has. A stage floor also has
+    /// its `bays` (`depth.rs`): ribs, pilasters, posts and recesses, and
+    /// its floor, ceiling and walls cut finer and baked with their shade;
+    /// without them every surface is a quad a cell, as in the original
+    /// dungeon.
     fn dress(
         map: &Map,
         stairs_dir: Facing,
         seed: u64,
         d: &Dressing,
         rig: Option<&[Fixture]>,
+        bays: Option<&Bays>,
     ) -> Self {
         let mut geo = LevelGeometry::default();
         let h = WALL_HEIGHT;
@@ -1281,6 +1355,8 @@ impl LevelGeometry {
                 .iter()
                 .any(|f| f.cell == p && (f.mount == Mount::Floor || f.kind.stands_on_floor()))
         };
+        let shade = bays.and_then(|b| Shade::new(map, b, seed, fixtures));
+        let recess = |p: GridPos, dir: Facing| bays.and_then(|b| b.recess(p, dir));
         for p in map.positions().filter(|&p| map.is_walkable(p)) {
             let (x0, z0) = (p.x as f32, p.y as f32);
             let (x1, z1) = (x0 + 1.0, z0 + 1.0);
@@ -1303,28 +1379,40 @@ impl LevelGeometry {
             if stairs {
                 geo.add_stairs(p, stairs_dir, Mouth::beyond(map, p, stairs_dir));
             } else {
-                let kind = usize::from(roll(seed, p, 1) < d.mossy_floor);
-                geo.floors[kind].quad_shaded(
-                    floor,
-                    UV,
-                    [sw, se, ne, nw].map(|s| s * FLOOR_BRIGHTNESS),
-                );
+                match &shade {
+                    // A stage's floor: dry, and wet where a patch is damp.
+                    Some(shade) => {
+                        let [dry, wet] = &mut geo.floors;
+                        shade.floor(dry, wet, p);
+                    }
+                    None => {
+                        let kind = usize::from(roll(seed, p, 1) < d.mossy_floor);
+                        geo.floors[kind].quad_shaded(
+                            floor,
+                            UV,
+                            [sw, se, ne, nw].map(|s| s * FLOOR_BRIGHTNESS),
+                        );
+                    }
+                }
                 let open = Facing::ALL.into_iter().all(|f| map.is_walkable(p + f));
                 if open && roll(seed, p, 50) < d.inset && !on_floor(p) {
                     geo.add_inset(p, (nw + ne + se + sw) * 0.25 * FLOOR_BRIGHTNESS);
                 }
             }
-            geo.ceilings.quad_shaded(
-                [
-                    Vec3::new(x0, h, z0),
-                    Vec3::new(x1, h, z0),
-                    Vec3::new(x1, h, z1),
-                    Vec3::new(x0, h, z1),
-                ],
-                UV,
-                // Ceiling corners sink deeper into shadow than the floor's.
-                [nw, ne, se, sw].map(|s| s * s * CEILING_BRIGHTNESS),
-            );
+            match &shade {
+                Some(shade) => shade.ceiling(&mut geo.ceilings, p),
+                None => geo.ceilings.quad_shaded(
+                    [
+                        Vec3::new(x0, h, z0),
+                        Vec3::new(x1, h, z0),
+                        Vec3::new(x1, h, z1),
+                        Vec3::new(x0, h, z1),
+                    ],
+                    UV,
+                    // Ceiling corners sink deeper into shadow than the floor's.
+                    [nw, ne, se, sw].map(|s| s * s * CEILING_BRIGHTNESS),
+                ),
+            }
 
             for dir in Facing::ALL {
                 if map.is_walkable(p + dir) {
@@ -1359,14 +1447,30 @@ impl LevelGeometry {
                     face.kind = 0;
                     face.panel = false;
                 }
-                let foot = light * WALL_FOOT_SHADE;
-                let top = light * WALL_TOP_SHADE;
-                geo.walls[face.kind].quad_shaded(wall, UV, [foot, foot, top, top]);
+                match &shade {
+                    Some(shade) => {
+                        shade.wall(&mut geo.walls[face.kind], p, dir);
+                        if let Some(recess) = recess(p, dir) {
+                            let into = depth::RecessInto {
+                                wall: &mut geo.walls[face.kind],
+                                glow: &mut geo.glows,
+                                ember: &mut geo.vents,
+                            };
+                            depth::add_recess(into, recess);
+                        }
+                    }
+                    None => {
+                        let foot = light * WALL_FOOT_SHADE;
+                        let top = light * WALL_TOP_SHADE;
+                        geo.walls[face.kind].quad_shaded(wall, UV, [foot, foot, top, top]);
+                    }
+                }
                 if let Some(t) = face.torch {
                     torch_spots.push((t, p, dir));
                 }
                 let salt = 10 + dir as u64;
-                if !face.panel && !on_wall(p, dir) && roll(seed, p, salt + 10) < d.vines {
+                let clear = !face.panel && !on_wall(p, dir) && recess(p, dir).is_none();
+                if clear && roll(seed, p, salt + 10) < d.vines {
                     let lift = -forward * DECAL_OFFSET;
                     let (l, r) = (l + lift, r + lift);
                     let bottom = Vec3::Y * VINES_BOTTOM;
@@ -1379,9 +1483,20 @@ impl LevelGeometry {
                     );
                 }
             }
-            if !stairs && !on_floor(p) && roll(seed, p, 30) < d.fern {
+            // No fern stands before a recess.
+            let recessed = Facing::ALL.into_iter().any(|dir| recess(p, dir).is_some());
+            if !stairs && !on_floor(p) && !recessed && roll(seed, p, 30) < d.fern {
                 geo.add_fern(map, p, seed);
             }
+        }
+        // The stage's ribs, pilasters and posts, in its own stone or timber.
+        if let Some(bays) = bays {
+            let into = match bays.surface() {
+                Surface::Wall => &mut geo.walls[0],
+                Surface::Timber => &mut geo.walls[2],
+                Surface::Trim => &mut geo.trims,
+            };
+            bays.build(into, seed);
         }
         match rig {
             Some(rig) => {
@@ -2080,6 +2195,97 @@ mod tests {
     }
 
     #[test]
+    fn a_floor_without_a_stage_is_built_as_it_always_was() {
+        // The original dungeon has no bays and no baked shade of the
+        // stages' kind (`depth.rs`): a quad a cell for its floor and its
+        // ceiling, a quad a wall face, each shaded at its corners alone.
+        let floor = room_floor();
+        let map = &floor.map;
+        let cells = map.positions().filter(|&p| map.is_walkable(p)).count();
+        let faces: usize = map
+            .positions()
+            .filter(|&p| map.is_walkable(p))
+            .map(|p| {
+                Facing::ALL
+                    .into_iter()
+                    .filter(|&d| !map.is_walkable(p + d))
+                    .count()
+            })
+            .sum();
+        for seed in 0..10 {
+            let geo = LevelGeometry::build(map, Facing::North, seed);
+            let quads = |b: &QuadBuilder| b.positions.len() / 4;
+            assert_eq!(geo.floors.iter().map(quads).sum::<usize>(), cells);
+            assert_eq!(quads(&geo.ceilings), cells);
+            assert_eq!(geo.walls.iter().map(quads).sum::<usize>(), faces);
+            // Walls are one flat shade from foot to top; nothing glows, no
+            // window opens, nothing is set into the floor.
+            for wall in &geo.walls {
+                for c in &wall.colors {
+                    assert_eq!(*c, [WALL_FOOT_SHADE, WALL_FOOT_SHADE, WALL_FOOT_SHADE, 1.0]);
+                }
+            }
+            assert!(geo.windows.is_empty() && geo.vents.is_empty() && geo.grates.is_empty());
+            // A room's open floor is fully lit, its ceiling at the
+            // ceilings' own brightness.
+            let open =
+                |b: &QuadBuilder, light: f32| b.colors.iter().filter(|c| c[0] == light).count();
+            assert!(
+                geo.floors
+                    .iter()
+                    .map(|b| open(b, FLOOR_BRIGHTNESS))
+                    .sum::<usize>()
+                    > 0
+            );
+            assert!(open(&geo.ceilings, CEILING_BRIGHTNESS) > 0);
+            // Trims are the skirting and the cornice alone: three and four
+            // quads a wall face.
+            assert_eq!(quads(&geo.trims), faces * 7);
+        }
+        // The ruins and the dreams build only their way down from here.
+        let mut down = LevelGeometry::default();
+        down.add_stairs(GridPos::new(3, 3), Facing::North, Mouth::Underground);
+        assert!(down.walls.iter().all(|w| w.is_empty()) && down.ceilings.is_empty());
+        assert!(down.floors.iter().all(|f| f.is_empty()) && down.trims.is_empty());
+        assert!(!down.stairs.is_empty() && !down.stair_walls.is_empty());
+    }
+
+    #[test]
+    fn a_stage_floor_wears_its_bays() {
+        for theme in Theme::ALL {
+            let mut ribbed = 0;
+            for seed in 0..6 {
+                let (rig, geo) = rigged(theme, seed);
+                let bays = depth::plan(&room_floor(), seed, theme, &rig);
+                ribbed += usize::from(!bays.ribs.is_empty());
+                // Its ribs and posts are in the surface it names, and its
+                // surfaces are cut finer than a quad a cell.
+                let plain = LevelGeometry::dress(
+                    &room_floor().map,
+                    Facing::North,
+                    seed,
+                    &Dressing::for_theme(theme),
+                    Some(&rig),
+                    None,
+                );
+                let count = |g: &LevelGeometry| match bays.surface() {
+                    Surface::Wall => g.walls[0].positions.len(),
+                    Surface::Timber => g.walls[2].positions.len(),
+                    Surface::Trim => g.trims.positions.len(),
+                };
+                assert!(count(&geo) > count(&plain), "{theme:?}: no bays built");
+                assert!(geo.ceilings.positions.len() > plain.ceilings.positions.len() * 9);
+                // The rig's lights are the same with and without them.
+                assert_eq!(geo.fixtures, plain.fixtures);
+                // A recess takes its wall's vines and ferns away, no more.
+                assert!(geo.vines.positions.len() <= plain.vines.positions.len());
+                assert!(geo.ferns.positions.len() <= plain.ferns.positions.len());
+            }
+            assert!(ribbed > 0, "{theme:?}: a room of ten cells has beams");
+        }
+    }
+
+    #[test]
     fn dressing_varies_but_stays_put() {
         let mut map = Map::filled(12, 12, Tile::Wall);
         for y in 1..11 {
@@ -2167,7 +2373,9 @@ mod tests {
         let floor = room_floor();
         let rig = rig::plan(&floor, seed, theme);
         let d = Dressing::for_theme(theme);
-        let geo = LevelGeometry::dress(&floor.map, Facing::North, seed, &d, Some(&rig));
+        let bays = depth::plan(&floor, seed, theme, &rig);
+        let geo =
+            LevelGeometry::dress(&floor.map, Facing::North, seed, &d, Some(&rig), Some(&bays));
         (rig, geo)
     }
 
@@ -2231,13 +2439,32 @@ mod tests {
                 && (1.0..=11.0).contains(&p[2])
                 && (0.0..=WALL_HEIGHT).contains(&p[1])
         };
+        // A recess's glow is set into its wall (`depth.rs`): the rest of
+        // these builders is the rig's.
+        let of_the_rig = |b: &QuadBuilder| -> Vec<([f32; 3], [f32; 3])> {
+            b.positions
+                .iter()
+                .zip(&b.normals)
+                .filter(|(p, _)| inside(p))
+                .map(|(p, n)| (*p, *n))
+                .collect()
+        };
+        let set_in = |p: &[f32; 3]| {
+            let room = 0.7..=11.3;
+            room.contains(&p[0]) && room.contains(&p[2]) && (0.0..=WALL_HEIGHT).contains(&p[1])
+        };
         for theme in Theme::ALL {
             let mut built = [0; 4];
             for seed in 0..12 {
                 let (_, geo) = rigged(theme, seed);
-                for b in [&geo.vents, &geo.grates, &geo.windows, &geo.walls[2]] {
+                for b in [&geo.grates, &geo.walls[2]] {
                     for p in &b.positions {
                         assert!(inside(p), "{theme:?}: {p:?} outside the room");
+                    }
+                }
+                for b in [&geo.vents, &geo.windows] {
+                    for p in &b.positions {
+                        assert!(set_in(p), "{theme:?}: {p:?} outside the room");
                     }
                 }
                 // A sconce's plate is set into its wall, half the side card
@@ -2251,7 +2478,7 @@ mod tests {
                     );
                 }
                 // Vents lie on the floor and grates in the ceiling.
-                for p in &geo.vents.positions {
+                for (p, _) in &of_the_rig(&geo.vents) {
                     assert!((p[1] - DECAL_OFFSET).abs() < 1e-6);
                 }
                 for p in &geo.grates.positions {
@@ -2259,7 +2486,7 @@ mod tests {
                 }
                 // Grates face down, vents up, windows into the room.
                 assert!(geo.grates.normals.iter().all(|n| n[1] < -0.99));
-                assert!(geo.vents.normals.iter().all(|n| n[1] > 0.99));
+                assert!(of_the_rig(&geo.vents).iter().all(|(_, n)| n[1] > 0.99));
                 for (ps, ns) in geo
                     .windows
                     .positions
@@ -2438,9 +2665,13 @@ mod tests {
             let (mut panels, mut insets) = (0, 0);
             for seed in 0..12 {
                 let (rig, geo) = rigged(theme, seed);
-                assert!(
-                    geo.walls[1].is_empty() && geo.floors[1].is_empty(),
-                    "{theme:?}: no moss"
+                let bays = depth::plan(&room_floor(), seed, theme, &rig);
+                // No moss: the mossy floor's slot holds the damp patches.
+                assert!(geo.walls[1].is_empty(), "{theme:?}: no moss");
+                assert_eq!(
+                    geo.floors[1].is_empty(),
+                    bays.damp.is_empty(),
+                    "{theme:?}: damp patches"
                 );
                 // Panels only on a whole stretch of wall.
                 let panel_faces: Vec<(GridPos, Facing)> = geo.walls[3]
@@ -2475,7 +2706,8 @@ mod tests {
                 }
                 // The same seed dresses the same way, and panels never move
                 // a torch candidate (the rig's fill).
-                let again = LevelGeometry::dress(&map, Facing::North, seed, &d, Some(&rig));
+                let again =
+                    LevelGeometry::dress(&map, Facing::North, seed, &d, Some(&rig), Some(&bays));
                 let counts = |g: &LevelGeometry| {
                     (
                         g.walls.each_ref().map(|w| w.indices.len()),

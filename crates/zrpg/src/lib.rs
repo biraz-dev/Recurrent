@@ -10,7 +10,9 @@ mod atmosphere;
 pub mod audio;
 mod auto;
 mod automap;
+pub mod contact;
 mod controls;
+pub mod depth;
 mod dream_pool;
 mod dreamscape;
 mod enemies;
@@ -21,6 +23,7 @@ mod kit_level;
 mod level;
 mod lighting;
 mod loot;
+mod mist;
 mod motes;
 mod notice;
 mod palettes;
@@ -207,6 +210,8 @@ fn build(saves: bool) -> App {
         spells::SpellsPlugin,
         equipment::EquipmentPlugin,
         motes::MotesPlugin,
+        mist::MistPlugin,
+        contact::ContactPlugin,
         archery::ArcheryPlugin,
         weapon_view::WeaponViewPlugin,
         controls::ControlsPlugin,

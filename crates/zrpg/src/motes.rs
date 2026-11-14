@@ -10,6 +10,12 @@
 //! the 320 x 240 view than its air allows (two pixels for dust and embers,
 //! a few for a wisp), and one that comes right up to your eye fades away
 //! rather than swelling into a blurred block.
+//!
+//! Dust also shows where light falls through it: a few specks sink slowly
+//! down every moonbeam and under every hanging lantern (the floor's light
+//! rig says where), in the light's own colour, and nowhere else. Far off
+//! they stay a pixel each, so a shaft of light down a hall glitters until
+//! the haze takes it.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::light::NotShadowCaster;
@@ -17,7 +23,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use zrpg_core::{Place, Theme};
 
-use crate::level::smoothstep;
+use crate::level::{WALL_HEIGHT, cell_center, smoothstep};
+use crate::rig::{self, FloorRig, Kind};
 use crate::view::{FOV_DEGREES, PlayerCamera};
 use crate::{Frame, Run};
 
@@ -46,8 +53,10 @@ pub struct MotesPlugin;
 
 impl Plugin for MotesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, load)
-            .add_systems(Update, (refill, drift).chain().in_set(Frame::Present));
+        app.add_systems(Startup, load).add_systems(
+            Update,
+            ((refill, drift).chain(), (kindle, sink).chain()).in_set(Frame::Present),
+        );
     }
 }
 
@@ -205,6 +214,179 @@ fn load(
         dot: images.add(image(DOT, data)),
         speck: images.add(image(SPECK.len() as u32, speck)),
     });
+}
+
+/// Dust in a light: how many specks, the light's colour on them (linear;
+/// above 1 glows), the heights they sink between, and how wide the light
+/// is at each (its cone, a little inside its edge).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LitDust {
+    count: usize,
+    color: [f32; 3],
+    top: f32,
+    bottom: f32,
+    radius: (f32, f32),
+}
+
+impl LitDust {
+    /// The dust in a fixture's light: only what shines down through open
+    /// air has any (moonlight through a grate, a lantern's cone).
+    fn of(kind: Kind) -> Option<LitDust> {
+        match kind {
+            Kind::MoonGrate => Some(LitDust {
+                count: 14,
+                color: [1.0, 1.2, 1.6],
+                top: WALL_HEIGHT - 0.06,
+                bottom: 0.04,
+                radius: (0.2, 0.36),
+            }),
+            Kind::CeilingLantern => Some(LitDust {
+                count: 9,
+                color: [1.6, 1.15, 0.6],
+                top: rig::at::LANTERN_BOTTOM - 0.02,
+                bottom: 0.04,
+                radius: (0.08, 0.42),
+            }),
+            Kind::WallTorch
+            | Kind::Candles
+            | Kind::Brazier
+            | Kind::LavaVent
+            | Kind::ColdWindow
+            | Kind::GhostLight
+            | Kind::Crystal => None,
+        }
+    }
+}
+
+/// How fast lit dust sinks (world units a second, least and most), and how
+/// slowly it turns about its light's axis (radians a second).
+const SINK: (f32, f32) = (0.025, 0.06);
+const TURN: f32 = 0.12;
+/// Lit dust far off is still drawn this many pixels across.
+const LIT_PX: f32 = 1.0;
+
+/// A speck of dust in a light.
+#[derive(Component)]
+struct LitMote {
+    /// The foot of the light's axis, on the floor.
+    axis: Vec3,
+    dust: LitDust,
+    /// Where round the axis it is (radians), how far out (0 to 1 of the
+    /// light's width), where in its fall it started (0 to 1), and how fast
+    /// it sinks.
+    angle: f32,
+    out: f32,
+    start: f32,
+    sink: f32,
+    size: f32,
+}
+
+impl LitMote {
+    /// Where it is at time `t`, and how far through its fall (0 at the
+    /// top, 1 at the floor).
+    fn at(&self, t: f32) -> (Vec3, f32) {
+        let d = &self.dust;
+        let k = (self.start + t * self.sink / (d.top - d.bottom)).fract();
+        let r = self.out * (d.radius.0 + (d.radius.1 - d.radius.0) * k);
+        let angle = self.angle + t * TURN;
+        let p = self.axis
+            + Vec3::new(angle.cos(), 0.0, angle.sin()) * r
+            + Vec3::Y * (d.top + (d.bottom - d.top) * k);
+        (p, k)
+    }
+}
+
+/// Put dust in the lights of the floor shown, when the floor changes.
+fn kindle(
+    mut commands: Commands,
+    lights: Res<FloorRig>,
+    assets: Res<MoteAssets>,
+    old: Query<Entity, With<LitMote>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut mine: Local<Vec<Handle<StandardMaterial>>>,
+) {
+    if !lights.is_changed() {
+        return;
+    }
+    for e in &old {
+        commands.entity(e).despawn();
+    }
+    for material in mine.drain(..) {
+        materials.remove(&material);
+    }
+    // One material for each kind of light there is.
+    let mut by_kind: Vec<(Kind, Handle<StandardMaterial>)> = Vec::new();
+    for (i, fixture) in lights.0.iter().enumerate() {
+        let Some(dust) = LitDust::of(fixture.kind) else {
+            continue;
+        };
+        let material = match by_kind.iter().find(|(k, _)| *k == fixture.kind) {
+            Some((_, m)) => m.clone(),
+            None => {
+                let [r, g, b] = dust.color;
+                let m = materials.add(StandardMaterial {
+                    base_color: Color::LinearRgba(LinearRgba::new(r, g, b, 0.85)),
+                    base_color_texture: Some(assets.speck.clone()),
+                    alpha_mode: AlphaMode::Blend,
+                    unlit: true,
+                    cull_mode: None,
+                    ..default()
+                });
+                mine.push(m.clone());
+                by_kind.push((fixture.kind, m.clone()));
+                m
+            }
+        };
+        for j in 0..dust.count as u64 {
+            let h = |k: u64| {
+                (zrpg_core::rng::mix64(((i as u64) << 32) | (j * 9 + k)) % 10_000) as f32 / 10_000.0
+            };
+            let mote = LitMote {
+                axis: cell_center(fixture.cell),
+                dust,
+                angle: h(1) * std::f32::consts::TAU,
+                // Evenly over the light's width, not crowded at its axis.
+                out: h(2).sqrt(),
+                start: h(3),
+                sink: SINK.0 + (SINK.1 - SINK.0) * h(4),
+                size: 0.014 + 0.008 * h(5),
+            };
+            let (at, _) = mote.at(0.0);
+            commands.spawn((
+                mote,
+                Mesh3d(assets.mesh.clone()),
+                MeshMaterial3d(material.clone()),
+                Transform::from_translation(at).with_scale(Vec3::splat(1e-5)),
+                NotShadowCaster,
+            ));
+        }
+    }
+}
+
+/// Lit dust sinks through its light, turning slowly, and starts again at
+/// the top: a speck however near, and never less than a pixel far off.
+fn sink(
+    time: Res<Time>,
+    cams: Query<&Transform, (With<PlayerCamera>, Without<LitMote>)>,
+    mut motes: Query<(&LitMote, &mut Transform)>,
+) {
+    let Ok(cam) = cams.single() else {
+        return;
+    };
+    let t = time.elapsed_secs();
+    for (m, mut tf) in &mut motes {
+        let (p, k) = m.at(t);
+        let to = p - cam.translation;
+        let depth = to.dot(*cam.forward());
+        let least = LIT_PX * depth.max(0.0) / px_per_unit();
+        // It comes out of the dark at the top and is gone before the floor.
+        let shown = smoothstep(0.0, 0.08, k) * (1.0 - smoothstep(0.88, 1.0, k));
+        let glint = 0.7 + 0.3 * (t * 1.3 + m.angle * 5.0).sin();
+        let size = shown_size(m.size.max(least), depth, to.length(), SPECK_PX);
+        tf.translation = p;
+        tf.rotation = cam.rotation;
+        tf.scale = Vec3::splat((size * shown * glint).max(1e-5));
+    }
 }
 
 /// How many pixels of the 320 x 240 view a world unit covers one unit in
@@ -369,6 +551,57 @@ mod tests {
         // Right at your eye, a mote is gone; far off, it keeps its size.
         assert!(shown_size(0.028, 0.2, 0.25, SPECK_PX) < 1e-4);
         assert_eq!(shown_size(0.028, 6.0, 6.0, SPECK_PX), 0.028);
+    }
+
+    #[test]
+    fn dust_sinks_inside_its_light() {
+        for kind in Kind::ALL {
+            let Some(dust) = LitDust::of(kind) else {
+                // Only light falling through open air shows its dust.
+                assert!(!matches!(kind, Kind::MoonGrate | Kind::CeilingLantern));
+                continue;
+            };
+            assert!(dust.count > 0 && dust.count <= 16, "{kind:?}");
+            assert!(dust.bottom > 0.0 && dust.top < WALL_HEIGHT && dust.bottom < dust.top);
+            // Inside the light's own cone, all the way down.
+            let fixture_top = match kind {
+                Kind::MoonGrate => rig::at::GRATE_LIGHT,
+                _ => rig::at::LANTERN_TOP,
+            };
+            let cone = rig::motif(match kind {
+                Kind::MoonGrate => Theme::Haunted,
+                _ => Theme::FallenKeep,
+            })
+            .key
+            .cone
+            .unwrap();
+            for (y, r) in [(dust.top, dust.radius.0), (dust.bottom, dust.radius.1)] {
+                let wide = (fixture_top - y) * cone.outer.tan();
+                assert!(
+                    r <= wide.max(rig::at::GRATE_SIZE * 0.5),
+                    "{kind:?}: {r} at {y}"
+                );
+            }
+            // And out of the lane's way it never needs to be: it is dust.
+            for (out, start) in [(0.0, 0.0), (1.0, 0.3), (0.5, 0.99)] {
+                let mote = LitMote {
+                    axis: Vec3::new(3.5, 0.0, 4.5),
+                    dust,
+                    angle: 1.0,
+                    out,
+                    start,
+                    sink: SINK.1,
+                    size: 0.02,
+                };
+                for step in 0..200 {
+                    let (p, k) = mote.at(step as f32 * 0.37);
+                    assert!((0.0..1.0).contains(&k));
+                    assert!(p.y >= dust.bottom - 1e-4 && p.y <= dust.top + 1e-4);
+                    let off = (p - mote.axis).with_y(0.0).length();
+                    assert!(off <= dust.radius.1 + 1e-4, "{kind:?}: {off} from its axis");
+                }
+            }
+        }
     }
 
     #[test]
