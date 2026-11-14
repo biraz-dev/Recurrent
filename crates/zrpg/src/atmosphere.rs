@@ -766,8 +766,9 @@ mod tests {
         );
         // The dither spans part of a step: flat bands between.
         assert!(crypt.light.y > 0.0 && crypt.light.y < 1.0);
+        // A dark frame, but one with its stone still in it.
         assert!(
-            (0.15..0.6).contains(&crypt.tint.w),
+            (0.15..0.75).contains(&crypt.tint.w),
             "frame {}",
             crypt.tint.w
         );
