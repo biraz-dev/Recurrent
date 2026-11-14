@@ -204,24 +204,24 @@ pub struct Headroom {
 
 impl Headroom {
     /// A stage: its ribs, beams and door frames cross every lane, no lower
-    /// than `depth::CLEAR_MIDDLE` over its middle and `depth::HEAD_ROOM`
-    /// over its edge. How much higher than that they hang depends on their
-    /// form, so each stage has its own: timber joists and stone lintels
-    /// run level from wall to wall; the crypt's round ribs and the haunted
-    /// halls' pointed ones (the highest over the middle) have begun to
-    /// curve down by the lane's edge; rough rock and basalt teeth hang
-    /// there as low as the bays allow. These are the undersides of the
-    /// lowest rib of each stage, as `depth.rs` shapes them now
+    /// than `depth::CLEAR_MIDDLE` over its middle and `depth::CLEAR_LANE`
+    /// over its edge. Every form is heavy at the walls and has risen to a
+    /// shallow band by the lane's edge, three hundredths under the ceiling,
+    /// so a creature loses little to it: the built forms (round and pointed
+    /// ribs, corbelled slabs, joists) cross the whole lane at the same
+    /// height; rough rock and basalt teeth, never the same twice, hang a
+    /// hair higher at their lowest. These are the undersides of the lowest
+    /// rib of each stage, as `depth.rs` shapes them now
     /// (`depth::lowest_rib` is the check, in this file's tests: should a
     /// stage's ribs change, it says by how much these must).
     pub fn stage(theme: Theme) -> Headroom {
         let (middle, edge) = match theme {
-            Theme::Crypt => (0.895, 0.87),
-            Theme::Catacombs => (0.895, 0.845),
-            Theme::Tombs => (0.9, 0.895),
-            Theme::EmberDeep => (0.895, 0.845),
-            Theme::Haunted => (0.905, 0.865),
-            Theme::FallenKeep => (0.895, 0.89),
+            Theme::Crypt => (0.97, 0.97),
+            Theme::Catacombs => (0.972, 0.972),
+            Theme::Tombs => (0.97, 0.97),
+            Theme::EmberDeep => (0.972, 0.972),
+            Theme::Haunted => (0.97, 0.97),
+            Theme::FallenKeep => (0.97, 0.97),
         };
         Headroom {
             middle: middle - HEAD_MARGIN,
@@ -1251,18 +1251,32 @@ mod tests {
                         assert_eq!(st.scale, 1.0, "{what}");
                         assert!(!hovers(kind) || st.hover == HOVER_HEIGHT, "{what}");
                     }
-                    // Under a bare ceiling, and under the ribs: no smaller
-                    // than this (the demon knight, whose raised blade is
-                    // the tallest thing any kind draws).
+                    // Under a bare ceiling: no smaller than this (the demon
+                    // knight, whose raised blade is the tallest thing any
+                    // kind draws).
                     (Place::Dungeon, None) => assert!(st.scale >= 0.79, "{what}"),
-                    (Place::Dungeon, Some(_)) => assert!(st.scale >= 0.7, "{what}"),
+                    // Under the ribs, which cross the lane close under the
+                    // ceiling: within three or four hundredths of that.
+                    (Place::Dungeon, Some(_)) => {
+                        let bare = Stance::of(&outline(kind), hovers(kind), &Headroom::CLASSIC);
+                        assert!(st.scale >= bare.scale - 0.035, "{what}");
+                        let least = match kind {
+                            EnemyKind::DemonKnight => 0.77,
+                            // Tall as the place even under a bare ceiling:
+                            // the royal mummy's crown, the wraith's reach.
+                            EnemyKind::RoyalMummy | EnemyKind::Wraith => 0.88,
+                            _ => 0.9,
+                        };
+                        assert!(st.scale >= least, "{what}");
+                    }
                 }
                 // One cell off (the eye is a quarter of a cell behind its
-                // cell's middle), standing, it fills at least half the
+                // cell's middle), standing, it fills well over half the
                 // view's height.
                 let standing = sheets::sheet(kind).map_or(SPRITE_HEIGHT, |s| s.height) * st.scale;
                 let view = 2.0 * 1.25 * (crate::view::FOV_DEGREES.to_radians() * 0.5).tan();
-                assert!(standing / view > 0.5, "{what}: {}", standing / view);
+                println!("{what}: stands {:.3} of the view", standing / view);
+                assert!(standing / view > 0.58, "{what}: {}", standing / view);
             }
         }
     }
@@ -1304,7 +1318,7 @@ mod tests {
             assert_eq!(headroom.at(0.0), headroom.middle);
             assert_eq!(headroom.at(0.4), headroom.edge);
             assert!(headroom.middle >= depth::CLEAR_MIDDLE - HEAD_MARGIN);
-            assert!(headroom.edge >= depth::HEAD_ROOM - HEAD_MARGIN);
+            assert!(headroom.edge >= depth::CLEAR_LANE - HEAD_MARGIN);
         }
         assert_eq!(Headroom::CLASSIC.at(0.0), WALL_HEIGHT - HEAD_MARGIN);
     }

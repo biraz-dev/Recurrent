@@ -6,11 +6,16 @@
 //!   stage's own form: timber joists in the fallen keep, round stone ribs
 //!   in the crypt, slender pointed ones in the haunted halls, heavy lintels
 //!   in the tombs, rough rock in the catacombs, basalt teeth in the ember
-//!   deep. They are built members, a tenth to a fifth of a cell thick:
+//!   deep. They are built members, a tenth to a quarter of a cell thick:
 //!   their undersides are baked dark and the lower edge of each face
 //!   light, the ceiling beside them is in their shade, so against the
 //!   light beyond them they show as bands stepping away, and lit from
-//!   your side as stone with an edge.
+//!   your side as stone with an edge. Each is heavy where nothing walks
+//!   and slight where something does: it springs low from its wall (a
+//!   haunch, a stack of corbels, a braced end, long fangs), has risen
+//!   close under the ceiling by the lane's edge, and crosses the lane as
+//!   a shallow band. A room's beam comes down again between one lane and
+//!   the next, to a pendant.
 //! - **Pilasters** stand under the ends of a corridor's ribs, **posts** in
 //!   the corners of rooms.
 //! - **Recesses** are set into a few whole stretches of wall: niches (some
@@ -31,11 +36,14 @@
 //! dressing's (below 60) and the rig's (60 to 89).
 //!
 //! Everything stays out of the lane you walk down. Ribs hang no lower than
-//! [`HEAD_ROOM`] over the lane and [`CLEAR_MIDDLE`] over its middle, so no
-//! rib hides anything of a creature one or two cells ahead that the ceiling
-//! does not; everything else keeps to the corners of its cell, within 0.2
-//! of a wall. Ribs lie on cell edges and fixtures hang at cell centres, so
-//! a lantern always hangs between two ribs, never through one.
+//! [`CLEAR_LANE`] over the lane and [`CLEAR_MIDDLE`] over its middle, close
+//! under the ceiling: whatever walks the lanes can stand nearly as tall as
+//! the place is (`enemies.rs` fits the creatures under them), and no rib
+//! hides anything of a creature one or two cells ahead that the ceiling
+//! does not. Between a room's lanes a beam's pendants hang no lower than
+//! [`HEAD_ROOM`]; everything else keeps to the corners of its cell, within
+//! 0.2 of a wall. Ribs lie on cell edges and fixtures hang at cell centres,
+//! so a lantern always hangs between two ribs, never through one.
 //!
 //! ## For props
 //!
@@ -58,25 +66,27 @@ use crate::rig::{self, Fixture, Kind, Mount};
 
 /// The lane you walk down is this wide either side of a cell's middle.
 pub const LANE_HALF: f32 = 0.3;
-/// Nothing hangs lower than this over the lane...
-pub const HEAD_ROOM: f32 = 0.84;
+/// No rib hangs lower than this over the lane...
+pub const CLEAR_LANE: f32 = 0.965;
 /// ...nor lower than this over its middle (`MIDDLE_HALF` either side),
-/// where a creature's head is: from the eye (0.5 up, a quarter cell behind
-/// a cell's centre) a thin rib this high hides nothing below the ceiling
-/// of a creature within two cells. A thicker rib hangs a little higher
-/// there, so that its far edge hides no more (`Rib::clear_middle`).
-pub const CLEAR_MIDDLE: f32 = 0.89;
+/// where a creature's head and its raised blade are. A rib crosses the lane
+/// as a band three hundredths of the ceiling's height deep, and what walks
+/// under it is fitted to that (`enemies::Headroom`). From the eye (0.5 up,
+/// a quarter cell behind a cell's centre) a rib this high hides nothing
+/// below the ceiling of a creature within two cells, however thick it is
+/// (`Rib::clear_middle` is the check).
+pub const CLEAR_MIDDLE: f32 = 0.97;
 pub const MIDDLE_HALF: f32 = 0.2;
+/// Further than `WALL_REACH` from a wall nothing at all hangs lower than
+/// this: between the lanes of a room, where nothing walks, a beam's
+/// pendants come down this far at most.
+pub const HEAD_ROOM: f32 = 0.84;
 /// The most of a creature's height a rib may hide below the ceiling: a
 /// pixel of the 240 the view is tall, two cells off.
 pub const HIDDEN_MOST: f32 = 0.012;
 /// The farthest a creature is looked at for that: two cells on from the
 /// eye, which is a quarter of a cell behind its own cell's centre.
 const SEEN_FROM: f32 = 2.25;
-/// A doorway's frame stands inside its corridor's last cell, nearer to
-/// whatever stands in that cell than a rib on a cell's edge would be, so
-/// its head is this high over the lane's middle.
-pub const CLEAR_DOORWAY: f32 = 0.93;
 /// Whatever stands on the floor or the walls keeps this close to a wall.
 pub const WALL_REACH: f32 = 0.2;
 /// A floor holds at most this many recesses (each stage its own number,
@@ -136,17 +146,21 @@ impl Surface {
 /// The form a stage's ribs take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Form {
-    /// Square timber joists on posts, with knee braces.
+    /// Timber joists on posts: deep where they sit on them, with knee
+    /// braces, and a shallow tie over the lane.
     Timber,
-    /// Round stone ribs on pilasters with capitals.
+    /// Round stone ribs on pilasters with capitals: a quarter round at
+    /// each wall and a flat crown.
     Round,
-    /// Slender ribs that meet in a low point, on thin pilasters.
+    /// Slender ribs on thin pilasters, that spring from lower down and meet
+    /// in a point under the ceiling.
     Pointed,
-    /// Heavy stone lintels on battered piers.
+    /// Stone slabs on battered piers, carried out over the lane on three
+    /// corbels at each wall.
     Lintel,
-    /// Rough rock, uneven.
+    /// Rough rock, uneven, sagging to the walls.
     Rough,
-    /// Basalt teeth.
+    /// Basalt teeth: long fangs by the walls.
     Jagged,
 }
 
@@ -310,7 +324,9 @@ fn style(theme: Theme) -> Style {
         Theme::Tombs => Style {
             form: Form::Lintel,
             surface: Surface::Wall,
-            thick: [0.22, 0.15],
+            // Slabs: what they have lost in depth over the lane they have
+            // in breadth.
+            thick: [0.24, 0.17],
             proud: [0.1, 0.06],
             half: [0.12, 0.09],
             capital: true,
@@ -368,7 +384,7 @@ fn style(theme: Theme) -> Style {
         Theme::FallenKeep => Style {
             form: Form::Timber,
             surface: Surface::Timber,
-            thick: [0.16, 0.12],
+            thick: [0.18, 0.14],
             proud: [0.09, 0.09],
             half: [0.08, 0.08],
             capital: false,
@@ -474,128 +490,152 @@ impl Rib {
     }
 
     /// Its underside from wall to wall, as (distance along it, height).
+    ///
+    /// Every form is low at a wall and has risen to `CLEAR_MIDDLE` or more
+    /// within `WALL_REACH` of it, by the lane's edge; over the lane it is a
+    /// shallow band. Where a room's beam passes from one cell to the next
+    /// (between two lanes) it comes down again, less far: a pendant.
     fn profile(&self, style: &Style, seed: u64) -> Vec<Vec2> {
-        let span = self.span as f32;
         let room = self.weight == Weight::Room;
         let cell = GridPos::new(self.from.x.floor() as i32, self.from.z.floor() as i32);
         // A number in -1..1 for the rib's `k`th point.
         let jitter =
             |k: usize| roll(seed, cell, SALT_FORM + self.across as u64 + 8 * k as u64) * 2.0 - 1.0;
-        // The same haunch at both walls, level between them.
-        let mirrored = |left: &[(f32, f32)]| {
-            let mut pts: Vec<Vec2> = left.iter().map(|&(s, y)| Vec2::new(s, y)).collect();
-            for &(s, y) in left.iter().rev() {
-                if span - s > pts[pts.len() - 1].x + 1e-4 {
-                    pts.push(Vec2::new(span - s, y));
-                }
-            }
-            pts
+        // Where its underside springs from: a corridor's wall, a room's, or
+        // the pendant between two cells of a room's beam.
+        let (wall, pendant) = match style.form {
+            Form::Timber => (if room { 0.9 } else { 0.89 }, 0.9),
+            Form::Round => (if room { 0.76 } else { 0.7 }, 0.875),
+            Form::Pointed => (if room { 0.72 } else { 0.66 }, 0.86),
+            Form::Lintel => (if room { 0.8 } else { 0.72 }, 0.885),
+            Form::Rough => (if room { 0.78 } else { 0.68 }, 0.885),
+            Form::Jagged => (if room { 0.7 } else { 0.6 }, 0.87),
         };
-        // Points at these distances from each wall, and every `step`
-        // between them.
-        let ticks = |near: &[f32], step: f32| {
-            let reach = near[near.len() - 1];
-            let n = ((span - 2.0 * reach) / step).round().max(1.0) as usize;
-            let mut s: Vec<f32> = near.to_vec();
-            s.extend((1..n).map(|i| reach + (span - 2.0 * reach) * i as f32 / n as f32));
-            s.extend(near.iter().rev().map(|d| span - d));
-            s
-        };
-        let mut pts = match style.form {
-            Form::Timber | Form::Lintel => {
-                let y = match self.weight {
-                    Weight::Room => 0.9,
-                    Weight::Corridor => CLEAR_MIDDLE,
-                    Weight::Doorway => CLEAR_DOORWAY,
-                };
-                vec![Vec2::new(0.0, y), Vec2::new(span, y)]
-            }
-            Form::Round if room => mirrored(&[(0.0, 0.78), (0.07, 0.86), (0.18, 0.9)]),
-            Form::Round => mirrored(&[
-                (0.0, 0.7),
-                (0.06, 0.79),
-                (0.14, 0.855),
-                (0.26, 0.893),
-                (0.5, 0.905),
-            ]),
-            Form::Pointed if room => mirrored(&[(0.0, 0.74), (0.06, 0.84), (0.16, 0.905)]),
-            Form::Pointed => mirrored(&[
-                (0.0, 0.66),
-                (0.05, 0.75),
-                (0.13, 0.835),
-                (0.26, 0.896),
-                (0.5, 0.95),
-            ]),
-            // Rock that sags toward the walls, never the same twice.
-            Form::Rough => ticks(&[0.0, 0.09, WALL_REACH, LANE_HALF], 0.17)
-                .into_iter()
-                .enumerate()
-                .map(|(k, s)| {
-                    let d = s.min(span - s);
-                    let base = if room {
-                        0.82 + 0.1 * smoothstep(0.0, 0.25, d)
-                    } else {
-                        0.71 + 0.2 * smoothstep(0.0, LANE_HALF, d)
-                    };
-                    let floor = if d >= LANE_HALF - 1e-4 {
-                        CLEAR_MIDDLE + 0.003
-                    } else if d >= WALL_REACH - 1e-4 {
-                        HEAD_ROOM + 0.005
-                    } else {
-                        0.0
-                    };
-                    Vec2::new(s, (base + jitter(k) * 0.025).max(floor).min(0.94))
-                })
-                .collect(),
-            // Teeth: long by the walls, short over the lane.
-            Form::Jagged => {
-                let near: &[f32] = if room {
-                    &[0.0, 0.06, 0.12, WALL_REACH]
-                } else {
-                    &[0.0, 0.05, 0.1, 0.16, WALL_REACH, 0.25, LANE_HALF]
-                };
-                let tips: &[f32] = if room {
-                    &[0.72, 0.87, 0.8, 0.915]
-                } else {
-                    &[0.62, 0.8, 0.7, 0.88, 0.846, 0.93, 0.896]
-                };
-                let (reach, n) = (near[near.len() - 1], near.len());
-                ticks(near, 0.125)
+        // The underside over half a cell: from one of its sides, where a
+        // wall stands (`at_wall`) or the beam's next cell begins, to its
+        // middle, as (distance from that side, height). `n` numbers the
+        // half, for the forms that are never the same twice.
+        let half = |at_wall: bool, n: usize| -> Vec<(f32, f32)> {
+            let spring = if at_wall { wall } else { pendant };
+            // `t` of the way up from the springing to the lane's clearance.
+            let up = |t: f32| spring + (CLEAR_MIDDLE - spring) * t;
+            let shaped = |shape: &[(f32, f32)], crown: f32| {
+                let mut pts: Vec<(f32, f32)> = shape.iter().map(|&(d, t)| (d, up(t))).collect();
+                pts.push((0.5, crown));
+                pts
+            };
+            match style.form {
+                // The joist's end is left deep where it sits on its post (a
+                // knee brace under it, `add_rib`), and cut away to a
+                // shallow tie over the lane.
+                Form::Timber => shaped(&[(0.0, 0.0), (0.09, 0.0), (WALL_REACH, 1.0)], CLEAR_MIDDLE),
+                // Three corbels step out from the pier to carry a slab.
+                Form::Lintel => shaped(
+                    &[
+                        (0.0, 0.0),
+                        (0.06, 0.0),
+                        (0.068, 0.36),
+                        (0.126, 0.36),
+                        (0.134, 0.7),
+                        (0.192, 0.7),
+                        (WALL_REACH, 1.0),
+                    ],
+                    CLEAR_MIDDLE,
+                ),
+                // A quarter round at each wall, and a flat crown between.
+                Form::Round => shaped(
+                    &[
+                        (0.0, 0.0),
+                        (0.03, 0.5),
+                        (0.075, 0.76),
+                        (0.13, 0.92),
+                        (WALL_REACH, 1.0),
+                    ],
+                    0.978,
+                ),
+                // Two steeper arcs from lower down, that go on rising to
+                // meet in a point just under the ceiling.
+                Form::Pointed => shaped(
+                    &[
+                        (0.0, 0.0),
+                        (0.045, 0.42),
+                        (0.1, 0.73),
+                        (0.15, 0.9),
+                        (WALL_REACH, 1.0),
+                    ],
+                    0.992,
+                ),
+                // Rock that sags to the walls, never the same twice.
+                Form::Rough => [0.0, 0.07, 0.135, WALL_REACH, LANE_HALF, 0.4, 0.5]
                     .into_iter()
                     .enumerate()
-                    .map(|(k, s)| {
-                        let d = s.min(span - s);
-                        let y = if d < reach - 1e-4 || (d - reach).abs() < 1e-4 {
-                            let i = near.iter().position(|&t| (t - d).abs() < 1e-4);
-                            // Fangs by the wall may be longer or shorter; a
-                            // tooth over the lane only shorter.
-                            let wobble = if d < WALL_REACH - 1e-4 {
-                                jitter(k) * 0.03
-                            } else {
-                                jitter(k).abs() * 0.015
-                            };
-                            tips[i.unwrap_or(n - 1)] + wobble
-                        } else if (k - n) % 2 == 0 {
-                            0.948
+                    .map(|(i, d)| {
+                        let j = jitter(8 * n + i);
+                        let y = if d < WALL_REACH - 1e-4 {
+                            let y = up(smoothstep(0.0, WALL_REACH, d)) + j * 0.03;
+                            // A pendant is never lower than anything may hang.
+                            if at_wall { y } else { y.max(HEAD_ROOM + 0.005) }
                         } else {
-                            0.9 + jitter(k).abs() * 0.02
+                            (0.98 + j * 0.012).max(CLEAR_MIDDLE + 0.002)
                         };
-                        Vec2::new(s, y)
+                        (d, y.min(0.993))
                     })
-                    .collect()
+                    .collect(),
+                // Teeth: long fangs by the walls, a ragged edge over the
+                // lane.
+                Form::Jagged => {
+                    let fangs: &[(f32, f32)] = match (at_wall, room) {
+                        (true, false) => &[
+                            (0.0, 0.0),
+                            (0.045, 0.62),
+                            (0.09, 0.19),
+                            (0.135, 0.84),
+                            (0.17, 0.6),
+                        ],
+                        (true, true) => &[(0.0, 0.0), (0.05, 0.63), (0.1, 0.22), (0.15, 0.85)],
+                        (false, _) => &[(0.0, 0.0), (0.06, 0.85), (0.12, 0.4)],
+                    };
+                    let mut pts: Vec<(f32, f32)> = fangs
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &(d, t))| {
+                            let y = up(t) + jitter(8 * n + i) * 0.03;
+                            (d, if at_wall { y } else { y.max(HEAD_ROOM + 0.005) })
+                        })
+                        .collect();
+                    // Over the lane a tooth only ever comes shorter.
+                    let low = |i: usize| CLEAR_MIDDLE + 0.002 + jitter(8 * n + i).abs() * 0.012;
+                    pts.extend([
+                        (WALL_REACH, low(5)),
+                        (LANE_HALF, 0.994),
+                        (0.4, low(6)),
+                        (0.5, 0.994),
+                    ]);
+                    pts
+                }
             }
         };
-        // A doorway's head is higher over the lane (`CLEAR_DOORWAY`).
-        if self.weight == Weight::Doorway {
-            let lift = CLEAR_DOORWAY - CLEAR_MIDDLE;
-            for p in &mut pts {
-                let d = p.x.min(span - p.x);
-                p.y = (p.y + lift * smoothstep(0.1, LANE_HALF, d)).min(0.975);
+        // One cell after another, each from its near side to its middle and
+        // on to its far side. Where two halves meet, the first one's point
+        // stands.
+        let mut pts: Vec<Vec2> = Vec::new();
+        for c in 0..self.span {
+            let near = half(c == 0, 2 * c as usize);
+            let far = half(c == self.span - 1, 2 * c as usize + 1);
+            let over = near
+                .iter()
+                .map(|&(d, y)| Vec2::new(c as f32 + d, y))
+                .chain(far.iter().rev().map(|&(d, y)| Vec2::new((c + 1) as f32 - d, y)));
+            for p in over {
+                if pts.last().is_none_or(|q| p.x > q.x + 1e-4) {
+                    pts.push(p);
+                }
             }
         }
         // Over the middle of every lane it crosses, no lower than hides
         // nothing of a creature (`clear_middle`): a point where each such
         // stretch begins and ends, and every point within raised to it.
+        // (Every form is already that high there: this is the guard.)
         let clear = self.clear_middle(style);
         let mut cut: Vec<Vec2> = Vec::with_capacity(pts.len() + 2 * self.span as usize);
         for pair in pts.windows(2) {
@@ -1193,14 +1233,17 @@ fn add_rib(into: &mut QuadBuilder, rib: &Rib, style: &Style, seed: u64) {
     for (s, inward, under) in ends {
         let wall = rib.from + a * s;
         match (style.form, rib.weight) {
-            // A knee brace from the post up to the joist.
+            // A knee brace from the post up to the joist: its head is cut
+            // to the rise of the joist's underside.
             (Form::Timber, Weight::Corridor | Weight::Doorway) => {
                 let (w, proud) = (0.04, style.proud[0]);
+                let joist = |d: f32| height_at(&pts, if inward > 0.0 { d } else { s - d });
+                let (head, heel) = (WALL_REACH - 0.01, WALL_REACH - 0.07);
                 let brace = [
-                    (proud, under - 0.21),
-                    (WALL_REACH, under),
-                    (WALL_REACH - 0.06, under),
-                    (proud, under - 0.13),
+                    (proud, under - 0.23),
+                    (head, joist(head)),
+                    (heel, joist(heel)),
+                    (proud, under - 0.09),
                 ]
                 .map(|(d, y)| (wall + a * inward * d + Vec3::Y * y, d));
                 let [low, high, ..] = brace;
@@ -1221,16 +1264,24 @@ fn add_rib(into: &mut QuadBuilder, rib: &Rib, style: &Style, seed: u64) {
                     );
                 }
             }
-            // A corbel under the end of a room's beam.
-            (Form::Timber | Form::Lintel, Weight::Room) => add_block(
-                into,
-                style.surface,
-                wall,
-                (a * -inward, n),
-                (t, 0.08),
-                [under - 0.09, under],
-                [0.85, INNER_FACE, 0.35],
-            ),
+            // A corbel under the end of a room's beam: a block under the
+            // joist's deep end, one more step under the lintel's three.
+            (Form::Timber | Form::Lintel, Weight::Room) => {
+                let (proud, tall) = if style.form == Form::Timber {
+                    (0.08, 0.09)
+                } else {
+                    (0.04, 0.07)
+                };
+                add_block(
+                    into,
+                    style.surface,
+                    wall,
+                    (a * -inward, n),
+                    (t, proud),
+                    [under - tall, under],
+                    [0.85, INNER_FACE, 0.35],
+                );
+            }
             _ => {}
         }
     }
@@ -2041,6 +2092,23 @@ impl<'a> Shade<'a> {
     }
 }
 
+/// How high the underside `pts` (a rib's profile) is, `x` along it.
+fn height_at(pts: &[Vec2], x: f32) -> f32 {
+    let mut low = WALL_HEIGHT;
+    for pair in pts.windows(2) {
+        let (p, q) = (pair[0], pair[1]);
+        if p.x <= x && x <= q.x {
+            let k = if q.x > p.x {
+                (x - p.x) / (q.x - p.x)
+            } else {
+                0.0
+            };
+            low = low.min(p.y + (q.y - p.y) * k);
+        }
+    }
+    low
+}
+
 /// For whatever walks the lanes (`enemies.rs` fits the creatures under it):
 /// the lowest underside, `off` from the middle of a lane, of `theme`'s ribs
 /// of every weight (a corridor's, a doorway's frame, and beams across rooms
@@ -2066,17 +2134,7 @@ pub fn lowest_rib(theme: Theme, seed: u64, off: f32) -> f32 {
         let profile = rib.profile(&style, seed);
         for lane in 0..span {
             for x in [lane as f32 + 0.5 - off, lane as f32 + 0.5 + off] {
-                for pair in profile.windows(2) {
-                    let (p, q) = (pair[0], pair[1]);
-                    if p.x <= x && x <= q.x {
-                        let k = if q.x > p.x {
-                            (x - p.x) / (q.x - p.x)
-                        } else {
-                            0.0
-                        };
-                        low = low.min(p.y + (q.y - p.y) * k);
-                    }
-                }
+                low = low.min(height_at(&profile, x));
             }
         }
     }
@@ -2298,8 +2356,8 @@ mod tests {
             }
             // Wall pieces stand about a tenth of a cell proud, no more.
             assert!(case.style().pilaster_reach().0 <= 0.115);
-            // A rib over the lane hangs above head room, and above a
-            // creature's head over its middle.
+            // A rib over the lane hangs close under the ceiling, the whole
+            // width of the lane, and closer over its middle.
             let style = case.style();
             for rib in &case.bays.ribs {
                 let profile = rib.profile(&style, case.seed);
@@ -2307,10 +2365,21 @@ mod tests {
                     for k in 0..=20 {
                         let at = pair[0].lerp(pair[1], k as f32 / 20.0);
                         let off = (at.x - at.x.floor() - 0.5).abs();
-                        if off <= LANE_HALF - 1e-3 {
-                            assert!(at.y >= HEAD_ROOM, "{}: {rib:?} at {at}", case.name());
+                        // Between a room's lanes, a pendant: no lower
+                        // than anything may hang away from the walls.
+                        assert!(
+                            at.y >= HEAD_ROOM || at.x.min(rib.span as f32 - at.x) <= WALL_REACH,
+                            "{}: {rib:?} at {at}",
+                            case.name()
+                        );
+                        if off <= LANE_HALF + 1e-4 {
+                            assert!(
+                                at.y >= CLEAR_LANE - 1e-4,
+                                "{}: {rib:?} at {at}",
+                                case.name()
+                            );
                         }
-                        if off <= MIDDLE_HALF - 1e-3 {
+                        if off <= MIDDLE_HALF + 1e-4 {
                             assert!(
                                 at.y >= CLEAR_MIDDLE - 1e-4,
                                 "{}: {rib:?} at {at}",
