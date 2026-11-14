@@ -408,16 +408,20 @@ embers rising in the ember deep, pale wisps in the haunted halls.
 The stages are built for depth (`crates/zrpg/src/depth.rs`): ribs cross
 their ceilings every two cells down a corridor, at every corridor mouth and
 at intervals across rooms, each stage in its own form (timber joists on
-posts in the fallen keep, round stone ribs in the crypt, slender pointed
-ones in the haunted halls, heavy lintels on battered piers in the tombs,
-rough rock in the catacombs, basalt teeth in the ember deep), and a few
-niches, burial shelves and barred grates are set into the walls. Shade is
-baked where surfaces meet, soot above every flame, grime low on the walls.
-Creatures stand in a soft pool of shade (`contact.rs`), low mist lies on
-the floors of the damp stages and a veil of heat in the ember deep
-(`mist.rs`), dust glitters in moonbeams and under lanterns, and down there
-the torch in your hand is hooded: it lights what is ahead of you and leaves
-the walls beside you dark, a frame to look through.
+posts in the fallen keep, round stone ribs in the crypt, pointed ones in
+the haunted halls, heavy lintels on battered piers in the tombs, rough rock
+in the catacombs, basalt teeth in the ember deep), built members with a lit
+face, a light lower edge and a dark underside; and a few niches (some lit
+from within), burial shelves, barred grates and glowing fissures are set
+into the walls, what glows tinting the stone round it. Shade is baked where
+surfaces meet, soot above every flame, grime low on the walls. Every long
+corridor is lit for its own sake: a light on the wall it ends in, another
+in its middle (`rig.rs`). Creatures stand in a pool of shade
+(`contact.rs`), low mist lies on the floors of the damp stages and a veil
+of heat round the ember deep's vents (`mist.rs`), dust glitters in
+moonbeams and under lanterns, and down there the torch in your hand is
+hooded: it lights what is ahead of you and only spills on the walls beside
+you, a dimmer frame to look through.
 
 ## Status
 
