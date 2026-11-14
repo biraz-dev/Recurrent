@@ -13,15 +13,19 @@
 // Pages deploy. On the desktop it also checks
 // that the '?' controls card never takes the keyboard from the game.
 //
-//   --phone      also load the page as a phone, landscape (844x390) and
-//                portrait (390x844): the thumb buttons must be there, at
-//                least 48 CSS px, and clear of the middle of the view
+//   --phone      also load the page on touch screens, drawn at their real
+//                device pixels: a phone held sideways (844x390 at 3x) and
+//                upright (390x844), a notched one sideways (844x390 with
+//                47/47/21 px safe-area insets), a 16:9 one (667x375 at 2x)
+//                and a tablet (1024x768 at 2x). The thumb buttons must be
+//                there, at least 48 CSS px, and, like the corner buttons,
+//                off the game's picture.
 //   --touch      with --phone, also press them: a forward press must move
 //                the view, and attack must work while forward is held
 //   --timeout=S  how long the game may take to draw (default 120 s)
 //
 // Screenshots: web-0.png (started), web-1.png (after W, W, Space), and
-// web-landscape-*.png and web-portrait-*.png with --phone.
+// web-<landscape|portrait|notch|small|tablet>-*.png with --phone.
 const { chromium } = require('playwright');
 
 const argv = process.argv.slice(2);
@@ -36,13 +40,23 @@ const touchChecks = flags.includes('--touch');
 const phones = flags.includes('--phone') || touchChecks;
 const timeout = 1000 * Number((flags.find((f) => f.startsWith('--timeout=')) || '=120').split('=')[1]);
 
-const phone = { isMobile: true, hasTouch: true, deviceScaleFactor: 3 };
+// Touch screens draw at their real device pixels: deviceScaleFactor alone
+// leaves the canvas at CSS size in headless Chromium, so the game's picture
+// would come out smaller than on a real phone. Each scale gets a browser
+// with --force-device-scale-factor.
+const touchScreen = (name, width, height, scale, insets) => ({
+  name, prefix: `web-${name}`, touch: true, scale, insets,
+  opts: { isMobile: true, hasTouch: true, deviceScaleFactor: scale, viewport: { width, height } },
+});
 const views = [
-  { name: 'desktop', prefix: 'web', opts: { viewport: { width: 1280, height: 720 } } },
+  { name: 'desktop', prefix: 'web', scale: 1, opts: { viewport: { width: 1280, height: 720 } } },
   ...(phones
     ? [
-        { name: 'landscape', prefix: 'web-landscape', touch: true, opts: { ...phone, viewport: { width: 844, height: 390 } } },
-        { name: 'portrait', prefix: 'web-portrait', touch: true, opts: { ...phone, viewport: { width: 390, height: 844 } } },
+        touchScreen('landscape', 844, 390, 3),
+        touchScreen('portrait', 390, 844, 3),
+        touchScreen('notch', 844, 390, 3, { top: 0, left: 47, right: 47, bottom: 21 }),
+        touchScreen('small', 667, 375, 2),
+        touchScreen('tablet', 1024, 768, 2),
       ]
     : []),
 ];
@@ -82,7 +96,8 @@ async function measure(helper, png, rect, other) {
 }
 
 // Where the game's 320x240 picture sits: whole-pixel scaled and centred in
-// the canvas (crates/zrpg/src/screen.rs), with the thumbs' places.
+// the canvas (crates/zrpg/src/screen.rs), with the thumbs' places and the
+// buttons that lie over the picture (by more than a pixel).
 const layout = () => {
   const c = document.getElementById('zrpg');
   const r = c.getBoundingClientRect();
@@ -95,23 +110,31 @@ const layout = () => {
     h: Math.round(240 * s),
   };
   const touch = document.getElementById('touch');
-  const buttons = [...document.querySelectorAll('#touch [data-code]')].map((b) => {
+  const place = (b, code) => {
     const box = b.getBoundingClientRect();
-    return { code: b.dataset.code, x: box.x + box.width / 2, y: box.y + box.height / 2, w: box.width, h: box.height };
-  });
+    return { code, x: box.x + box.width / 2, y: box.y + box.height / 2, w: box.width, h: box.height };
+  };
+  const buttons = [...document.querySelectorAll('#touch [data-code]')].map((b) => place(b, b.dataset.code));
+  const corner = [...document.querySelectorAll('#corner button')].filter((b) => !b.hidden).map((b) => place(b, b.id));
+  const over = (b) =>
+    Math.min(b.x + b.w / 2, view.x + view.w) - Math.max(b.x - b.w / 2, view.x) > 1 &&
+    Math.min(b.y + b.h / 2, view.y + view.h) - Math.max(b.y - b.h / 2, view.y) > 1;
   const hit = (x, y) => document.elementFromPoint(x, y) === c;
   return {
     view,
     buttons,
+    covering: [...buttons, ...corner].filter(over).map((b) => b.code),
     touchShown: !!touch && !touch.hidden,
     clear: hit(view.x + view.w / 2, view.y + view.h / 2) && hit(view.x + view.w / 2, view.y + view.h * 0.85),
   };
 };
 
-async function check(browser, helper, { name, prefix, touch, opts }) {
+async function check(browser, helper, { name, prefix, touch, insets, opts }) {
   const problems = [];
   const context = await browser.newContext(opts);
   const page = await context.newPage();
+  // A notched phone's safe-area insets, as env(safe-area-inset-*) reports them.
+  if (insets) await (await context.newCDPSession(page)).send('Emulation.setSafeAreaInsetsOverride', { insets });
   page.on('console', (m) => {
     const text = m.text();
     if (m.type() === 'error' || /panic|ERROR/.test(text)) problems.push(`console: ${text.slice(0, 300)}`);
@@ -146,7 +169,8 @@ async function check(browser, helper, { name, prefix, touch, opts }) {
     const where = await page.evaluate(layout);
     const area = { x: where.view.x + 4, y: where.view.y + 4, w: where.view.w - 8, h: where.view.h - 8 };
     const { dominant } = await measure(helper, first, area);
-    console.log(`${name}: running after ${seconds} s; one colour covers ${(100 * dominant).toFixed(0)}% of the view`);
+    const { w, h } = where.view;
+    console.log(`${name}: running after ${seconds} s; picture ${w}x${h} CSS px; one colour covers ${(100 * dominant).toFixed(0)}% of it`);
     if (dominant > 0.9) problems.push(`the view is blank (${(100 * dominant).toFixed(0)}% one colour)`);
 
     if (!touch) {
@@ -163,6 +187,7 @@ async function check(browser, helper, { name, prefix, touch, opts }) {
       const small = where.buttons.filter((b) => b.w < 48 || b.h < 48).map((b) => b.code);
       if (small.length) problems.push(`thumb buttons under 48 px: ${small.join(', ')}`);
       if (!where.clear) problems.push('thumb buttons cover the middle of the view');
+      if (where.covering.length) problems.push(`buttons over the picture: ${where.covering.join(', ')}`);
       if (touchChecks && where.touchShown) await pressThumbs(context, page, helper, where, area, prefix, problems);
     }
   }
@@ -272,13 +297,19 @@ async function pressThumbs(context, page, helper, where, area, prefix, problems)
 }
 
 (async () => {
-  const browser = await chromium.launch({
-    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
-  });
-  const helper = await browser.newPage();
+  const browsers = new Map(); // device scale factor -> browser
+  const browserFor = async (scale) => {
+    if (!browsers.has(scale)) {
+      const args = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+      if (scale !== 1) args.push(`--force-device-scale-factor=${scale}`);
+      browsers.set(scale, await chromium.launch({ args }));
+    }
+    return browsers.get(scale);
+  };
+  const helper = await (await browserFor(1)).newPage();
   const problems = [];
-  for (const view of views) problems.push(...(await check(browser, helper, view)));
-  await browser.close();
+  for (const view of views) problems.push(...(await check(await browserFor(view.scale), helper, view)));
+  for (const browser of browsers.values()) await browser.close();
   console.log(problems.length ? `FAILED (${problems.length}):` : 'OK');
   problems.slice(0, 12).forEach((p) => console.log(`  ${p}`));
   process.exit(problems.length ? 1 : 0);

@@ -52,7 +52,7 @@ jobs:
       # (the pages job needs this job): a page that errors, never starts,
       # stays blank or lets its controls card take the keyboard from the
       # game fails here. Desktop size only, to keep this quick;
-      # scripts/web-check.js --phone --touch checks the phone layouts.
+      # scripts/web-check.js --phone --touch checks the touch layouts.
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

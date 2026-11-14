@@ -32,8 +32,12 @@
       --safe-r: env(safe-area-inset-right, 0px);
       --safe-b: env(safe-area-inset-bottom, 0px);
       --safe-l: env(safe-area-inset-left, 0px);
-      /* One thumb button: never under 48 CSS px. */
+      /* One thumb button: never under 48 CSS px. Held sideways, the page
+         script sizes and places the thumbs to fit beside the picture. */
       --u: clamp(48px, 14.5vmin, 64px);
+      --gap: 5px;
+      --pad-x: calc(14px + var(--safe-l));
+      --acts-x: calc(14px + var(--safe-r));
     }
     html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
     body {
@@ -161,14 +165,20 @@
     }
     #touch span { font: 700 9px/1 system-ui, sans-serif; letter-spacing: 0.08em; text-transform: uppercase; }
     #pad {
-      position: absolute; display: grid; gap: 6px;
+      position: absolute; display: grid; gap: var(--gap);
       grid-template-columns: repeat(3, var(--u)); grid-template-rows: repeat(2, var(--u));
-      left: calc(14px + var(--safe-l)); bottom: calc(14px + var(--safe-b));
+      left: var(--pad-x); bottom: calc(14px + var(--safe-b));
     }
     #pad button { position: static; width: var(--u); height: var(--u); border-radius: 10px; }
     #acts {
       position: absolute; width: calc(var(--u) * 2.85); height: calc(var(--u) * 2.85);
-      right: calc(14px + var(--safe-r)); bottom: calc(14px + var(--safe-b));
+      right: var(--acts-x); bottom: calc(14px + var(--safe-b));
+    }
+    /* Read by the page script: the area the stage can fill, and the
+       safe-area insets in px. */
+    #safe {
+      position: fixed; inset: 0; visibility: hidden; pointer-events: none;
+      padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
     }
     #acts button { width: var(--u); height: var(--u); border-radius: 50%; }
     #acts .attack { width: calc(var(--u) * 1.6); height: calc(var(--u) * 1.6); right: 0; bottom: 0; }
@@ -176,7 +186,7 @@
     #acts .attack span { font-size: 10px; }
     #acts .shoot { right: calc(var(--u) * 1.83); bottom: calc(var(--u) * 0.08); }
     #acts .spark { right: calc(var(--u) * 0.15); bottom: calc(var(--u) * 1.83); }
-    #acts .potion { right: calc(var(--u) * 1.5); bottom: calc(var(--u) * 1.5); width: calc(var(--u) * 0.92); height: calc(var(--u) * 0.92); }
+    #acts .potion { right: calc(var(--u) * 1.5); bottom: calc(var(--u) * 1.5); width: max(48px, calc(var(--u) * 0.92)); height: max(48px, calc(var(--u) * 0.92)); }
     #acts .spark svg, #acts .potion .liquid { fill: currentColor; stroke: none; }
     #acts .potion .liquid { fill: #c72924; }
 
@@ -257,6 +267,7 @@
       <button type="button" class="potion" data-code="Digit1" aria-label="Drink a potion"><svg viewBox="0 0 24 24"><path class="liquid" d="M7.4 14h9.2l1.6 3a1.6 1.6 0 0 1-1.4 2.4H7.2A1.6 1.6 0 0 1 5.8 17z"/><path d="M9.5 3h5M10.5 3v5.5L5 18a2.2 2.2 0 0 0 2 3.2h10a2.2 2.2 0 0 0 2-3.2l-5.5-9.5V3"/></svg><span>Potion</span></button>
     </div>
   </div>
+  <div id="safe"></div>
 
   <noscript><p style="position:fixed;inset:auto 0 45%;text-align:center;color:#c9bfae">ZRPG needs JavaScript.</p></noscript>
 
@@ -486,10 +497,71 @@
     const coarse = matchMedia("(pointer: coarse)");
     const upright = matchMedia("(orientation: portrait)");
     let thumbs = coarse.matches;
+
+    // Where they go. The game scales its 320x240 picture by whole pixels
+    // and centres it in the canvas (crates/zrpg/src/screen.rs); its HUD is
+    // in the picture's lower corners, just where thumbs go. Held sideways,
+    // the pad and the action buttons go in the margins beside the picture,
+    // as big as those allow (48 to 64 px), and only half into a notch's
+    // safe area: the notch is mid-edge, the thumbs sit low. Where even
+    // 48 px buttons don't fit there (16:9 phones, tablets), the stage makes
+    // the picture a whole-pixel step smaller, and again, until they do, as
+    // long as each of its pixels keeps at least a CSS px. Held upright, the
+    // CSS puts the picture at the top and the thumbs below it.
+    const stage = $("stage");
+    const screenArea = $("safe"); // fixed, inset 0, padded with the insets
+    const safeArea = getComputedStyle(screenArea);
+    const EDGE = 10; // from the screen's edge
+    const GAP = 5; // between the pad's buttons (--gap)
+    const CLEAR = 4; // between the buttons and the picture
+    let pixelRatio = 0; // canvas pixels per CSS px, once the game has sized it
+    const placeThumbs = () => {
+      if (!thumbs || upright.matches) {
+        stage.removeAttribute("style");
+        for (const name of ["--u", "--pad-x", "--acts-x"]) root.style.removeProperty(name);
+        return;
+      }
+      const { width: w, height: h } = screenArea.getBoundingClientRect();
+      const d = pixelRatio || devicePixelRatio || 1;
+      const left = Math.max(EDGE, (parseFloat(safeArea.paddingLeft) || 0) / 2);
+      const right = Math.max(EDGE, (parseFloat(safeArea.paddingRight) || 0) / 2);
+      const most = Math.min(64, Math.max(48, 0.145 * Math.min(w, h)));
+      // The biggest buttons that fit beside the picture scaled by k.
+      const room = (k) => {
+        const margin = (w - (320 * k) / d) / 2 - CLEAR;
+        return Math.min(most, (margin - left - 2 * GAP) / 3, (margin - right) / 2.85);
+      };
+      const fit = Math.min(Math.round(w * d) / 320, Math.round(h * d) / 240);
+      const full = fit >= 1 ? Math.floor(fit) : fit;
+      let k = full;
+      let u = room(k);
+      while (u < 48 && k - 1 >= d) u = room(--k);
+      if (u < 48) [k, u] = [full, 48]; // a very small screen: they overlap it
+      if (k < full) {
+        // A stage this tall makes the game's fit k + 0.5, so it scales by k.
+        const tall = ((k + 0.5) * 240) / d;
+        stage.style.cssText = `top: ${(h - tall) / 2}px; bottom: auto; height: ${tall}px`;
+      } else {
+        stage.removeAttribute("style");
+      }
+      root.style.setProperty("--u", `${Math.floor(u * 10) / 10}px`);
+      root.style.setProperty("--pad-x", `${left}px`);
+      root.style.setProperty("--acts-x", `${right}px`);
+    };
+    // The game sizes the canvas in device pixels (headless emulators may
+    // not), so measure the ratio whenever it does.
+    new MutationObserver(() => {
+      const width = canvas.getBoundingClientRect().width;
+      if (canvas.width && width) pixelRatio = canvas.width / width;
+      placeThumbs();
+    }).observe(canvas, { attributes: true, attributeFilter: ["width", "height"] });
+    addEventListener("resize", placeThumbs);
+
     const layout = () => {
       root.classList.toggle("touch", thumbs);
       root.classList.toggle("portrait", thumbs && upright.matches);
       touch.hidden = !(thumbs && z.state === "running");
+      placeThumbs();
     };
     const watch = (query) =>
       query.addEventListener ? query.addEventListener("change", layout) : query.addListener(layout);
