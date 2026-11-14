@@ -324,12 +324,17 @@ pub const PROP_MIPS: u32 = 4;
 /// [`PROP_MIPS`] levels and the kits' sampler, clamped at its edges.
 /// `rects` are its props, each with whether it is drawn cut (alpha-masked
 /// at 0.5, as standing, wall and hanging props are) or soft (blended, as
-/// floor props are). Colours are averaged in linear light and weighted by
-/// coverage, as [`sprite_mipmaps`] does. A cut prop then keeps its
-/// coverage: at every level the mask passes as much of it as it does at
-/// full size, as [`cutout_mipmaps`] does for a whole picture, so a chain
-/// far off is still a chain. A soft prop keeps its plain averages, and
-/// with them the few steps its edge fades in.
+/// floor props are). A soft prop's colours are averaged in linear light
+/// and weighted by coverage, as [`sprite_mipmaps`] does: it keeps its
+/// plain averages, and with them the few steps its edge fades in. A cut
+/// prop is painted in a few flat colours with a dark line round its
+/// shapes, and averaging would melt both into a smooth blur beside the
+/// gritty stone: each texel of its smaller levels instead takes, of the
+/// four it stands for, the colour most of them have (weighted by their
+/// coverage; where two tie, the darker, so the line survives). It also
+/// keeps its coverage: at every level the mask passes as much of it as it
+/// does at full size, as [`cutout_mipmaps`] does for a whole picture, so a
+/// chain far off is still a chain.
 pub fn prop_mipmaps(image: Image, rects: &[(URect, bool)]) -> Image {
     let (w, h) = (image.width() as usize, image.height() as usize);
     let step = 1u32 << (PROP_MIPS - 1);
@@ -341,6 +346,28 @@ pub fn prop_mipmaps(image: Image, rects: &[(URect, bool)]) -> Image {
             continue;
         }
         let [x0, y0, x1, y1] = [rect.min.x, rect.min.y, rect.max.x, rect.max.y].map(|v| v as usize);
+        // Its colours first (the coverage is still the plain average).
+        let (mut above, mut at, mut lw, mut lh) = (0, w * h * 4, w / 2, h / 2);
+        for level in 1..PROP_MIPS {
+            let k = 1usize << level;
+            let (upper, lower) = data.split_at_mut(at);
+            let parents = &upper[above..];
+            for y in y0 / k..y1.div_ceil(k).min(lh) {
+                for x in x0 / k..x1.div_ceil(k).min(lw) {
+                    let four = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(dx, dy)| {
+                        let i = ((y * 2 + dy) * lw * 2 + x * 2 + dx) * 4;
+                        [parents[i], parents[i + 1], parents[i + 2], parents[i + 3]]
+                    });
+                    if let Some(rgb) = commonest(&four) {
+                        let i = (y * lw + x) * 4;
+                        lower[i..i + 3].copy_from_slice(&rgb);
+                    }
+                }
+            }
+            above = at;
+            at += lw * lh * 4;
+            (lw, lh) = (lw / 2, lh / 2);
+        }
         let passing = (y0..y1)
             .flat_map(|y| (x0..x1).map(move |x| (y * w + x) * 4 + 3))
             .filter(|&i| passes(data[i]))
@@ -359,6 +386,28 @@ pub fn prop_mipmaps(image: Image, rects: &[(URect, bool)]) -> Image {
         }
     }
     kit_sampler(image, false)
+}
+
+/// Of four texels (RGBA), the colour that most of them have, each
+/// counting for its coverage: where two colours tie, the darker. `None`
+/// if none of them is covered at all.
+fn commonest(four: &[[u8; 4]; 4]) -> Option<[u8; 3]> {
+    let luma = |c: [u8; 3]| c[0] as u32 * 3 + c[1] as u32 * 6 + c[2] as u32;
+    let mut best: Option<([u8; 3], u32)> = None;
+    for p in four.iter().filter(|p| p[3] > 0) {
+        let rgb = [p[0], p[1], p[2]];
+        let weight: u32 = four
+            .iter()
+            .filter(|q| q[..3] == rgb)
+            .map(|q| q[3] as u32)
+            .sum();
+        let better =
+            best.is_none_or(|(c, most)| weight > most || (weight == most && luma(rgb) < luma(c)));
+        if better {
+            best = Some((rgb, weight));
+        }
+    }
+    best.map(|(rgb, _)| rgb)
 }
 
 /// What glows of a sheet of props, for its material's emissive map, from
@@ -713,5 +762,67 @@ mod tests {
         }
         // 4.7 MiB in all; as painted RGBA they were 19.4.
         assert!(bytes < 6 << 20, "the creature sheets are {bytes} bytes");
+    }
+
+    #[test]
+    fn a_cut_prop_keeps_its_flat_colours_and_its_line_in_its_mips() {
+        // Three of a kind win; two against two, the darker; what is not
+        // covered does not count.
+        let (light, dark, clear) = ([200, 180, 150, 255], [30, 20, 20, 255], [0, 0, 0, 0]);
+        assert_eq!(
+            commonest(&[light, light, light, dark]),
+            Some([200, 180, 150])
+        );
+        assert_eq!(commonest(&[light, dark, light, dark]), Some([30, 20, 20]));
+        assert_eq!(
+            commonest(&[clear, clear, light, clear]),
+            Some([200, 180, 150])
+        );
+        assert_eq!(commonest(&[clear; 4]), None);
+        // On the sheets: every covered texel of a cut prop's smaller
+        // levels wears a colour of the sheet's own palette, never a blend.
+        use crate::prop_sheets::{Kind, SHEETS};
+        let sheet = SHEETS.iter().find(|s| s.place == "crypt").unwrap();
+        let rects: Vec<(URect, bool)> = sheet
+            .props
+            .iter()
+            .map(|a| {
+                let [x, y, w, h] = a.rect;
+                (URect::new(x, y, x + w, y + h), a.kind != Kind::Floor)
+            })
+            .collect();
+        let image = prop_mipmaps(embedded(sheet.png), &rects);
+        let (w, h) = (image.width() as usize, image.height() as usize);
+        let data = image.data.as_ref().unwrap();
+        let palette: std::collections::HashSet<[u8; 3]> = data[..w * h * 4]
+            .chunks_exact(4)
+            .filter(|p| p[3] > 0)
+            .map(|p| [p[0], p[1], p[2]])
+            .collect();
+        let coffin = sheet.props.iter().find(|a| a.name == "coffin").unwrap();
+        let [x, y, pw, ph] = coffin.rect.map(|v| v as usize);
+        let (mut at, mut lw) = (w * h * 4, w / 2);
+        for level in 1..PROP_MIPS as usize {
+            let k = 1 << level;
+            let mut colours = std::collections::HashSet::new();
+            for ty in y / k..(y + ph).div_ceil(k) {
+                for tx in x / k..(x + pw).div_ceil(k) {
+                    let i = at + (ty * lw + tx) * 4;
+                    if data[i + 3] >= 128 {
+                        let rgb = [data[i], data[i + 1], data[i + 2]];
+                        assert!(palette.contains(&rgb), "level {level}: {rgb:?} is a blend");
+                        colours.insert(rgb);
+                    }
+                }
+            }
+            // Still several flat tones at the first two levels: facets,
+            // not a mound.
+            assert!(
+                level > 2 || colours.len() >= 4,
+                "level {level}: {colours:?}"
+            );
+            at += lw * (h >> level) * 4;
+            lw /= 2;
+        }
     }
 }
