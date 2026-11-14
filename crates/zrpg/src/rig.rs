@@ -153,11 +153,27 @@ pub mod at {
     /// just above it.
     pub const VENT_SIZE: f32 = 0.5;
     pub const VENT_LIGHT: f32 = 0.05;
-    /// A ceiling lantern: a cage this wide hanging between these heights on
-    /// a chain from the ceiling; its light shines down from the top.
+    /// A ceiling lantern: a cage this wide, hanging up in a coffer of the
+    /// ceiling (`depth.rs` cuts it: this wide, about the cell's middle, its
+    /// roof this high). Only the cage's foot is below the ceiling: a plate
+    /// flat under it, no lower than the ribs come over the lane, so that
+    /// whatever stands in the lantern's cell, however tall, stands clear of
+    /// it (`enemies.rs` has the test). That plate is all `level.rs` builds
+    /// of the lantern now, between `LANTERN_BOTTOM` and `LANTERN_TOP` (the
+    /// two plates of its cage, closed on each other; nothing of the level's
+    /// fixtures may stand above the ceiling). The rest stands on it in the
+    /// coffer, the coffer's own work: four posts up to a lid at
+    /// `LANTERN_LID`, a hook from the roof, and the flame between at
+    /// `LANTERN_FLAME`. Its light shines down from where it always has,
+    /// lower than the cage, so the pool on the floor is the same.
     pub const LANTERN_WIDTH: f32 = 0.14;
-    pub const LANTERN_BOTTOM: f32 = 0.72;
-    pub const LANTERN_TOP: f32 = 0.9;
+    pub const LANTERN_BOTTOM: f32 = 0.97;
+    pub const LANTERN_TOP: f32 = 0.9995;
+    pub const LANTERN_FLAME: f32 = 1.05;
+    pub const LANTERN_LID: f32 = 1.13;
+    pub const LANTERN_COFFER: f32 = 0.76;
+    pub const LANTERN_ROOF: f32 = 1.2;
+    pub const LANTERN_LIGHT: f32 = 0.9;
     /// A moon grate: a square of tracery in the ceiling; its light shines
     /// down from just below it.
     pub const GRATE_SIZE: f32 = 0.5;
@@ -488,7 +504,7 @@ impl Fixture {
             }
             Kind::Brazier => corner_spot(c, self.wall()) + up(at::BRAZIER_HEIGHT + 0.07),
             Kind::LavaVent => c + up(DECAL_OFFSET),
-            Kind::CeilingLantern => c + up((at::LANTERN_BOTTOM + at::LANTERN_TOP) * 0.5),
+            Kind::CeilingLantern => c + up(at::LANTERN_FLAME),
             // The middle of the ring, as high as its flames burn.
             Kind::CandleRing => c + up(at::RING_BOTTOM + at::RING_BAND + 0.1),
             Kind::MoonGrate => c + up(level::WALL_HEIGHT - DECAL_OFFSET),
@@ -515,7 +531,7 @@ impl Fixture {
                     + Vec3::Y * at::BRAZIER_LIGHT
             }
             Kind::LavaVent => c + Vec3::Y * at::VENT_LIGHT,
-            Kind::CeilingLantern => c + Vec3::Y * at::LANTERN_TOP,
+            Kind::CeilingLantern => c + Vec3::Y * at::LANTERN_LIGHT,
             Kind::CandleRing => c + Vec3::Y * at::RING_LIGHT,
             Kind::MoonGrate => c + Vec3::Y * at::GRATE_LIGHT,
         }
