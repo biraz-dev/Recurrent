@@ -7,7 +7,8 @@
 //! starts over the ability picker or the death screen, and one asked for on
 //! the way down the stairs starts on the next floor. Losing the window while
 //! a screen already holds the world changes nothing, nor does it in tools,
-//! scripted or seeded runs (see [`StayAwake`]).
+//! scripted runs or runs asked to keep going (see [`StayAwake`]). A
+//! player's run on a seed of their choosing pauses like any other.
 
 use bevy::prelude::*;
 use bevy::window::{WindowFocused, WindowOccluded};
@@ -41,9 +42,10 @@ pub struct Pause {
     wanted: bool,
 }
 
-/// Losing the window doesn't pause: tools, scripted and seeded runs (tests,
-/// screenshots) keep going whatever a window manager does with focus. Esc
-/// still pauses them.
+/// Losing the window doesn't pause: tools, scripted runs and runs started
+/// with `ZRPG_AWAKE=1` or `?awake` (screenshots, checks) keep going whatever
+/// a window manager or a headless browser does with focus. Esc still pauses
+/// them.
 #[derive(Resource)]
 pub struct StayAwake;
 

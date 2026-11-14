@@ -69,6 +69,27 @@ pub fn auto_requested() -> bool {
     }
 }
 
+/// Keep going when the window loses focus or goes out of sight, for
+/// captures and checks that a window manager or a headless browser may
+/// never focus: `ZRPG_AWAKE=1` on desktop, `?awake` in the page URL on the
+/// web. (Tools and scripted runs always do.)
+pub fn stay_awake_requested() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()
+            .and_then(|w| w.location().search().ok())
+            .is_some_and(|q| {
+                q.trim_start_matches('?')
+                    .split('&')
+                    .any(|kv| kv == "awake" || kv.starts_with("awake="))
+            })
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::env::var("ZRPG_AWAKE").is_ok_and(|v| v != "0")
+    }
+}
+
 /// A different number every run. (`std::time::SystemTime` panics in the
 /// browser, so the web asks JavaScript for the time instead.)
 pub fn clock_seed() -> u64 {

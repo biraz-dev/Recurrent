@@ -105,13 +105,46 @@ pub fn app_unsaved() -> App {
     build(false)
 }
 
+/// How a run was started, as far as saving and pausing go.
+#[derive(Clone, Copy, Debug, Default)]
+struct Start {
+    /// By a tool or an example (`app_unsaved`), not as the game.
+    tool: bool,
+    /// On a seed of the player's choosing (`--seed`, `ZRPG_SEED`, `?seed=`).
+    seeded: bool,
+    /// With scripted input (`ZRPG_SCRIPT`).
+    scripted: bool,
+    /// With a save folder of its own (`ZRPG_SAVE_DIR`).
+    own_folder: bool,
+    /// Asked to keep going without focus (`ZRPG_AWAKE=1`, `?awake`).
+    asked_awake: bool,
+}
+
+impl Start {
+    /// Scripted and seeded runs are for testing: they must not resume, nor
+    /// overwrite the player's run (unless given a save folder of their own).
+    fn saves(self) -> bool {
+        !self.tool && (self.own_folder || !(self.seeded || self.scripted))
+    }
+
+    /// Tools, scripted runs and runs asked to keep going don't pause when
+    /// the window loses focus, which a window manager or a headless browser
+    /// may never give them. A player's run pauses, chosen seed or not.
+    fn stays_awake(self) -> bool {
+        self.tool || self.scripted || self.asked_awake
+    }
+}
+
 fn build(saves: bool) -> App {
     let chosen_seed = platform::seed_override();
-    // Scripted and seeded runs are for testing: they must not resume, nor
-    // overwrite the player's run (unless given a save folder of their own).
-    let own_folder = std::env::var_os("ZRPG_SAVE_DIR").is_some();
-    let testing = chosen_seed.is_some() || std::env::var_os("ZRPG_SCRIPT").is_some();
-    let saves = saves && (own_folder || !testing);
+    let start = Start {
+        tool: !saves,
+        seeded: chosen_seed.is_some(),
+        scripted: std::env::var_os("ZRPG_SCRIPT").is_some(),
+        own_folder: std::env::var_os("ZRPG_SAVE_DIR").is_some(),
+        asked_awake: platform::stay_awake_requested(),
+    };
+    let saves = start.saves();
     let resumed = if saves { persist::resume() } else { None };
     let seed = chosen_seed.unwrap_or_else(platform::clock_seed);
     let mut app = App::new();
@@ -131,8 +164,7 @@ fn build(saves: bool) -> App {
     if saves {
         app.insert_resource(persist::Saving);
     }
-    // Tools, scripts and seeded runs keep going when the window loses focus.
-    if testing || !saves {
+    if start.stays_awake() {
         app.insert_resource(pause::StayAwake);
     }
     app.add_plugins(
@@ -284,6 +316,42 @@ fn restart(
 mod tests {
     use super::testing;
     use super::*;
+
+    #[test]
+    fn a_seeded_run_saves_nothing_but_pauses_like_any_other() {
+        let player = Start::default();
+        assert!(player.saves() && !player.stays_awake());
+        // A seed of the player's choosing keeps their saved run safe, but
+        // losing the window still pauses it.
+        let seeded = Start {
+            seeded: true,
+            ..player
+        };
+        assert!(!seeded.saves() && !seeded.stays_awake());
+        // Tools, scripts and runs asked to keep going don't pause.
+        for awake in [
+            Start {
+                tool: true,
+                ..player
+            },
+            Start {
+                scripted: true,
+                ..seeded
+            },
+            Start {
+                asked_awake: true,
+                ..seeded
+            },
+        ] {
+            assert!(awake.stays_awake(), "{awake:?}");
+        }
+        // A save folder of its own lets a seeded run save.
+        let own = Start {
+            own_folder: true,
+            ..seeded
+        };
+        assert!(own.saves() && !own.stays_awake());
+    }
 
     #[test]
     fn restart_needs_a_second_press_within_two_seconds() {

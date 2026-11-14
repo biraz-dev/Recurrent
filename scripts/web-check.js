@@ -5,9 +5,11 @@
 //
 // Serve target/web first (scripts/build-web.sh prints how), e.g.
 // `python3 -m http.server 8123 -d target/web`. URL_QUERY is appended to the
-// page URL, e.g. 'seed=5' or 'seed=5&auto'. BASE_URL defaults to
-// http://localhost:8123/. Needs Playwright (npm i playwright); CI does not
-// run this. Exits 1 if the page logged any error.
+// page URL, e.g. 'seed=5' or 'seed=5&auto', after 'awake', which keeps the
+// game going whatever the headless browser does with focus or sight (else
+// it would pause). BASE_URL defaults to http://localhost:8123/. Needs
+// Playwright (npm i playwright); CI does not run this. Exits 1 if the page
+// logged any error.
 const { chromium } = require('playwright');
 
 (async () => {
@@ -25,7 +27,7 @@ const { chromium } = require('playwright');
     if (m.type() === 'error' || /panic|ERROR/.test(m.text())) errors.push(m.text().slice(0, 300));
   });
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message.slice(0, 300)));
-  await page.goto(base + (query ? '?' + query : ''));
+  await page.goto(base + '?' + ['awake', query].filter(Boolean).join('&'));
   // Software WebGL is slow: give the wasm time to load and the first floor
   // time to build.
   await page.waitForTimeout(25000);

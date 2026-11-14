@@ -10,7 +10,10 @@ Android key codes in `crates/zrpg/src/input.rs`.
 cargo run --release -- [--seed N] [--auto]
 ```
 
-`ZRPG_SEED` and `ZRPG_AUTO=1` work too. Packages: see [TOOLCHAIN.md](TOOLCHAIN.md).
+`ZRPG_SEED` and `ZRPG_AUTO=1` work too. Losing the window's focus pauses the
+game; `ZRPG_AWAKE=1` keeps it going, for captures and checks a window manager
+may never focus (scripted runs, `ZRPG_SCRIPT`, and the examples always do).
+Packages: see [TOOLCHAIN.md](TOOLCHAIN.md).
 
 ## Web (WebAssembly + WebGL2)
 
@@ -23,7 +26,9 @@ python3 -m http.server --directory target/web 8000  # then open http://localhost
 
 - The page is `web/index.html`; the game draws into its `<canvas id="zrpg">`,
   which fills the window. Click it if the keyboard doesn't respond.
-- URL options: `?seed=42`, `?auto`, or both (`?seed=42&auto`).
+- URL options: `?seed=42`, `?auto`, or both (`?seed=42&auto`). Hiding the
+  tab pauses the game; `?awake` keeps it going, for headless checks
+  (`scripts/web-check.js` adds it).
 - Gamepads work through the browser's Gamepad API (press a button first;
   browsers hide pads until then).
 - Sound starts on the first click, tap or key press: browsers keep audio
