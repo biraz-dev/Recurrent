@@ -64,7 +64,7 @@
       pointer-events: none; /* while loading, a click still reaches the canvas */
     }
     #card.gone { opacity: 0; visibility: hidden; transition: opacity 0.6s ease, visibility 0s 0.6s; }
-    #card.help, #card.error, #card.stalled { pointer-events: auto; }
+    #card.help, #card.error, #card.stalled, #card.blank { pointer-events: auto; }
     h1 {
       margin: 0; color: var(--pale-gold);
       font: 700 2.5rem/1 Georgia, "Times New Roman", serif; letter-spacing: 0.2em;
@@ -76,7 +76,7 @@
     .bar.busy i { width: 28%; animation: busy 1.3s ease-in-out infinite alternate; }
     @keyframes busy { from { transform: translateX(-20%); } to { transform: translateX(280%); } }
     #note { margin: 6px 0 12px; min-height: 1.45em; font-size: 0.8rem; color: var(--stone-dim); }
-    #card.stalled #note { color: var(--pale-gold); }
+    #card.stalled #note, #card.blank #note { color: var(--pale-gold); }
     .keys {
       display: grid; grid-template-columns: max-content 1fr max-content 1fr;
       gap: 4px 10px; margin: 0; font-size: 0.78rem; align-items: baseline;
@@ -94,7 +94,7 @@
     .touch-help b { color: var(--pale-gold); font-weight: normal; }
     html.touch .keyboard-help, html:not(.touch) .touch-help { display: none; }
     .close-hint { display: none; margin: 10px 0 0; font-size: 0.75rem; color: var(--stone-dim); }
-    #card.help .close-hint { display: block; }
+    #card.help .close-hint, #card.blank .close-hint { display: block; }
     #card.help #load, #card.error #load, #card.error #controls { display: none; }
     #fail { display: none; }
     #card.error #fail { display: block; }
@@ -110,7 +110,7 @@
       display: none; margin: 12px 0 2px; padding: 7px 18px;
       border: 1px solid var(--gold); border-radius: 3px; background: #2a2012; color: var(--pale-gold);
     }
-    #card.error #reload, #card.stalled #reload { display: inline-block; }
+    #card.error #reload, #card.stalled #reload, #card.blank #reload { display: inline-block; }
     #reload:hover, #reload:focus-visible { background: #3a2c14; outline: none; }
     .build { margin: 10px 0 0; text-align: right; font-size: 0.68rem; color: #6f6656; }
     @media (max-width: 36rem) {
@@ -139,6 +139,9 @@
     #corner svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
     #fs .leave, html.fullscreen #fs .enter { display: none; }
     html.fullscreen #fs .leave { display: inline; }
+    /* Once running, an open card goes over them, never under them (held
+       upright, they sit just below the picture, in the card's way). */
+    html[data-state="running"] #card { z-index: 5; }
 
     /* Thumb controls, on touch screens only. The left thumb walks and turns,
        the right thumb fights; the middle of the view stays clear. */
@@ -441,9 +444,14 @@
     }, { capture: true });
 
     // ---- The controls card on demand -------------------------------------
+    // While running the card is gone, the controls ("help"), or the notice
+    // that nothing is on screen yet ("blank"); either closes the same way.
+    const reloadButton = $("reload");
     const helpOpen = () => card.classList.contains("help");
+    const cardOpen = () => helpOpen() || card.classList.contains("blank");
     const showHelp = (open) => {
       if (z.state !== "running") return; // while loading, the card shows them anyway
+      card.classList.remove("blank");
       card.classList.toggle("help", open);
       card.classList.toggle("gone", !open);
       canvas.focus({ preventScroll: true });
@@ -451,14 +459,14 @@
     helpButton.addEventListener("click", () => showHelp(!helpOpen()));
     // Any click or tap elsewhere closes it, and still does what it does.
     addEventListener("pointerdown", (e) => {
-      if (helpOpen() && !helpButton.contains(e.target)) showHelp(false);
+      if (cardOpen() && !helpButton.contains(e.target) && e.target !== reloadButton) showHelp(false);
     }, { capture: true, passive: true });
     // So does any key but a modifier alone (Shift is half of '?').
     const MODIFIER = /^(Shift|Control|Alt|AltGraph|Meta|OS|Fn|CapsLock)$/;
     addEventListener("keydown", (e) => {
       if (e.key === "?") {
         if (!e.repeat) showHelp(!helpOpen());
-      } else if (helpOpen() && e.isTrusted && !MODIFIER.test(e.key)) {
+      } else if (cardOpen() && e.isTrusted && !MODIFIER.test(e.key)) {
         // A key that went somewhere other than the game must not also act
         // on the page: Tab would move focus on to a corner button, and
         // Space or Enter would press one.
@@ -665,7 +673,9 @@
 
     // Keep the card up until the game has drawn two looks in a row with
     // something on screen (a dark first floor still shows its HUD).
-    const firstFrame = () => new Promise((resolve) => {
+    // Resolves true then, or false after GIVE_UP_MS; it keeps looking after
+    // that, twice a second, and calls late() if the picture does come.
+    const firstFrame = (late) => new Promise((resolve) => {
       const probe = document.createElement("canvas");
       probe.width = 32;
       probe.height = 24;
@@ -674,14 +684,23 @@
       let frames = 0;
       let lit = 0;
       let slow = false;
-      const finish = (seen) => {
+      let gaveUp = false;
+      let next = 0; // once it has given up: when to look again
+      const stop = () => {
         afterGameFrame = null;
         window.requestAnimationFrame = nativeRaf;
         clearInterval(timer);
-        resolve(seen);
       };
       afterGameFrame = () => {
-        if (++frames % 3 || !canvas.width || !canvas.height) return;
+        if (z.state === "error") return stop();
+        if (!canvas.width || !canvas.height) return;
+        if (!gaveUp) {
+          if (++frames % 3) return;
+        } else {
+          const now = performance.now();
+          if (now < next) return;
+          next = now + 500;
+        }
         try {
           g.clearRect(0, 0, probe.width, probe.height);
           g.drawImage(canvas, 0, 0, probe.width, probe.height);
@@ -692,12 +711,21 @@
         } catch {
           lit = 0;
         }
-        if (lit >= 2) finish(true);
+        if (lit < 2) return;
+        stop();
+        if (gaveUp) late();
+        else resolve(true);
       };
       const timer = setInterval(() => {
         const waited = performance.now() - t0;
-        if (z.state !== "starting" || waited > GIVE_UP_MS) finish(false);
-        else if (waited > SLOW_START_MS && !slow) {
+        if (z.state !== "starting") {
+          stop();
+          resolve(false);
+        } else if (waited > GIVE_UP_MS) {
+          gaveUp = true;
+          clearInterval(timer);
+          resolve(false);
+        } else if (waited > SLOW_START_MS && !slow) {
           slow = true;
           say("Still starting… slow devices take a while.");
         }
@@ -754,12 +782,24 @@
       stall(null);
       setState("starting");
       say("Starting…");
-      const seen = await firstFrame();
+      const seen = await firstFrame(() => {
+        // The picture came after all.
+        z.firstFrame = true;
+        if (card.classList.contains("blank")) showHelp(false);
+      });
       if (z.state !== "starting") return;
       z.firstFrame = seen;
       setState("running");
-      card.classList.add("gone");
       card.classList.remove("stalled");
+      if (seen) {
+        card.classList.add("gone");
+      } else {
+        // A minute and nothing to see: a GPU or driver that draws nothing,
+        // or a very slow device. Say so, with Reload; the card closes like
+        // the controls do, or by itself when the picture comes.
+        say("Nothing on screen yet. If it stays black, reload or try another browser.");
+        card.classList.add("blank");
+      }
       helpButton.hidden = false;
       layout();
       canvas.focus({ preventScroll: true });
