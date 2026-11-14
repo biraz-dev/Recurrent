@@ -18,6 +18,7 @@
 //! colour and the ambient light blend into the new room's ([`thresholds`]).
 
 use bevy::prelude::*;
+use zrpg_core::GridPos;
 use zrpg_core::dream::{DreamId, SANCTUM};
 
 use crate::atmosphere::{GradedMaterial, Look, untonemapped};
@@ -39,6 +40,9 @@ const SANCTUM_ROLES: [&[u8]; 4] = [
 ];
 /// Which roles repeat (wall, ground); the others clamp, as panels.
 const REPEATS: [bool; 4] = [true, true, false, false];
+/// The roles' places in those tables.
+const GROUND: usize = 1;
+const STRUCTURE: usize = 2;
 const ROUGHNESS: [f32; 4] = [0.85, 0.7, 0.8, 0.55];
 /// How brightly each role glows by itself (the kit supplies no emission
 /// map, so this is the colour texture, faintly): just enough to show the
@@ -50,8 +54,12 @@ const SANCTUM_GAIN: [f32; 4] = [0.55, 1.0, 1.0, 1.0];
 const SANCTUM_ROUGHNESS: [f32; 4] = [0.85, 0.3, 0.8, 0.55];
 const SANCTUM_GLOW: [f32; 4] = [0.0, 0.0, 0.0, 0.05];
 /// The crystal light nearest the astral ring burns brighter, so the
-/// reliquary is the brightest place in the sanctum.
+/// reliquary is the brightest place in the sanctum...
 const RING_LIGHT: f32 = 1.5;
+/// ...and stands this far out of the ring, toward the way you come: in
+/// the ring's own plane it lit only the ring's rim, and the faces turned
+/// to you showed as a black wire.
+const RING_LIGHT_OUT: f32 = 0.3;
 /// The lights: how far they reach (local pools, not room fill), and how
 /// they breathe.
 const GLOW_RANGE: f32 = 3.0;
@@ -181,7 +189,8 @@ pub fn load(
     let mut sanctum_glows = read_glows(&mut r);
     assert!(r.is_done(), "sanctum level.bin has trailing data");
     // The ring stands over the way down.
-    let ring = crate::level::cell_center(zrpg_core::dream::sanctum().stairs);
+    let sanctum = zrpg_core::dream::sanctum();
+    let ring = crate::level::cell_center(sanctum.stairs);
     let flat = |p: Vec3| p.with_y(0.0);
     if let Some(nearest) = sanctum_glows.iter_mut().min_by(|a, b| {
         flat(a.0)
@@ -189,6 +198,7 @@ pub fn load(
             .total_cmp(&flat(b.0).distance(flat(ring)))
     }) {
         nearest.2 *= RING_LIGHT;
+        nearest.0 -= crate::level::grid_dir(sanctum.stairs_dir) * RING_LIGHT_OUT;
     }
     let theme_materials = (0..THEMES.len())
         .flat_map(|t| (0..4).map(move |role| (t, role)))
@@ -224,6 +234,29 @@ pub struct Built {
     glows: Vec<(Vec3, Color, f32)>,
     /// For a patchwork: which theme each cell is in.
     pub cells: Option<DreamCells>,
+}
+
+impl Built {
+    /// What the way down at `stairs` wears, from the dream's own kit: its
+    /// ground for the steps and its structure for the sides of their pit and
+    /// the tunnel they go on down in (a patchwork's, those of the room the
+    /// stairs are in).
+    pub fn stairs_skin(
+        &self,
+        assets: &DreamAssets,
+        stairs: GridPos,
+    ) -> (Handle<GradedMaterial>, Handle<GradedMaterial>) {
+        let role = |role: usize| match &self.cells {
+            None => assets.sanctum[role].1.clone(),
+            Some(cells) => {
+                let theme = cells
+                    .theme_at(crate::level::cell_center(stairs))
+                    .unwrap_or(0);
+                assets.theme_materials[theme * 4 + role].clone()
+            }
+        };
+        (role(GROUND), role(STRUCTURE))
+    }
 }
 
 /// Build dream `id`: the sanctum as loaded, or a patchwork placed now.

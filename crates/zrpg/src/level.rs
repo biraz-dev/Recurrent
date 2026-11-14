@@ -38,9 +38,39 @@ use crate::stage_kits::{self, KITS, StageKit};
 use crate::textures::{self, Maps, env};
 
 pub const WALL_HEIGHT: f32 = 1.0;
-/// Stairs: a pit of steps going down under the far wall.
+/// Stairs: a flight of steps going down from the near edge of their cell,
+/// a quarter of a cell deep each: this many in the cell, a pit as wide as
+/// it, then this many more on under its far side, in a tunnel that fades
+/// into the dark. Through a doorway each is this much lower, a gentle
+/// flight, so that from the cell before them the steps beyond the doorway
+/// show in it (a steeper one would drop out of sight under its sill); into
+/// the rock under a floor, this much, so the tunnel's mouth is a doorway's
+/// height below the floor and not a slot.
 const STAIR_STEPS: usize = 4;
-const STAIR_DROP: f32 = 0.1;
+const TUNNEL_STEPS: usize = 4;
+const STAIR_DROP: f32 = 0.05;
+const STEEP_DROP: f32 = 0.1;
+/// The tunnel's ceiling comes down this many times as steeply as its
+/// steps: it closes in as it goes down.
+const ROOF_FALL: f32 = 1.5;
+/// The doorway both arch pictures paint (`tools/make_textures.py` and
+/// `tools/make_stage_kits.py`, `arch`), in texture units: half its width,
+/// and where its round head springs, from the top. The tunnel beyond is as
+/// wide as the doorway.
+const DOORWAY_HALF: f32 = 20.0 / 64.0;
+const DOORWAY_SPRING: f32 = 30.0 / 64.0;
+/// Light on the stairs, per vertex: full where they start, this much at the
+/// doorway, and this much by the end of the tunnel, whose walls and
+/// ceiling start at the second value; the tunnel's end is darker still,
+/// and the fog takes it from there. Each tread is darker at its near edge,
+/// in the shadow of the step above, and its edge, the nosing, catches the
+/// light.
+const STAIRS_LIGHT: [f32; 3] = [1.0, 0.5, 0.1];
+const TUNNEL_LIGHT: f32 = 0.6;
+const TUNNEL_END_LIGHT: f32 = 0.03;
+const TREAD_SHADOW: f32 = 0.6;
+const NOSING: f32 = 0.035;
+const NOSING_LIGHT: f32 = 1.3;
 
 /// Wall variants, in the order of `env::WALLS`: plain, mossy, cracked, carved.
 const WALL_KINDS: usize = 4;
@@ -314,6 +344,15 @@ const CROWN: [Vec2; 5] = [
     Vec2::new(0.05, 1.0),
 ];
 
+/// What the stairs go down under: a dungeon's arch, through its open
+/// doorway, or (in the ruins and the dreams, whose own walls stand there)
+/// the floor at the pit's far side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mouth {
+    Doorway,
+    Underground,
+}
+
 /// How a strip of trim ends at the edge of its wall.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TrimEnd {
@@ -448,8 +487,19 @@ struct EnvImages {
 
 impl EnvImages {
     fn decode(maps: Maps, images: &mut Assets<Image>) -> Self {
+        Self::with_color(textures::embedded(maps.color), maps, images)
+    }
+
+    /// A cutout's maps (vines, a fern, a sconce): its colour with mips that
+    /// keep its coverage, so it stays whole at a slant and far off.
+    fn decode_cutout(maps: Maps, images: &mut Assets<Image>) -> Self {
+        Self::with_color(textures::cutout_image(maps.color), maps, images)
+    }
+
+    /// `maps`' normal and ORM maps under `color`, worked out from its own.
+    fn with_color(color: Image, maps: Maps, images: &mut Assets<Image>) -> Self {
         Self {
-            color: images.add(textures::embedded(maps.color)),
+            color: images.add(color),
             normal: images.add(textures::embedded_linear(maps.normal)),
             orm: images.add(textures::embedded_linear(maps.orm)),
         }
@@ -502,15 +552,21 @@ struct ClassicImages {
 impl ClassicImages {
     fn decode(images: &mut Assets<Image>) -> Self {
         let mut d = |maps: Maps| EnvImages::decode(maps, images);
+        let (walls, floors) = (env::WALLS.map(&mut d), env::FLOORS.map(&mut d));
+        let (ceiling, stairs, trim) = (d(env::CEILING), d(env::STAIRS), d(env::TRIM));
         Self {
-            walls: env::WALLS.map(&mut d),
-            floors: env::FLOORS.map(&mut d),
-            ceiling: d(env::CEILING),
-            stairs: d(env::STAIRS),
-            arch: d(env::ARCH),
-            trim: d(env::TRIM),
-            vines: d(env::VINES),
-            fern: d(env::FERN),
+            walls,
+            floors,
+            ceiling,
+            stairs,
+            arch: EnvImages::with_color(
+                doorway_cut(textures::embedded(env::ARCH.color)),
+                env::ARCH,
+                images,
+            ),
+            trim,
+            vines: EnvImages::decode_cutout(env::VINES, images),
+            fern: EnvImages::decode_cutout(env::FERN, images),
         }
     }
 }
@@ -522,12 +578,12 @@ fn load_materials(
     mut materials: ResMut<Assets<GradedMaterial>>,
     mut plain: ResMut<Assets<StandardMaterial>>,
 ) {
-    let sconce = EnvImages::decode(env::SCONCE, &mut images);
+    let sconce = EnvImages::decode_cutout(env::SCONCE, &mut images);
     let classic_images = ClassicImages::decode(&mut images);
     let [classic, classic_ruins, classic_dream] = [Look::DUNGEON, Look::RUINS, Look::SANCTUM]
         .map(|look| classic_skin(&classic_images, &sconce, &look, &mut materials));
     let foliage =
-        [stage_kits::VINES, stage_kits::FERN].map(|png| images.add(textures::embedded(png)));
+        [stage_kits::VINES, stage_kits::FERN].map(|png| images.add(textures::cutout_image(png)));
     let vent = images.add(vent_image(stage_kits::VENT));
     let stages = core::array::from_fn(|i| {
         kit_skin(
@@ -568,7 +624,7 @@ fn classic_skin(
         grate: ceiling.clone(),
         ceiling,
         stairs: make(&i.stairs, false),
-        arch: make(&i.arch, false),
+        arch: make(&i.arch, true),
         trim: make(&i.trim, false),
         vines: make(&i.vines, true),
         fern: make(&i.fern, true),
@@ -604,6 +660,30 @@ fn srgb_to_linear(c: f32) -> f32 {
     } else {
         ((c + 0.055) / 1.055).powf(2.4)
     }
+}
+
+/// Whether the point `(u, v)` of an arch picture (V down from its top) is
+/// in the doorway it paints.
+fn in_doorway(u: f32, v: f32) -> bool {
+    let x = (u - 0.5).abs();
+    x < DOORWAY_HALF && (v > DOORWAY_SPRING || x.hypot(v - DOORWAY_SPRING) < DOORWAY_HALF)
+}
+
+/// An arch picture (decoded RGBA) with its doorway cut out, so the steps
+/// show through it: drawn alpha-masked, the wall keeps only its stones.
+fn doorway_cut(mut image: Image) -> Image {
+    let (w, h) = (image.width() as usize, image.height() as usize);
+    let data = image.data.as_mut().expect("decoded image has data");
+    for (i, p) in data.chunks_exact_mut(4).enumerate() {
+        let (u, v) = (
+            ((i % w) as f32 + 0.5) / w as f32,
+            ((i / w) as f32 + 0.5) / h as f32,
+        );
+        if in_doorway(u, v) {
+            p[3] = 0;
+        }
+    }
+    image
 }
 
 /// Where the moon shows through a tracery: white in its gaps, black on its
@@ -650,7 +730,10 @@ fn kit_skin(
     // Walls and grounds tile; structure and detail are panels.
     let tex: [Handle<Image>; 4] =
         core::array::from_fn(|r| images.add(textures::kit_image(kit.textures[r], r < 2)));
-    let arch_image = images.add(textures::kit_image(kit.arch, false));
+    let arch_image = images.add(textures::kit_image_of(
+        doorway_cut(textures::embedded(kit.arch)),
+        false,
+    ));
     let sconce = sconce.material(true, &look, materials);
     // `glow` is the colour a surface glows by its own texture (black: not
     // at all).
@@ -707,6 +790,10 @@ fn kit_skin(
         plain,
     );
     let arch = surface(&arch_image, Role::Wall, g.wall, dark, plain);
+    // Its doorway is open: the steps go on down through it.
+    if let Some(mut m) = materials.get_mut(&arch) {
+        m.base.alpha_mode = AlphaMode::Mask(0.5);
+    }
     // Tracery with the moon behind it: the structure surface, its bars lit
     // as stone (its own light shines down, away from it) and its gaps
     // glowing.
@@ -823,7 +910,7 @@ fn rebuild_level(
             *ground = GroundHeights::new(&run.floor.map, ruins::surface);
             // The way down: dungeon stairs sunk into the ruin's floor.
             let mut geo = LevelGeometry::default();
-            geo.add_stairs(run.floor.stairs, run.floor.stairs_dir);
+            geo.add_stairs(run.floor.stairs, run.floor.stairs_dir, Mouth::Underground);
             geo
         }
         Place::Dream(_) => {
@@ -831,13 +918,20 @@ fn rebuild_level(
             // in the ruins.
             *ground = GroundHeights::default();
             let mut geo = LevelGeometry::default();
-            geo.add_stairs(run.floor.stairs, run.floor.stairs_dir);
+            geo.add_stairs(run.floor.stairs, run.floor.stairs_dir, Mouth::Underground);
             geo
         }
     };
     let mut dream = match place {
         Place::Dream(id) => Some(dreamscape::build(id, &dream_assets, &mut meshes)),
         _ => None,
+    };
+    // The way down wears the place's own surfaces: in a dream, its kit's
+    // (in a patchwork, those of the room it is in); anywhere else, the
+    // skin's stairs and walls.
+    let (treads, stair_walls) = match &dream {
+        Some(built) => built.stairs_skin(&dream_assets, run.floor.stairs),
+        None => (skin.stairs.clone(), skin.walls[0].clone()),
     };
     // A patchwork tells the thresholds which room every cell is in.
     match dream.as_mut().and_then(|d| d.cells.take()) {
@@ -869,7 +963,8 @@ fn rebuild_level(
                 .chain([
                     (geo.insets, &skin.inset),
                     (geo.ceilings, &skin.ceiling),
-                    (geo.stairs, &skin.stairs),
+                    (geo.stairs, &treads),
+                    (geo.stair_walls, &stair_walls),
                     (geo.arch, &skin.arch),
                     (geo.trims, &skin.trim),
                     (geo.vines, &skin.vines),
@@ -1028,8 +1123,12 @@ struct LevelGeometry {
     /// Detail panels set into the floor.
     insets: QuadBuilder,
     ceilings: QuadBuilder,
+    /// The steps down...
     stairs: QuadBuilder,
-    /// The wall the stairs lead under.
+    /// ...the sides of their pit and the walls, ceiling and end of the
+    /// tunnel they go on down in, in the place's own walls...
+    stair_walls: QuadBuilder,
+    /// ...and the wall they lead under, its doorway open.
     arch: QuadBuilder,
     /// Baseboards and crown molding.
     trims: QuadBuilder,
@@ -1167,7 +1266,7 @@ impl LevelGeometry {
             );
             let stairs = map.get(p) == Tile::StairsDown;
             if stairs {
-                geo.add_stairs(p, stairs_dir);
+                geo.add_stairs(p, stairs_dir, Mouth::Doorway);
             } else {
                 let kind = usize::from(roll(seed, p, 1) < d.mossy_floor);
                 geo.floors[kind].quad_shaded(
@@ -1577,72 +1676,152 @@ impl LevelGeometry {
         }
     }
 
-    /// Steps descending along `dir`, with pit walls on both sides and a
-    /// black opening at the bottom.
-    fn add_stairs(&mut self, p: GridPos, dir: Facing) {
+    /// A flight of steps going down along `dir`: a pit as wide as cell `p`
+    /// with walls on both sides, then on under its far side into the rock,
+    /// in a tunnel as wide as the doorway, fading into the dark. `mouth`
+    /// says what it goes under.
+    fn add_stairs(&mut self, p: GridPos, dir: Facing, mouth: Mouth) {
         let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
         let c = cell_center(p);
-        // Cell-local point: `along` runs -0.5 (entry) to 0.5 (far edge).
+        // Cell-local point: `along` runs -0.5 (entry) to 0.5 (the far edge)
+        // and on into the rock.
         let at = |along: f32, side: f32, y: f32| c + f * along + r * side + Vec3::Y * y;
-        let n = STAIR_STEPS as f32;
-        for k in 0..STAIR_STEPS {
-            let (a0, a1) = (k as f32 / n - 0.5, (k + 1) as f32 / n - 0.5);
-            let (v0, v1) = (k as f32 / n, (k + 1) as f32 / n);
-            let top = -(k as f32) * STAIR_DROP;
-            let y = top - STAIR_DROP;
-            // Deeper steps are darker, as if the light gives out.
-            let light = 1.0 - 0.18 * k as f32;
-            self.stairs.quad_uv(
+        let run = 1.0 / STAIR_STEPS as f32;
+        let end = 0.5 + TUNNEL_STEPS as f32 * run;
+        let [top, door, bottom] = STAIRS_LIGHT;
+        let deep = |along: f32| ((along - 0.5) / (end - 0.5)).clamp(0.0, 1.0);
+        let light = |along: f32| {
+            if along < 0.5 {
+                top + (door - top) * (along + 0.5)
+            } else {
+                door + (bottom - door) * deep(along)
+            }
+        };
+        let tunnel_light = |along: f32| TUNNEL_LIGHT + (bottom - TUNNEL_LIGHT) * deep(along);
+        // The tunnel's ceiling: from the top of the doorway (or the floor
+        // above, underground) down, closing in.
+        let (roof, drop) = match mouth {
+            Mouth::Doorway => (
+                WALL_HEIGHT * (1.0 - DOORWAY_SPRING + DOORWAY_HALF),
+                STAIR_DROP,
+            ),
+            Mouth::Underground => (0.0, STEEP_DROP),
+        };
+        let ceiling = |along: f32| roof - (along - 0.5).max(0.0) / run * drop * ROOF_FALL;
+        let lowest = -((STAIR_STEPS + TUNNEL_STEPS) as f32) * drop;
+        // Texture V down a tunnel wall, from its roof to its lowest step.
+        let wall_v = |y: f32| (roof - y) / (roof - lowest);
+        for k in 0..STAIR_STEPS + TUNNEL_STEPS {
+            let (a0, a1) = (k as f32 * run - 0.5, (k + 1) as f32 * run - 0.5);
+            let y = -((k + 1) as f32) * drop;
+            let half = if k < STAIR_STEPS { 0.5 } else { DOORWAY_HALF };
+            // A quarter of the texture's height per step, as wide as the
+            // cell (the tunnel's steps show its middle).
+            let (u0, u1) = (0.5 - half, 0.5 + half);
+            let v0 = (k % 4) as f32 * 0.25;
+            let v = |along: f32| v0 + (a1 - along) / run * 0.25;
+            let nose = a1 - NOSING;
+            let dark = light(a0) * TREAD_SHADOW;
+            self.stairs.quad_shaded(
                 [
-                    at(a0, -0.5, y),
-                    at(a0, 0.5, y),
-                    at(a1, 0.5, y),
-                    at(a1, -0.5, y),
+                    at(a0, -half, y),
+                    at(a0, half, y),
+                    at(nose, half, y),
+                    at(nose, -half, y),
                 ],
-                [[0., v1], [1., v1], [1., v0], [0., v0]],
-                light,
+                [[u0, v(a0)], [u1, v(a0)], [u1, v(nose)], [u0, v(nose)]],
+                [dark, dark, light(nose), light(nose)],
             );
             self.stairs.quad_uv(
                 [
-                    at(a0, -0.5, y),
-                    at(a0, 0.5, y),
-                    at(a0, 0.5, top),
-                    at(a0, -0.5, top),
+                    at(nose, -half, y),
+                    at(nose, half, y),
+                    at(a1, half, y),
+                    at(a1, -half, y),
                 ],
-                [[0., v1], [1., v1], [1., v1 - 0.1], [0., v1 - 0.1]],
-                light * 0.7,
+                [[u0, v(nose)], [u1, v(nose)], [u1, v0], [u0, v0]],
+                light(a1) * NOSING_LIGHT,
             );
-            let side = light;
-            self.walls[0].quad_uv(
+            // Walls on both sides: the pit's up to the floor, the tunnel's
+            // up to its ceiling.
+            let (u_a, u_b) = ((a0 + 0.5) % 1.0, (a0 + 0.5) % 1.0 + run);
+            let (shade, h0, h1) = if k < STAIR_STEPS {
+                ([light(a0), light(a1)], 0.0, 0.0)
+            } else {
+                (
+                    [tunnel_light(a0), tunnel_light(a1)],
+                    ceiling(a0),
+                    ceiling(a1),
+                )
+            };
+            let (wv, wv0, wv1) = (wall_v(y), wall_v(h0), wall_v(h1));
+            self.stair_walls.quad_shaded(
                 [
-                    at(a0, -0.5, y),
-                    at(a1, -0.5, y),
-                    at(a1, -0.5, 0.),
-                    at(a0, -0.5, 0.),
+                    at(a0, -half, y),
+                    at(a1, -half, y),
+                    at(a1, -half, h1),
+                    at(a0, -half, h0),
                 ],
-                [[v0, -y], [v1, -y], [v1, 0.], [v0, 0.]],
-                side,
+                [[u_a, wv], [u_b, wv], [u_b, wv1], [u_a, wv0]],
+                [shade[0], shade[1], shade[1], shade[0]],
             );
-            self.walls[0].quad_uv(
+            self.stair_walls.quad_shaded(
                 [
-                    at(a1, 0.5, y),
-                    at(a0, 0.5, y),
-                    at(a0, 0.5, 0.),
-                    at(a1, 0.5, 0.),
+                    at(a1, half, y),
+                    at(a0, half, y),
+                    at(a0, half, h0),
+                    at(a1, half, h1),
                 ],
-                [[v1, -y], [v0, -y], [v0, 0.], [v1, 0.]],
-                side,
+                [[u_b, wv], [u_a, wv], [u_a, wv0], [u_b, wv1]],
+                [shade[1], shade[0], shade[0], shade[1]],
             );
         }
-        let bottom = -n * STAIR_DROP;
-        self.stairs.quad(
+        // The pit's far side, either side of the doorway, down to its last
+        // step.
+        let pit = -(STAIR_STEPS as f32) * drop;
+        let at_door = light(0.5);
+        for (s0, s1) in [(-0.5, -DOORWAY_HALF), (DOORWAY_HALF, 0.5)] {
+            self.stair_walls.quad_uv(
+                [
+                    at(0.5, s0, pit),
+                    at(0.5, s1, pit),
+                    at(0.5, s1, 0.),
+                    at(0.5, s0, 0.),
+                ],
+                [
+                    [s0 + 0.5, -pit],
+                    [s1 + 0.5, -pit],
+                    [s1 + 0.5, 0.],
+                    [s0 + 0.5, 0.],
+                ],
+                at_door,
+            );
+        }
+        // The tunnel's ceiling, and its end, dark, for the fog to take.
+        let h = DOORWAY_HALF;
+        let lit = [tunnel_light(0.5), tunnel_light(end)];
+        self.stair_walls.quad_shaded(
             [
-                at(0.5, -0.5, bottom),
-                at(0.5, 0.5, bottom),
-                at(0.5, 0.5, 0.),
-                at(0.5, -0.5, 0.),
+                at(0.5, -h, ceiling(0.5)),
+                at(end, -h, ceiling(end)),
+                at(end, h, ceiling(end)),
+                at(0.5, h, ceiling(0.5)),
             ],
-            0.0,
+            [[0.5 - h, 0.], [0.5 - h, 1.], [0.5 + h, 1.], [0.5 + h, 0.]],
+            [lit[0], lit[1], lit[1], lit[0]],
+        );
+        // A hair short of the rock cell's far side, where the next cell's
+        // wall may stand.
+        let e = end - DECAL_OFFSET;
+        self.stair_walls.quad_uv(
+            [
+                at(e, -h, lowest),
+                at(e, h, lowest),
+                at(e, h, ceiling(e)),
+                at(e, -h, ceiling(e)),
+            ],
+            [[0.5 - h, 1.], [0.5 + h, 1.], [0.5 + h, 0.], [0.5 - h, 0.]],
+            TUNNEL_END_LIGHT,
         );
     }
 }
@@ -2283,30 +2462,92 @@ mod tests {
     }
 
     #[test]
-    fn stairs_lead_away_and_replace_the_floor() {
-        // A dead end entered from the south: the steps go down northwards.
+    fn stairs_go_on_down_through_the_doorway() {
+        // A dead end entered from the south: the steps go down northwards,
+        // through the arch's doorway, on into the rock cell (1, 0).
         let mut map = Map::filled(3, 4, Tile::Wall);
         map.set(GridPos::new(1, 1), Tile::StairsDown);
         map.set(GridPos::new(1, 2), Tile::Floor);
         let geo = LevelGeometry::build(&map, Facing::North, 3);
         let floors: usize = geo.floors.iter().map(|b| b.indices.len()).sum();
         assert_eq!(floors, 6, "only the corridor cell has a floor");
-        // Treads face up; risers face back towards the entrance (+Z).
-        assert_eq!(geo.stairs.normals[0], [0.0, 1.0, 0.0]);
-        assert_eq!(geo.stairs.normals[4], [0.0, 0.0, 1.0]);
-        let lowest = geo
+        // Every step faces up, each further on and lower than the last, down
+        // to the lowest at the tunnel's end; no black lid closes the way.
+        assert!(geo.stairs.normals.iter().all(|n| *n == [0.0, 1.0, 0.0]));
+        let mut steps: Vec<(f32, f32)> = geo
             .stairs
             .positions
-            .iter()
-            .map(|p| p[1])
-            .fold(0.0, f32::min);
-        assert!((lowest + STAIR_STEPS as f32 * STAIR_DROP).abs() < 1e-5);
+            .chunks(4)
+            .map(|q| (q.iter().map(|p| p[2]).sum::<f32>() / 4.0, q[0][1]))
+            .collect();
+        steps.sort_by(|a, b| b.0.total_cmp(&a.0));
+        assert!(steps.windows(2).all(|w| w[1].1 <= w[0].1), "{steps:?}");
+        let lowest = steps.last().unwrap().1;
+        let flight = (STAIR_STEPS + TUNNEL_STEPS) as f32;
+        assert!((lowest + flight * STAIR_DROP).abs() < 1e-5, "{lowest}");
+        assert!(
+            (steps.last().unwrap().0 - 0.0).abs() < 0.2,
+            "the tunnel ends in the rock"
+        );
+        // Past the arch (z < 1) nothing is wider than its doorway, and
+        // nothing leaves the stairs' cell or the rock cell beyond it.
+        for b in [&geo.stairs, &geo.stair_walls] {
+            for p in &b.positions {
+                assert!(
+                    (1.0..=2.0).contains(&p[0]) && (0.0..=2.0).contains(&p[2]),
+                    "{p:?}"
+                );
+                if p[2] < 1.0 - 1e-4 {
+                    assert!((p[0] - 1.5).abs() <= DOORWAY_HALF + 1e-5, "{p:?}");
+                }
+            }
+        }
+        // The stairs' walls face in: the pit's and the tunnel's toward the
+        // flight, the pit's far side back to the entrance, the tunnel's
+        // ceiling down onto the steps.
+        for (ps, ns) in geo
+            .stair_walls
+            .positions
+            .chunks(4)
+            .zip(geo.stair_walls.normals.chunks(4))
+        {
+            let mid = ps.iter().map(|p| Vec3::from(*p)).sum::<Vec3>() / 4.0;
+            let n = Vec3::from(ns[0]);
+            let inward = n.x * (1.5 - mid.x) > 0.0;
+            assert!(inward || n.z > 0.99 || n.y < -0.5, "{mid}: {n}");
+        }
         assert_eq!(geo.arch.indices.len(), 6, "an arch on the north wall");
         assert_eq!(geo.arch.normals[0], [0.0, 0.0, 1.0]);
-        // Every wall (pit walls included) faces into its own cell.
+        // Every wall faces into its own cell.
         for (center, n) in wall_quads(&geo) {
             let cell = cell_center(GridPos::new(1, if center.z > 2.0 { 2 } else { 1 }));
             assert!(n.dot(cell - center) > 0.0, "wall at {center} faces out");
+        }
+    }
+
+    #[test]
+    fn arches_open_where_their_doorway_is_painted() {
+        // The classic arch and every stage's: the cut takes the dark opening
+        // they paint, about the doorway's whole area, and leaves the rest.
+        let doorway = 2.0 * DOORWAY_HALF * (1.0 - DOORWAY_SPRING)
+            + std::f32::consts::FRAC_PI_2 * DOORWAY_HALF * DOORWAY_HALF;
+        for png in KITS.iter().map(|k| k.arch).chain([env::ARCH.color]) {
+            let painted = textures::embedded(png);
+            let cut = doorway_cut(textures::embedded(png));
+            let (painted, cut) = (painted.data.unwrap(), cut.data.unwrap());
+            let (mut open, mut dark) = (0, 0);
+            for (p, c) in painted.chunks_exact(4).zip(cut.chunks_exact(4)) {
+                if c[3] == 0 {
+                    open += 1;
+                    let luma = 0.3 * p[0] as f32 + 0.59 * p[1] as f32 + 0.11 * p[2] as f32;
+                    dark += usize::from(luma < 70.0);
+                } else {
+                    assert_eq!(c[3], 255);
+                }
+            }
+            let share = open as f32 / (painted.len() / 4) as f32;
+            assert!((share - doorway).abs() < 0.02, "{share} open, {doorway}");
+            assert!(dark as f32 > open as f32 * 0.97, "{dark} of {open} dark");
         }
     }
 }
