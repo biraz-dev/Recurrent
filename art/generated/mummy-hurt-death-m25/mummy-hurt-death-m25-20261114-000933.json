@@ -1,0 +1,62 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T00:09:33+00:00",
+ "api_created": 1794614972,
+ "request_id": "req_353ffa3fc4444aa793c70624d69f4ee4",
+ "endpoint": "/v1/images/edits",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1536x512",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Use case: stylized-concept. Asset type: production game sprite animation pose sheet, true RGBA transparent background.\nImage 1 is the exact identity reference: this creature's existing front-view pose sheet (walk and attacks, 6 columns x 4 rows), which also sets the exact style and figure scale. Image 2 is one cut-out frame of the same creature in its upright ready stance. Generate this SAME bandaged skeletal revenant/mummy: elongated bald parchment-gray skull with tiny pale eyes, exposed desiccated ribcage and narrow waist, long bony claws and toes, brown bronze one-sided shoulder armor with round clasp, faded dark oxblood-red torn hanging cloth and wrapping strips, tan-gray bandages, very lean sinewy anatomy. Preserve palette, details and crisp dark-fantasy pixel-art style. No weapon or new prop. Keep every detail on the same side as in Image 1: bronze shoulder armor and round clasp on the viewer's right shoulder, red sash over the viewer's left shoulder, round bronze belt buckle, red wrist wraps, bandaged shins.\nThese are NEW poses: do not repeat the walk or attack poses of Image 1.\nThis sheet is FRONT VIEW ONLY: all 12 figures face the viewer (screen-down), including the hit reaction and the fall. Camera is fixed orthographic at the same consistent slightly elevated game-view angle as Image 1, never a turnaround. EXACTLY 12 separate complete bodies in a perfectly regular 6 columns x 2 rows arrangement. Each cell has exactly one pose. Same character scale as Image 1: an upright figure is as tall as the figures in Image 1 and nearly fills the height of its row. Equal character scale throughout sheet, centered grounded body, feet on the same ground line in every cell of a row, no translation across cells. Generous transparent separation and margins; all bandage strips, claws, feet and head fully inside its own cell; no overlapping neighbors; no grid or labels. Wide landscape canvas, high-resolution clear pixels.\nRow 1: six successive frames of a hit reaction when struck hard from the front: impact jolt (still in the upright ready stance of Image 2, shoulders jolting at the instant of the blow), recoil with head snapped back and arms flung out wide, stagger with its weight thrown back onto one heel, catching its balance hunched forward with claws reaching, steadying into its crouch, back to the upright ready stance of Image 2.\nRow 2: six successive frames of a death collapse in place, feet staying where they stood: struck with head and torso jerking back, knees buckling and arms going limp, falling onto both knees with the torso slumping, toppling forward onto the ground, a crumpled heap of bones, bandages and cloth lying on the ground, the same still heap a little lower and flatter with its cloth strips settled. Each heap stays inside its own cell at the same physical scale, never enlarged.\nKeep recognizable same creature at same physical scale in every pose. No effects, no blood, no motion lines, no ground shadows, no scenery, no text, no boxes. Alpha is genuinely transparent, not painted black or checkerboard.",
+ "references": [
+  {
+   "path": "art/kits/mummy-v1/art/front-source-v1.png",
+   "sha256": "2c9a0f9537548e78705a1e7564356f5503036c1d66fe1bf228b3269d2f710f5c",
+   "size": [
+    1536,
+    1024
+   ]
+  },
+  {
+   "path": "art/kits/mummy-v1/extracted/frames256/front_walk_00.png",
+   "sha256": "b57c85797dcb27d9355815157b03a88ebe150ce555f22e4070334d05a86ae1f9",
+   "size": [
+    256,
+    256
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/mummy-hurt-death-m25/mummy-hurt-death-m25-20261114-000933-1.png",
+   "sha256": "14e64c3cf69bca721dfd6dbf8a4f84ee1c032373e3ee93ebb8b430773d353f18",
+   "size": [
+    1536,
+    512
+   ]
+  }
+ ],
+ "usage": {
+  "input_tokens": 2476,
+  "input_tokens_details": {
+   "image_tokens": 1792,
+   "text_tokens": 684
+  },
+  "output_tokens": 535,
+  "output_tokens_details": {
+   "image_tokens": 535,
+   "text_tokens": 0
+  },
+  "total_tokens": 3011
+ },
+ "cost_usd": 0.0338,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 21.5
+}

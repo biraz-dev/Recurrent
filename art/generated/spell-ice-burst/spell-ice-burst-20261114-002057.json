@@ -1,0 +1,45 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T00:20:57+00:00",
+ "api_created": 1794615657,
+ "request_id": "req_2865fe7b11bb41428e9bff2898286974",
+ "endpoint": "/v1/images/generations",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1536x1024",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "A painted spell effect for a first-person fantasy dungeon game: a burst of ice shards exploding outward toward the viewer, seen head-on.\n\nSubject: about twenty-five translucent, faceted ice shards flying outward in every direction from one point, which sits at the horizontal centre of the canvas and slightly below the middle (about 55 percent of the way down). Small chips crowd the core; the shards grow larger with distance from the core, and the biggest ones, near the outer edges, are the nearest to the viewer: long, foreshortened crystal blades pointing straight away from the core. Each shard is one clean, sharp shape built from three or four flat planes, with clear empty space between neighbouring shards. A faint, small wisp of cold mist hangs at the core.\n\nColour and light: soft hue-shifting ramps on every shard. Deep ultramarine blue in the shaded planes, shifting through cobalt and teal into cyan on the lit planes, and a bright near-white rim of light, with a faint mint tint, running along each shard's edges and tips. The shard bodies are see-through glassy ice; the rims and tips are bright and solid.\n\nStyle: hand-painted fantasy game art of the early 1990s, painted in gouache with soft, deliberate brushwork; simple, bold forms that still read when shrunk to a small sprite; colour ramps that shift hue as they brighten; no black outlines and no dark contour lines; a limited palette in which every colour has a purpose. Not photographic, not a 3D render, not glossy. Big readable shapes rather than particles: no sparkles, no star glints, no dust, no snowflakes, no lens flare, no light rays, no speed lines, no motion blur.\n\nOutput: the effect alone on a fully transparent background. The alpha channel carries the translucency: inside each shard body the alpha is partial (roughly half to three-quarters opaque), so whatever lies behind shows through the ice, while rims and tips are fully opaque. Everything between and around the shards is fully transparent: no backdrop, no scenery, no ground, no floor, no shadow, no vignette, no checkerboard, no frame, no text. Crisp alpha edges on every shard, with no glow, no bloom and no soft aura around the shards; the only soft, semi-transparent area is the small mist at the core, which fades to nothing well inside the canvas. Every shard lies fully inside the canvas, with a narrow transparent margin on all four sides.",
+ "references": [],
+ "outputs": [
+  {
+   "file": "art/generated/spell-ice-burst/spell-ice-burst-20261114-002057-1.png",
+   "sha256": "469cc01a059a864e2a9aa7d4c6d6e138dc28c5cde8f900bf450b9eb66a14577e",
+   "size": [
+    1536,
+    1024
+   ]
+  }
+ ],
+ "usage": {
+  "input_tokens": 519,
+  "input_tokens_details": {
+   "image_tokens": 0,
+   "text_tokens": 519
+  },
+  "output_tokens": 1372,
+  "output_tokens_details": {
+   "image_tokens": 1372,
+   "text_tokens": 0
+  },
+  "total_tokens": 1891
+ },
+ "cost_usd": 0.0438,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 26.5
+}
