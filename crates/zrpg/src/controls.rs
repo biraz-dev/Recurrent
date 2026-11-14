@@ -9,13 +9,13 @@
 //! whole screen, on desktop) are read here directly: they work the window,
 //! not the game.
 //!
-//! The HUD's hints name keys the same way ([`hint`], [`KeyHint`]): the
-//! keyboard's, or the pad's buttons while a pad is in use ([`PadInUse`]).
+//! Keys and buttons are named by `input.rs`, as every hint names them; a
+//! [`KeyHint`] on the HUD names its action's for the device in use.
 
 use bevy::prelude::*;
 
 use crate::auto::AutoMode;
-use crate::input::{Action, Actions};
+use crate::input::{Action, Actions, button_name, key_name};
 use crate::screen::Canvas;
 use crate::view::PlayerCamera;
 use crate::{Frame, Run};
@@ -52,70 +52,31 @@ pub struct ControlsPlugin;
 impl Plugin for ControlsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ControlsCard>()
-            .init_resource::<PadInUse>()
             .add_systems(PostStartup, spawn)
             .add_systems(
                 Update,
-                (notice_the_pad, name_the_keys, greet, toggle, show)
+                (name_the_keys, greet, toggle, show)
                     .chain()
                     .in_set(Frame::Present),
             );
     }
 }
 
-/// Whether the player's latest press was on a pad (or a handheld's
-/// buttons): hints then name its buttons.
-#[derive(Resource, Default)]
-pub struct PadInUse(pub bool);
-
 /// A hint naming the button for this action, kept to the device in use.
 #[derive(Component)]
 pub(crate) struct KeyHint(pub Action);
 
-/// What a hint calls an action's button: its first key, or with `pad` its
-/// first pad button (empty if it has none), from the bindings.
-pub(crate) fn hint(action: Action, pad: bool) -> String {
-    let (keys, buttons) = row_text(&[action]);
-    let names = if pad { buttons } else { keys };
-    names.split(' ').next().unwrap_or_default().to_owned()
-}
-
 /// The key that shows the card, as named on it.
 pub(crate) fn help_key() -> String {
-    key_name(HELP_KEYS[0]).unwrap_or_default()
-}
-
-/// A key typed (but not a handheld's raw pad code) means the keyboard; a
-/// pad's button or stick, or a handheld's, means the pad.
-fn notice_the_pad(
-    keys: Res<ButtonInput<KeyCode>>,
-    pads: Query<&Gamepad>,
-    mut pad: ResMut<PadInUse>,
-) {
-    let mut now = None;
-    for key in keys.get_just_pressed() {
-        now = Some(matches!(key, KeyCode::Unidentified(_)));
-    }
-    let stick = |p: &Gamepad| p.left_stick().length() > 0.6 || p.right_stick().length() > 0.6;
-    if pads
-        .iter()
-        .any(|p| p.get_just_pressed().next().is_some() || stick(p))
-    {
-        now = Some(true);
-    }
-    if let Some(now) = now
-        && pad.0 != now
-    {
-        pad.0 = now;
-    }
+    key_name(HELP_KEYS[0]).to_owned()
 }
 
 /// Every [`KeyHint`] names the button of the device in use.
-fn name_the_keys(pad: Res<PadInUse>, mut hints: Query<(&KeyHint, &mut Text)>) {
+fn name_the_keys(actions: Res<Actions>, mut hints: Query<(&KeyHint, &mut Text)>) {
     for (hint_of, mut text) in &mut hints {
-        let name = hint(hint_of.0, pad.0);
+        let name = hint_of.0.label(actions.pad_in_use());
         if text.0 != name {
-            text.0 = name;
+            text.0 = name.to_owned();
         }
     }
 }
@@ -145,46 +106,17 @@ struct Card;
 /// A key's name on the card, or `None` for keys it leaves out: the numpad
 /// (it mirrors the letters) and Android's raw pad codes (the pad column
 /// names those buttons).
-fn key_name(key: KeyCode) -> Option<String> {
-    Some(match key {
-        KeyCode::Space => "SPACE".into(),
-        KeyCode::Tab => "TAB".into(),
-        KeyCode::ArrowUp => "UP".into(),
-        KeyCode::ArrowDown => "DOWN".into(),
-        KeyCode::ArrowLeft => "LEFT".into(),
-        KeyCode::ArrowRight => "RIGHT".into(),
-        KeyCode::Unidentified(_) => return None,
-        key => {
-            let name = format!("{key:?}");
-            if name.starts_with("Numpad") {
-                return None;
-            }
-            name.trim_start_matches("Key")
-                .trim_start_matches("Digit")
-                .to_uppercase()
-        }
-    })
+fn card_key(key: KeyCode) -> Option<&'static str> {
+    let name = key_name(key);
+    (!matches!(key, KeyCode::Unidentified(_)) && name != "?").then_some(name)
 }
 
-/// A pad button's name on the card.
-fn button_name(button: GamepadButton) -> &'static str {
+/// A pad button's name on the card: the D-pad's four as one.
+fn card_button(button: GamepadButton) -> &'static str {
     use GamepadButton::*;
     match button {
-        South => "A",
-        East => "B",
-        North => "Y",
-        West => "X",
-        LeftTrigger => "LB",
-        RightTrigger => "RB",
-        LeftTrigger2 => "LT",
-        RightTrigger2 => "RT",
-        Select => "SELECT",
-        Start => "START",
-        LeftThumb => "L3",
-        RightThumb => "R3",
         DPadUp | DPadDown | DPadLeft | DPadRight => "D-PAD",
-        Mode => "HOME",
-        C | Z | Other(_) => "?",
+        button => button_name(button),
     }
 }
 
@@ -199,7 +131,7 @@ fn stick_name(axis: GamepadAxis) -> &'static str {
 /// One row's keys and pad controls (buttons, then sticks), each named once,
 /// in binding order.
 fn row_text(actions: &[Action]) -> (String, String) {
-    let mut keys: Vec<String> = Vec::new();
+    let mut keys: Vec<&str> = Vec::new();
     let mut pad: Vec<&str> = Vec::new();
     let add = |name: &'static str, to: &mut Vec<&str>| {
         if !to.contains(&name) {
@@ -207,13 +139,13 @@ fn row_text(actions: &[Action]) -> (String, String) {
         }
     };
     for &action in actions {
-        for name in action.keys().iter().filter_map(|&k| key_name(k)) {
-            if !keys.contains(&name) {
-                keys.push(name);
+        for &key in action.keys() {
+            if let Some(name) = card_key(key) {
+                add(name, &mut keys);
             }
         }
         for &button in action.buttons() {
-            add(button_name(button), &mut pad);
+            add(card_button(button), &mut pad);
         }
     }
     for (axis, _) in actions.iter().filter_map(|a| a.stick()) {
@@ -293,7 +225,7 @@ fn spawn(mut commands: Commands, cams: Query<Entity, With<PlayerCamera>>) {
                     (what.to_string(), keys, pad)
                 })
                 .collect();
-            let help: Vec<String> = HELP_KEYS.iter().filter_map(|&k| key_name(k)).collect();
+            let help: Vec<&str> = HELP_KEYS.iter().filter_map(|&k| card_key(k)).collect();
             rows.push(("KEYS".into(), help.join(" "), String::new()));
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             rows.push(("SCREEN".into(), "F11".into(), String::new()));
@@ -398,11 +330,11 @@ mod tests {
 
     #[test]
     fn hints_name_the_device_in_use() {
-        assert_eq!(hint(Action::Swap, false), "T");
-        assert_eq!(hint(Action::Swap, true), "RT");
-        assert_eq!(hint(Action::Attack, false), "SPACE");
-        assert_eq!(hint(Action::Mute, true), "");
+        assert_eq!(Action::Swap.label(false), "T");
+        assert_eq!(Action::Swap.label(true), "RT");
         assert_eq!(help_key(), "H");
+        assert_eq!(card_key(KeyCode::F1), Some("F1"));
+        assert_eq!(card_key(KeyCode::Numpad8), None);
     }
 
     #[test]

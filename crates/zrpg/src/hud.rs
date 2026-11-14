@@ -24,8 +24,8 @@ use bevy::prelude::*;
 use zrpg_core::Event;
 
 use crate::auto::AutoMode;
-use crate::controls::{KeyHint, PadInUse};
-use crate::input::Action;
+use crate::controls::KeyHint;
+use crate::input::{Action, Actions};
 use crate::screen::Canvas;
 use crate::view::{PlayerCamera, ScreenFade};
 use crate::{Frame, Run, textures};
@@ -908,7 +908,7 @@ fn auto_text(pad: bool) -> String {
 fn update_auto_label(
     time: Res<Time>,
     auto: Res<AutoMode>,
-    pad: Res<PadInUse>,
+    actions: Res<Actions>,
     mut plate: Query<&mut Visibility, With<AutoPlate>>,
     mut label: Query<(&mut Text, &mut TextColor), With<AutoLabel>>,
 ) {
@@ -922,7 +922,7 @@ fn update_auto_label(
             *v = want;
         }
     }
-    let text = auto_text(pad.0);
+    let text = auto_text(actions.pad_in_use());
     let pulse = 0.65 + 0.35 * (time.elapsed_secs() * 3.0).sin().abs();
     for (mut label, mut color) in &mut label {
         if label.0 != text {

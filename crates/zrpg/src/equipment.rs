@@ -344,7 +344,7 @@ fn show(
     sheet: Res<Sheet>,
     run: Res<Run>,
     canvas: Res<crate::screen::Canvas>,
-    pad: Res<crate::controls::PadInUse>,
+    actions: Res<crate::input::Actions>,
     icons: Option<Res<Icons>>,
     mut root: Query<&mut Visibility, Or<(With<Root>, With<Surround>)>>,
     mut page: Query<&mut Node, (With<Root>, Without<Cursor>)>,
@@ -435,7 +435,7 @@ fn show(
             // it for.
             match kit.spare().filter(|_| slot == Slot::RightHand) {
                 Some(spare) => {
-                    let key = crate::controls::hint(crate::input::Action::Swap, pad.0);
+                    let key = crate::input::Action::Swap.label(actions.pad_in_use());
                     format!("{about}\n\n{key}  CHANGE FOR\n{}", spare.name())
                 }
                 None => about.to_string(),

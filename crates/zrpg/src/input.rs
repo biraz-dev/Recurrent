@@ -213,8 +213,8 @@ impl Action {
     }
 }
 
-/// A key's name as printed on it.
-fn key_name(key: KeyCode) -> &'static str {
+/// A key's name as printed on it ("?" for one no binding or help names).
+pub(crate) fn key_name(key: KeyCode) -> &'static str {
     use KeyCode::*;
     if let Some(&(_, name)) = android::NAMES.iter().find(|(k, _)| *k == key) {
         return name;
@@ -244,6 +244,7 @@ fn key_name(key: KeyCode) -> &'static str {
         Space => "SPACE",
         Tab => "TAB",
         Escape => "ESC",
+        F1 => "F1",
         ArrowUp => "UP",
         ArrowDown => "DOWN",
         ArrowLeft => "LEFT",
@@ -253,7 +254,7 @@ fn key_name(key: KeyCode) -> &'static str {
 }
 
 /// A pad button's name, the common way round (Xbox letters for the face).
-fn button_name(button: GamepadButton) -> &'static str {
+pub(crate) fn button_name(button: GamepadButton) -> &'static str {
     use GamepadButton::*;
     match button {
         South => "A",
