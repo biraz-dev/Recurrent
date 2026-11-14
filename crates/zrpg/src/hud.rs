@@ -104,6 +104,14 @@ impl Plugin for HudPlugin {
             // After every colour of the frame is set, and where the hands
             // are known.
             .add_systems(PostUpdate, make_way);
+        // ZRPG_HUD=0 clears the picture for captures.
+        if std::env::var("ZRPG_HUD").is_ok_and(|v| v == "0") {
+            app.add_systems(
+                PostUpdate,
+                clear_the_picture
+                    .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
+            );
+        }
     }
 }
 
@@ -150,6 +158,33 @@ struct ItemSlot(usize);
 struct ItemCount(usize);
 #[derive(Component)]
 struct Vignette;
+
+/// With `ZRPG_HUD=0`, hide every interface layer and the weapon in hand,
+/// each frame, so a capture shows the place alone. The vignette stays: it
+/// is part of the picture. (The floor fade goes too, so a capture taken as
+/// a floor arrives is not black.)
+fn clear_the_picture(
+    roots: Query<(Entity, Option<&Children>), With<UiTargetCamera>>,
+    vignettes: Query<(), With<Vignette>>,
+    mut shown: Query<&mut Visibility>,
+) {
+    for (root, children) in &roots {
+        let layers: Vec<Entity> = match children {
+            // The HUD's own root holds the vignette: hide its other layers.
+            Some(c) if c.iter().any(|e| vignettes.contains(e)) => {
+                c.iter().filter(|e| !vignettes.contains(*e)).collect()
+            }
+            _ => vec![root],
+        };
+        for layer in layers {
+            if let Ok(mut v) = shown.get_mut(layer)
+                && *v != Visibility::Hidden
+            {
+                *v = Visibility::Hidden;
+            }
+        }
+    }
+}
 #[derive(Component)]
 struct HurtFlash;
 #[derive(Component)]
