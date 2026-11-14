@@ -13,8 +13,9 @@
 //! each light is follows the light model in `atmosphere.rs`; the torch in
 //! your hand is set by the place's [`Look`]: bare (it shines all round) in
 //! the original dungeon, the ruins and the dreams, hooded in the stages (a
-//! cone aimed where you look, so the walls beside you stay dim and frame
-//! the view). Sources are brighter than
+//! wide cone aimed where you look and a little spill all round, so the
+//! walls beside you are dimmer than what lies ahead, and frame the view).
+//! Sources are brighter than
 //! anything they light: flames, crystals and window glass are drawn several
 //! times over their painted values, so their cores reach near-white once
 //! tonemapped, and each wears a soft halo, an additive card that fades into
@@ -63,8 +64,9 @@ const GHOST_HALO_RADIUS: f32 = 0.18;
 /// The halo texture's size, in pixels.
 const HALO_PX: u32 = 32;
 /// A hooded hand torch (`HandTorch::cone`) is aimed this far below where
-/// you look (radians): at the floor a few cells ahead.
-const HOOD_DIP: f32 = 0.1;
+/// you look (radians): level, so a wall you face is lit as evenly above
+/// your eye as below it.
+const HOOD_DIP: f32 = 0.0;
 /// A sconce's candle flames, a cluster of three: the outer two this size
 /// against a torch's and the next (the taller one in the middle, the one
 /// burnt low), either side of the middle of its cup by this much (their
@@ -612,8 +614,9 @@ fn light_hand_torch(mut commands: Commands, cams: Query<Entity, With<PlayerCamer
             Transform::from_translation(torch.held_at),
         ));
         // The same torch hooded, for the places that hold it so
-        // (`HandTorch::cone`): a spot light aimed where you look, a little
-        // down. Only one of the two is ever lit.
+        // (`HandTorch::cone`): a spot light aimed where you look. Where the
+        // torch is hooded, the bare light beside it burns low, as its spill
+        // (`HandTorch::spill`); where it is bare, the spot is out.
         commands.entity(cam).with_child((
             HandTorchLight,
             SpotLight {
@@ -882,9 +885,11 @@ fn flicker(
     // your hand its own way.
     let look = Look::of(&run.floor);
     let color = look.torch;
-    // The torch in your hand is bare (a point light) or hooded (a spot),
-    // as the place holds it: the other of the two is put out.
+    // The torch in your hand is bare (a point light) or hooded (a spot
+    // with the point light burning low beside it as its spill), as the
+    // place holds it.
     let hood = look.hand_torch.cone;
+    let (spill, spill_range) = look.hand_torch.spill;
     let lit = |on: bool| {
         if on {
             Visibility::Inherited
@@ -893,12 +898,16 @@ fn flicker(
         }
     };
     for (f, mut light, hand, mut visibility) in &mut points {
-        let base = if hand { look.hand_torch.lumens } else { f.base };
+        let (base, range) = match (hand, hood) {
+            (false, _) => (f.base, light.range),
+            (true, None) => (look.hand_torch.lumens, look.hand_torch.range),
+            (true, Some(_)) => (spill, spill_range),
+        };
         light.intensity = base * f.factor(t) * fade;
         if hand {
-            visibility.set_if_neq(lit(hood.is_none()));
-            if light.range != look.hand_torch.range {
-                light.range = look.hand_torch.range;
+            visibility.set_if_neq(lit(base > 0.0));
+            if light.range != range {
+                light.range = range;
             }
         }
         if f.recolour && light.color != color {

@@ -89,6 +89,10 @@ pub struct HandTorch {
     /// strength inside the first, nothing past the second, aimed where you
     /// look. `None`: it shines all round, as a bare torch does.
     pub cone: Option<(f32, f32)>,
+    /// What a hooded torch still spills all round, as (lumens, range): a
+    /// little light on the walls and the ceiling beside you, so they keep
+    /// their texture. A bare torch has none of its own.
+    pub spill: (f32, f32),
 }
 
 /// Held low, to the right and a little ahead, so it lights the floor and
@@ -101,10 +105,14 @@ const HELD_RIGHT: Vec3 = Vec3::new(0.28, -0.15, -0.28);
 /// in view; the light worth looking at is the rig's.
 const HELD_AT_CHEST: Vec3 = Vec3::new(0.1, -0.2, -0.3);
 
-/// The hooded torch's cone in the stages: full strength within 20 degrees
-/// of where you look, fading to nothing 54 degrees off. At the side edges
-/// of a 4:3 view (37 degrees off) about a third of it is left.
-const HOOD: (f32, f32) = (0.35, 0.95);
+/// The hooded torch's cone in the stages: full strength within 24 degrees
+/// of where you look, fading to nothing 60 degrees off. At the side edges
+/// of a 4:3 view (37 degrees off) about half of it is left, and a wall you
+/// face from a cell away is lit from its foot to its top.
+const HOOD: (f32, f32) = (0.42, 1.05);
+/// What the hooded torch spills all round: a sixth of its light, reaching
+/// the walls and the ceiling of your own cell and the next.
+const HOOD_SPILL: (f32, f32) = (500.0, 2.4);
 
 /// Everything about how a place looks at a distance, and how it is lit
 /// when no torch is near.
@@ -154,6 +162,7 @@ impl Look {
             range: 4.5,
             held_at: HELD_RIGHT,
             cone: None,
+            spill: (0.0, 0.0),
         },
         sun_glow: Color::NONE,
         sun_glow_exponent: 8.0,
@@ -191,6 +200,7 @@ impl Look {
             range: 4.0,
             held_at: HELD_RIGHT,
             cone: None,
+            spill: (0.0, 0.0),
         },
         // The sun stands about 51 degrees up, so a tight glow would never
         // show at eye level.
@@ -225,6 +235,7 @@ impl Look {
             range: 3.2,
             held_at: HELD_RIGHT,
             cone: None,
+            spill: (0.0, 0.0),
         },
         sun_glow: Color::NONE,
         sun_glow_exponent: 8.0,
@@ -305,12 +316,14 @@ impl Look {
                 drain: [0.8, 1.0, 1.08],
             },
             // Ochre and gold: a maroon-umber fill and red-leaning shadows,
-            // as the kit's concept has them; brazier light.
+            // as the kit's concept has them; brazier light. The haze is
+            // darker and cooler than the unlit stone, a deep violet, so
+            // the far end of a passage parts from the brown walls near you.
             Theme::Tombs => Air {
-                sky: [0.07, 0.035, 0.045],
+                sky: [0.03, 0.02, 0.05],
                 density: 0.16,
                 ambient: [0.88, 0.7, 0.6],
-                brightness: 17.0,
+                brightness: 21.0,
                 torch: [1.0, 0.72, 0.42],
                 shade: [1.15, 0.95, 0.85, 0.45],
                 key: [1.1, 0.97, 0.78, 0.3],
@@ -376,14 +389,16 @@ impl Look {
             // Half the dungeon's torch, at the chest: a weak, low fill under
             // the stage's own lights (`rig.rs`). It is hooded: it shines
             // ahead, on the floor before you and whatever stands there, and
-            // only faintly on the walls beside you, which a bare torch made
-            // the brightest thing in view. The near walls are the dark frame
-            // a long view is seen through.
+            // less on the walls beside you, which a bare torch made the
+            // brightest thing in view: they get its spill, enough to show
+            // their stone. The near walls are the dim frame a long view is
+            // seen through, never a black one.
             hand_torch: HandTorch {
                 lumens: 3000.0,
                 range: 4.0,
                 held_at: HELD_AT_CHEST,
                 cone: Some(HOOD),
+                spill: HOOD_SPILL,
             },
             ..d
         }
@@ -615,12 +630,14 @@ mod tests {
         // The original dungeon, the ruins and the dreams hold a bare torch,
         // as they always have; every stage a hooded one, aimed ahead: its
         // cone runs forward, is narrower than a 4:3 view at full strength
-        // (so the near walls are dim) and wider than it at its edge (so
-        // nothing in view is cut off black).
+        // (so the near walls are dimmer) and wider than it at its edge (so
+        // nothing in view is cut off black), and it spills a little all
+        // round, far less than it throws ahead.
         let half_view = (crate::view::FOV_DEGREES.to_radians() * 0.5).tan();
         let side = (half_view * 4.0 / 3.0).atan();
         for look in [Look::DUNGEON, Look::RUINS, Look::SANCTUM, Look::DREAM] {
             assert_eq!(look.hand_torch.cone, None);
+            assert_eq!(look.hand_torch.spill, (0.0, 0.0));
         }
         for theme in 0..crate::dream_pool::THEMES.len() {
             assert_eq!(crate::dreamscape::theme_look(theme).hand_torch.cone, None);
@@ -632,6 +649,10 @@ mod tests {
                 side < outer && outer < std::f32::consts::FRAC_PI_2,
                 "{theme:?}: {outer}"
             );
+            let torch = Look::stage(theme).hand_torch;
+            let (spill, reach) = torch.spill;
+            assert!(spill > 0.0 && spill <= torch.lumens * 0.25, "{theme:?}");
+            assert!(reach > 1.0 && reach < torch.range, "{theme:?}");
         }
     }
 
