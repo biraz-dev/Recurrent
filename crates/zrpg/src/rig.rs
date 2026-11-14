@@ -507,8 +507,11 @@ const WINDOW_CONE: Cone = Cone {
 /// crypt, a green shrine crystal in the catacombs, a cold crystal among the
 /// tombs' gold, an ice-cyan crystal in the ember deep, warm candles in the
 /// haunted halls, a cold window in the fallen keep. Accents burn at half
-/// the plan's lumens and reach `ACCENT_RANGE`. The fill burns in the place's
-/// torch colour, or not at all. Lumens are at the source (see `HAZE_GAIN`).
+/// the plan's lumens and reach `ACCENT_RANGE`. The fill is wall torches in
+/// the place's torch colour, or the stage's own light again (candle
+/// clusters in the crypt, lanterns down the fallen keep's corridors, lava
+/// vents in the ember deep's), or nothing (the haunted halls). Lumens are
+/// at the source (see `HAZE_GAIN`).
 pub fn motif(theme: Theme) -> Motif {
     let spec = |kind, color, lumens, range, cone| Spec {
         kind,
@@ -528,11 +531,13 @@ pub fn motif(theme: Theme) -> Motif {
     use Kind::*;
     match theme {
         Theme::Crypt => Motif {
-            key: spec(Candles, CANDLE, 3000.0, 2.4, None),
-            // The crypt's torches burn the candles' colour.
+            key: spec(Candles, CANDLE, 3400.0, 2.6, None),
+            // The crypt's torches burn the candles' colour, and only where
+            // the long lines end: everywhere else its light is candles, in
+            // clusters on the walls.
             focal: torch(5500.0, 3.0),
             accent: accent(GhostLight, GHOST, 1000.0, None),
-            fill: Some(torch(3500.0, 3.0)),
+            fill: Some(spec(Candles, CANDLE, 2800.0, 2.8, None)),
             max_fill: MAX_LIGHTS,
         },
         Theme::Catacombs => Motif {
@@ -549,20 +554,29 @@ pub fn motif(theme: Theme) -> Motif {
             max_fill: MAX_LIGHTS,
         },
         Theme::Tombs => Motif {
-            key: spec(Brazier, Color::srgb(1.0, 0.62, 0.25), 5000.0, 2.6, None),
+            key: spec(Brazier, Color::srgb(1.0, 0.62, 0.25), 6200.0, 3.0, None),
             // Gold torches: the tombs' torch colour.
             focal: torch(6500.0, 3.0),
             accent: accent(Crystal, COLD_CRYSTAL, 1500.0, None),
             fill: Some(torch(3500.0, 3.0)),
             max_fill: MAX_LIGHTS,
         },
-        Theme::EmberDeep => Motif {
-            key: spec(LavaVent, Color::srgb(1.0, 0.35, 0.08), 6000.0, 2.2, None),
-            focal: torch(6000.0, 3.0),
-            accent: accent(Crystal, ICE, 1500.0, None),
-            fill: Some(torch(3500.0, 3.0)),
-            max_fill: 2,
-        },
+        Theme::EmberDeep => {
+            let vent = spec(LavaVent, Color::srgb(1.0, 0.35, 0.08), 6000.0, 2.2, None);
+            Motif {
+                key: vent,
+                focal: torch(6000.0, 3.0),
+                accent: accent(Crystal, ICE, 1500.0, None),
+                // Smaller vents down the corridors: red light from below, a
+                // band of it every few cells.
+                fill: Some(Spec {
+                    lumens: 4200.0,
+                    range: 2.0,
+                    ..vent
+                }),
+                max_fill: 4,
+            }
+        }
         Theme::Haunted => Motif {
             key: spec(MoonGrate, MOON, 7000.0, 2.0, Some(MOON_CONE)),
             // Tall windows full of moon end the halls.
