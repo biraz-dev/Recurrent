@@ -75,7 +75,20 @@ fn decode(png: &[u8], srgb: bool) -> Image {
 /// crisp pixels up close, mip levels blended far off so tiles don't shimmer.
 /// `repeat` for tiling surfaces (walls, grounds); panels clamp at the edge.
 pub fn kit_image(png: &[u8], repeat: bool) -> Image {
-    kit_sampler(with_mipmaps(embedded(png)), repeat)
+    kit_image_of(embedded(png), repeat)
+}
+
+/// A picture worked out from a kit texture (decoded with [`embedded`]),
+/// with the kits' mips and sampler, as [`kit_image`] gives them.
+pub fn kit_image_of(image: Image, repeat: bool) -> Image {
+    kit_sampler(with_mipmaps(image), repeat)
+}
+
+/// Decode a painted cutout (vines, a fern, a sconce: drawn alpha-masked at
+/// 0.5) with mips that keep its coverage ([`cutout_mipmaps`]) and the kits'
+/// sampler, clamped at its edges.
+pub fn cutout_image(png: &[u8]) -> Image {
+    kit_sampler(cutout_mipmaps(embedded(png)), false)
 }
 
 /// A picture worked out from a painted kit texture pixel by pixel, with the
@@ -230,6 +243,68 @@ pub fn sprite_mipmaps(mut image: Image, cell: UVec2) -> Image {
     image
 }
 
+/// Add mip levels to an sRGB RGBA cutout drawn alpha-masked at 0.5 (vines,
+/// ferns, a sconce), halving while both sides stay whole: colours averaged
+/// in linear light and weighted by coverage, as [`sprite_mipmaps`] does,
+/// then each level's alpha scaled so that the share of it the mask passes
+/// matches the full-size picture's. Without mips a cutout seen at a slant or
+/// from afar breaks into sparkling specks; with plain averaged mips its thin
+/// leaves fade under the mask and it thins away. These keep it as leafy far
+/// off as up close.
+pub fn cutout_mipmaps(image: Image) -> Image {
+    let (w, h) = (image.width() as usize, image.height() as usize);
+    let mut image = sprite_mipmaps(image, UVec2::new(w as u32, h as u32));
+    let levels = image.texture_descriptor.mip_level_count as usize;
+    let data = image.data.as_mut().expect("mipmapped image has data");
+    let passes = |a: u8| a >= 128;
+    let share =
+        |alphas: &[u8]| alphas.iter().filter(|&&a| passes(a)).count() as f32 / alphas.len() as f32;
+    let full: Vec<u8> = data[..w * h * 4].chunks_exact(4).map(|p| p[3]).collect();
+    let target = share(&full);
+    let (mut at, mut lw, mut lh) = (w * h * 4, w / 2, h / 2);
+    for _ in 1..levels {
+        let len = lw * lh * 4;
+        let level = &mut data[at..at + len];
+        let mut alphas: Vec<u8> = level.chunks_exact(4).map(|p| p[3]).collect();
+        alphas.sort_unstable_by(|a, b| b.cmp(a));
+        // How many texels should pass, and the faintest of them: scaled to
+        // just pass, it takes every stronger one with it. Of the texels as
+        // faint as it, only as many pass as the share needs, picked in the
+        // order of a 4 x 4 ordered dither so they spread evenly.
+        let keep = (target * alphas.len() as f32).round() as usize;
+        let faintest = if keep > 0 { alphas[keep - 1] } else { u8::MAX };
+        let scale = match keep {
+            0 => 0.0,
+            _ if faintest == 0 => 4.0,
+            // Exactly 128 (127.5 can round either way), and any fainter below.
+            _ => (128.0 / faintest as f32).clamp(0.25, 4.0),
+        };
+        let stronger = alphas.iter().filter(|&&a| a > faintest).count();
+        let mut ties: Vec<usize> = (0..lw * lh)
+            .filter(|&i| level[i * 4 + 3] == faintest)
+            .collect();
+        ties.sort_by_key(|&i| BAYER[i / lw % 4][i % lw % 4]);
+        let mut held_back = vec![false; lw * lh];
+        for &i in &ties[keep.saturating_sub(stronger).min(ties.len())..] {
+            held_back[i] = true;
+        }
+        for (i, p) in level.chunks_exact_mut(4).enumerate() {
+            let mut a = p[3] as f32 * scale;
+            if held_back[i] {
+                a = a.min(127.0);
+            }
+            p[3] = a.round().min(255.0) as u8;
+        }
+        at += len;
+        (lw, lh) = (lw / 2, lh / 2);
+    }
+    image
+}
+
+/// A 4 x 4 ordered dither: the order in which the texels of each 4 x 4
+/// block are taken, spread evenly over it.
+const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,5 +339,60 @@ mod tests {
         assert_eq!(&level1[..4], &[255, 255, 255, 128]);
         // The red frame never picks up the white one beside it.
         assert_eq!(&level1[4..], &[255, 0, 0, 255]);
+    }
+
+    /// The share of each mip level of `image` that passes a 0.5 mask, from
+    /// the full size down to 4 px, and how many texels the level has.
+    fn mask_shares(image: &Image) -> Vec<(f32, usize)> {
+        let (w, h) = (image.width() as usize, image.height() as usize);
+        let data = image.data.as_ref().unwrap();
+        let (mut at, mut lw, mut lh, mut out) = (0, w, h, Vec::new());
+        for _ in 0..image.texture_descriptor.mip_level_count {
+            if lw < 4 || lh < 4 {
+                break;
+            }
+            let level = &data[at..at + lw * lh * 4];
+            let passing = level.chunks_exact(4).filter(|p| p[3] >= 128).count();
+            out.push((passing as f32 / (lw * lh) as f32, lw * lh));
+            at += lw * lh * 4;
+            (lw, lh) = (lw / 2, lh / 2);
+        }
+        out
+    }
+
+    #[test]
+    fn cutout_mips_keep_their_coverage() {
+        // The stages' vines (about a fifth covered) and fern (about two
+        // fifths), the ruins' soft-edged ones and the sconce: every level
+        // down to 4 px passes the mask over about as much of itself as the
+        // full-size picture does, where plainly averaged levels thin away.
+        let pngs = [
+            crate::stage_kits::VINES,
+            crate::stage_kits::FERN,
+            include_bytes!("../assets/ruins/vines.png"),
+            include_bytes!("../assets/ruins/fern.png"),
+            env::SCONCE.color,
+        ];
+        for (i, png) in pngs.into_iter().enumerate() {
+            let shares = mask_shares(&cutout_mipmaps(embedded(png)));
+            assert!(shares.len() >= 3, "cutout {i}: {} levels", shares.len());
+            let full = shares[0].0;
+            for (level, &(share, texels)) in shares.iter().enumerate() {
+                // As near as whole texels (picked by the dither) allow.
+                let near = 0.01 + 1.5 / texels as f32;
+                assert!(
+                    (share - full).abs() < near,
+                    "cutout {i}, level {level}: {share:.3} against {full:.3}"
+                );
+            }
+        }
+        let plain = mask_shares(&sprite_mipmaps(
+            embedded(crate::stage_kits::VINES),
+            UVec2::splat(64),
+        ));
+        assert!(
+            (plain[3].0 - plain[0].0).abs() > 0.05,
+            "plainly averaged levels drift: {plain:?}"
+        );
     }
 }

@@ -19,6 +19,7 @@
 //! pools drift; and a sky dome fades from the haze at the horizon to blue.
 
 use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
+use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use zrpg_core::rng::mix64;
 use zrpg_core::ruins::{Ground, ground};
@@ -56,15 +57,21 @@ const MOSSY_SHARE: f32 = 0.3;
 /// Share of wall faces with a fern at their foot, and with vines down them.
 const FERN_SHARE: f32 = 0.45;
 const VINES_SHARE: f32 = 0.4;
-/// Fern cluster size (it is wider than tall), and how far from the cell
-/// centre it grows, towards the wall.
+/// Fern cluster size (it is wider than tall), and how much larger it may
+/// grow.
 const FERN_SIZE: Vec2 = Vec2::new(0.5, 0.36);
-const FERN_OUT: f32 = 0.34;
+const FERN_GROWTH: f32 = 1.2;
+/// A fern is two cards crossed in front of its wall, each turned this far
+/// (radians) from it, rooted as near the wall as keeps both wings of the
+/// largest whole, in front of its face; and nudged along the wall by up to
+/// half this, clear of a wall at either side.
+const FERN_TURN: f32 = 0.5;
+const FERN_SLIDE: f32 = 0.2;
 /// Vine card size; it hangs from the top of the 4 m wall.
 const VINES_SIZE: Vec2 = Vec2::new(0.62, 0.95);
-/// The walls are 0.2 m thick, centred on the cell edge; cards sit just off
-/// their face.
-const WALL_FACE: f32 = 0.5 - 0.2 * SCALE / 2.0 - 0.012;
+/// The kit's walls are 0.4 m thick, centred on the cell edge (its 2 m wall
+/// module spans 0.2 m either side); cards sit just off their face.
+const WALL_FACE: f32 = 0.5 - 0.4 * SCALE / 2.0 - 0.012;
 const WALL_TOP: f32 = 4.0 * SCALE;
 
 /// The water's slow drift, in texture repeats per second.
@@ -146,9 +153,10 @@ pub fn load(
         material(MOSSY, 0.95),
     ];
     let water = mats[WATER_MESH].clone();
+    // Mips that keep the leaves' coverage: no sparkle at a slant or far off.
     let mut cutout = |png: &[u8]| {
         materials.add(look.graded(StandardMaterial {
-            base_color_texture: Some(images.add(textures::embedded(png))),
+            base_color_texture: Some(images.add(textures::cutout_image(png))),
             alpha_mode: AlphaMode::Mask(0.5),
             cull_mode: None,
             perceptual_roughness: 0.85,
@@ -161,7 +169,7 @@ pub fn load(
         meshes: merged,
         wall_faces,
     } = parse(LEVEL);
-    let (ferns, vines) = foliage(&wall_faces);
+    let (ferns, vines) = foliage(&wall_faces, &stone(&merged));
     let sky = plain.add(StandardMaterial {
         unlit: true,
         fog_enabled: false,
@@ -318,8 +326,11 @@ fn sky_dome(look: &Look) -> Mesh {
 }
 
 /// Ferns at the feet of walls and vines down them, picked by a hash of the
-/// wall face so the ruin always looks the same.
-fn foliage(faces: &[(GridPos, Facing)]) -> (Mesh, Mesh) {
+/// wall face so the ruin always looks the same. Every card stands clear of
+/// the `stone` ([`clear_of`]): one that would go into it (a block at the
+/// foot of a wall, a column in a corner) moves to the middle of its wall,
+/// or if that will not do either, is left out.
+fn foliage(faces: &[(GridPos, Facing)], stone: &[[Vec3; 3]]) -> (Mesh, Mesh) {
     let mut ferns = Cards::default();
     let mut vines = Cards::default();
     for &(cell, dir) in faces {
@@ -330,25 +341,116 @@ fn foliage(faces: &[(GridPos, Facing)]) -> (Mesh, Mesh) {
         let toward = grid_dir(dir);
         let along = grid_dir(dir.right());
         let floor = cell_center(cell) + Vec3::Y * surface(cell);
+        let near: Vec<[Vec3; 3]> = stone
+            .iter()
+            .filter(|t| t.iter().any(|p| p.xz().distance(floor.xz()) < 1.5))
+            .copied()
+            .collect();
         if ground(cell) == Ground::Dry && roll(1) < FERN_SHARE {
-            // Two crossed cards, angled to the wall, nudged along it.
-            let at = floor + toward * FERN_OUT + along * (roll(2) - 0.5) * 0.5;
-            let scale = 0.8 + 0.4 * roll(3);
-            for k in [-1.0, 1.0] {
-                let across = (along + toward * k).normalize();
-                ferns.card(at, across, FERN_SIZE * scale, false);
+            // Two crossed cards, turned a little from the wall, nudged
+            // along it.
+            let reach = FERN_SIZE.x * FERN_GROWTH * 0.5 * FERN_TURN.sin();
+            let scale = 1.0 + (FERN_GROWTH - 1.0) * (roll(3) * 2.0 - 1.0);
+            let fern = |slide: f32| {
+                let at = floor + toward * (WALL_FACE - reach) + along * slide;
+                [-1.0, 1.0].map(|k| {
+                    let across = along * FERN_TURN.cos() + toward * k * FERN_TURN.sin();
+                    corners(at, across, FERN_SIZE * scale, false)
+                })
+            };
+            let slides = [(roll(2) - 0.5) * FERN_SLIDE, 0.0];
+            if let Some(cards) = slides
+                .map(fern)
+                .into_iter()
+                .find(|cards| cards.iter().all(|c| clear_of(&near, cell, c)))
+            {
+                cards.iter().for_each(|c| ferns.card(c));
             }
         }
         if roll(4) < VINES_SHARE {
-            let at = cell_center(cell)
-                + toward * WALL_FACE
-                + along * (roll(5) - 0.5) * 0.45
-                + Vec3::Y * WALL_TOP;
             let length = 0.75 + 0.5 * roll(6);
-            vines.card(at, along, VINES_SIZE * Vec2::new(1.0, length), true);
+            let vine = |slide: f32| {
+                let at =
+                    cell_center(cell) + toward * WALL_FACE + along * slide + Vec3::Y * WALL_TOP;
+                corners(at, along, VINES_SIZE * Vec2::new(1.0, length), true)
+            };
+            if let Some(card) = [(roll(5) - 0.5) * 0.45, 0.0]
+                .map(vine)
+                .into_iter()
+                .find(|c| clear_of(&near, cell, c))
+            {
+                vines.card(&card);
+            }
         }
     }
     (ferns.into_mesh(), vines.into_mesh())
+}
+
+/// The ruin's upright faces (walls, columns, blocks; floors and slabs
+/// aside), as triangles: what foliage stands clear of.
+fn stone(meshes: &[Mesh]) -> Vec<[Vec3; 3]> {
+    let mut out = Vec::new();
+    for mesh in meshes {
+        let Some(VertexAttributeValues::Float32x3(ps)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            continue;
+        };
+        let Some(indices) = mesh.indices() else {
+            continue;
+        };
+        let idx: Vec<usize> = indices.iter().collect();
+        for t in idx.chunks_exact(3) {
+            let tri = [t[0], t[1], t[2]].map(|i| Vec3::from_array(ps[i]));
+            let n = (tri[1] - tri[0]).cross(tri[2] - tri[0]).normalize_or_zero();
+            if n.y.abs() < 0.7 {
+                out.push(tri);
+            }
+        }
+    }
+    out
+}
+
+/// Whether a card with `corners`, growing in `cell`, stands clear of the
+/// `stone`: from the middle of its cell out to each corner (at the corner's
+/// height, but above the slabs' bevelled edges underfoot), nothing is in
+/// the way, so no leaf is buried in a wall or sliced off by one.
+fn clear_of(stone: &[[Vec3; 3]], cell: GridPos, corners: &[Vec3; 4]) -> bool {
+    let middle = corners.iter().sum::<Vec3>() / 4.0;
+    corners.iter().all(|&corner| {
+        // A hair inside the card, off the wall's top edge.
+        let mut corner = middle + (corner - middle) * 0.98;
+        corner.y = corner.y.max(surface(cell) + 0.05);
+        let centre = cell_center(cell).with_y(corner.y);
+        !stone.iter().any(|t| crosses(centre, corner, t))
+    })
+}
+
+/// Whether the segment from `a` to `b` passes through triangle `t`
+/// (Möller and Trumbore).
+fn crosses(a: Vec3, b: Vec3, t: &[Vec3; 3]) -> bool {
+    let (e1, e2, d) = (t[1] - t[0], t[2] - t[0], b - a);
+    let p = d.cross(e2);
+    let det = e1.dot(p);
+    if det.abs() < 1e-9 {
+        return false;
+    }
+    let s = (a - t[0]) / det;
+    let (u, q) = (s.dot(p), s.cross(e1));
+    let (v, at) = (d.dot(q), e2.dot(q));
+    u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&at)
+}
+
+/// The corners of an upright card centred on `at` horizontally, spanning
+/// along `across`, standing up from `at` or hanging down from it: bottom
+/// left, bottom right, top right, top left.
+fn corners(at: Vec3, across: Vec3, size: Vec2, hanging: bool) -> [Vec3; 4] {
+    let half = across * size.x / 2.0;
+    let (bottom, top) = if hanging {
+        (at - Vec3::Y * size.y, at)
+    } else {
+        (at, at + Vec3::Y * size.y)
+    };
+    [bottom - half, bottom + half, top + half, top - half]
 }
 
 /// Upright textured cards, built into one mesh.
@@ -358,24 +460,15 @@ struct Cards {
 }
 
 impl Cards {
-    /// A card centred on `at` horizontally, spanning along `across`. It
-    /// stands up from `at`, or hangs down from it.
-    fn card(&mut self, at: Vec3, across: Vec3, size: Vec2, hanging: bool) {
-        let half = across * size.x / 2.0;
-        let (bottom, top) = if hanging {
-            (at - Vec3::Y * size.y, at)
-        } else {
-            (at, at + Vec3::Y * size.y)
-        };
-        let normal = across.cross(Vec3::Y).normalize();
+    /// A card with these [`corners`].
+    fn card(&mut self, corners: &[Vec3; 4]) {
+        let normal = (corners[1] - corners[0]).cross(Vec3::Y).normalize();
         let d = &mut self.data;
         let base = d.positions.len() as u32;
-        for (p, uv) in [
-            (bottom - half, [0.0, 1.0]),
-            (bottom + half, [1.0, 1.0]),
-            (top + half, [1.0, 0.0]),
-            (top - half, [0.0, 0.0]),
-        ] {
+        for (&p, uv) in corners
+            .iter()
+            .zip([[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]])
+        {
             d.positions.push(p.to_array());
             d.normals.push(normal.to_array());
             d.uvs.push(uv);
@@ -423,8 +516,6 @@ fn parse(bytes: &[u8]) -> Parsed {
 
 #[cfg(test)]
 mod tests {
-    use bevy::mesh::VertexAttributeValues;
-
     use super::*;
 
     fn positions(mesh: &Mesh) -> Vec<Vec3> {
@@ -469,6 +560,62 @@ mod tests {
         // The start corridor is lined with walls on both sides.
         let start = GridPos::new(2, 16);
         assert!(faces.contains(&(start, Facing::West)));
+    }
+
+    /// Every vine and fern card stands proud of the stone ([`clear_of`]):
+    /// none is buried in a wall or sliced off by one, and nearly every face
+    /// the kit means to carry vines shows them. (Placed for walls 0.2 m
+    /// thick, every vine was buried in the 0.4 m stone, and many ferns lost
+    /// their wall-side wing.)
+    #[test]
+    fn foliage_stands_in_front_of_the_stone() {
+        let Parsed { meshes, wall_faces } = parse(LEVEL);
+        let stone = stone(&meshes);
+        let (ferns, vines) = foliage(&wall_faces, &stone);
+        let cards = |mesh: &Mesh| -> Vec<[Vec3; 4]> {
+            positions(mesh)
+                .chunks_exact(4)
+                .map(|c| [c[0], c[1], c[2], c[3]])
+                .collect()
+        };
+        let (ferns, vines) = (cards(&ferns), cards(&vines));
+        let cell_of = |card: &[Vec3; 4]| {
+            let middle = card.iter().sum::<Vec3>() / 4.0;
+            GridPos::new(middle.x.floor() as i32, middle.z.floor() as i32)
+        };
+        for card in ferns.iter().chain(&vines) {
+            assert!(
+                clear_of(&stone, cell_of(card), card),
+                "{card:?} in the stone"
+            );
+        }
+        let meant = wall_faces.len() as f32 * VINES_SHARE;
+        assert!(
+            vines.len() as f32 > meant * 0.8,
+            "{} of {meant} vines",
+            vines.len()
+        );
+        assert!(ferns.len() as f32 > wall_faces.len() as f32 * FERN_SHARE * 0.5);
+        // Where vines used to hang, as far out as walls 0.2 m thick would
+        // have their face, they would be in the stone.
+        let old_face = 0.5 - 0.2 * SCALE / 2.0 - 0.012;
+        let buried = vines.iter().filter(|card| {
+            let cell = cell_of(card);
+            let out = (card[0] - cell_center(cell)).with_y(0.0);
+            let into = if out.x.abs() > out.z.abs() {
+                Vec3::X * out.x.signum()
+            } else {
+                Vec3::Z * out.z.signum()
+            };
+            let moved = card.map(|p| p + into * (old_face - WALL_FACE));
+            !clear_of(&stone, cell, &moved)
+        });
+        let buried = buried.count();
+        assert!(
+            buried * 2 > vines.len(),
+            "{buried} of {} buried",
+            vines.len()
+        );
     }
 
     #[test]
