@@ -1,29 +1,34 @@
 //! Sound. Every effect is synthesized at startup (see `synth.rs`) and played
 //! in response to game events. Zombie sounds and torch crackle come from
 //! where they happen, panned and fading with distance, so you can hear which
-//! way a zombie is coming and when it is about to strike. A quiet room tone
-//! loops underneath everything. `M` mutes.
+//! way a zombie is coming and when it is about to strike. Under everything
+//! lies the place's own sound bed, synthesized when the place is entered
+//! (see "Sound beds" below). `M` mutes.
 
+use std::f32::consts::FRAC_PI_2;
 use std::time::Duration;
 
 use bevy::audio::{
     AudioSinkPlayback, DefaultSpatialScale, PlaybackMode, SpatialAudioSink, SpatialListener,
     SpatialScale, Volume,
 };
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use zrpg_core::archery::Missile;
-use zrpg_core::{EnemyKind, Event, GridPos, Spell, Tile};
+use zrpg_core::{EnemyKind, Event, Floor, GridPos, Place, Spell, Theme, Tile};
 
 use crate::input::{Action, Actions};
 use crate::level::cell_center;
 use crate::lighting::Flame;
-use crate::synth;
+use crate::synth::{self, Bed, Schedule, Shot};
 use crate::view::PlayerCamera;
 use crate::weapon_view::Shown;
-use crate::{Frame, Run};
+use crate::{Frame, Hold, Run};
 
 /// The mixer: each sound's loudness, in one place (linear gain).
 mod mix {
+    use crate::synth::Bed;
+
     pub const STEP: f32 = 0.35;
     pub const TURN: f32 = 0.1;
     pub const BUMP: f32 = 0.4;
@@ -38,7 +43,6 @@ mod mix {
     pub const DEATH: f32 = 0.8;
     pub const BREATH: f32 = 0.35;
     pub const STAIRS: f32 = 0.5;
-    pub const AMBIENCE: f32 = 0.25;
     pub const CRACKLE: f32 = 0.3;
     pub const LEVEL_UP: f32 = 0.6;
     pub const PERK: f32 = 0.5;
@@ -62,6 +66,43 @@ mod mix {
     pub const ZIP: f32 = 0.22;
     pub const STAGGER: f32 = 0.9;
     pub const SWAP: f32 = 0.35;
+
+    /// The sound beds: each place's loop, and its one-shots (drips, creaks,
+    /// gusts) before distance. They sit well under everything the game
+    /// needs you to hear.
+    ///
+    /// A loop is synthesized at an RMS of 0.18 (`synth::BED_RMS`), and its
+    /// level here is set by how loud it seems (A-weighted), not by the
+    /// meter. The airy beds (wind, a draught, a cave) come to -44 to -46
+    /// dBA, which for them is -39 to -45 dBFS. The deep ones (a rumble, a
+    /// low tone) are held to -35 dBFS, so as not to crowd the footsteps'
+    /// own thump, and seem quieter still, -50 to -54 dBA: the ear is poor
+    /// that far down, and small speakers poorer. For scale, a footstep
+    /// runs at -24 dBFS, peaks at -10 and its loudest eighth of a second is
+    /// -37 dBA; a blow landing peaks at -3 dBFS and reaches -24 dBA. So
+    /// every loop lies 11 dB or more under a footstep by the meter and 7
+    /// to 17 dB under it by ear, and 19 dB or more under a blow. (The one
+    /// room tone these replace ran at -25 dBFS, -48 dBA.)
+    ///
+    /// A one-shot peaks at 0.9 as synthesized. It comes down by this, by
+    /// its own gain (`synth::Cue`: a gust is quieter than a drip) and by
+    /// distance (three to eight cells off takes 5 to 22 dB), so the nearest
+    /// and loudest peak at -22 dBFS, 12 dB under a footstep, and most lie
+    /// 5 to 15 dB under that. By ear the loudest of them (a drip close by)
+    /// is about a footstep's -37 dBA for an eighth of a second; most are
+    /// 10 dB under it.
+    pub fn bed(bed: Bed) -> (f32, f32) {
+        match bed {
+            Bed::Ruins => (0.045, 0.18),
+            Bed::Tombs => (0.1, 0.18),
+            Bed::Crypt => (0.06, 0.18),
+            Bed::Catacombs => (0.07, 0.18),
+            Bed::Haunted => (0.03, 0.18),
+            Bed::Keep => (0.04, 0.18),
+            Bed::Ember => (0.1, 0.18),
+            Bed::Sanctum => (0.1, 0.18),
+        }
+    }
 }
 
 /// Rodio fades spatial sounds with the inverse square of distance, which is
@@ -103,11 +144,17 @@ impl Plugin for SoundPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(DefaultSpatialScale(SpatialScale::new(SPATIAL_SCALE)))
             .init_resource::<Muted>()
+            .init_resource::<Ambience>()
             .add_systems(Startup, synthesize)
-            .add_systems(PostStartup, (listen, start_ambience))
+            .add_systems(PostStartup, listen)
             .add_systems(
                 Update,
-                (toggle_mute, play_event_sounds, crackle_torches).in_set(Frame::Present),
+                (
+                    (toggle_mute, play_beds).chain(),
+                    play_event_sounds,
+                    crackle_torches,
+                )
+                    .in_set(Frame::Present),
             );
     }
 }
@@ -131,7 +178,6 @@ struct Sounds {
     death: Handle<AudioSource>,
     breath: Handle<AudioSource>,
     stairs: Handle<AudioSource>,
-    ambience: Handle<AudioSource>,
     crackle: Handle<AudioSource>,
     level_up: Handle<AudioSource>,
     perk: Handle<AudioSource>,
@@ -178,7 +224,6 @@ fn synthesize(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) 
         death: add(synth::death(12)),
         breath: add(synth::breath(13)),
         stairs: add(synth::stairs(14)),
-        ambience: add(synth::ambience(15)),
         crackle: add(synth::crackle(16)),
         level_up: add(synth::level_up(17)),
         perk: add(synth::perk(18)),
@@ -211,13 +256,6 @@ fn listen(mut commands: Commands, cams: Query<Entity, With<PlayerCamera>>) {
     for cam in &cams {
         commands.entity(cam).insert(SpatialListener::new(EAR_GAP));
     }
-}
-
-fn start_ambience(mut commands: Commands, sounds: Res<Sounds>) {
-    commands.spawn((
-        AudioPlayer::new(sounds.ambience.clone()),
-        PlaybackSettings::LOOP.with_volume(Volume::Linear(mix::AMBIENCE)),
-    ));
 }
 
 /// Fire-and-forget playback, optionally from a place in the world.
@@ -423,10 +461,13 @@ fn crackle_torches(
     }
 }
 
+/// `M`: every sound playing falls silent, or comes back, at once. (A bed's
+/// loop takes a tenth of a second over it, so it cannot click: see
+/// [`Hush`].)
 fn toggle_mute(
     actions: Res<Actions>,
     mut muted: ResMut<Muted>,
-    mut sinks: Query<&mut AudioSink>,
+    mut sinks: Query<&mut AudioSink, Without<BedLayer>>,
     mut spatial: Query<&mut SpatialAudioSink>,
 ) {
     if !actions.just_pressed(Action::Mute) {
@@ -442,11 +483,506 @@ fn toggle_mute(
     }
 }
 
+// --- Sound beds ------------------------------------------------------------------
+//
+// Under everything else lies the place's bed (`synth.rs`): a long loop of its
+// air and tone, and one-shots (drips, creaks, gusts) at random moments from
+// somewhere around you. A change of place cross-fades the beds, a pause
+// stops them and mute silences them. A bed is synthesized when its place is
+// entered and let go when the next is, so only one is held (and, while two
+// cross, what of the last is still sounding).
+
+/// Seconds to cross from one place's bed to the next. (The screen fades to
+/// black and back over the stairs meanwhile.)
+const CROSSFADE: f32 = 1.5;
+/// Seconds for the beds to fall silent on a pause, or to duck under a screen
+/// that holds the world, and to come back.
+const PAUSE_FADE: f32 = 0.25;
+/// Seconds for a bed's loop to fall silent on mute, and to come back.
+const MUTE_FADE: f32 = 0.1;
+/// Under the ability picker, the equipment screen and the full map the beds
+/// play on, this much quieter.
+const DUCK: f32 = 0.7;
+/// A frame moves a fade by at most this many seconds, so a long frame (a
+/// floor being built) cannot make a fade jump.
+const FADE_STEP: f32 = 0.05;
+/// A one-shot is cleared away this long after it ends, if nothing else has
+/// done it (with no sound card, nothing does).
+const CUE_GRACE: f32 = 0.5;
+
+/// The bed of a floor.
+fn bed_of(floor: &Floor) -> Bed {
+    match (floor.place, floor.stage) {
+        (Place::Ruins, _) => Bed::Ruins,
+        // The sanctum and every dream room.
+        (Place::Dream(_), _) => Bed::Sanctum,
+        (Place::Dungeon, Some(stage)) => stage_bed(stage.theme),
+        // The dungeon before stages: damp vaults, like the crypt.
+        (Place::Dungeon, None) => Bed::Crypt,
+    }
+}
+
+fn stage_bed(theme: Theme) -> Bed {
+    match theme {
+        Theme::Crypt => Bed::Crypt,
+        Theme::Catacombs => Bed::Catacombs,
+        Theme::Tombs => Bed::Tombs,
+        Theme::EmberDeep => Bed::Ember,
+        Theme::Haunted => Bed::Haunted,
+        Theme::FallenKeep => Bed::Keep,
+    }
+}
+
+/// A loop's way in or out: 0 is silent, 1 is all the way in.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Fade {
+    at: f32,
+    leaving: bool,
+}
+
+impl Fade {
+    fn tick(&mut self, dt: f32) {
+        let step = dt.min(FADE_STEP) / CROSSFADE;
+        let step = if self.leaving { -step } else { step };
+        self.at = (self.at + step).clamp(0.0, 1.0);
+    }
+
+    /// Two beds have nothing in common, so they cross at equal power: the
+    /// one leaving and the one arriving together are as loud as either.
+    fn gain(self) -> f32 {
+        (self.at * FRAC_PI_2).sin()
+    }
+
+    fn gone(self) -> bool {
+        self.leaving && self.at <= 0.0
+    }
+}
+
+/// How much of the beds is let through: all of it in play, less under a
+/// screen that holds the world, none when paused or muted. It moves in
+/// short ramps, never a step, so nothing clicks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Hush {
+    level: f32,
+}
+
+impl Default for Hush {
+    fn default() -> Self {
+        Hush { level: 1.0 }
+    }
+}
+
+impl Hush {
+    fn tick(&mut self, dt: f32, muted: bool, paused: bool, held: bool) {
+        let (target, secs) = if muted {
+            (0.0, MUTE_FADE)
+        } else if paused {
+            (0.0, PAUSE_FADE)
+        } else if held {
+            (DUCK, PAUSE_FADE)
+        } else {
+            (1.0, PAUSE_FADE)
+        };
+        let step = dt.min(FADE_STEP) / secs;
+        self.level = if self.level < target {
+            (self.level + step).min(target)
+        } else {
+            (self.level - step).max(target)
+        };
+    }
+}
+
+/// Whether sound can be heard yet. A browser keeps sound suspended until
+/// the first key or tap, and whatever is started before then piles up and
+/// plays all at once when it comes: so on the web a bed waits, and starts
+/// from silence when sound does.
+#[derive(Clone, Copy, Debug, Default)]
+struct Wake {
+    gestured: bool,
+}
+
+impl Wake {
+    /// `needs_gesture`: sound waits for a key or tap here (the web).
+    /// `page`: whether the page's sound is running, where the page can say.
+    /// `gesture`: a key or tap this frame.
+    fn awake(&mut self, needs_gesture: bool, page: Option<bool>, gesture: bool) -> bool {
+        self.gestured |= gesture;
+        !needs_gesture || page.unwrap_or(self.gestured)
+    }
+}
+
+/// Whether the page's sound is running: the web page counts its audio
+/// contexts and tells their states (`zrpg.sound()` in `web/index.html`).
+/// `None` where there is no page, or it cannot say.
+#[cfg(target_arch = "wasm32")]
+fn page_sound() -> Option<bool> {
+    use js_sys::wasm_bindgen::{JsCast, JsValue};
+    use js_sys::{Array, Function, Reflect};
+    let window = web_sys::window()?;
+    let page = Reflect::get(&window, &JsValue::from_str("zrpg")).ok()?;
+    let sound = Reflect::get(&page, &JsValue::from_str("sound"))
+        .ok()?
+        .dyn_into::<Function>()
+        .ok()?;
+    let states = sound.call0(&page).ok()?.dyn_into::<Array>().ok()?;
+    Some(
+        states
+            .iter()
+            .any(|state| state.as_string().as_deref() == Some("running")),
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn page_sound() -> Option<bool> {
+    None
+}
+
+/// Any key, button or tap: what a browser takes as leave to make sound.
+#[derive(SystemParam)]
+struct Gesture<'w> {
+    actions: Res<'w, Actions>,
+    keys: Option<Res<'w, ButtonInput<KeyCode>>>,
+    mouse: Option<Res<'w, ButtonInput<MouseButton>>>,
+    touches: Option<Res<'w, Touches>>,
+}
+
+impl Gesture<'_> {
+    fn made(&self) -> bool {
+        Action::ALL.iter().any(|&a| self.actions.just_pressed(a))
+            || (self.keys.as_ref()).is_some_and(|k| k.get_just_pressed().len() > 0)
+            || (self.mouse.as_ref()).is_some_and(|m| m.get_just_pressed().len() > 0)
+            || (self.touches.as_ref())
+                .is_some_and(|t| t.any_just_pressed() || t.any_just_released())
+    }
+}
+
+/// The beds' state.
+#[derive(Resource)]
+struct Ambience {
+    /// Sound waits for a first key or tap (the web).
+    needs_gesture: bool,
+    wake: Wake,
+    hush: Hush,
+    /// Seconds the beds have played: their loops drift by it.
+    clock: f32,
+    playing: Option<Playing>,
+    /// Beds started so far, so no two schedules are alike.
+    started: u64,
+}
+
+impl Default for Ambience {
+    fn default() -> Self {
+        Ambience {
+            needs_gesture: cfg!(target_arch = "wasm32"),
+            wake: Wake::default(),
+            hush: Hush::default(),
+            clock: 0.0,
+            playing: None,
+            started: 0,
+        }
+    }
+}
+
+/// The bed of the place you are in.
+struct Playing {
+    bed: Bed,
+    /// Its loop, until that has been started.
+    layer: Option<Handle<AudioSource>>,
+    /// Its one-shots: by cue, then take.
+    takes: Vec<Vec<Handle<AudioSource>>>,
+    schedule: Schedule,
+}
+
+/// A bed's loop, playing.
+#[derive(Component)]
+struct BedLayer {
+    bed: Bed,
+    fade: Fade,
+    /// The volume it was last given.
+    level: f32,
+}
+
+/// One of a bed's one-shots, sounding.
+#[derive(Component)]
+struct BedCue {
+    bed: Bed,
+    /// Its own loudness, before any fade.
+    gain: f32,
+    /// Seconds of it left.
+    left: f32,
+    /// The volume it was last given.
+    level: f32,
+}
+
+/// Pause a sink, or let it play on from where it stopped.
+fn hold_still(sink: &impl AudioSinkPlayback, stopped: bool) {
+    if stopped != sink.is_paused() {
+        if stopped {
+            sink.pause();
+        } else {
+            sink.play();
+        }
+    }
+}
+
+/// Where a one-shot comes from, from the listener: level with the ears, at
+/// its bearing, its distance off.
+fn shot_offset(shot: &Shot) -> Vec3 {
+    Vec3::new(shot.bearing.sin(), 0.0, shot.bearing.cos()) * shot.distance
+}
+
+/// Keeps the place's bed playing: makes it when the place changes (a new
+/// floor, a new run, a run resumed), starts it once sound can be heard and
+/// crosses to it from the last one, sets every bed sound's volume each
+/// frame, and plays the one-shots when the schedule says.
+#[allow(clippy::too_many_arguments)]
+fn play_beds(
+    mut commands: Commands,
+    time: Res<Time>,
+    run: Res<Run>,
+    hold: Hold,
+    muted: Res<Muted>,
+    gesture: Gesture,
+    mut sources: ResMut<Assets<AudioSource>>,
+    mut ambience: ResMut<Ambience>,
+    ears: Query<&GlobalTransform, With<PlayerCamera>>,
+    mut layers: Query<(Entity, &mut BedLayer, Option<&mut AudioSink>)>,
+    mut cues: Query<(Entity, &mut BedCue, Option<&mut SpatialAudioSink>)>,
+) {
+    let ambience = &mut *ambience;
+    let dt = time.delta_secs();
+    let paused = hold.pause.is_paused();
+    ambience
+        .hush
+        .tick(dt, muted.0, paused, hold.holds_the_game());
+    let hush = ambience.hush.level;
+    // Paused and faded out: every bed sound stops where it is.
+    let stopped = paused && hush <= 0.0;
+    let awake = ambience
+        .wake
+        .awake(ambience.needs_gesture, page_sound(), gesture.made());
+
+    // A new place (or the first): its bed is made at once (with the floor,
+    // while the screen is dark)...
+    let wanted = bed_of(&run.floor);
+    if ambience.playing.as_ref().is_none_or(|p| p.bed != wanted) {
+        let sound = synth::bed(wanted);
+        let mut add = |samples: &[f32]| {
+            sources.add(AudioSource {
+                bytes: synth::wav(samples).into(),
+            })
+        };
+        ambience.started += 1;
+        let seed = run.run_seed ^ zrpg_core::rng::mix64(ambience.started);
+        ambience.playing = Some(Playing {
+            bed: wanted,
+            layer: Some(add(&sound.layer)),
+            takes: (sound.cues.iter())
+                .map(|cue| cue.takes.iter().map(|take| add(take)).collect())
+                .collect(),
+            schedule: Schedule::new(&sound.cues, seed),
+        });
+    }
+    // ...and starts as soon as sound can be heard: it comes in from
+    // silence and the others go out.
+    if let Some(playing) = ambience.playing.as_mut().filter(|_| awake)
+        && let Some(layer) = playing.layer.take()
+    {
+        info!("sound bed: {}", playing.bed.name());
+        // If this bed's loop is still on its way out, it turns back.
+        let mut back = false;
+        for (_, mut old, _) in &mut layers {
+            old.fade.leaving = old.bed != playing.bed;
+            back |= old.bed == playing.bed;
+        }
+        if !back {
+            commands.spawn((
+                AudioPlayer::new(layer),
+                PlaybackSettings {
+                    paused: stopped,
+                    ..PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0))
+                },
+                BedLayer {
+                    bed: playing.bed,
+                    fade: Fade::default(),
+                    level: 0.0,
+                },
+            ));
+        }
+    }
+
+    if !stopped {
+        ambience.clock += dt.min(FADE_STEP);
+    }
+    // How far in each bed's loop is; its one-shots fade with it.
+    let mut heard = [None; Bed::ALL.len()];
+    for (entity, mut layer, sink) in &mut layers {
+        layer.fade.tick(dt);
+        if layer.fade.gone() {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        let fade = layer.fade.gain();
+        heard[layer.bed as usize] = Some(fade);
+        layer.level = mix::bed(layer.bed).0 * fade * hush * layer.bed.drift(ambience.clock);
+        if let Some(mut sink) = sink {
+            sink.set_volume(Volume::Linear(layer.level));
+            hold_still(&*sink, stopped);
+        }
+    }
+    for (entity, mut cue, sink) in &mut cues {
+        if !stopped {
+            cue.left -= dt;
+        }
+        let Some(fade) = heard[cue.bed as usize].filter(|_| cue.left > -CUE_GRACE) else {
+            commands.entity(entity).try_despawn();
+            continue;
+        };
+        cue.level = cue.gain * fade * hush;
+        if let Some(mut sink) = sink {
+            sink.set_volume(Volume::Linear(cue.level));
+            hold_still(&*sink, stopped);
+        }
+    }
+
+    // The next one-shot, from somewhere around you. None start while the
+    // game is paused, or before sound can be heard and the loop is playing.
+    if let Some(playing) =
+        (ambience.playing.as_mut()).filter(|playing| awake && !paused && playing.layer.is_none())
+        && let Some(shot) = playing.schedule.advance(dt.min(0.1))
+    {
+        let ear = ears.iter().next().map(|at| at.translation());
+        let gain = mix::bed(playing.bed).1 * shot.gain;
+        let level = gain * heard[playing.bed as usize].unwrap_or(0.0) * hush;
+        let mut settings = PlaybackSettings::DESPAWN
+            .with_volume(Volume::Linear(level))
+            .with_speed(shot.speed)
+            .with_spatial(true);
+        settings.muted = muted.0;
+        commands.spawn((
+            AudioPlayer::new(playing.takes[shot.cue][shot.take].clone()),
+            settings,
+            Transform::from_translation(ear.unwrap_or_default() + shot_offset(&shot)),
+            BedCue {
+                bed: playing.bed,
+                gain,
+                left: shot.secs,
+                level,
+            },
+        ));
+    }
+}
+
+/// How loud a sound `offset` from a listener looking down -Z comes to each
+/// ear (left, right): the arithmetic the game's spatial playback does, at
+/// its scale and ear gap.
+fn ear_gains(offset: Vec3) -> (f32, f32) {
+    let emitter = offset * SPATIAL_SCALE;
+    let ear = Vec3::X * EAR_GAP / 2.0 * SPATIAL_SCALE;
+    let (left, right) = (emitter.distance(-ear), emitter.distance(ear));
+    let lean = (left - right) / (2.0 * ear.length());
+    let side = |lean: f32, distance: f32| {
+        ((lean + 1.0) / 4.0 + 0.5).min(1.0) * (1.0 / (distance * distance)).min(1.0)
+    };
+    (side(lean, left), side(-lean, right))
+}
+
+/// A bed as the game plays it, for listening to and measuring outside the
+/// game (see [`audition`]).
+pub struct Audition {
+    pub left: Vec<f32>,
+    pub right: Vec<f32>,
+    /// Seconds of loop before it comes round.
+    pub loop_secs: f32,
+    /// The mixer's levels: the loop's, and the one-shots' before distance.
+    pub levels: (f32, f32),
+    pub shots: Vec<Heard>,
+}
+
+/// One one-shot in an audition.
+pub struct Heard {
+    /// When it starts, in seconds.
+    pub at: f32,
+    pub cue: &'static str,
+    pub take: usize,
+    pub speed: f32,
+    pub secs: f32,
+    /// Its peak in each ear.
+    pub left: f32,
+    pub right: f32,
+}
+
+/// `secs` of a bed as the game plays it: its loop at the mixer's level and
+/// drift, fading in as it does on arrival, with its one-shots when and
+/// where the schedule puts them (`seed` picks the schedule). The listener
+/// stands still, looking north; the two ears are mixed as the game's
+/// spatial playback mixes them.
+pub fn audition(bed: Bed, secs: f32, seed: u64) -> Audition {
+    const FRAME: f32 = 1.0 / 60.0;
+    let rate = synth::RATE as f32;
+    let sound = synth::bed(bed);
+    let (layer_gain, cue_gain) = mix::bed(bed);
+    let len = (secs * rate) as usize;
+    let mut fade = Fade::default();
+    let mut left: Vec<f32> = (0..len)
+        .map(|i| {
+            let t = i as f32 / rate;
+            if i % (FRAME * rate) as usize == 0 {
+                fade.tick(FRAME);
+            }
+            sound.layer[i % sound.layer.len()] * layer_gain * bed.drift(t) * fade.gain()
+        })
+        .collect();
+    let mut right = left.clone();
+    let mut schedule = Schedule::new(&sound.cues, seed);
+    let mut shots = Vec::new();
+    for frame in 0..(secs / FRAME) as usize {
+        let Some(shot) = schedule.advance(FRAME) else {
+            continue;
+        };
+        let cue = &sound.cues[shot.cue];
+        let take = &cue.takes[shot.take];
+        let (to_left, to_right) = ear_gains(shot_offset(&shot));
+        let gain = cue_gain * shot.gain;
+        let start = (frame as f32 * FRAME * rate) as usize;
+        // Played faster or slower, as the game does: read between samples.
+        for i in 0..((take.len() - 1) as f32 / shot.speed) as usize {
+            let Some((l, r)) = left.get_mut(start + i).zip(right.get_mut(start + i)) else {
+                break;
+            };
+            let at = i as f32 * shot.speed;
+            let (k, part) = (at as usize, at.fract());
+            let s = (take[k] * (1.0 - part) + take[k + 1] * part) * gain;
+            *l += s * to_left;
+            *r += s * to_right;
+        }
+        shots.push(Heard {
+            at: frame as f32 * FRAME,
+            cue: cue.name,
+            take: shot.take,
+            speed: shot.speed,
+            secs: shot.secs,
+            left: 0.9 * gain * to_left,
+            right: 0.9 * gain * to_right,
+        });
+    }
+    Audition {
+        left,
+        right,
+        loop_secs: sound.layer.len() as f32 / rate,
+        levels: (layer_gain, cue_gain),
+        shots,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use bevy::audio::Decodable;
+    use zrpg_core::{Game, GenParams, Stage};
 
     use super::*;
+    use crate::automap::MapMode;
+    use crate::testing;
 
     #[test]
     fn a_held_button_cannot_stack_a_sound() {
@@ -477,6 +1013,525 @@ mod tests {
                 samples.len(),
                 "{name} decoded to {decoded} samples"
             );
+        }
+        // A bed's loop and one of its one-shots, likewise.
+        let bed = synth::bed(Bed::Crypt);
+        for samples in [&bed.layer, &bed.cues[0].takes[0]] {
+            let source = AudioSource {
+                bytes: synth::wav(samples).into(),
+            };
+            assert_eq!(source.decoder().count(), samples.len());
+        }
+    }
+
+    fn stage(theme: Theme) -> Option<Stage> {
+        Some(Stage {
+            theme,
+            number: 1,
+            first_floor: true,
+        })
+    }
+
+    #[test]
+    fn every_place_has_a_bed_of_its_own() {
+        // Every stage theme has its own bed...
+        let mut used = Vec::new();
+        for theme in Theme::ALL {
+            let floor = Floor {
+                place: Place::Dungeon,
+                stage: stage(theme),
+                ..zrpg_core::ruins::floor()
+            };
+            let bed = bed_of(&floor);
+            assert!(!used.contains(&bed), "{theme:?} shares {bed:?}");
+            used.push(bed);
+        }
+        // ...the ruins theirs, the sanctum and every dream room theirs...
+        assert_eq!(bed_of(&zrpg_core::ruins::floor()), Bed::Ruins);
+        assert_eq!(bed_of(&zrpg_core::dream::sanctum()), Bed::Sanctum);
+        for id in 0..zrpg_core::dream::count() as u8 {
+            assert_eq!(bed_of(&zrpg_core::dream::floor(id)), Bed::Sanctum);
+        }
+        // ...and the dungeon before stages sounds like the crypt.
+        let classic = Floor {
+            place: Place::Dungeon,
+            stage: None,
+            ..zrpg_core::ruins::floor()
+        };
+        assert_eq!(bed_of(&classic), Bed::Crypt);
+        // No bed goes unused.
+        used.extend([Bed::Ruins, Bed::Sanctum]);
+        for bed in Bed::ALL {
+            assert!(used.contains(&bed), "{bed:?} is never played");
+        }
+        // Down real runs: every floor has the bed its place says, and a
+        // run passes through all of them.
+        let mut met = Vec::new();
+        for seed in 0..4 {
+            for depth in 1..=40 {
+                let floor = Floor::for_depth(seed, depth, &GenParams::default());
+                let bed = bed_of(&floor);
+                match (floor.place, floor.stage) {
+                    (Place::Ruins, _) => assert_eq!(bed, Bed::Ruins),
+                    (Place::Dream(_), _) => assert_eq!(bed, Bed::Sanctum),
+                    (Place::Dungeon, Some(stage)) => assert_eq!(bed, stage_bed(stage.theme)),
+                    (Place::Dungeon, None) => assert_eq!(bed, Bed::Crypt),
+                }
+                if !met.contains(&bed) {
+                    met.push(bed);
+                }
+            }
+        }
+        assert_eq!(met.len(), Bed::ALL.len(), "{met:?}");
+    }
+
+    #[test]
+    fn fades_ramp_and_a_long_frame_cannot_make_one_jump() {
+        // A cross-fade takes its time, at equal power throughout.
+        let (mut arriving, mut leaving) = (
+            Fade::default(),
+            Fade {
+                at: 1.0,
+                leaving: true,
+            },
+        );
+        let mut frames = 0;
+        while !leaving.gone() {
+            let before = (arriving.gain(), leaving.gain());
+            arriving.tick(testing::DT);
+            leaving.tick(testing::DT);
+            frames += 1;
+            let power = arriving.gain().powi(2) + leaving.gain().powi(2);
+            assert!((power - 1.0).abs() < 1e-3, "power {power}");
+            // No frame moves either by more than a fiftieth.
+            assert!((arriving.gain() - before.0).abs() < 0.02);
+            assert!((leaving.gain() - before.1).abs() < 0.02);
+        }
+        let secs = frames as f32 * testing::DT;
+        assert!((secs - CROSSFADE).abs() < 0.05, "{secs} s");
+        assert_eq!(arriving.gain(), 1.0);
+        // A stalled frame (a floor being built) moves a fade no further
+        // than a twentieth of a second would.
+        let mut fade = Fade::default();
+        fade.tick(3.0);
+        assert!(fade.at <= FADE_STEP / CROSSFADE + 1e-6, "{}", fade.at);
+        let mut hush = Hush::default();
+        hush.tick(3.0, false, true, true);
+        assert!(hush.level >= 1.0 - FADE_STEP / PAUSE_FADE - 1e-6);
+
+        // Mute and pause take the beds to nothing in a ramp, and hold them
+        // there; a screen that holds the world only ducks them.
+        for (muted, paused, secs) in [(true, false, MUTE_FADE), (false, true, PAUSE_FADE)] {
+            let mut hush = Hush::default();
+            let mut steps = 0;
+            while hush.level > 0.0 {
+                let before = hush.level;
+                hush.tick(testing::DT, muted, paused, paused);
+                assert!(hush.level < before && before - hush.level < 0.2);
+                steps += 1;
+            }
+            assert!((steps as f32 * testing::DT - secs).abs() < 0.03);
+            hush.tick(testing::DT, muted, paused, paused);
+            assert_eq!(hush.level, 0.0, "stays silent");
+        }
+        let mut hush = Hush::default();
+        for _ in 0..60 {
+            hush.tick(testing::DT, false, false, true);
+        }
+        assert_eq!(hush.level, DUCK);
+        for _ in 0..60 {
+            hush.tick(testing::DT, false, false, false);
+        }
+        assert_eq!(hush.level, 1.0);
+    }
+
+    #[test]
+    fn on_the_web_sound_waits_for_a_key_or_tap() {
+        // Elsewhere sound is there from the start.
+        assert!(Wake::default().awake(false, None, false));
+        // The web, where the page can say whether its sound runs: that is
+        // what counts, whatever was pressed.
+        let mut wake = Wake::default();
+        assert!(!wake.awake(true, Some(false), false));
+        assert!(
+            !wake.awake(true, Some(false), true),
+            "pressed, not yet running"
+        );
+        assert!(wake.awake(true, Some(true), false));
+        assert!(!wake.awake(true, Some(false), false), "interrupted again");
+        // The web, where it cannot say: the first key or tap, for good.
+        let mut wake = Wake::default();
+        assert!(!wake.awake(true, None, false));
+        assert!(wake.awake(true, None, true));
+        assert!(wake.awake(true, None, false));
+    }
+
+    /// The game's systems with the beds', headless. There is no sound card
+    /// here, so no sink: the volume each bed sound was last given is kept
+    /// on its component.
+    fn bed_app(game: Game) -> App {
+        let mut app = testing::app(game);
+        // The asset store as the game has it, so that a sound nobody holds
+        // any more is let go.
+        app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
+            .init_asset::<AudioSource>()
+            .init_resource::<Muted>()
+            .init_resource::<Ambience>()
+            .add_systems(Update, (toggle_mute, play_beds).chain());
+        app
+    }
+
+    /// A still corridor (nobody about) in a stage.
+    fn corridor_in(theme: Theme) -> Game {
+        let mut game = testing::corridor(8);
+        game.floor.place = Place::Dungeon;
+        game.floor.stage = stage(theme);
+        game
+    }
+
+    /// Every loop playing: its bed, how far in, the volume it was given.
+    fn layers(app: &mut App) -> Vec<(Bed, f32, f32)> {
+        let mut query = app.world_mut().query::<&BedLayer>();
+        let mut all: Vec<_> = query
+            .iter(app.world())
+            .map(|l| (l.bed, l.fade.gain(), l.level))
+            .collect();
+        all.sort_by(|a, b| b.1.total_cmp(&a.1));
+        all
+    }
+
+    /// Every one-shot sounding: seconds left, the volume it was given.
+    fn cues(app: &mut App) -> Vec<(f32, f32)> {
+        let mut query = app.world_mut().query::<&BedCue>();
+        query.iter(app.world()).map(|c| (c.left, c.level)).collect()
+    }
+
+    /// The volume a bed's loop plays at, fully in: its mix level, give or
+    /// take the drift.
+    fn full(bed: Bed, level: f32) -> bool {
+        let mix = mix::bed(bed).0;
+        (0.8 * mix..=1.2 * mix).contains(&level)
+    }
+
+    #[test]
+    fn a_bed_fades_in_and_crosses_to_the_next_when_the_place_changes() {
+        let mut app = bed_app(corridor_in(Theme::Crypt));
+        testing::frame(&mut app, &[]);
+        assert_eq!(layers(&mut app), [(Bed::Crypt, 0.0, 0.0)], "starts silent");
+        let mut last = 0.0;
+        for _ in 0..30 {
+            testing::frame(&mut app, &[]);
+            let now = layers(&mut app)[0].2;
+            assert!(now > last && now - last < 0.02 * mix::bed(Bed::Crypt).0 * 1.3);
+            last = now;
+        }
+        testing::run_for(&mut app, &[], CROSSFADE);
+        let [(Bed::Crypt, 1.0, level)] = layers(&mut app)[..] else {
+            panic!("{:?}", layers(&mut app));
+        };
+        assert!(full(Bed::Crypt, level), "{level}");
+
+        // Down the stairs into another stage: both play, crossing.
+        app.world_mut().resource_mut::<Run>().floor.stage = stage(Theme::Tombs);
+        testing::run_for(&mut app, &[], 0.5 * CROSSFADE);
+        let [(crypt, out, _), (tombs, into, _)] = layers(&mut app)[..] else {
+            panic!("{:?}", layers(&mut app));
+        };
+        assert_eq!((crypt, tombs), (Bed::Crypt, Bed::Tombs));
+        assert!(
+            out > 0.5 && out < 0.9 && into > 0.5 && into < 0.9,
+            "{out} {into}"
+        );
+        assert!((out * out + into * into - 1.0).abs() < 0.05, "equal power");
+        // Then only the new one, all the way in.
+        testing::run_for(&mut app, &[], 0.5 * CROSSFADE + 0.1);
+        let [(Bed::Tombs, 1.0, level)] = layers(&mut app)[..] else {
+            panic!("{:?}", layers(&mut app));
+        };
+        assert!(full(Bed::Tombs, level), "{level}");
+
+        // Back up before the old bed is gone: its loop turns round, and
+        // there are never two of one bed.
+        app.world_mut().resource_mut::<Run>().floor.stage = stage(Theme::Crypt);
+        testing::run_for(&mut app, &[], 0.3);
+        app.world_mut().resource_mut::<Run>().floor.stage = stage(Theme::Tombs);
+        testing::run_for(&mut app, &[], 0.2);
+        let now = layers(&mut app);
+        assert_eq!(now.len(), 2, "{now:?}");
+        assert_eq!((now[0].0, now[1].0), (Bed::Tombs, Bed::Crypt));
+        testing::run_for(&mut app, &[], CROSSFADE);
+        assert_eq!(layers(&mut app).len(), 1);
+        assert_eq!(layers(&mut app)[0].0, Bed::Tombs);
+    }
+
+    #[test]
+    fn a_run_resumed_or_restarted_plays_the_bed_of_where_it_is() {
+        // Resumed deep down: that stage's bed, from the first frame.
+        let mut app = bed_app(corridor_in(Theme::EmberDeep));
+        testing::run_for(&mut app, &[], 0.5);
+        assert_eq!(layers(&mut app)[0].0, Bed::Ember);
+        assert_eq!(layers(&mut app).len(), 1);
+        // A new run starts back in the ruins: the beds cross.
+        let fresh = Game::new(9);
+        let wanted = bed_of(&fresh.floor);
+        assert_eq!(wanted, Bed::Ruins);
+        *app.world_mut().resource_mut::<Run>() = Run(fresh);
+        testing::frame(&mut app, &[]);
+        testing::frame(&mut app, &[]);
+        assert_eq!(layers(&mut app).len(), 2);
+        testing::run_for(&mut app, &[], CROSSFADE + 0.1);
+        let [(Bed::Ruins, 1.0, level)] = layers(&mut app)[..] else {
+            panic!("{:?}", layers(&mut app));
+        };
+        assert!(full(Bed::Ruins, level), "{level}");
+    }
+
+    #[test]
+    fn only_the_bed_of_the_place_is_held_in_memory() {
+        let held = |app: &App| app.world().resource::<Assets<AudioSource>>().len();
+        // A bed's sounds: its loop and every take of its one-shots.
+        let sounds = |bed: Bed| {
+            let takes: usize = synth::bed(bed).cues.iter().map(|c| c.takes.len()).sum();
+            1 + takes
+        };
+        let mut app = bed_app(corridor_in(Theme::Crypt));
+        testing::run_for(&mut app, &[], 3.0);
+        assert_eq!(held(&app), sounds(Bed::Crypt));
+        // On the stairs the new bed is held, and of the old one only what
+        // is still sounding: its loop, and any one-shot in the air...
+        app.world_mut().resource_mut::<Run>().floor.stage = stage(Theme::Catacombs);
+        testing::run_for(&mut app, &[], 0.5 * CROSSFADE);
+        let crossing = held(&app);
+        assert!(
+            crossing > sounds(Bed::Catacombs),
+            "the old loop still plays"
+        );
+        assert!(crossing <= sounds(Bed::Catacombs) + 1 + Schedule::MAX_SOUNDING);
+        // ...and once the new one is in, the old one is gone altogether:
+        // place after place, only one is ever kept.
+        testing::run_for(&mut app, &[], CROSSFADE);
+        assert_eq!(held(&app), sounds(Bed::Catacombs));
+        for theme in [Theme::EmberDeep, Theme::Haunted, Theme::Crypt] {
+            app.world_mut().resource_mut::<Run>().floor.stage = stage(theme);
+            testing::run_for(&mut app, &[], 12.0);
+            assert_eq!(held(&app), sounds(stage_bed(theme)), "{theme:?}");
+        }
+    }
+
+    #[test]
+    fn mute_silences_the_bed_and_brings_it_back() {
+        let mut app = bed_app(corridor_in(Theme::Catacombs));
+        testing::run_for(&mut app, &[], 3.0);
+        assert!(full(Bed::Catacombs, layers(&mut app)[0].2));
+
+        testing::press(&mut app, &[Action::Mute]);
+        assert!(app.world().resource::<Muted>().0);
+        testing::run_for(&mut app, &[], MUTE_FADE + 0.05);
+        assert_eq!(layers(&mut app)[0].2, 0.0, "the loop is silent");
+        // It stays silent, and so does every one-shot: those sounding, and
+        // those that start while muted (which start muted, like any sound).
+        let mut query = app
+            .world_mut()
+            .query::<(Entity, &BedCue, &PlaybackSettings)>();
+        let before: Vec<Entity> = query.iter(app.world()).map(|(e, ..)| e).collect();
+        let mut started = 0;
+        for _ in 0..600 {
+            testing::frame(&mut app, &[]);
+            assert_eq!(layers(&mut app)[0].2, 0.0);
+            assert!(cues(&mut app).iter().all(|&(_, level)| level == 0.0));
+            for (entity, _, settings) in query.iter(app.world()) {
+                if !before.contains(&entity) {
+                    assert!(settings.muted, "started unmuted while muted");
+                    started += 1;
+                }
+            }
+        }
+        assert!(started > 0, "no one-shot started in ten seconds");
+
+        testing::press(&mut app, &[Action::Mute]);
+        testing::run_for(&mut app, &[], PAUSE_FADE + 0.05);
+        assert!(full(Bed::Catacombs, layers(&mut app)[0].2), "and back");
+        // A bed that starts while muted starts silent too.
+        testing::press(&mut app, &[Action::Mute]);
+        app.world_mut().resource_mut::<Run>().floor.stage = stage(Theme::Haunted);
+        testing::run_for(&mut app, &[], CROSSFADE + 0.5);
+        assert_eq!(layers(&mut app), [(Bed::Haunted, 1.0, 0.0)]);
+    }
+
+    #[test]
+    fn pause_stops_the_bed_and_resume_brings_it_back() {
+        let mut app = bed_app(corridor_in(Theme::Catacombs));
+        // Long enough for one-shots to be sounding.
+        testing::run_for(&mut app, &[], 6.0);
+        assert!(full(Bed::Catacombs, layers(&mut app)[0].2));
+
+        testing::press(&mut app, &[Action::Pause]);
+        assert!(app.world().resource::<crate::pause::Pause>().is_paused());
+        // It ducks away in a quarter of a second...
+        testing::run_for(&mut app, &[], PAUSE_FADE + 0.05);
+        assert_eq!(layers(&mut app)[0].2, 0.0);
+        // ...and holds still: no new one-shot starts, those in the air
+        // wait where they were, the loop's drift stands.
+        let (held, clock) = (cues(&mut app), app.world().resource::<Ambience>().clock);
+        testing::run_for(&mut app, &[], 30.0);
+        assert_eq!(cues(&mut app), held);
+        assert_eq!(app.world().resource::<Ambience>().clock, clock);
+        assert_eq!(layers(&mut app)[0].2, 0.0);
+
+        testing::press(&mut app, &[Action::Pause]);
+        assert!(!app.world().resource::<crate::pause::Pause>().is_paused());
+        testing::run_for(&mut app, &[], PAUSE_FADE + 0.05);
+        assert!(full(Bed::Catacombs, layers(&mut app)[0].2), "and back");
+        // One-shots go on from there.
+        let before = app.world().resource::<Ambience>().clock;
+        testing::run_for(&mut app, &[], 10.0);
+        assert!(app.world().resource::<Ambience>().clock > before + 9.0);
+
+        // A screen that holds the world (here the full map) only ducks it.
+        *app.world_mut().resource_mut::<MapMode>() = MapMode::Full;
+        testing::run_for(&mut app, &[], PAUSE_FADE + 0.05);
+        let ducked = layers(&mut app)[0].2 / mix::bed(Bed::Catacombs).0;
+        assert!((0.8 * DUCK..=1.2 * DUCK).contains(&ducked), "{ducked}");
+    }
+
+    #[test]
+    fn on_the_web_the_bed_starts_at_the_first_key_and_from_silence() {
+        let mut app = bed_app(corridor_in(Theme::Catacombs));
+        app.world_mut().resource_mut::<Ambience>().needs_gesture = true;
+        // Nothing is started into a sound system that is not running yet:
+        // no loop, and no one-shots to pile up and all play at once later.
+        testing::run_for(&mut app, &[], 20.0);
+        assert!(layers(&mut app).is_empty() && cues(&mut app).is_empty());
+        // The first key: the bed starts then, from silence, and fades in.
+        testing::press(&mut app, &[Action::TurnLeft]);
+        assert_eq!(layers(&mut app).len(), 1);
+        assert!(layers(&mut app)[0].2 < 0.05 * mix::bed(Bed::Catacombs).0);
+        assert!(cues(&mut app).is_empty(), "its one-shots come later");
+        testing::run_for(&mut app, &[], CROSSFADE + 0.1);
+        assert!(full(Bed::Catacombs, layers(&mut app)[0].2));
+        testing::run_for(&mut app, &[], 20.0);
+        assert!(app.world().resource::<Ambience>().started == 1);
+    }
+
+    #[test]
+    fn one_shots_come_from_around_you_and_never_pile_up() {
+        let mut app = bed_app(corridor_in(Theme::Catacombs));
+        // Your ears are where the camera is.
+        let ear = Vec3::new(2.5, 0.5, 1.5);
+        let mut cams = app
+            .world_mut()
+            .query_filtered::<Entity, With<PlayerCamera>>();
+        let cam = cams.single(app.world()).unwrap();
+        app.world_mut()
+            .entity_mut(cam)
+            .insert(GlobalTransform::from_translation(ear));
+        let (cue_mix, mut seen, mut most) = (mix::bed(Bed::Catacombs).1, Vec::new(), 0);
+        let (mut to_the_east, mut to_the_west) = (0, 0);
+        // Two minutes with no sound card: nothing ends a one-shot but the
+        // bed's own housekeeping.
+        for _ in 0..120 * 60 {
+            testing::frame(&mut app, &[]);
+            let mut query = app
+                .world_mut()
+                .query::<(Entity, &BedCue, &PlaybackSettings, &Transform)>();
+            let alive: Vec<_> = query.iter(app.world()).collect();
+            // A couple sounding, and one or two just ended and not yet
+            // cleared away.
+            most = most.max(alive.len());
+            for (entity, cue, settings, at) in alive {
+                if seen.contains(&entity) {
+                    continue;
+                }
+                seen.push(entity);
+                // Each comes from somewhere 3 to 8 cells off, level with
+                // you, and is played quietly from there.
+                let offset = at.translation - ear;
+                assert!((3.0..=8.0).contains(&offset.length()), "{offset}");
+                assert!(offset.y.abs() < 1e-3);
+                if offset.x > 0.0 {
+                    to_the_east += 1;
+                } else {
+                    to_the_west += 1;
+                }
+                assert!(settings.spatial && matches!(settings.mode, PlaybackMode::Despawn));
+                assert!(cue.gain <= cue_mix * 1.01 && cue.gain > 0.0);
+                assert!((0.85..=1.2).contains(&settings.speed));
+            }
+        }
+        assert!(
+            seen.len() > 30,
+            "only {} one-shots in two minutes",
+            seen.len()
+        );
+        assert!(most <= Schedule::MAX_SOUNDING + 2, "{most} at once");
+        assert!(
+            cues(&mut app).len() <= Schedule::MAX_SOUNDING + 2,
+            "they are cleared away"
+        );
+        // They come from every side.
+        assert!(
+            to_the_east > 10 && to_the_west > 10,
+            "{to_the_east} east, {to_the_west} west"
+        );
+    }
+
+    #[test]
+    fn a_far_sound_is_quieter_and_a_side_sound_leans() {
+        let (ahead, _) = ear_gains(Vec3::new(0.0, 0.0, -4.0));
+        let (far, _) = ear_gains(Vec3::new(0.0, 0.0, -8.0));
+        assert!(far < ahead / 3.0 && ahead <= 1.0, "{ahead} {far}");
+        let (left, right) = ear_gains(Vec3::new(4.0, 0.0, 0.0));
+        let (mirror_left, mirror_right) = ear_gains(Vec3::new(-4.0, 0.0, 0.0));
+        assert!(
+            (left - right).abs() > 0.2 * left.max(right),
+            "{left} {right}"
+        );
+        assert!(
+            (left - mirror_right).abs() < 0.02 * left,
+            "{left} {mirror_right}"
+        );
+        assert!((right - mirror_left).abs() < 0.02 * right);
+        // Dead ahead and dead behind sound alike in both ears.
+        let (l, r) = ear_gains(Vec3::new(0.0, 0.0, 5.0));
+        assert!((l - r).abs() < 1e-4);
+    }
+
+    #[test]
+    fn every_bed_sits_well_under_a_footstep() {
+        let step = synth::footstep(100, 1.0);
+        let rms = |s: &[f32]| (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt();
+        let peak = |s: &[f32]| s.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        let (step_rms, step_peak) = (rms(&step) * mix::STEP, peak(&step) * mix::STEP);
+        for bed in Bed::ALL {
+            // Half a minute as the game plays it, one-shots and all.
+            let heard = audition(bed, 30.0, 3);
+            assert!(!heard.shots.is_empty(), "{bed:?}: no one-shots in 30 s");
+            for side in [&heard.left, &heard.right] {
+                // Under a third of a footstep's level (10 dB), and its
+                // loudest moment under half a footstep's peak (6 dB).
+                assert!(
+                    rms(side) < step_rms / 3.0,
+                    "{bed:?}: {} vs {step_rms}",
+                    rms(side)
+                );
+                assert!(
+                    peak(side) < step_peak / 2.0,
+                    "{bed:?}: {} vs {step_peak}",
+                    peak(side)
+                );
+                assert!(rms(side) > step_rms / 30.0, "{bed:?} cannot be heard");
+            }
+            // It fades in from nothing.
+            assert!(heard.left[0].abs() < 1e-3 && heard.right[0].abs() < 1e-3);
+            // No one-shot is loud: the nearest peaks 6 dB under a
+            // footstep's peak at the least.
+            for shot in &heard.shots {
+                assert!(
+                    shot.left.max(shot.right) < step_peak / 2.0,
+                    "{bed:?} {}",
+                    shot.cue
+                );
+            }
         }
     }
 }

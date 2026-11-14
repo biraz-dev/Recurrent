@@ -7,7 +7,7 @@
 
 mod archery;
 mod atmosphere;
-mod audio;
+pub mod audio;
 mod auto;
 mod automap;
 mod controls;
