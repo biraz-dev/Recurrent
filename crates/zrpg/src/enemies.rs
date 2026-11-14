@@ -61,13 +61,17 @@ const DISSOLVE_STRETCH: f32 = 0.18;
 const DREAM_PALE: Color = Color::srgb(0.75, 0.85, 1.0);
 
 /// Sheet layout, shared by every creature kit: 6 frames across, and for each
-/// of the four views, four rows (locomotion, then three attacks).
-const CELL_PX: f32 = 128.0;
+/// of the four views, four rows (locomotion, then three attacks). Frames are
+/// the kits' 256 px masters, near the size a creature one cell ahead takes
+/// on screen, trimmed of the empty sky above every pose; farther off, the
+/// sheet's mip levels show reduced drawings.
+const CELL_PX: Vec2 = Vec2::new(256.0, 160.0);
 const FRAMES: usize = 6;
 const ACTIONS: usize = 4;
 const ROWS: usize = 4 * ACTIONS;
-/// The kits' ground pivot in a 128 px cell, from its top-left.
-const PIVOT_PX: Vec2 = Vec2::new(64.0, 116.0);
+/// The kits' ground pivot in a trimmed cell, from its top-left: the feet
+/// stand on the cell's bottom edge.
+const PIVOT_PX: Vec2 = Vec2::new(128.0, 160.0);
 /// How much better another view must fit before the sprite switches to it,
 /// so a creature seen at 45 degrees doesn't flicker between two.
 const VIEW_HYSTERESIS: f32 = 0.15;
@@ -134,15 +138,18 @@ impl EnemyAssets {
     ) -> &KindArt {
         self.kinds.entry(kind).or_insert_with(|| {
             let sheet = sheets::sheet(kind);
-            let image = textures::embedded(sheet.map_or(ZOMBIE_PNG, |s| s.png));
+            let image = match sheet {
+                Some(s) => textures::sprite_mipmaps(textures::embedded(s.png), CELL_PX.as_uvec2()),
+                None => textures::embedded(ZOMBIE_PNG),
+            };
             // Every mesh has its origin at the creature's feet.
             let mesh = match sheet {
                 Some(s) => {
                     let unit = s.height / s.body_px;
                     let above = PIVOT_PX.y * unit;
                     let size = CELL_PX * unit;
-                    Mesh::from(Rectangle::new(size, size))
-                        .translated_by(Vec3::Y * (above - size * 0.5))
+                    Mesh::from(Rectangle::new(size.x, size.y))
+                        .translated_by(Vec3::Y * (above - size.y * 0.5))
                 }
                 None => {
                     let aspect = image.width() as f32 / image.height() as f32;
@@ -574,9 +581,14 @@ fn animate(
             }
             None => Affine2::IDENTITY,
         };
-        // Sheets break up on their 128-pixel cells; the zombie still on its
-        // own smaller grid.
-        let grid = if s.sheet.is_some() { CELL_PX } else { 64.0 };
+        // Sheets break up in blocks about two of their pixels across (one
+        // pixel of a creature one cell ahead); the zombie still on its own
+        // smaller grid.
+        let grid = if s.sheet.is_some() {
+            CELL_PX.x / 2.0
+        } else {
+            64.0
+        };
         if let Some(mut m) = materials.get_mut(&s.material)
             && (m.base.base_color != color
                 || m.base.emissive != glow

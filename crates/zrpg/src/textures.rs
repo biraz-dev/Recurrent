@@ -119,3 +119,95 @@ pub fn with_mipmaps(mut image: Image) -> Image {
     image.data = Some(all);
     image
 }
+
+/// Add mip levels to an sRGB RGBA sprite sheet of `cell`-pixel frames
+/// (width, height), halving while both sides of a frame stay whole, so a
+/// creature far off shows a reduced drawing instead of sparkling as it
+/// walks. Each level stays aligned to the frames, so no frame bleeds into
+/// its neighbour.
+/// Colours are averaged in linear light and weighted by coverage, so the
+/// transparent surround never darkens a silhouette's edge.
+pub fn sprite_mipmaps(mut image: Image, cell: UVec2) -> Image {
+    let (w, h) = (image.width() as usize, image.height() as usize);
+    assert!(
+        w % cell.x as usize == 0 && h % cell.y as usize == 0,
+        "whole frames"
+    );
+    let data = image.data.take().expect("decoded image has data");
+    assert_eq!(data.len(), w * h * 4, "RGBA8");
+    let to_linear = |c: u8| (c as f32 / 255.0).powf(2.2);
+    let to_srgb = |c: f32| (c.max(0.0).powf(1.0 / 2.2) * 255.0).round() as u8;
+    // Premultiplied linear colour and coverage.
+    let mut level: Vec<[f32; 4]> = data
+        .chunks_exact(4)
+        .map(|p| {
+            let a = p[3] as f32 / 255.0;
+            [
+                to_linear(p[0]) * a,
+                to_linear(p[1]) * a,
+                to_linear(p[2]) * a,
+                a,
+            ]
+        })
+        .collect();
+    let mut all = data;
+    let (mut lw, mut lh, mut levels) = (w, h, 1);
+    for _ in 0..cell.x.trailing_zeros().min(cell.y.trailing_zeros()) {
+        let (hw, hh) = (lw / 2, lh / 2);
+        level = (0..hw * hh)
+            .map(|i| {
+                let (x, y) = (i % hw * 2, i / hw * 2);
+                let px = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)]
+                    .map(|(x, y)| level[y * lw + x]);
+                core::array::from_fn(|c| px.iter().map(|p| p[c]).sum::<f32>() / 4.0)
+            })
+            .collect();
+        for p in &level {
+            let a = p[3];
+            let un = |c: f32| if a > 0.0 { to_srgb(c / a) } else { 0 };
+            all.extend_from_slice(&[un(p[0]), un(p[1]), un(p[2]), (a * 255.0).round() as u8]);
+        }
+        (lw, lh) = (hw, hh);
+        levels += 1;
+    }
+    image.texture_descriptor.mip_level_count = levels;
+    image.data = Some(all);
+    image
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+
+    fn rgba(w: u32, h: u32, pixels: &[[u8; 4]]) -> Image {
+        Image::new(
+            Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            pixels.concat(),
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+    }
+
+    #[test]
+    fn sprite_mips_stay_inside_their_frames_and_ignore_the_surround() {
+        // Two 2x2 frames side by side: the left one half covered in white
+        // (the rest fully transparent black), the right one solid red.
+        let (clear, white, red) = ([0, 0, 0, 0], [255, 255, 255, 255], [255, 0, 0, 255]);
+        let image = rgba(4, 2, &[white, clear, red, red, clear, white, red, red]);
+        let image = sprite_mipmaps(image, UVec2::splat(2));
+        assert_eq!(image.texture_descriptor.mip_level_count, 2);
+        let data = image.data.unwrap();
+        assert_eq!(data.len(), 4 * 2 * 4 + 2 * 4);
+        let level1 = &data[32..];
+        // Half coverage of pure white: still white, not grey.
+        assert_eq!(&level1[..4], &[255, 255, 255, 128]);
+        // The red frame never picks up the white one beside it.
+        assert_eq!(&level1[4..], &[255, 0, 0, 255]);
+    }
+}

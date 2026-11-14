@@ -2,16 +2,20 @@
 """Pack the creature kits' sprite atlases for the game.
 
 Reads each kit's animation manifest (run tools/extract_asset_kits.py first)
-and its four 128 px direction atlases, and writes:
+and its four 256 px direction atlases (the kit's masters), and writes:
 
     crates/zrpg/assets/creatures/<name>.png   one sheet per creature
     crates/zrpg/src/sheets.rs                 the clip table (generated)
 
-A sheet is 6 columns (frames) x 16 rows of exact 128 x 128 cells: the four
-views (front, back, left, right), each with its four actions in the kit's
-atlas row order (locomotion first, then the three attacks). Cells are copied
-byte for byte from the kit's atlases; nothing is redrawn, mirrored or
-re-fitted, and the shared ground pivot (64, 116) is kept.
+A sheet is 6 columns (frames) x 16 rows of 256 x 160 cells: the four views
+(front, back, left, right), each with its four actions in the kit's atlas row
+order (locomotion first, then the three attacks). Each cell is the kit's
+256 px master frame, copied byte for byte, with the empty band above every
+pose and the margin below the feet trimmed away, so the shared ground pivot
+(128, 232) lands on the cell's bottom edge; nothing is redrawn, mirrored or
+re-fitted. The masters are close to the size a creature one cell ahead takes
+on screen; the game makes the smaller sizes itself (mip levels), so nothing
+is ever enlarged much.
 
 Requires Pillow.
 """
@@ -28,9 +32,12 @@ OUT = ROOT / "crates/zrpg/assets/creatures"
 RUST = ROOT / "crates/zrpg/src/sheets.rs"
 
 VIEWS = ["front", "back", "left", "right"]
-CELL = 128
+CELL = 256
+# The rows of a master frame that are kept: no kit poses above TOP, and the
+# feet stand on the pivot.
+TOP = 72
 FRAMES = 6
-PIVOT = [64, 116]
+PIVOT = [128, 232]
 
 # name -> (manifest, EnemyKind variant, standing height in world units).
 # A wall is 1.0 (2 m); the zombie stands 0.95.
@@ -53,18 +60,19 @@ def load(name, manifest_path):
     path = KITS / manifest_path
     m = json.loads(path.read_text())
     base = path.parent
-    assert m["runtime_size"] == [CELL, CELL], name
+    assert m["master_size"] == [CELL, CELL], name
     frames = m["frames"]
 
     # Actions in atlas row order, taken from where their frames sit.
     rows = {}
     for f in frames.values():
-        assert f["pivot128"] == PIVOT, f"{name}: unexpected pivot"
-        rows.setdefault(f["action"], f["rect128"][1] // CELL)
+        assert f["pivot256"] == PIVOT, f"{name}: unexpected pivot"
+        rows.setdefault(f["action"], f["rect256"][1] // CELL)
     actions = sorted(rows, key=rows.get)
     assert len(actions) == 4, f"{name}: expected four actions"
 
-    sheet = Image.new("RGBA", (CELL * FRAMES, CELL * len(VIEWS) * len(actions)))
+    height = PIVOT[1] - TOP
+    sheet = Image.new("RGBA", (CELL * FRAMES, height * len(VIEWS) * len(actions)))
     atlases = {}
     for v, view in enumerate(VIEWS):
         for a, action in enumerate(actions):
@@ -73,14 +81,18 @@ def load(name, manifest_path):
             for i, key in enumerate(anim["frames"]):
                 f = frames[key]
                 assert f["view"] == view and f["action"] == action
-                atlas = atlases.setdefault(f["atlas128"], Image.open(base / f["atlas128"]).convert("RGBA"))
-                x, y, w, h = f["rect128"]
+                atlas = atlases.setdefault(f["atlas256"], Image.open(base / f["atlas256"]).convert("RGBA"))
+                x, y, w, h = f["rect256"]
                 assert (w, h) == (CELL, CELL)
                 cell = atlas.crop((x, y, x + w, y + h))
                 # The kit says its atlas tiles match the standalone frames.
-                alone = Image.open(base / f["runtime"]).convert("RGBA")
+                alone = Image.open(base / f["master"]).convert("RGBA")
                 assert cell.tobytes() == alone.tobytes(), f"{name}: {key} atlas mismatch"
-                sheet.paste(cell, (i * CELL, (v * len(actions) + a) * CELL))
+                # Trimming must lose nothing: the bands cut away are empty.
+                alpha = cell.getchannel("A")
+                assert alpha.crop((0, 0, CELL, TOP)).getbbox() is None, f"{name}: {key} reaches above the kept rows"
+                assert alpha.crop((0, PIVOT[1], CELL, CELL)).getbbox() is None, f"{name}: {key} reaches below the feet"
+                sheet.paste(cell.crop((0, TOP, CELL, PIVOT[1])), (i * CELL, (v * len(actions) + a) * height))
 
     clips = []
     for action in actions:
@@ -95,10 +107,9 @@ def load(name, manifest_path):
         clips.append((action, fps.pop(), loop.pop(), hit[0] if hit else None))
     assert clips[0][2] and not any(c[2] for c in clips[1:]), f"{name}: locomotion first"
 
-    # Standing body height: front walk frame 0, from the kit's alpha bounds
-    # (256 px masters) halved to the 128 px runtime cells.
+    # Standing body height: front walk frame 0, from the kit's alpha bounds.
     _, top, _, bottom = frames[m["animations"][f"front_{actions[0]}"]["frames"][0]]["alpha_bounds256"]
-    body_px = (bottom - top) / 2
+    body_px = bottom - top
     return sheet, clips, body_px
 
 

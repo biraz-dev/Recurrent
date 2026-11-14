@@ -9,7 +9,7 @@ use crate::enemies::{Clip, Sheet};
 pub const UNDEAD: Sheet = Sheet {
     png: include_bytes!("../assets/creatures/undead.png"),
     height: 0.95,
-    body_px: 61.5,
+    body_px: 123.0,
     locomotion: Clip {
         name: "walk",
         fps: 8.0,
@@ -38,7 +38,7 @@ pub const UNDEAD: Sheet = Sheet {
 pub const SKELETON_WARRIOR: Sheet = Sheet {
     png: include_bytes!("../assets/creatures/skeleton_warrior.png"),
     height: 0.92,
-    body_px: 54.0,
+    body_px: 108.0,
     locomotion: Clip {
         name: "walk",
         fps: 8.0,
@@ -67,7 +67,7 @@ pub const SKELETON_WARRIOR: Sheet = Sheet {
 pub const MUMMY: Sheet = Sheet {
     png: include_bytes!("../assets/creatures/mummy.png"),
     height: 0.95,
-    body_px: 68.0,
+    body_px: 136.0,
     locomotion: Clip {
         name: "walk",
         fps: 8.0,
@@ -96,7 +96,7 @@ pub const MUMMY: Sheet = Sheet {
 pub const ROYAL_MUMMY: Sheet = Sheet {
     png: include_bytes!("../assets/creatures/royal_mummy.png"),
     height: 1.0,
-    body_px: 70.0,
+    body_px: 140.0,
     locomotion: Clip {
         name: "walk",
         fps: 8.0,
@@ -125,7 +125,7 @@ pub const ROYAL_MUMMY: Sheet = Sheet {
 pub const EMBER_SKELETON: Sheet = Sheet {
     png: include_bytes!("../assets/creatures/ember_skeleton.png"),
     height: 0.92,
-    body_px: 63.5,
+    body_px: 127.0,
     locomotion: Clip {
         name: "walk",
         fps: 8.0,
@@ -154,7 +154,7 @@ pub const EMBER_SKELETON: Sheet = Sheet {
 pub const WRAITH: Sheet = Sheet {
     png: include_bytes!("../assets/creatures/wraith.png"),
     height: 1.05,
-    body_px: 74.5,
+    body_px: 149.0,
     locomotion: Clip {
         name: "hover",
         fps: 8.0,
@@ -183,7 +183,7 @@ pub const WRAITH: Sheet = Sheet {
 pub const SKELETON_KNIGHT: Sheet = Sheet {
     png: include_bytes!("../assets/creatures/skeleton_knight.png"),
     height: 0.98,
-    body_px: 57.0,
+    body_px: 114.0,
     locomotion: Clip {
         name: "walk",
         fps: 8.0,
@@ -212,7 +212,7 @@ pub const SKELETON_KNIGHT: Sheet = Sheet {
 pub const INNER_DEMON: Sheet = Sheet {
     png: include_bytes!("../assets/creatures/inner_demon.png"),
     height: 0.95,
-    body_px: 56.5,
+    body_px: 113.0,
     locomotion: Clip {
         name: "walk",
         fps: 8.0,
@@ -241,7 +241,7 @@ pub const INNER_DEMON: Sheet = Sheet {
 pub const DEMON_KNIGHT: Sheet = Sheet {
     png: include_bytes!("../assets/creatures/demon_knight.png"),
     height: 1.12,
-    body_px: 62.0,
+    body_px: 124.0,
     locomotion: Clip {
         name: "walk",
         fps: 8.0,
