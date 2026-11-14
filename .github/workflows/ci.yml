@@ -48,6 +48,29 @@ jobs:
         with:
           name: zrpg-web
           path: target/web
+      # Play the build in a headless browser before Pages can publish it
+      # (the pages job needs this job): a page that errors, never starts or
+      # stays blank fails here. Desktop size only, to keep this quick;
+      # scripts/web-check.js --phone --touch checks the phone layouts.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Playwright and its Chromium (pinned)
+        run: |
+          npm install --no-save --no-package-lock playwright@1.63.0
+          npx playwright install --with-deps --only-shell chromium
+      - name: Check the page in a browser
+        timeout-minutes: 10
+        run: |
+          python3 -m http.server 8123 --directory target/web >/dev/null 2>&1 &
+          for _ in $(seq 1 40); do curl -sf -o /dev/null http://localhost:8123/ && break; sleep 0.25; done
+          mkdir -p web-check
+          node scripts/web-check.js web-check 'seed=5'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-check
+          path: web-check
 
   android:
     name: Android APK

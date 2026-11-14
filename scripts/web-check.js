@@ -1,46 +1,236 @@
-// Load the web build in headless Chromium (software WebGL2), play a few
-// moves, save two screenshots and report console errors.
+// Load the web build in headless Chromium (software WebGL2), wait until the
+// game draws, play a few moves and save screenshots. Exits 1 if the page
+// logged an error, never started, or shows a blank view once started.
 //
-//   node scripts/web-check.js OUT_DIR [URL_QUERY] [BASE_URL]
+//   node scripts/web-check.js OUT_DIR [URL_QUERY] [BASE_URL] [--phone] [--touch] [--timeout=SECONDS]
 //
 // Serve target/web first (scripts/build-web.sh prints how), e.g.
 // `python3 -m http.server 8123 -d target/web`. URL_QUERY is appended to the
 // page URL, e.g. 'seed=5' or 'seed=5&auto', after 'awake', which keeps the
 // game going whatever the headless browser does with focus or sight (else
 // it would pause). BASE_URL defaults to http://localhost:8123/. Needs
-// Playwright (npm i playwright); CI does not run this. Exits 1 if the page
-// logged any error.
+// Playwright (npm i playwright). CI runs it (desktop only) before every
+// Pages deploy.
+//
+//   --phone      also load the page as a phone, landscape (844x390) and
+//                portrait (390x844): the thumb buttons must be there, at
+//                least 48 CSS px, and clear of the middle of the view
+//   --touch      with --phone, also press them: a forward press must move
+//                the view, and attack must work while forward is held
+//   --timeout=S  how long the game may take to draw (default 120 s)
+//
+// Screenshots: web-0.png (started), web-1.png (after W, W, Space), and
+// web-landscape-*.png and web-portrait-*.png with --phone.
 const { chromium } = require('playwright');
 
-(async () => {
-  const [out, query = '', base = 'http://localhost:8123/'] = process.argv.slice(2);
-  if (!out) {
-    console.error('usage: node scripts/web-check.js OUT_DIR [URL_QUERY] [BASE_URL]');
-    process.exit(2);
+const argv = process.argv.slice(2);
+const flags = argv.filter((a) => a.startsWith('--'));
+const [out, query = '', base = 'http://localhost:8123/'] = argv.filter((a) => !a.startsWith('--'));
+const known = /^--(phone|touch|timeout=\d+)$/;
+if (!out || flags.some((f) => !known.test(f))) {
+  console.error('usage: node scripts/web-check.js OUT_DIR [URL_QUERY] [BASE_URL] [--phone] [--touch] [--timeout=SECONDS]');
+  process.exit(2);
+}
+const touchChecks = flags.includes('--touch');
+const phones = flags.includes('--phone') || touchChecks;
+const timeout = 1000 * Number((flags.find((f) => f.startsWith('--timeout=')) || '=120').split('=')[1]);
+
+const phone = { isMobile: true, hasTouch: true, deviceScaleFactor: 3 };
+const views = [
+  { name: 'desktop', prefix: 'web', opts: { viewport: { width: 1280, height: 720 } } },
+  ...(phones
+    ? [
+        { name: 'landscape', prefix: 'web-landscape', touch: true, opts: { ...phone, viewport: { width: 844, height: 390 } } },
+        { name: 'portrait', prefix: 'web-portrait', touch: true, opts: { ...phone, viewport: { width: 390, height: 844 } } },
+      ]
+    : []),
+];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Pixel statistics of a screenshot region, worked out in a blank page:
+// the share of the most common colour (16 levels per channel), and the mean
+// difference from a second screenshot (0-255).
+async function measure(helper, png, rect, other) {
+  return helper.evaluate(
+    async ({ a, b, rect }) => {
+      const pixels = async (b64) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await img.decode();
+        const c = document.createElement('canvas');
+        c.width = rect.w;
+        c.height = rect.h;
+        const g = c.getContext('2d');
+        g.drawImage(img, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
+        return g.getImageData(0, 0, rect.w, rect.h).data;
+      };
+      const p = await pixels(a);
+      const q = b && (await pixels(b));
+      const counts = new Map();
+      let diff = 0;
+      for (let i = 0; i < p.length; i += 4) {
+        const k = ((p[i] >> 4) << 8) | ((p[i + 1] >> 4) << 4) | (p[i + 2] >> 4);
+        counts.set(k, (counts.get(k) || 0) + 1);
+        if (q) diff += Math.abs(p[i] - q[i]) + Math.abs(p[i + 1] - q[i + 1]) + Math.abs(p[i + 2] - q[i + 2]);
+      }
+      const n = p.length / 4;
+      return { dominant: Math.max(...counts.values()) / n, diff: q ? diff / (3 * n) : 0 };
+    },
+    { a: png.toString('base64'), b: other ? other.toString('base64') : null, rect },
+  );
+}
+
+// Where the game's 320x240 picture sits: whole-pixel scaled and centred in
+// the canvas (crates/zrpg/src/screen.rs), with the thumbs' places.
+const layout = () => {
+  const c = document.getElementById('zrpg');
+  const r = c.getBoundingClientRect();
+  const fit = Math.min(c.width / 320, c.height / 240);
+  const s = (fit >= 1 ? Math.floor(fit) : fit) * (r.width / c.width);
+  const view = {
+    x: Math.round(r.x + (r.width - 320 * s) / 2),
+    y: Math.round(r.y + (r.height - 240 * s) / 2),
+    w: Math.round(320 * s),
+    h: Math.round(240 * s),
+  };
+  const touch = document.getElementById('touch');
+  const buttons = [...document.querySelectorAll('#touch [data-code]')].map((b) => {
+    const box = b.getBoundingClientRect();
+    return { code: b.dataset.code, x: box.x + box.width / 2, y: box.y + box.height / 2, w: box.width, h: box.height };
+  });
+  const hit = (x, y) => document.elementFromPoint(x, y) === c;
+  return {
+    view,
+    buttons,
+    touchShown: !!touch && !touch.hidden,
+    clear: hit(view.x + view.w / 2, view.y + view.h / 2) && hit(view.x + view.w / 2, view.y + view.h * 0.85),
+  };
+};
+
+async function check(browser, helper, { name, prefix, touch, opts }) {
+  const problems = [];
+  const context = await browser.newContext(opts);
+  const page = await context.newPage();
+  page.on('console', (m) => {
+    const text = m.text();
+    if (m.type() === 'error' || /panic|ERROR/.test(text)) problems.push(`console: ${text.slice(0, 300)}`);
+    if (name === 'desktop' && text.startsWith('ZRPG build')) console.log(text);
+  });
+  page.on('pageerror', (e) => problems.push(`page error: ${e.message.slice(0, 300)}`));
+  const t0 = Date.now();
+  await page.goto(base + '?' + ['awake', query].filter(Boolean).join('&'));
+
+  // The page reports its state on window.zrpg: loading, starting, running
+  // (the game has drawn and the loading card is gone) or error.
+  const state = await page
+    .waitForFunction(() => window.zrpg && /^(running|error)$/.test(window.zrpg.state) && window.zrpg.state, null, {
+      timeout,
+      polling: 250,
+    })
+    .then((h) => h.jsonValue())
+    .catch(() => 'timeout');
+  const seconds = ((Date.now() - t0) / 1000).toFixed(1);
+  const status = await page.evaluate(() => ({
+    error: window.zrpg && window.zrpg.error,
+    firstFrame: window.zrpg && window.zrpg.firstFrame,
+    note: (document.getElementById('note') || {}).textContent,
+  }));
+  if (state === 'timeout') problems.push(`the game did not start within ${timeout / 1000} s (card: "${status.note}")`);
+  else if (state === 'error') problems.push(`the page shows an error: ${status.error}`);
+  else if (!status.firstFrame) problems.push('the page gave up waiting to see the game draw');
+  await sleep(2000); // the card fades out; let a few frames settle
+  const first = await page.screenshot({ path: `${out}/${prefix}-0.png`, scale: 'css' });
+
+  if (state === 'running') {
+    const where = await page.evaluate(layout);
+    const area = { x: where.view.x + 4, y: where.view.y + 4, w: where.view.w - 8, h: where.view.h - 8 };
+    const { dominant } = await measure(helper, first, area);
+    console.log(`${name}: running after ${seconds} s; one colour covers ${(100 * dominant).toFixed(0)}% of the view`);
+    if (dominant > 0.9) problems.push(`the view is blank (${(100 * dominant).toFixed(0)}% one colour)`);
+
+    if (!touch) {
+      await page.keyboard.press('KeyW');
+      await sleep(600);
+      await page.keyboard.press('KeyW');
+      await sleep(600);
+      await page.keyboard.press('Space');
+      await sleep(150);
+      await page.screenshot({ path: `${out}/${prefix}-1.png`, scale: 'css' });
+    } else {
+      if (!where.touchShown) problems.push('the thumb buttons are not shown on a touch screen');
+      const small = where.buttons.filter((b) => b.w < 48 || b.h < 48).map((b) => b.code);
+      if (small.length) problems.push(`thumb buttons under 48 px: ${small.join(', ')}`);
+      if (!where.clear) problems.push('thumb buttons cover the middle of the view');
+      if (touchChecks && where.touchShown) await pressThumbs(context, page, helper, where, area, prefix, problems);
+    }
   }
+  await context.close();
+  return problems.map((p) => `${name}: ${p}`);
+}
+
+// Real touches through the DevTools protocol, one finger or two.
+async function pressThumbs(context, page, helper, where, area, prefix, problems) {
+  const cdp = await context.newCDPSession(page);
+  const at = (code, id = 0) => {
+    const b = where.buttons.find((x) => x.code === code);
+    return { x: b.x, y: b.y, id };
+  };
+  const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points });
+  await page.evaluate(() => {
+    window.checkKeys = [];
+    const c = document.getElementById('zrpg');
+    for (const t of ['keydown', 'keyup']) c.addEventListener(t, (e) => window.checkKeys.push(`${t} ${e.code}`));
+  });
+
+  // The keys must reach the game: a step forward (or, facing a wall, a
+  // turn) changes the view far more than idle frames do.
+  const a = await page.screenshot({ scale: 'css' });
+  await sleep(800);
+  let before = await page.screenshot({ scale: 'css' });
+  const idle = (await measure(helper, a, area, before)).diff;
+  const enough = (diff) => diff > Math.max(8, 2.5 * idle);
+  let moved = 0;
+  let press = '';
+  for (press of ['forward', 'turn right']) {
+    const code = press === 'forward' ? 'KeyW' : 'KeyE';
+    await touch('touchStart', [at(code)]);
+    await sleep(300);
+    await touch('touchEnd', [at(code)]);
+    await sleep(1000);
+    const after = await page.screenshot({ path: `${out}/${prefix}-1.png`, scale: 'css' });
+    moved = (await measure(helper, before, area, after)).diff;
+    if (enough(moved)) break;
+    before = after;
+  }
+  console.log(`  thumbs: idle frames differ by ${idle.toFixed(1)}, a ${press} press by ${moved.toFixed(1)}`);
+  if (!enough(moved)) problems.push('the view did not move when the thumb buttons were pressed');
+
+  // Two fingers: hold forward, tap attack, let go of forward last.
+  await page.evaluate(() => { window.checkKeys.length = 0; });
+  await touch('touchStart', [at('KeyW', 0)]);
+  await sleep(200);
+  await touch('touchStart', [at('KeyW', 0), at('Space', 1)]);
+  await sleep(120);
+  await page.screenshot({ path: `${out}/${prefix}-2.png`, scale: 'css' });
+  await touch('touchEnd', [at('Space', 1)]);
+  await sleep(200);
+  await touch('touchEnd', [at('KeyW', 0)]);
+  await sleep(200);
+  const keys = (await page.evaluate(() => window.checkKeys)).join(', ');
+  const want = 'keydown KeyW, keydown Space, keyup Space, keyup KeyW';
+  console.log(`  two fingers: ${keys}`);
+  if (keys !== want) problems.push(`two-finger press sent "${keys}", wanted "${want}"`);
+}
+
+(async () => {
   const browser = await chromium.launch({
     args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
   });
-  const page = await browser.newPage({ viewport: { width: 960, height: 720 } });
-  const errors = [];
-  page.on('console', (m) => {
-    if (m.type() === 'error' || /panic|ERROR/.test(m.text())) errors.push(m.text().slice(0, 300));
-  });
-  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message.slice(0, 300)));
-  await page.goto(base + '?' + ['awake', query].filter(Boolean).join('&'));
-  // Software WebGL is slow: give the wasm time to load and the first floor
-  // time to build.
-  await page.waitForTimeout(25000);
-  await page.screenshot({ path: `${out}/web-0.png` });
-  await page.keyboard.press('KeyW');
-  await page.waitForTimeout(600);
-  await page.keyboard.press('KeyW');
-  await page.waitForTimeout(600);
-  await page.keyboard.press('Space');
-  await page.waitForTimeout(150);
-  await page.screenshot({ path: `${out}/web-1.png` });
-  console.log('errors:', errors.length);
-  errors.slice(0, 8).forEach((e) => console.log(e));
+  const helper = await browser.newPage();
+  const problems = [];
+  for (const view of views) problems.push(...(await check(browser, helper, view)));
   await browser.close();
-  process.exit(errors.length ? 1 : 0);
+  console.log(problems.length ? `FAILED (${problems.length}):` : 'OK');
+  problems.slice(0, 12).forEach((p) => console.log(`  ${p}`));
+  process.exit(problems.length ? 1 : 0);
 })();
