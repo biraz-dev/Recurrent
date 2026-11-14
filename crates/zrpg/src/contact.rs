@@ -258,7 +258,7 @@ mod tests {
         // the pool stays on the ground, wider and fainter.
         let (place, strength) = pool_under(&shadow, Vec3::new(4.5, 0.2, 7.5), 0.0);
         assert_eq!(place.translation.y, LIFT);
-        assert!(place.scale.x > 0.6 && strength < 0.8 && strength >= 0.5);
+        assert!(place.scale.x > 0.6 && (0.5..0.8).contains(&strength));
         // On raised ground it lies on that ground.
         let (place, _) = pool_under(&shadow, Vec3::new(1.0, 0.4, 1.0), 0.4);
         assert!((place.translation.y - (0.4 + LIFT)).abs() < 1e-6);

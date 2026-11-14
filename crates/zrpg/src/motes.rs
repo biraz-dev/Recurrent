@@ -339,7 +339,7 @@ fn kindle(
         };
         for j in 0..dust.count as u64 {
             let h = |k: u64| {
-                (zrpg_core::rng::mix64((i as u64) << 32 | j * 9 + k) % 10_000) as f32 / 10_000.0
+                (zrpg_core::rng::mix64(((i as u64) << 32) | (j * 9 + k)) % 10_000) as f32 / 10_000.0
             };
             let mote = LitMote {
                 axis: cell_center(fixture.cell),

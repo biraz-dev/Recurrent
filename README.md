@@ -405,6 +405,20 @@ the torchlight, gilded dust in the tombs, falling ash in the fallen keep,
 embers rising in the ember deep, pale wisps in the haunted halls.
 `cargo run -p zrpg --example tour` visits the first floor of every stage.
 
+The stages are built for depth (`crates/zrpg/src/depth.rs`): ribs cross
+their ceilings every two cells down a corridor, at every corridor mouth and
+at intervals across rooms, each stage in its own form (timber joists on
+posts in the fallen keep, round stone ribs in the crypt, slender pointed
+ones in the haunted halls, heavy lintels on battered piers in the tombs,
+rough rock in the catacombs, basalt teeth in the ember deep), and a few
+niches, burial shelves and barred grates are set into the walls. Shade is
+baked where surfaces meet, soot above every flame, grime low on the walls.
+Creatures stand in a soft pool of shade (`contact.rs`), low mist lies on
+the floors of the damp stages and a veil of heat in the ember deep
+(`mist.rs`), dust glitters in moonbeams and under lanterns, and down there
+the torch in your hand is hooded: it lights what is ahead of you and leaves
+the walls beside you dark, a frame to look through.
+
 ## Status
 
 Vertical Slice 0.1 is complete; since then: web and Android builds, auto mode,
