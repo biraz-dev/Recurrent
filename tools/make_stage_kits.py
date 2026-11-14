@@ -11,7 +11,9 @@ art/kits). For each stage, in Theme::ALL order, it takes that kit's four
 theme-manifest's low-memory bindings, i.e. the tiling *_repeat_* files for
 wall and ground), and writes:
 
-    crates/zrpg/assets/stages/<id>/<role>.png   the kit's textures, unchanged
+    crates/zrpg/assets/stages/<id>/<role>.png   the kit's textures, unchanged,
+                                                but for the walls and grounds of
+                                                the kits in CALM, calmed (below)
                                                 (a kit already in the dream pool
                                                 is checked identical and reused)
     crates/zrpg/assets/stages/<id>/arch.png     the stairs' arch: the kit's wall
@@ -30,6 +32,19 @@ and prints, per stage, which band of which texture the trims use (with the
 structure texture's wrap ratio: how much worse its left and right edges meet
 than its neighbouring pixels do), and brightness gains that would bring each
 surface to today's levels.
+
+Calming. Three kits paint their walls and grounds as one-texel speckle,
+nearly every texel a colour of its own; at 320 x 240 that reads as static and
+crawls as you step. Their textures are repainted in patches (`calm`): a
+Kuwahara filter (radius 1) gathers the speckle into patches with clean
+edges; the brightest of the kit's own flecks (embers, bone chips, mineral
+veins) come back as two-texel dabs, enough to win back a third of the light
+the filter took; a gain gives each texture back its mean colour, so lights
+and grades tuned to it still hold; then each kit is painted from one
+palette of 24 colours, and any texel left on its own joins its neighbours.
+Every patch is two texels or more, and the noise (each texel's luma against
+its 3 x 3 mean) falls by 40 to 55%. The kits' material manifests ask for
+diffuse colour only, which this keeps; their walls and grounds still tile.
 
 Diffuse art only: no normal, ORM, height or emission maps are derived from
 the kits' colours (the kit contract). The output is deterministic: a second
@@ -78,6 +93,22 @@ TARGETS = {"wall": 0.157, "ground": 0.112, "trim": 0.185, "ceiling": 0.071, "sta
 # The lava vents' rock: a kit and the slot whose original (bounded, not
 # tiling) 128 px surface they show.
 VENT = ("volcanic-wildlands", "ground")
+# The kits whose walls and grounds are calmed (see the top): the Catacombs',
+# the Tombs' and the Ember Deep's.
+CALM = ("bone-cavern", "desert-life-sanctuary", "volcanic-wildlands")
+CALM_ROLES = ("wall", "ground")
+# How much of the light the Kuwahara filter takes comes back as highlight
+# dabs (the rest by a gain), and how many colours a calmed kit is painted in.
+DAB_SHARE = 0.35
+PALETTE = 24
+# Palettes weigh colour this many times more than lightness, so a kit's few
+# saturated flecks keep colours of their own.
+CHROMA_WEIGHT = 2.0
+# Kits whose trims read their band from the wall, whatever the structure's
+# wrap: the bone cavern's rib bone runs in long warm striations, which along
+# a trim read as a wooden beam.
+TRIM_FROM_WALL = ("bone-cavern",)
+LUMA = np.array([0.2126, 0.7152, 0.0722])
 
 
 def load(path: Path) -> np.ndarray:
@@ -106,6 +137,164 @@ def save_png(image: Image.Image, path: Path) -> None:
         if old.mode == image.mode and old.size == image.size and old.tobytes() == image.tobytes():
             return
     image.save(path, optimize=True)
+
+
+def to_srgb(c: np.ndarray) -> np.ndarray:
+    c = np.clip(c, 0.0, 1.0)
+    return np.where(c <= 0.0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - 0.055)
+
+
+def shifted(a: np.ndarray, dy: int, dx: int) -> np.ndarray:
+    """`a` moved by (dy, dx), wrapping round: the textures tile."""
+    return np.roll(np.roll(a, dy, 0), dx, 1)
+
+
+def kuwahara(a: np.ndarray) -> np.ndarray:
+    """Each texel (sRGB, 0 to 1) takes the mean of whichever of the four 2 x 2
+    windows it is a corner of has the least spread of luma: flat patches
+    with clean edges (radius 1)."""
+    l = a @ LUMA
+    best_var, out = None, None
+    for qy in (-1, 1):
+        for qx in (-1, 1):
+            shifts = [(dy, dx) for dy in (0, qy) for dx in (0, qx)]
+            mean = sum(shifted(a, -dy, -dx) for dy, dx in shifts) / 4
+            ls = [shifted(l, -dy, -dx) for dy, dx in shifts]
+            var = np.var(ls, axis=0)
+            if best_var is None:
+                best_var, out = var, mean
+            else:
+                take = var < best_var
+                best_var = np.where(take, var, best_var)
+                out = np.where(take[..., None], mean, out)
+    return out
+
+
+def median5(a: np.ndarray) -> np.ndarray:
+    """Each texel takes the colour of the middle texel by luma of the 5 x 5
+    around it: the local ground a fleck stands out from."""
+    stack = np.stack([shifted(a, dy, dx) for dy in range(-2, 3) for dx in range(-2, 3)])
+    order = np.argsort(stack @ LUMA, axis=0, kind="stable")[len(stack) // 2]
+    h, w = a.shape[:2]
+    return stack[order, np.arange(h)[:, None], np.arange(w)[None, :]]
+
+
+def dabs(orig: np.ndarray, base: np.ndarray) -> np.ndarray:
+    """Put the original's brightest flecks back into `base` as two-texel
+    dabs (each with its brightest neighbour), the brightest above its
+    ground first, none touching another, until DAB_SHARE of the light the
+    filter took is back."""
+    h, w = base.shape[:2]
+    lum_o, out = linear(orig * 255) @ LUMA, base.copy()
+    lum = linear(out * 255) @ LUMA
+    mean = lum.mean()
+    target = mean + (lum_o.mean() - mean) * DAB_SHARE
+    above = lum_o - linear(median5(orig) * 255) @ LUMA
+    taken = np.zeros((h, w), bool)
+    for flat in np.argsort(-above, axis=None, kind="stable"):
+        y, x = divmod(int(flat), w)
+        if above[y, x] <= 0 or mean >= target:
+            break
+        if taken[np.ix_([(y + d) % h for d in (-1, 0, 1)], [(x + d) % w for d in (-1, 0, 1)])].any():
+            continue
+        dy, dx = max(((0, 1), (0, -1), (1, 0), (-1, 0)), key=lambda d: lum_o[(y + d[0]) % h, (x + d[1]) % w])
+        for yy, xx in ((y, x), ((y + dy) % h, (x + dx) % w)):
+            mean += (lum_o[y, x] - lum[yy, xx]) / (h * w)
+            lum[yy, xx] = lum_o[y, x]
+            out[yy, xx] = orig[y, x]
+            taken[yy, xx] = True
+    return out
+
+
+def with_mean_of(orig: np.ndarray, a: np.ndarray) -> np.ndarray:
+    """`a` brought, by a gain per channel in linear light, to `orig`'s mean
+    colour."""
+    lo, la = linear(orig * 255), linear(a * 255)
+    gain = lo.reshape(-1, 3).mean(0) / np.maximum(la.reshape(-1, 3).mean(0), 1e-9)
+    return to_srgb(la * gain)
+
+
+def oklab(rgb: np.ndarray) -> np.ndarray:
+    lms = np.cbrt(linear(rgb * 255) @ np.array([
+        [0.4122214708, 0.5363325363, 0.0514459929],
+        [0.2119034982, 0.6806995451, 0.1073969566],
+        [0.0883024619, 0.2817188376, 0.6299787005],
+    ]).T)
+    return lms @ np.array([
+        [0.2104542553, 0.7936177850, -0.0040720468],
+        [1.9779984951, -2.4285922050, 0.4505937099],
+        [0.0259040371, 0.7827717662, -0.8086757660],
+    ]).T
+
+
+def weighted(rgb: np.ndarray) -> np.ndarray:
+    """Colours as OKLab, colour weighed CHROMA_WEIGHT times lightness."""
+    return oklab(rgb) * np.array([1.0, CHROMA_WEIGHT, CHROMA_WEIGHT])
+
+
+def palette(pixels: np.ndarray) -> np.ndarray:
+    """PALETTE colours for `pixels` (n x 3, sRGB 0 to 1): spread out from the
+    mean colour (each next one the colour furthest from those chosen, so the
+    rare flecks get theirs), settled by Lloyd's iterations, each the mean of
+    its texels in linear light."""
+    lab = weighted(pixels)
+    uniq, counts = np.unique(np.round(lab, 6), axis=0, return_counts=True)
+    mean = (uniq * counts[:, None]).sum(0) / counts.sum()
+    centres = [uniq[int(((uniq - mean) ** 2).sum(1).argmin())]]
+    far = ((uniq - centres[0]) ** 2).sum(1)
+    while len(centres) < PALETTE:
+        centres.append(uniq[int(far.argmax())])
+        far = np.minimum(far, ((uniq - centres[-1]) ** 2).sum(1))
+    centres = np.array(centres)
+    for _ in range(60):
+        nearest = ((uniq[:, None, :] - centres[None]) ** 2).sum(2).argmin(1)
+        moved = np.array([
+            (uniq[nearest == j] * counts[nearest == j, None]).sum(0) / counts[nearest == j].sum()
+            if (nearest == j).any() else centres[j]
+            for j in range(PALETTE)
+        ])
+        if np.allclose(moved, centres, atol=1e-9):
+            break
+        centres = moved
+    nearest = ((lab[:, None, :] - centres[None]) ** 2).sum(2).argmin(1)
+    lin = linear(pixels * 255)
+    return np.array([to_srgb(lin[nearest == j].mean(0)) if (nearest == j).any() else np.zeros(3) for j in range(PALETTE)])
+
+
+def paint(a: np.ndarray, pal: np.ndarray) -> np.ndarray:
+    """`a` in `pal`'s colours (indices), and any texel that matches none of
+    its four neighbours joined to the colour most of its eight are."""
+    pl = weighted(pal)
+    idx = ((weighted(a.reshape(-1, 3))[:, None, :] - pl[None]) ** 2).sum(2).argmin(1).reshape(a.shape[:2])
+    n4 = [shifted(idx, dy, dx) for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0))]
+    alone = ~np.any([n == idx for n in n4], axis=0)
+    n8 = np.stack([shifted(idx, dy, dx) for dy in (-1, 0, 1) for dx in (-1, 0, 1) if dy or dx])
+    out = idx.copy()
+    for y, x in zip(*np.nonzero(alone)):
+        values, counts = np.unique(n8[:, y, x], return_counts=True)
+        out[y, x] = values[np.argmax(counts)]
+    return out
+
+
+def calm(textures: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """A kit's walls and grounds (sRGB, 0 to 255) repainted in patches, in one
+    palette (see the top)."""
+    srgb = {r: textures[r] / 255 for r in CALM_ROLES}
+    made = {r: with_mean_of(a, dabs(a, kuwahara(a))) for r, a in srgb.items()}
+    pal = palette(np.concatenate([made[r].reshape(-1, 3) for r in CALM_ROLES]))
+    idx = {r: paint(made[r], pal) for r in CALM_ROLES}
+    # One gain for the palette brings the kit's calmed surfaces, together,
+    # back to their mean light as painted.
+    mean = lambda colours: np.mean([linear(colours[r]).reshape(-1, 3).mean(0) for r in CALM_ROLES], axis=0)  # noqa: E731
+    gain = mean(textures) / np.maximum(mean({r: pal[idx[r]] * 255 for r in CALM_ROLES}), 1e-9)
+    pal = to_srgb(linear(pal * 255) * gain)
+    return {r: np.round(pal[idx[r]] * 255).astype(np.uint8) for r in CALM_ROLES}
+
+
+def noise(a: np.ndarray) -> float:
+    """Mean |luma - 3 x 3 mean luma| of a tiling texture (sRGB, 0 to 255)."""
+    l = (a / 255) @ [0.299, 0.587, 0.114]
+    return float(np.abs(l - sum(shifted(l, dy, dx) for dy in (-1, 0, 1) for dx in (-1, 0, 1)) / 9).mean())
 
 
 def arch(wall: np.ndarray, struct: np.ndarray) -> np.ndarray:
@@ -216,6 +405,9 @@ def main() -> None:
                 assert im.size == (SIZE, SIZE), (kid, role, im.size)
             files[role] = path
         pooled = kid in POOL
+        assert not (pooled and kid in CALM), f"{kid}: the dreams share its textures as painted"
+        painted = {r: load(files[r]) for r in ROLES}
+        calmed = calm(painted) if kid in CALM else {}
         if pooled:
             # Already embedded for the dreams: the very same files, reused.
             for role in ROLES:
@@ -225,12 +417,16 @@ def main() -> None:
             for role in ROLES:
                 dst = OUT / f"{kid}/{role}.png"
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                if not (dst.exists() and filecmp.cmp(files[role], dst, shallow=False)):
+                if role in calmed:
+                    save_png(Image.fromarray(calmed[role]), dst)
+                elif not (dst.exists() and filecmp.cmp(files[role], dst, shallow=False)):
                     shutil.copyfile(files[role], dst)
-        wall, ground, structure, detail = (load(files[r]) for r in ROLES)
+        for role, a in calmed.items():
+            print(f"{theme:10s} {kid:22s} {role} calmed: noise {noise(painted[role]):.3f} -> {noise(a.astype(float)):.3f}")
+        wall, ground, structure, detail = ({**painted, **calmed}[r].astype(float) for r in ROLES)
         save_png(Image.fromarray(arch(wall, structure)), OUT / f"{kid}/arch.png")
         band, ratio = best_band(structure)
-        from_wall = ratio > WRAP_LIMIT
+        from_wall = ratio > WRAP_LIMIT or kid in TRIM_FROM_WALL
         if from_wall:
             band = busiest_band(wall)
         kits.append((theme, kid, pooled, band, from_wall))
@@ -244,6 +440,7 @@ def main() -> None:
             "wall-as-ceiling": TARGETS["ceiling"] / luminance(wall),
             "structure-as-ceiling": TARGETS["ceiling"] / luminance(structure),
             "structure-as-stairs": TARGETS["stairs"] / luminance(structure),
+            "ground-as-stairs": TARGETS["stairs"] / luminance(ground),
         }
         trims = "wall band" if from_wall else "structure band"
         print(f"{theme:10s} {kid:22s} trims: {trims} at V {band:.3f} (structure wrap ratio {ratio:.2f})")
@@ -284,7 +481,8 @@ pub struct StageKit {{
     /// The bottom V of the band the trims show (they span TRIM_SPAN above it).
     pub trim_band: f32,
     /// The band comes from the wall texture: the structure's edges would
-    /// meet with a seam on every cell.
+    /// meet with a seam on every cell, or its look along a trim belies it
+    /// (the bone cavern's rib bone read as a wooden beam).
     pub trim_from_wall: bool,
 }}
 

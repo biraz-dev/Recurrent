@@ -14,7 +14,8 @@ pub struct StageKit {
     /// The bottom V of the band the trims show (they span TRIM_SPAN above it).
     pub trim_band: f32,
     /// The band comes from the wall texture: the structure's edges would
-    /// meet with a seam on every cell.
+    /// meet with a seam on every cell, or its look along a trim belies it
+    /// (the bone cavern's rib bone read as a wooden beam).
     pub trim_from_wall: bool,
 }
 
@@ -64,8 +65,8 @@ pub const KITS: [StageKit; 6] = [
             include_bytes!("../assets/stages/bone-cavern/detail.png"),
         ],
         arch: include_bytes!("../assets/stages/bone-cavern/arch.png"),
-        trim_band: 0.2031,
-        trim_from_wall: false,
+        trim_band: 0.7656,
+        trim_from_wall: true,
     },
     // Theme::Tombs
     StageKit {

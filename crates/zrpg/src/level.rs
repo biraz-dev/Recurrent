@@ -117,8 +117,10 @@ impl Dressing {
         match theme {
             // Damp burial vaults: frieze panels, ferns and vines.
             Theme::Crypt => kit(0.2, 0.1, 0.2, 0.3, 0.18, 0.1),
-            // Bone-lined tunnels: ribs of bone, little grows.
-            Theme::Catacombs => kit(0.15, 0.3, 0.15, 0.05, 0.03, 0.1),
+            // Tunnels of teal rock, a stretch of pale rib bone set into a
+            // wall here and there (more of it read as a timber-lined mine),
+            // little grows.
+            Theme::Catacombs => kit(0.15, 0.1, 0.15, 0.05, 0.03, 0.1),
             // Sealed royal tombs: gilded panels, well lit.
             Theme::Tombs => kit(0.3, 0.08, 0.15, 0.03, 0.02, 0.16),
             // Hot, cracked depths: bare, many fires.
@@ -190,21 +192,26 @@ const STYLES: [SkinStyle; 6] = [
         ground_glow: 0.0,
         foliage: Color::WHITE,
     },
-    // Catacombs: deep teal rock, teal tiles with ivory inlay, rib bone.
+    // Catacombs: deep teal rock, teal tiles with ivory inlay, rib bone. The
+    // bone's long warm striations read as wooden planks, so it keeps to a
+    // few walls, bleached toward ivory; the trims run in the rock (the
+    // kit's trim band is the wall's) and the steps are the floor's tiles;
+    // the carved bone plaques set into the floor are dimmed and bleached
+    // so they no longer read as wooden hatches.
     SkinStyle {
         ceiling: Role::Wall,
-        stairs: Role::Structure,
+        stairs: Role::Ground,
         gain: Gains {
             wall: 1.47,
             ground: 1.06,
             structure: 0.62,
-            detail: 0.6,
-            trim: 0.67,
+            detail: 0.42,
+            trim: 1.59,
             ceiling: 0.99,
-            stairs: 0.64,
+            stairs: 1.31,
         },
         roughness: [0.9, 0.75, 0.7, 0.75],
-        saturation: [0.8, 0.9, 1.0, 1.0],
+        saturation: [0.8, 0.9, 0.5, 0.65],
         ground_glow: 0.0,
         foliage: Color::srgb(0.9, 0.88, 0.7),
     },
