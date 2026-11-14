@@ -76,12 +76,24 @@ pub const FOG: FogFalloff = FogFalloff::ExponentialSquared { density: 0.26 };
 /// A standard PBR material with depth grading on top.
 pub type GradedMaterial = ExtendedMaterial<StandardMaterial, DepthGrade>;
 
-/// The torch in your hand: how bright it burns and how far it reaches.
+/// The torch in your hand: how bright it burns, how far it reaches, and
+/// where it is held, from your eyes (x right, y up, z back).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HandTorch {
     pub lumens: f32,
     pub range: f32,
+    pub held_at: Vec3,
 }
+
+/// Held low, to the right and a little ahead, so it lights the floor and
+/// the walls beside you, not the ceiling above, and rakes across what is in
+/// front rather than hitting it flat.
+const HELD_RIGHT: Vec3 = Vec3::new(0.28, -0.15, -0.28);
+/// In the stages, held lower and nearer the middle, at the chest: a weak,
+/// low fill. A torch at your right hand stood a fifth of a cell from the
+/// wall beside you in every corridor, so that wall was the brightest thing
+/// in view; the light worth looking at is the rig's.
+const HELD_AT_CHEST: Vec3 = Vec3::new(0.1, -0.2, -0.3);
 
 /// Everything about how a place looks at a distance, and how it is lit
 /// when no torch is near.
@@ -128,6 +140,7 @@ impl Look {
         hand_torch: HandTorch {
             lumens: 6000.0,
             range: 4.5,
+            held_at: HELD_RIGHT,
         },
         sun_glow: Color::NONE,
         sun_glow_exponent: 8.0,
@@ -162,6 +175,7 @@ impl Look {
         hand_torch: HandTorch {
             lumens: 3000.0,
             range: 4.0,
+            held_at: HELD_RIGHT,
         },
         // The sun stands about 51 degrees up, so a tight glow would never
         // show at eye level.
@@ -193,6 +207,7 @@ impl Look {
         hand_torch: HandTorch {
             lumens: 4500.0,
             range: 3.2,
+            held_at: HELD_RIGHT,
         },
         sun_glow: Color::NONE,
         sun_glow_exponent: 8.0,
@@ -218,9 +233,16 @@ impl Look {
         }
     }
 
-    /// Each stage lights its kit its own way: a dark fill in a colour unlike
-    /// its torches, a coloured haze it fades into, and a split tone (shade
-    /// for what the light barely reaches, key for what it lights).
+    /// Each stage lights its kit its own way: a dark fill, a coloured haze it
+    /// fades into, and a split tone (shade for what the light barely
+    /// reaches, key for what it lights). The stone stages' fills are neutral
+    /// or warm-dark and their shadows neutral to warm, leaning as each kit's
+    /// own concept does; only the haunted halls are cool, since a cool fill
+    /// cools every shadow. The cold comes from the rig's accents instead
+    /// (`rig.rs`), a small share of the view. Fill levels are as before. The
+    /// haze is no thicker than it must be to hide the far plane (thicker in
+    /// the haunted halls), so a light at the end of a long line still lights
+    /// its wall, not just its flame.
     pub(crate) fn stage(theme: Theme) -> Look {
         struct Air {
             sky: [f32; 3],
@@ -233,47 +255,52 @@ impl Look {
             drain: [f32; 3],
         }
         let air = match theme {
-            // Lavender limestone: a cool lavender fill under candle-warm light.
+            // Lavender limestone: a neutral fill (the kit's own shadows lean
+            // only slightly blue) under candlelight; the torches burn the
+            // candles' colour.
             Theme::Crypt => Air {
                 sky: [0.07, 0.085, 0.1],
-                density: 0.17,
-                ambient: [0.74, 0.74, 0.92],
-                brightness: 22.0,
-                torch: [1.0, 0.78, 0.5],
-                shade: [0.88, 0.9, 1.25, 0.5],
+                density: 0.15,
+                ambient: [0.8, 0.78, 0.76],
+                brightness: 20.0,
+                torch: [1.0, 0.72, 0.42],
+                shade: [1.02, 1.0, 0.97, 0.4],
                 key: [1.15, 1.0, 0.82, 0.35],
-                drain: [0.95, 0.92, 1.05],
+                drain: [0.97, 0.95, 1.0],
             },
-            // Teal rock and old bone: a deep teal haze under warm lanterns.
+            // Teal rock and old bone: a neutral fill (the rock is teal
+            // enough), a deep teal haze, warm lanterns.
             Theme::Catacombs => Air {
                 sky: [0.05, 0.09, 0.11],
                 density: 0.15,
-                ambient: [0.6, 0.8, 0.86],
+                ambient: [0.76, 0.78, 0.76],
                 brightness: 20.0,
                 torch: [1.0, 0.82, 0.58],
-                shade: [0.8, 1.05, 1.15, 0.45],
+                shade: [1.02, 1.0, 0.97, 0.35],
                 key: [1.15, 1.0, 0.8, 0.35],
                 drain: [0.8, 1.0, 1.08],
             },
-            // Ochre and gold: maroon-umber dark, brazier light.
+            // Ochre and gold: a maroon-umber fill and red-leaning shadows,
+            // as the kit's concept has them; brazier light.
             Theme::Tombs => Air {
                 sky: [0.07, 0.035, 0.045],
-                density: 0.2,
-                ambient: [0.75, 0.7, 0.88],
-                brightness: 18.0,
+                density: 0.16,
+                ambient: [0.88, 0.7, 0.6],
+                brightness: 17.0,
                 torch: [1.0, 0.72, 0.42],
-                shade: [0.95, 0.9, 1.18, 0.45],
+                shade: [1.15, 0.95, 0.85, 0.45],
                 key: [1.1, 0.97, 0.78, 0.3],
                 drain: [1.05, 0.95, 0.75],
             },
-            // Basalt and lava: a violet fill over hot, low fires.
+            // Basalt and lava: an ember-dark fill, near-neutral shadows
+            // warmed a little, hot low fires.
             Theme::EmberDeep => Air {
                 sky: [0.06, 0.04, 0.07],
-                density: 0.18,
-                ambient: [0.62, 0.55, 0.88],
-                brightness: 24.0,
+                density: 0.15,
+                ambient: [0.86, 0.68, 0.58],
+                brightness: 16.0,
                 torch: [1.0, 0.55, 0.28],
-                shade: [0.95, 0.85, 1.25, 0.5],
+                shade: [1.08, 0.98, 0.9, 0.45],
                 key: [1.2, 0.92, 0.65, 0.4],
                 drain: [1.1, 0.8, 0.7],
             },
@@ -281,7 +308,7 @@ impl Look {
             // the crimson damask doesn't turn grey.
             Theme::Haunted => Air {
                 sky: [0.035, 0.04, 0.08],
-                density: 0.22,
+                density: 0.18,
                 ambient: [0.55, 0.62, 0.95],
                 brightness: 22.0,
                 torch: [0.75, 0.92, 1.0],
@@ -289,16 +316,17 @@ impl Look {
                 key: [1.0, 1.0, 1.08, 0.15],
                 drain: [0.75, 0.9, 1.1],
             },
-            // Slate and oak: a steel-blue fill, amber lanterns.
+            // Slate and oak: a neutral, faintly warm fill (the kit's shadows
+            // are near neutral), amber lanterns; the cold is the windows'.
             Theme::FallenKeep => Air {
                 sky: [0.04, 0.045, 0.06],
-                density: 0.17,
-                ambient: [0.62, 0.68, 0.86],
-                brightness: 26.0,
+                density: 0.15,
+                ambient: [0.8, 0.76, 0.7],
+                brightness: 20.0,
                 torch: [1.0, 0.75, 0.45],
-                shade: [0.88, 0.95, 1.2, 0.45],
+                shade: [1.05, 1.0, 0.94, 0.4],
                 key: [1.15, 0.98, 0.76, 0.35],
-                drain: [0.85, 0.9, 1.0],
+                drain: [0.95, 0.94, 0.95],
             },
         };
         let d = Look::DUNGEON;
@@ -321,6 +349,13 @@ impl Look {
             ambient_brightness: air.brightness,
             view_distance: 12.0,
             torch: srgb(air.torch),
+            // Half the dungeon's torch, at the chest: a weak, low fill under
+            // the stage's own lights (`rig.rs`).
+            hand_torch: HandTorch {
+                lumens: 3000.0,
+                range: 4.0,
+                held_at: HELD_AT_CHEST,
+            },
             ..d
         }
     }

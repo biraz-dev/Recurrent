@@ -16,6 +16,10 @@
 //! original dungeon, and the stairs in the ruins and dreams) has them, and
 //! the meshes carry tangents so those line up. Every surface is lit (see
 //! `lighting.rs`).
+//!
+//! A stage floor's lights follow its light rig (`rig.rs`): candles,
+//! braziers, lanterns, vents, grates, windows and the rest are built here
+//! from the stage's own surfaces. The original dungeon keeps its torches.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::math::Affine2;
@@ -28,6 +32,7 @@ use crate::Run;
 use crate::atmosphere::{GradedMaterial, Look};
 use crate::dreamscape::{self, DreamAssets};
 use crate::lighting::{self, TorchAssets};
+use crate::rig::{self, Fixture, Kind, Mount, at};
 use crate::ruins::{self, RuinsAssets};
 use crate::stage_kits::{self, KITS, StageKit};
 use crate::textures::{self, Maps, env};
@@ -51,13 +56,14 @@ const VINES: f32 = 0.28;
 /// Vines hang from the ceiling down to this height.
 const VINES_BOTTOM: f32 = 0.35;
 /// Decals sit this far in front of the wall so they never flicker.
-const DECAL_OFFSET: f32 = 0.004;
+pub(crate) const DECAL_OFFSET: f32 = 0.004;
 const FERN: f32 = 0.2;
 const FERN_SIZE: f32 = 0.42;
 /// A panel set into the floor: this wide, centred in its cell.
 const INSET: f32 = 0.6;
 /// Wall torches: candidates per wall face, how many per floor at most, and
-/// how far apart (in cells) they must be.
+/// how far apart (in cells) they must be. A stage floor's light rig takes
+/// the candidates as its fill, with its own count and spacing.
 const TORCH: f32 = 0.1;
 const MAX_TORCHES: usize = 4;
 
@@ -239,8 +245,9 @@ const STYLES: [SkinStyle; 6] = [
         ground_glow: 0.25,
         foliage: Color::WHITE,
     },
-    // Haunted: silver-blue ashlar, grid tiles that catch the light,
-    // gothic tracery, crimson damask panels.
+    // Haunted: silver-blue ashlar, grid tiles polished enough that the
+    // moonlight pools streak across them, gothic tracery, crimson damask
+    // panels.
     SkinStyle {
         ceiling: Role::Wall,
         stairs: Role::Structure,
@@ -253,7 +260,7 @@ const STYLES: [SkinStyle; 6] = [
             ceiling: 0.62,
             stairs: 1.01,
         },
-        roughness: [0.85, 0.55, 0.8, 0.95],
+        roughness: [0.85, 0.4, 0.8, 0.95],
         saturation: [1.0; 4],
         ground_glow: 0.0,
         foliage: Color::srgb(0.72, 0.85, 0.82),
@@ -280,8 +287,8 @@ const STYLES: [SkinStyle; 6] = [
 ];
 const TORCH_SPACING: i32 = 4;
 /// The sconce (bracket and torch) on the wall: size and height of its foot.
-const SCONCE_SIZE: Vec2 = Vec2::new(0.2, 0.3);
-const SCONCE_BOTTOM: f32 = 0.42;
+pub(crate) const SCONCE_SIZE: Vec2 = Vec2::new(0.2, 0.3);
+pub(crate) const SCONCE_BOTTOM: f32 = 0.42;
 
 /// Trim profiles, as (distance out from the wall, height) from the bottom up:
 /// a chamfered skirting block where wall meets floor...
@@ -310,13 +317,6 @@ enum TrimEnd {
     Extend,
     /// Inside corner: stop short, to meet the other wall's trim in a mitre.
     Shorten,
-}
-
-/// A wall torch: where its flame burns and which way its wall faces.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Torch {
-    pub flame: Vec3,
-    pub facing: Vec3,
 }
 
 pub struct LevelPlugin;
@@ -354,6 +354,11 @@ struct Skin {
     vines: Handle<GradedMaterial>,
     fern: Handle<GradedMaterial>,
     sconce: Handle<GradedMaterial>,
+    /// Light rig fixtures with surfaces of their own: lava vents set into
+    /// the floor and moon grates in the ceiling. (The classic set has none;
+    /// its slots hold a plain floor and ceiling.)
+    vent: Handle<GradedMaterial>,
+    grate: Handle<GradedMaterial>,
 }
 
 #[derive(Resource)]
@@ -366,6 +371,10 @@ struct LevelMaterials {
     classic_dream: Skin,
     /// Each stage's painted kit, in `Theme::ALL` order.
     stages: [Skin; 6],
+    /// Window slits: night sky, unlit, cold and bright.
+    window: Handle<StandardMaterial>,
+    /// Moonbeams under the grates: additive, fading downward.
+    shaft: Handle<StandardMaterial>,
 }
 
 impl LevelMaterials {
@@ -507,6 +516,7 @@ fn load_materials(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<GradedMaterial>>,
+    mut plain: ResMut<Assets<StandardMaterial>>,
 ) {
     let sconce = EnvImages::decode(env::SCONCE, &mut images);
     let classic_images = ClassicImages::decode(&mut images);
@@ -514,12 +524,14 @@ fn load_materials(
         .map(|look| classic_skin(&classic_images, &sconce, &look, &mut materials));
     let foliage =
         [stage_kits::VINES, stage_kits::FERN].map(|png| images.add(textures::embedded(png)));
+    let vent = images.add(textures::kit_image(stage_kits::VENT, false));
     let stages = core::array::from_fn(|i| {
         kit_skin(
             Theme::ALL[i],
             &KITS[i],
             &STYLES[i],
             &foliage,
+            &vent,
             &sconce,
             &mut images,
             &mut materials,
@@ -530,6 +542,8 @@ fn load_materials(
         classic_ruins,
         classic_dream,
         stages,
+        window: plain.add(lighting::window_material()),
+        shaft: plain.add(lighting::shaft_material(&mut images)),
     });
 }
 
@@ -543,10 +557,13 @@ fn classic_skin(
     let mut make = |images: &EnvImages, cutout: bool| images.material(cutout, look, materials);
     let walls = i.walls.each_ref().map(|w| make(w, false));
     let floors = i.floors.each_ref().map(|f| make(f, false));
+    let ceiling = make(&i.ceiling, false);
     Skin {
-        // The classic dressing sets nothing into its floors.
+        // The classic dressing sets nothing into its floors or ceilings.
         inset: floors[0].clone(),
-        ceiling: make(&i.ceiling, false),
+        vent: floors[0].clone(),
+        grate: ceiling.clone(),
+        ceiling,
         stairs: make(&i.stairs, false),
         arch: make(&i.arch, false),
         trim: make(&i.trim, false),
@@ -558,14 +575,25 @@ fn classic_skin(
     }
 }
 
+/// How a lava vent's rock glows by its own paint (linear, per channel): hot
+/// and warm, so its cracks burn past orange, the rock between them glows
+/// like embers, and the whole outshines the floor its light falls on, even
+/// from across a room where the thin cracks blend into the rock...
+const VENT_GLOW: [f32; 3] = [16.0, 5.0, 1.5];
+/// ...and a moon grate's tracery by the moon's.
+const GRATE_GLOW: f32 = 0.9;
+
 /// A stage's skin from its painted kit, graded by the stage's own look.
 /// Kit surfaces carry base colour only (no normal, ORM or occlusion maps:
-/// the kit contract), brightened by the style's gains.
+/// the kit contract), brightened by the style's gains. `vent` is the lava
+/// rock the ember deep's vents show (a bounded surface: it clamps).
+#[allow(clippy::too_many_arguments)]
 fn kit_skin(
     theme: Theme,
     kit: &StageKit,
     style: &SkinStyle,
     foliage: &[Handle<Image>; 2],
+    vent: &Handle<Image>,
     sconce: &EnvImages,
     images: &mut Assets<Image>,
     materials: &mut Assets<GradedMaterial>,
@@ -577,26 +605,36 @@ fn kit_skin(
         core::array::from_fn(|r| images.add(textures::kit_image(kit.textures[r], r < 2)));
     let arch_image = images.add(textures::kit_image(kit.arch, false));
     let sconce = sconce.material(true, &look, materials);
-    let mut surface = |image: &Handle<Image>, role: Role, gain: f32, glow: f32, uv: Affine2| {
-        let mut look = look.clone();
-        look.set_saturation(style.saturation[role as usize]);
-        materials.add(look.graded(StandardMaterial {
-            base_color: Color::linear_rgb(gain, gain, gain),
-            base_color_texture: Some(image.clone()),
-            emissive: LinearRgba::rgb(glow, glow, glow),
-            emissive_texture: (glow > 0.0).then(|| image.clone()),
-            perceptual_roughness: style.roughness[role as usize],
-            metallic: 0.0,
-            reflectance: 0.25,
-            uv_transform: uv,
-            ..default()
-        }))
-    };
-    let (g, plain) = (&style.gain, Affine2::IDENTITY);
-    let wall = surface(&tex[0], Role::Wall, g.wall, 0.0, plain);
-    let ground = surface(&tex[1], Role::Ground, g.ground, style.ground_glow, plain);
-    let structure = surface(&tex[2], Role::Structure, g.structure, 0.0, plain);
-    let detail = surface(&tex[3], Role::Detail, g.detail, 0.0, plain);
+    // `glow` is the colour a surface glows by its own texture (black: not
+    // at all).
+    let mut surface =
+        |image: &Handle<Image>, role: Role, gain: f32, glow: LinearRgba, uv: Affine2| {
+            let mut look = look.clone();
+            look.set_saturation(style.saturation[role as usize]);
+            materials.add(look.graded(StandardMaterial {
+                base_color: Color::linear_rgb(gain, gain, gain),
+                base_color_texture: Some(image.clone()),
+                emissive: glow,
+                emissive_texture: (glow != LinearRgba::BLACK).then(|| image.clone()),
+                perceptual_roughness: style.roughness[role as usize],
+                metallic: 0.0,
+                reflectance: 0.25,
+                uv_transform: uv,
+                ..default()
+            }))
+        };
+    let (g, plain, dark) = (&style.gain, Affine2::IDENTITY, LinearRgba::BLACK);
+    let grey = |k: f32| LinearRgba::rgb(k, k, k);
+    let wall = surface(&tex[0], Role::Wall, g.wall, dark, plain);
+    let ground = surface(
+        &tex[1],
+        Role::Ground,
+        g.ground,
+        grey(style.ground_glow),
+        plain,
+    );
+    let structure = surface(&tex[2], Role::Structure, g.structure, dark, plain);
+    let detail = surface(&tex[3], Role::Detail, g.detail, dark, plain);
     // Trims read one band of a texture: V = band - (distance along the
     // profile), so the band sits where the trim's own V would be 0.5.
     let band = Affine2::from_translation(Vec2::new(0.0, kit.trim_band - 0.5));
@@ -605,12 +643,12 @@ fn kit_skin(
     } else {
         Role::Structure
     };
-    let trim = surface(&tex[trim_role as usize], trim_role, g.trim, 0.0, band);
+    let trim = surface(&tex[trim_role as usize], trim_role, g.trim, dark, band);
     let ceiling = surface(
         &tex[style.ceiling as usize],
         style.ceiling,
         g.ceiling,
-        0.0,
+        dark,
         plain,
     );
     // Stairs never glow, even where the ground does.
@@ -618,10 +656,28 @@ fn kit_skin(
         &tex[style.stairs as usize],
         style.stairs,
         g.stairs,
-        0.0,
+        dark,
         plain,
     );
-    let arch = surface(&arch_image, Role::Wall, g.wall, 0.0, plain);
+    let arch = surface(&arch_image, Role::Wall, g.wall, dark, plain);
+    // Tracery lit from behind by the moon: the structure surface, glowing.
+    let grate = surface(
+        &tex[Role::Structure as usize],
+        Role::Structure,
+        g.structure,
+        rig::MOON.to_linear() * GRATE_GLOW,
+        plain,
+    );
+    // The vent's rock shows by its own glow alone (unlit): its light burns
+    // a hand's breadth above it, and would wash its paint out to a flat
+    // orange. The floor around it takes the light.
+    let [hot_r, hot_g, hot_b] = VENT_GLOW;
+    let vent = materials.add(look.graded(StandardMaterial {
+        base_color: Color::linear_rgb(hot_r, hot_g, hot_b),
+        base_color_texture: Some(vent.clone()),
+        unlit: true,
+        ..default()
+    }));
     let mut cutout = |image: &Handle<Image>| {
         materials.add(look.graded(StandardMaterial {
             base_color: style.foliage,
@@ -647,6 +703,8 @@ fn kit_skin(
         vines: cutout(&foliage[0]),
         fern: cutout(&foliage[1]),
         sconce,
+        vent,
+        grate,
     }
 }
 
@@ -679,11 +737,31 @@ fn rebuild_level(
     let geo = match place {
         Place::Dungeon => {
             *ground = GroundHeights::default();
-            let dressing = run
-                .floor
-                .stage
-                .map_or(Dressing::CLASSIC, |s| Dressing::for_theme(s.theme));
-            LevelGeometry::dress(&run.floor.map, run.floor.stairs_dir, seed, &dressing)
+            let floor = &run.floor;
+            match floor.stage {
+                // A stage floor is lit by its rig.
+                Some(stage) => {
+                    let rig = rig::plan(
+                        &floor.map,
+                        floor.stairs,
+                        floor.stairs_dir,
+                        floor.start,
+                        seed,
+                        stage.theme,
+                    );
+                    let (keys, focal, fill) = rig::census(&rig);
+                    info!("rig: {keys} keys, {focal} focal, {fill} fill");
+                    let dressing = Dressing::for_theme(stage.theme);
+                    LevelGeometry::dress(&floor.map, floor.stairs_dir, seed, &dressing, Some(&rig))
+                }
+                None => LevelGeometry::dress(
+                    &floor.map,
+                    floor.stairs_dir,
+                    seed,
+                    &Dressing::CLASSIC,
+                    None,
+                ),
+            }
         }
         Place::Ruins => {
             *ground = GroundHeights::new(&run.floor.map, ruins::surface);
@@ -741,6 +819,8 @@ fn rebuild_level(
                     (geo.vines, &skin.vines),
                     (geo.ferns, &skin.fern),
                     (geo.sconces, &skin.sconce),
+                    (geo.vents, &skin.vent),
+                    (geo.grates, &skin.grate),
                 ]);
             for (builder, material) in parts {
                 if !builder.is_empty() {
@@ -750,8 +830,23 @@ fn rebuild_level(
                     ));
                 }
             }
-            for (i, torch) in geo.torches.iter().enumerate() {
-                lighting::spawn_wall_torch(parent, &torch_assets, torch, i as f32 * 2.3);
+            // Sky and moonbeams make their own light: unlit.
+            for (builder, material) in [(geo.windows, &mats.window), (geo.shafts, &mats.shaft)] {
+                if !builder.is_empty() {
+                    parent.spawn((
+                        Mesh3d(meshes.add(builder.into_mesh())),
+                        MeshMaterial3d(material.clone()),
+                    ));
+                }
+            }
+            // WebGL2 shades a dozen lights at most, the hand torch aside.
+            debug_assert!(
+                geo.fixtures.len() <= 12,
+                "{} lights placed",
+                geo.fixtures.len()
+            );
+            for (i, fixture) in geo.fixtures.iter().enumerate() {
+                lighting::spawn_fixture(parent, &torch_assets, &mut plain, fixture, i as f32 * 2.3);
             }
         });
 }
@@ -779,7 +874,7 @@ fn corner_shade(map: &Map, x: i32, z: i32) -> f32 {
 }
 
 /// Stable pseudo-random number in `0..1` for a cell and a purpose.
-fn roll(seed: u64, p: GridPos, salt: u64) -> f32 {
+pub(crate) fn roll(seed: u64, p: GridPos, salt: u64) -> f32 {
     let h = mix64(seed ^ ((p.x as u64) << 40) ^ ((p.y as u64) << 20) ^ salt);
     (h >> 40) as f32 / (1u64 << 24) as f32
 }
@@ -814,17 +909,23 @@ impl QuadBuilder {
     /// Full control: a brightness per corner, interpolated across the face.
     /// That is how the baked shadows (see [`corner_shade`]) are drawn.
     fn quad_shaded(&mut self, corners: [Vec3; 4], uvs: [[f32; 2]; 4], shade: [f32; 4]) {
+        self.quad_rgba(corners, uvs, shade.map(|b| [b, b, b, 1.0]));
+    }
+
+    /// A colour per corner, alpha included: for cards that fade out, like a
+    /// moonbeam toward the floor.
+    fn quad_rgba(&mut self, corners: [Vec3; 4], uvs: [[f32; 2]; 4], colors: [[f32; 4]; 4]) {
         let normal = (corners[1] - corners[0])
             .cross(corners[2] - corners[0])
             .normalize();
         let tangent = quad_tangent(corners, uvs, normal);
         let base = self.positions.len() as u32;
-        for ((corner, uv), b) in corners.iter().zip(uvs).zip(shade) {
+        for ((corner, uv), color) in corners.iter().zip(uvs).zip(colors) {
             self.positions.push(corner.to_array());
             self.normals.push(normal.to_array());
             self.tangents.push(tangent.to_array());
             self.uvs.push(uv);
-            self.colors.push([b, b, b, 1.0]);
+            self.colors.push(color);
         }
         self.indices
             .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
@@ -881,19 +982,118 @@ struct LevelGeometry {
     vines: QuadBuilder,
     ferns: QuadBuilder,
     sconces: QuadBuilder,
-    torches: Vec<Torch>,
+    /// The light rig's own surfaces: lava vents in the floor, moon grates in
+    /// the ceiling, window slits and the moonbeams under the grates. (Its
+    /// fire boxes, lantern cages and shelves are built in the stage's
+    /// structure surface, `walls[2]`.)
+    vents: QuadBuilder,
+    grates: QuadBuilder,
+    windows: QuadBuilder,
+    shafts: QuadBuilder,
+    /// Every light on the floor, for `lighting.rs` to kindle.
+    fixtures: Vec<Fixture>,
 }
+
+/// What the dressing puts on one wall face (any but the stairs' arch).
+pub(crate) struct DressedFace {
+    /// Which variant it shows: an index into a skin's walls.
+    pub kind: usize,
+    /// A stage kit's carved panel, which only ever covers a whole stretch
+    /// of wall.
+    pub panel: bool,
+    /// Its torch roll, when it is one of the dressing's torch candidates.
+    pub torch: Option<f32>,
+}
+
+/// Dress the wall of `p` toward `dir`: its variant, and whether a torch
+/// could hang there. Shared with the light rig, which hangs nothing on a
+/// panel and takes the torch candidates as its fill.
+pub(crate) fn dress_face(
+    map: &Map,
+    p: GridPos,
+    dir: Facing,
+    seed: u64,
+    d: &Dressing,
+) -> DressedFace {
+    let salt = 10 + dir as u64;
+    let mut kind = match roll(seed, p, salt) {
+        r if r < d.carved => 3,
+        r if r < d.carved + d.cracked => 2,
+        r if r < d.carved + d.cracked + d.mossy_wall => 1,
+        _ => 0,
+    };
+    let t = torch_roll(seed, p, dir);
+    // A kit's panel needs a whole stretch of wall, and never sits where a
+    // torch might hang; the torches stay where they were.
+    if d.panels_mid_wall && kind == 3 && (!mid_wall(map, p, dir) || t < d.torch) {
+        kind = 0;
+    }
+    DressedFace {
+        kind,
+        panel: d.panels_mid_wall && kind == 3,
+        torch: (t < d.torch).then_some(t),
+    }
+}
+
+/// How lucky the wall of `p` toward `dir` is for a torch: a candidate below
+/// `Dressing::torch`, the luckiest first.
+pub(crate) fn torch_roll(seed: u64, p: GridPos, dir: Facing) -> f32 {
+    roll(seed, p, 40 + dir as u64)
+}
+
+/// Whether the wall of `p` toward `dir` is part of a whole stretch: the wall
+/// carries on past both its sides (its trim ends flush).
+pub(crate) fn mid_wall(map: &Map, p: GridPos, dir: Facing) -> bool {
+    trim_ends(map, p, dir, |_, _| true) == [TrimEnd::Flush; 2]
+}
+
+/// Lantern parts: the cage's lid and floor are this thick, and its corner
+/// posts this wide; the chain is this wide.
+const LANTERN_PLATE: f32 = 0.03;
+const LANTERN_POST: f32 = 0.022;
+const CHAIN_WIDTH: f32 = 0.016;
+/// A window's mullions are this wide; its sill and lintel stand this far
+/// out and are this thick.
+const MULLION: f32 = 0.024;
+const SILL_DEPTH: f32 = 0.05;
+const SILL_HEIGHT: f32 = 0.04;
+/// A moonbeam is this wide where it reaches the floor (it starts as wide as
+/// its grate).
+const SHAFT_FOOT: f32 = 0.8;
 
 impl LevelGeometry {
     #[cfg(test)]
     fn build(map: &Map, stairs_dir: Facing, seed: u64) -> Self {
-        Self::dress(map, stairs_dir, seed, &Dressing::CLASSIC)
+        Self::dress(map, stairs_dir, seed, &Dressing::CLASSIC, None)
     }
 
-    fn dress(map: &Map, stairs_dir: Facing, seed: u64, d: &Dressing) -> Self {
+    /// Dress a floor: `d` picks its walls, floors, foliage and panels. Its
+    /// lights are its light `rig`'s fixtures on a stage floor; the original
+    /// dungeon (no rig) keeps the luckiest of the dressing's torch
+    /// candidates, well apart, as it always has.
+    fn dress(
+        map: &Map,
+        stairs_dir: Facing,
+        seed: u64,
+        d: &Dressing,
+        rig: Option<&[Fixture]>,
+    ) -> Self {
         let mut geo = LevelGeometry::default();
         let h = WALL_HEIGHT;
         let mut torch_spots: Vec<(f32, GridPos, Facing)> = Vec::new();
+        // Vines keep off a wall that holds a fixture; ferns and floor panels
+        // off a floor that holds one.
+        let fixtures = rig.unwrap_or_default();
+        let on_wall = |p: GridPos, dir: Facing| {
+            fixtures
+                .iter()
+                .any(|f| f.cell == p && f.mount == Mount::Wall(dir))
+        };
+        let on_floor = |p: GridPos| {
+            fixtures
+                .iter()
+                .any(|f| f.cell == p && (f.mount == Mount::Floor || f.kind.stands_on_floor()))
+        };
         for p in map.positions().filter(|&p| map.is_walkable(p)) {
             let (x0, z0) = (p.x as f32, p.y as f32);
             let (x1, z1) = (x0 + 1.0, z0 + 1.0);
@@ -923,7 +1123,7 @@ impl LevelGeometry {
                     [sw, se, ne, nw].map(|s| s * FLOOR_BRIGHTNESS),
                 );
                 let open = Facing::ALL.into_iter().all(|f| map.is_walkable(p + f));
-                if open && roll(seed, p, 50) < d.inset {
+                if open && roll(seed, p, 50) < d.inset && !on_floor(p) {
                     geo.add_inset(p, (nw + ne + se + sw) * 0.25 * FLOOR_BRIGHTNESS);
                 }
             }
@@ -965,30 +1165,21 @@ impl LevelGeometry {
                     geo.arch.quad_shaded(wall, UV, [foot, foot, top, top]);
                     continue;
                 }
-                let salt = 10 + dir as u64;
-                let mut kind = match roll(seed, p, salt) {
-                    r if r < d.carved => 3,
-                    r if r < d.carved + d.cracked => 2,
-                    r if r < d.carved + d.cracked + d.mossy_wall => 1,
-                    _ => 0,
-                };
-                let t = roll(seed, p, salt + 30);
-                // A kit's panel needs a whole stretch of wall, and never sits
-                // where a torch might hang; the torches stay where they were.
-                if d.panels_mid_wall
-                    && kind == 3
-                    && (crown_ends != [TrimEnd::Flush; 2] || t < d.torch)
-                {
-                    kind = 0;
+                let mut face = dress_face(map, p, dir, seed, d);
+                // A panel gives way to a fixture (the light at the end of
+                // the first view may land on one).
+                if face.panel && on_wall(p, dir) {
+                    face.kind = 0;
+                    face.panel = false;
                 }
                 let foot = light * WALL_FOOT_SHADE;
                 let top = light * WALL_TOP_SHADE;
-                geo.walls[kind].quad_shaded(wall, UV, [foot, foot, top, top]);
-                if t < d.torch {
+                geo.walls[face.kind].quad_shaded(wall, UV, [foot, foot, top, top]);
+                if let Some(t) = face.torch {
                     torch_spots.push((t, p, dir));
                 }
-                let panel = d.panels_mid_wall && kind == 3;
-                if !panel && roll(seed, p, salt + 10) < d.vines {
+                let salt = 10 + dir as u64;
+                if !face.panel && !on_wall(p, dir) && roll(seed, p, salt + 10) < d.vines {
                     let lift = -forward * DECAL_OFFSET;
                     let (l, r) = (l + lift, r + lift);
                     let bottom = Vec3::Y * VINES_BOTTOM;
@@ -1001,18 +1192,28 @@ impl LevelGeometry {
                     );
                 }
             }
-            if !stairs && roll(seed, p, 30) < d.fern {
+            if !stairs && !on_floor(p) && roll(seed, p, 30) < d.fern {
                 geo.add_fern(map, p, seed);
             }
         }
-        // Torches: the luckiest candidates, kept well apart.
-        torch_spots.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut placed: Vec<GridPos> = Vec::new();
-        for (_, p, dir) in torch_spots {
-            if placed.len() < MAX_TORCHES && placed.iter().all(|q| q.manhattan(p) >= TORCH_SPACING)
-            {
-                placed.push(p);
-                geo.add_torch(p, dir);
+        match rig {
+            Some(rig) => {
+                for fixture in rig {
+                    geo.add_fixture(map, fixture);
+                }
+            }
+            // Torches: the luckiest candidates, kept well apart.
+            None => {
+                torch_spots.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let mut placed: Vec<GridPos> = Vec::new();
+                for (_, p, dir) in torch_spots {
+                    if placed.len() < MAX_TORCHES
+                        && placed.iter().all(|q| q.manhattan(p) >= TORCH_SPACING)
+                    {
+                        placed.push(p);
+                        geo.add_fixture(map, &Fixture::classic_torch(p, dir));
+                    }
+                }
             }
         }
         geo
@@ -1077,21 +1278,249 @@ impl LevelGeometry {
         );
     }
 
-    /// A sconce on the wall of cell `p` facing `dir`, and its flame.
-    fn add_torch(&mut self, p: GridPos, dir: Facing) {
-        let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
-        let wall = cell_center(p) + f * (0.5 - DECAL_OFFSET * 2.0);
+    /// A light rig fixture's own geometry, from the stage's own surfaces
+    /// (its flames, halos and light are `lighting.rs`'s): a sconce, a
+    /// crystal's shelf, a window, a brazier's fire box, a lava vent, a
+    /// lantern's cage and chain, or a moon grate and its beam. A ghost light
+    /// is nothing but light.
+    fn add_fixture(&mut self, map: &Map, f: &Fixture) {
+        let c = cell_center(f.cell);
+        match f.mount {
+            Mount::Wall(dir) => match f.kind {
+                Kind::GhostLight => {}
+                Kind::Crystal => self.add_shelf(f.cell, dir),
+                Kind::ColdWindow => self.add_window(f.cell, dir),
+                _ => self.add_sconce(f.cell, dir),
+            },
+            Mount::Corner(dir) => {
+                let half = Vec2::splat(at::BRAZIER_WIDTH * 0.5);
+                let foot = rig::corner_spot(c, dir);
+                // The fire box: brick or stone sides, a dark bed of coals.
+                add_box(
+                    &mut self.walls[2],
+                    foot,
+                    half,
+                    [0.0, at::BRAZIER_HEIGHT],
+                    BoxShade {
+                        sides: [0.55, 0.85],
+                        lid: Some(0.2),
+                        base: None,
+                    },
+                );
+            }
+            Mount::Floor => self.add_vent(map, f.cell),
+            Mount::Ceiling => match f.kind {
+                Kind::MoonGrate => self.add_grate(f.cell),
+                _ => self.add_lantern(f.cell),
+            },
+        }
+        self.fixtures.push(*f);
+    }
+
+    /// A sconce (bracket and torch) on the wall of cell `p` toward `dir`.
+    fn add_sconce(&mut self, p: GridPos, dir: Facing) {
+        let r = grid_dir(dir.right());
+        let foot = rig::sconce_foot(cell_center(p), grid_dir(dir));
         let (half, up) = (r * SCONCE_SIZE.x * 0.5, Vec3::Y * SCONCE_SIZE.y);
-        let foot = wall + Vec3::Y * SCONCE_BOTTOM;
         self.sconces.quad(
             [foot - half, foot + half, foot + half + up, foot - half + up],
             1.0,
         );
-        self.torches.push(Torch {
-            // Just above the sconce's cup, standing a little off the wall.
-            flame: foot + up * 0.88 - f * 0.05,
-            facing: -f,
-        });
+    }
+
+    /// The little shelf a crystal stands on, on the wall of `p` toward `dir`.
+    fn add_shelf(&mut self, p: GridPos, dir: Facing) {
+        let f = grid_dir(dir);
+        let mid = cell_center(p) + f * (0.5 - at::SHELF_DEPTH * 0.5);
+        add_box(
+            &mut self.walls[2],
+            mid,
+            across(dir, at::SHELF_WIDTH * 0.5, at::SHELF_DEPTH * 0.5),
+            [at::SHELF_TOP - 0.04, at::SHELF_TOP],
+            BoxShade {
+                sides: [0.5, 0.75],
+                lid: Some(0.9),
+                base: None,
+            },
+        );
+    }
+
+    /// A slit of night sky in the wall of `p` toward `dir`, crossed by
+    /// mullions, on a stone sill under a lintel. The glass is brightest at
+    /// the top.
+    fn add_window(&mut self, p: GridPos, dir: Facing) {
+        let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
+        let wall = cell_center(p) + f * (0.5 - DECAL_OFFSET);
+        let (bottom, top) = (
+            at::WINDOW_MIDDLE - at::WINDOW_HEIGHT * 0.5,
+            at::WINDOW_MIDDLE + at::WINDOW_HEIGHT * 0.5,
+        );
+        let half = r * at::WINDOW_WIDTH * 0.5;
+        let y = |h: f32| Vec3::Y * h;
+        self.windows.quad_shaded(
+            [
+                wall - half + y(bottom),
+                wall + half + y(bottom),
+                wall + half + y(top),
+                wall - half + y(top),
+            ],
+            UV,
+            [0.7, 0.7, 1.0, 1.0],
+        );
+        // Mullions: dark iron in front of the glass, one up and one across.
+        let bar = wall - f * DECAL_OFFSET;
+        let (thin, dark) = (r * MULLION * 0.5, 0.06);
+        self.windows.quad(
+            [
+                bar - thin + y(bottom),
+                bar + thin + y(bottom),
+                bar + thin + y(top),
+                bar - thin + y(top),
+            ],
+            dark,
+        );
+        let cross = at::WINDOW_MIDDLE + at::WINDOW_HEIGHT * 0.12;
+        self.windows.quad(
+            [
+                bar - half + y(cross - MULLION * 0.5),
+                bar + half + y(cross - MULLION * 0.5),
+                bar + half + y(cross + MULLION * 0.5),
+                bar - half + y(cross + MULLION * 0.5),
+            ],
+            dark,
+        );
+        // The sill and the lintel, in the stage's structure stone.
+        let frame = cell_center(p) + f * (0.5 - SILL_DEPTH * 0.5);
+        let span = across(dir, at::WINDOW_WIDTH * 0.5 + 0.04, SILL_DEPTH * 0.5);
+        add_box(
+            &mut self.walls[2],
+            frame,
+            span,
+            [bottom - SILL_HEIGHT, bottom],
+            BoxShade {
+                sides: [0.55, 0.8],
+                lid: Some(0.85),
+                base: None,
+            },
+        );
+        add_box(
+            &mut self.walls[2],
+            frame,
+            span,
+            [top, top + SILL_HEIGHT],
+            BoxShade {
+                sides: [0.6, 0.7],
+                lid: None,
+                base: Some(0.5),
+            },
+        );
+    }
+
+    /// Lava rock set into the floor of `p`, shaded like the floor around it.
+    fn add_vent(&mut self, map: &Map, p: GridPos) {
+        let c = cell_center(p) + Vec3::Y * DECAL_OFFSET;
+        let h = at::VENT_SIZE * 0.5;
+        let ao = |x: i32, z: i32| corner_shade(map, x, z);
+        let light = (ao(p.x, p.y) + ao(p.x + 1, p.y) + ao(p.x + 1, p.y + 1) + ao(p.x, p.y + 1))
+            * 0.25
+            * FLOOR_BRIGHTNESS;
+        self.vents.quad(
+            [
+                c + Vec3::new(-h, 0.0, h),
+                c + Vec3::new(h, 0.0, h),
+                c + Vec3::new(h, 0.0, -h),
+                c + Vec3::new(-h, 0.0, -h),
+            ],
+            light,
+        );
+    }
+
+    /// A lantern hanging in the middle of `p`: a cage (lid, floor and four
+    /// corner posts, open between them so its flame shows) on a chain from
+    /// the ceiling.
+    fn add_lantern(&mut self, p: GridPos) {
+        let c = cell_center(p);
+        let (bottom, top) = (at::LANTERN_BOTTOM, at::LANTERN_TOP);
+        let half = at::LANTERN_WIDTH * 0.5;
+        // All of it hangs above your eyes: undersides show, lids never do.
+        let into = &mut self.walls[2];
+        let sides = |sides| BoxShade {
+            sides,
+            lid: None,
+            base: None,
+        };
+        add_box(
+            into,
+            c,
+            Vec2::splat(CHAIN_WIDTH * 0.5),
+            [top, WALL_HEIGHT],
+            sides([0.45, 0.35]),
+        );
+        let plate = |sides, under| BoxShade {
+            sides,
+            lid: None,
+            base: Some(under),
+        };
+        add_box(
+            into,
+            c,
+            Vec2::splat(half),
+            [top - LANTERN_PLATE, top],
+            plate([0.5, 0.6], 0.35),
+        );
+        add_box(
+            into,
+            c,
+            Vec2::splat(half),
+            [bottom, bottom + LANTERN_PLATE],
+            plate([0.35, 0.45], 0.3),
+        );
+        let corner = half - LANTERN_POST * 0.5;
+        for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            add_box(
+                into,
+                c + Vec3::new(sx * corner, 0.0, sz * corner),
+                Vec2::splat(LANTERN_POST * 0.5),
+                [bottom + LANTERN_PLATE, top - LANTERN_PLATE],
+                sides([0.45, 0.55]),
+            );
+        }
+    }
+
+    /// Tracery set into the ceiling of `p`, glowing with the moon behind it,
+    /// and the beam that falls from it: two crossed cards, widening and
+    /// fading out toward the floor.
+    fn add_grate(&mut self, p: GridPos) {
+        let c = cell_center(p);
+        let h = at::GRATE_SIZE * 0.5;
+        let y = WALL_HEIGHT - DECAL_OFFSET;
+        self.grates.quad(
+            [
+                c + Vec3::new(-h, y, -h),
+                c + Vec3::new(h, y, -h),
+                c + Vec3::new(h, y, h),
+                c + Vec3::new(-h, y, h),
+            ],
+            1.0,
+        );
+        let (top, foot) = (WALL_HEIGHT - DECAL_OFFSET * 2.0, SHAFT_FOOT * 0.5);
+        for across in [Vec3::X, Vec3::Z] {
+            self.shafts.quad_rgba(
+                [
+                    c - across * foot,
+                    c + across * foot,
+                    c + across * h + Vec3::Y * top,
+                    c - across * h + Vec3::Y * top,
+                ],
+                UV,
+                [
+                    [1.0, 1.0, 1.0, 0.0],
+                    [1.0, 1.0, 1.0, 0.0],
+                    [1.0, 1.0, 1.0, 1.0],
+                    [1.0, 1.0, 1.0, 1.0],
+                ],
+            );
+        }
     }
 
     /// A fern tucked against one of the cell's walls: two quads crossed at
@@ -1209,6 +1638,67 @@ fn trim_ends(
             TrimEnd::Flush
         }
     })
+}
+
+/// How the baked light falls on a box: its sides from foot to top, and its
+/// lid and underside (`None`: that face is never seen, so not built).
+#[derive(Clone, Copy)]
+struct BoxShade {
+    sides: [f32; 2],
+    lid: Option<f32>,
+    base: Option<f32>,
+}
+
+/// The half extents across the ground (x, z) of a box set against the wall
+/// toward `dir`: `along` the wall and `out` from it.
+fn across(dir: Facing, along: f32, out: f32) -> Vec2 {
+    match dir {
+        Facing::North | Facing::South => Vec2::new(along, out),
+        Facing::East | Facing::West => Vec2::new(out, along),
+    }
+}
+
+/// A box of quads into `into`, standing over `mid` (its height is ignored):
+/// `half` wide each way across the ground (x, z), from `span[0]` up to
+/// `span[1]`. Its faces point outward. Texture coordinates follow the
+/// faces' size, so a small box shows a small piece of its surface rather
+/// than all of it squeezed.
+fn add_box(into: &mut QuadBuilder, mid: Vec3, half: Vec2, span: [f32; 2], shade: BoxShade) {
+    let base = Vec3::new(mid.x, 0.0, mid.z);
+    let (y0, y1) = (Vec3::Y * span[0], Vec3::Y * span[1]);
+    let tall = span[1] - span[0];
+    // A piece of the texture, a little in from its corner.
+    let piece = |w: f32, h: f32| {
+        let (u0, v0) = (0.2, 0.2);
+        [[u0, v0 + h], [u0 + w, v0 + h], [u0 + w, v0], [u0, v0]]
+    };
+    for n in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
+        // Seen from outside, this face's right-hand side.
+        let right = Vec3::Y.cross(n);
+        let (out, wide) = if n.x != 0.0 {
+            (half.x, half.y)
+        } else {
+            (half.y, half.x)
+        };
+        let face = base + n * out;
+        let (l, r) = (face - right * wide, face + right * wide);
+        let [foot, top] = shade.sides;
+        into.quad_shaded(
+            [l + y0, r + y0, r + y1, l + y1],
+            piece(wide * 2.0, tall),
+            [foot, foot, top, top],
+        );
+    }
+    let corner = |sx: f32, sz: f32| base + Vec3::new(sx * half.x, 0.0, sz * half.y);
+    let uv = piece(half.x * 2.0, half.y * 2.0);
+    if let Some(lid) = shade.lid {
+        let c = [(-1., 1.), (1., 1.), (1., -1.), (-1., -1.)].map(|(x, z)| corner(x, z) + y1);
+        into.quad_shaded(c, uv, [lid; 4]);
+    }
+    if let Some(under) = shade.base {
+        let c = [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)].map(|(x, z)| corner(x, z) + y0);
+        into.quad_shaded(c, uv, [under; 4]);
+    }
 }
 
 /// Baked contact shadow on trim: dark where the baseboard meets the floor
@@ -1337,32 +1827,31 @@ mod tests {
         assert!(bitangent(t).dot(Vec3::Y) > 0.99);
     }
 
+    /// Where the stairs are, for maps that have none: off the map, so no
+    /// wall is their arch.
+    const NO_STAIRS: GridPos = GridPos::new(-1, -1);
+    /// Where a light rig's floor starts, in [`room`].
+    const START: GridPos = GridPos::new(5, 5);
+
     #[test]
     fn torches_are_few_and_spread_out() {
-        let mut map = Map::filled(12, 12, Tile::Wall);
-        for y in 1..11 {
-            for x in 1..11 {
-                map.set(GridPos::new(x, y), Tile::Floor);
-            }
-        }
+        let map = room();
+        // The original dungeon keeps its few torches, well apart.
         let mut total = 0;
         for seed in 0..40 {
             let geo = LevelGeometry::build(&map, Facing::North, seed);
-            assert!(geo.torches.len() <= MAX_TORCHES);
-            total += geo.torches.len();
-            let cells: Vec<GridPos> = geo
-                .torches
-                .iter()
-                .map(|t| {
-                    let p = t.flame + t.facing * 0.2;
-                    GridPos::new(p.x.floor() as i32, p.z.floor() as i32)
-                })
-                .collect();
-            for (i, a) in cells.iter().enumerate() {
-                assert!(map.is_walkable(*a), "seed {seed}: torch outside the room");
-                for b in &cells[i + 1..] {
+            assert!(geo.fixtures.len() <= MAX_TORCHES);
+            total += geo.fixtures.len();
+            for (i, a) in geo.fixtures.iter().enumerate() {
+                assert_eq!(a.kind, Kind::WallTorch);
+                assert!(a.light.recolour, "a torch burns the place's colour");
+                assert!(
+                    map.is_walkable(a.cell),
+                    "seed {seed}: torch outside the room"
+                );
+                for b in &geo.fixtures[i + 1..] {
                     assert!(
-                        a.manhattan(*b) >= TORCH_SPACING,
+                        a.cell.manhattan(b.cell) >= TORCH_SPACING,
                         "seed {seed}: torches too close"
                     );
                 }
@@ -1372,6 +1861,100 @@ mod tests {
             total >= 40,
             "rooms should usually get torches ({total} in 40 floors)"
         );
+        // A stage floor holds its rig's lights instead: more of them, still
+        // spread out, and every one built.
+        for theme in Theme::ALL {
+            let mut lights = 0;
+            for seed in 0..40 {
+                let rig = rig::plan(&map, NO_STAIRS, Facing::North, START, seed, theme);
+                let d = Dressing::for_theme(theme);
+                let geo = LevelGeometry::dress(&map, Facing::North, seed, &d, Some(&rig));
+                assert_eq!(geo.fixtures, rig, "{theme:?}: the rig as planned");
+                assert!(rig.len() <= rig::MAX_LIGHTS);
+                for (i, a) in rig.iter().enumerate() {
+                    for b in &rig[i + 1..] {
+                        assert!(
+                            a.cell.manhattan(b.cell) >= rig::SPACING,
+                            "{theme:?} seed {seed}: fixtures too close"
+                        );
+                    }
+                }
+                lights += rig.len();
+            }
+            assert!(
+                lights >= 40 * 3,
+                "{theme:?}: only {lights} lights in 40 rooms"
+            );
+        }
+    }
+
+    #[test]
+    fn fixtures_are_built_in_their_cells() {
+        let map = room();
+        let inside = |p: &[f32; 3]| {
+            (1.0..=11.0).contains(&p[0])
+                && (1.0..=11.0).contains(&p[2])
+                && (0.0..=WALL_HEIGHT).contains(&p[1])
+        };
+        for theme in Theme::ALL {
+            let d = Dressing::for_theme(theme);
+            let mut built = [0; 4];
+            for seed in 0..12 {
+                let rig = rig::plan(&map, NO_STAIRS, Facing::North, START, seed, theme);
+                let geo = LevelGeometry::dress(&map, Facing::North, seed, &d, Some(&rig));
+                for b in [
+                    &geo.vents,
+                    &geo.grates,
+                    &geo.windows,
+                    &geo.shafts,
+                    &geo.sconces,
+                    &geo.walls[2],
+                ] {
+                    for p in &b.positions {
+                        assert!(inside(p), "{theme:?}: {p:?} outside the room");
+                    }
+                }
+                // Vents lie on the floor and grates in the ceiling; beams
+                // fade out toward the floor.
+                for p in &geo.vents.positions {
+                    assert!((p[1] - DECAL_OFFSET).abs() < 1e-6);
+                }
+                for p in &geo.grates.positions {
+                    assert!((p[1] - (WALL_HEIGHT - DECAL_OFFSET)).abs() < 1e-6);
+                }
+                for (p, c) in geo.shafts.positions.iter().zip(&geo.shafts.colors) {
+                    assert_eq!(c[3], if p[1] < 0.5 { 0.0 } else { 1.0 });
+                }
+                // Grates face down, vents up, windows into the room.
+                assert!(geo.grates.normals.iter().all(|n| n[1] < -0.99));
+                assert!(geo.vents.normals.iter().all(|n| n[1] > 0.99));
+                for (ps, ns) in geo
+                    .windows
+                    .positions
+                    .chunks(4)
+                    .zip(geo.windows.normals.chunks(4))
+                {
+                    let mid = ps.iter().map(|p| Vec3::from(*p)).sum::<Vec3>() / 4.0;
+                    let n = Vec3::from(ns[0]);
+                    assert!(
+                        n.dot(Vec3::new(6.0, mid.y, 6.0) - mid) > 0.0,
+                        "a window faces the wall"
+                    );
+                }
+                for (i, b) in [&geo.vents, &geo.grates, &geo.windows, &geo.sconces]
+                    .into_iter()
+                    .enumerate()
+                {
+                    built[i] += usize::from(!b.is_empty());
+                }
+            }
+            // Each stage builds its own fixtures, and only those.
+            let [vents, grates, windows, sconces] = built.map(|n| n > 0);
+            assert_eq!(vents, theme == Theme::EmberDeep, "{theme:?}: vents");
+            assert_eq!(grates, theme == Theme::Haunted, "{theme:?}: grates");
+            assert_eq!(windows, theme == Theme::FallenKeep, "{theme:?}: windows");
+            assert_eq!(sconces, theme != Theme::FallenKeep, "{theme:?}: sconces");
+        }
     }
 
     #[test]
@@ -1475,7 +2058,8 @@ mod tests {
             let d = Dressing::for_theme(theme);
             let (mut panels, mut insets) = (0, 0);
             for seed in 0..12 {
-                let geo = LevelGeometry::dress(&map, Facing::North, seed, &d);
+                let rig = rig::plan(&map, NO_STAIRS, Facing::North, START, seed, theme);
+                let geo = LevelGeometry::dress(&map, Facing::North, seed, &d, Some(&rig));
                 assert!(
                     geo.walls[1].is_empty() && geo.floors[1].is_empty(),
                     "{theme:?}: no moss"
@@ -1502,22 +2086,18 @@ mod tests {
                     assert!(Facing::ALL.into_iter().all(|f| map.is_walkable(p + f)));
                     insets += 1;
                 }
-                // No torch burns in front of a panel.
-                for torch in &geo.torches {
-                    let p = torch.flame + torch.facing * 0.2;
-                    let cell = GridPos::new(p.x.floor() as i32, p.z.floor() as i32);
-                    let face = Facing::ALL
-                        .into_iter()
-                        .find(|&f| grid_dir(f).dot(-torch.facing) > 0.99)
-                        .unwrap();
-                    assert!(
-                        !panel_faces.contains(&(cell, face)),
-                        "{theme:?}: torch on a panel"
-                    );
+                // Nothing hangs on a panel.
+                for fixture in &geo.fixtures {
+                    if let Mount::Wall(dir) = fixture.mount {
+                        assert!(
+                            !panel_faces.contains(&(fixture.cell, dir)),
+                            "{theme:?}: {fixture:?} on a panel"
+                        );
+                    }
                 }
                 // The same seed dresses the same way, and panels never move
-                // a torch.
-                let again = LevelGeometry::dress(&map, Facing::North, seed, &d);
+                // a torch candidate (the rig's fill).
+                let again = LevelGeometry::dress(&map, Facing::North, seed, &d, Some(&rig));
                 let counts = |g: &LevelGeometry| {
                     (
                         g.walls.each_ref().map(|w| w.indices.len()),
@@ -1530,11 +2110,15 @@ mod tests {
                     panels_mid_wall: false,
                     ..d
                 };
-                let without = LevelGeometry::dress(&map, Facing::North, seed, &plain);
-                assert_eq!(
-                    geo.torches, without.torches,
-                    "{theme:?}: panels moved a torch"
-                );
+                for p in map.positions().filter(|&p| map.is_walkable(p)) {
+                    for dir in Facing::ALL.into_iter().filter(|&f| !map.is_walkable(p + f)) {
+                        assert_eq!(
+                            dress_face(&map, p, dir, seed, &d).torch,
+                            dress_face(&map, p, dir, seed, &plain).torch,
+                            "{theme:?}: panels moved a torch"
+                        );
+                    }
+                }
             }
             assert!(panels > 0, "{theme:?}: no panels in 12 rooms");
             assert_eq!(insets > 0, d.inset > 0.0, "{theme:?}: insets");

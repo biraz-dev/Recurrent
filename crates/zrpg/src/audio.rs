@@ -342,16 +342,17 @@ fn play_event_sounds(
     }
 }
 
-/// Every new wall torch gets its own crackle, started at a different point in
-/// the loop so neighbouring torches don't crackle in unison.
+/// Every new fire (a torch, a brazier, a pair of candles) gets its own
+/// crackle, started at a different point in the loop so neighbouring fires
+/// don't crackle in unison. Ghost lights and lantern flames are quiet.
 fn crackle_torches(
     mut commands: Commands,
-    flames: Query<Entity, Added<Flame>>,
+    flames: Query<(Entity, &Flame), Added<Flame>>,
     sounds: Res<Sounds>,
     muted: Res<Muted>,
     mut count: Local<u32>,
 ) {
-    for flame in &flames {
+    for (flame, _) in flames.iter().filter(|(_, f)| f.crackles()) {
         *count = count.wrapping_add(1);
         let offset = (zrpg_core::rng::mix64(*count as u64) % 2000) as f32 / 1000.0;
         let mut settings = PlaybackSettings {

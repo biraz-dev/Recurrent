@@ -18,6 +18,12 @@ wall and ground), and writes:
                                                 with a dark arched opening, ringed
                                                 by the kit's structure surface
     crates/zrpg/assets/stages/foliage/*.png     64 px vines and fern, alpha cut at 0.5
+    crates/zrpg/assets/stages/volcanic-wildlands/vent.png
+                                                the ember deep's lava vents: the
+                                                kit's original ground, unchanged
+                                                (a bounded surface, as its
+                                                material manifest asks of a
+                                                one-off patch)
     crates/zrpg/src/stage_kits.rs               the table (generated; do not edit)
 
 and prints, per stage, which band of which texture the trims use (with the
@@ -69,6 +75,9 @@ WRAP_LIMIT = 1.2
 # Mean linear luminance of today's env set, which the stage surfaces should
 # roughly keep (gain = sqrt(target / kit), clamped).
 TARGETS = {"wall": 0.157, "ground": 0.112, "trim": 0.185, "ceiling": 0.071, "stairs": 0.170}
+# The lava vents' rock: a kit and the slot whose original (bounded, not
+# tiling) 128 px surface they show.
+VENT = ("volcanic-wildlands", "ground")
 
 
 def load(path: Path) -> np.ndarray:
@@ -176,6 +185,22 @@ def foliage() -> None:
         save_png(Image.merge("RGBA", (r, g, b, a)), OUT / f"foliage/{name}.png")
 
 
+def vent() -> None:
+    """Copy the vents' rock, checking the manifest calls it a bounded span:
+    a one-off patch, which is how the vents use it."""
+    kid, slot = VENT
+    manifest = json.loads((KIT / f"themes/{kid}/material_manifest.json").read_text())
+    material = next(m for m in manifest["materials"] if m["slot"] == slot)
+    assert material["repeat_classification"] == "bounded_span_original_not_seamless", (kid, slot)
+    assert material["colorspace"] == "sRGB", (kid, slot)
+    src = KIT / f"themes/{kid}" / material["files"]["128"]
+    with Image.open(src) as im:
+        assert im.size == (SIZE, SIZE), (kid, slot, im.size)
+    dst = OUT / f"{kid}/vent.png"
+    if not (dst.exists() and filecmp.cmp(src, dst, shallow=False)):
+        shutil.copyfile(src, dst)
+
+
 def main() -> None:
     kits = []
     for theme, kid in STAGES:
@@ -224,6 +249,7 @@ def main() -> None:
         print(f"{theme:10s} {kid:22s} trims: {trims} at V {band:.3f} (structure wrap ratio {ratio:.2f})")
         print("    gains: " + ", ".join(f"{k} {min(2.0, max(0.6, math.sqrt(v))):.2f}" for k, v in gains.items()))
     foliage()
+    vent()
 
     entries = []
     for theme, kid, pooled, band, from_wall in kits:
@@ -295,6 +321,10 @@ pub const KITS: [StageKit; 6] = [
 /// Vines and fern for the stages, 64 px with hard alpha.
 pub const FERN: &[u8] = include_bytes!("../assets/stages/foliage/fern.png");
 pub const VINES: &[u8] = include_bytes!("../assets/stages/foliage/vines.png");
+
+/// The ember deep's lava vents: the original {VENT[1]} of {VENT[0]} (128 px,
+/// a bounded surface: it clamps).
+pub const VENT: &[u8] = include_bytes!("../assets/stages/{VENT[0]}/vent.png");
 """
     formatted = subprocess.run(["rustfmt", "--edition", "2024", "--emit", "stdout"], input=source, capture_output=True, text=True, check=True).stdout
     if not RUST.exists() or RUST.read_text() != formatted:
