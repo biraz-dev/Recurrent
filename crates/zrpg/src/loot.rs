@@ -190,6 +190,7 @@ fn sync(
     pools: Query<(Entity, &Pool)>,
     lying: Query<(Entity, &Lying)>,
     bundles: Query<(Entity, &Arrows)>,
+    hands: Res<crate::weapon_view::WeaponView>,
     mut cached: Local<Option<LootMaterials>>,
 ) {
     // Graded like their floor, so loot sits in the same light and haze.
@@ -245,6 +246,10 @@ fn sync(
         }
     }
     for drop in &run.drops {
+        // A kill's gold shows as the blow is seen to land.
+        if hands.hides_loot_at(drop.pos) {
+            continue;
+        }
         let at = cell_center(drop.pos);
         let floor = at + Vec3::Y * ground.at(at);
         if drop.gold > 0 && !pools.iter().any(|(_, p)| p.0 == drop.pos) {

@@ -1,5 +1,5 @@
 {
- "about": "First-person weapon overlays, made by tools/make_weapon_view.py from paintings in art/generated/ (each with its prompt, references and model in the JSON beside it). Frames are listed in atlas order; frame 0 is the weapon at rest. ms and contact are proposals for the game's tables (see SWING in crates/zrpg/src/hud.rs). Nothing here is wired into the game yet: hud.rs draws one 4 x 3 sheet (SWORD_SHEET) with one SWING table, while these atlases are 4 frames wide with their own row counts (mace 4 x 3, sword_moves 4 x 4, bow 4 x 1), so wiring them needs a sheet size and a (frame, seconds) table per weapon and attack.",
+ "about": "First-person weapon overlays, made by tools/make_weapon_view.py from paintings in art/generated/ (each with its prompt, references and model in the JSON beside it). Frames are listed in atlas order; frame 0 is the weapon at rest. ms and contact are proposals for the game's tables, which are in crates/zrpg/src/weapon_view.rs (SWORD, SCEPTER, BOW: a (frame, seconds) timeline per attack, on its own sheet, with its contact step). The sword's backhand, chop and thrust and the bow's shot play these timings as they are; the scepter holds its follow-through and recovery a little longer (it is heavy, and its next swing comes 0.75 s after the last).",
  "screen": [320, 240],
  "columns": 4,
  "alpha_cut": 0.5,
@@ -20,7 +20,7 @@
   }
  },
  "timing": {
-  "about": "A melee swing lands the instant Attack is pressed and the next is allowed 500 ms later, so contact must show within about 110 ms and every attack ends by 450 ms. Quick Hands takes 50 ms off the cooldown a stack, up to 4 stacks (game.rs QUICK_HANDS_COOLDOWN, progression max_stacks), so it can fall to 300 ms: then the next swing lands while an attack is still recovering, and the game starts the swing again from its first frame (hud.rs restarts it on every Swung, as it already does with the sword's 450 ms SWING). When wiring, the recovery holds could be scaled to the player's cooldown.",
+  "about": "A melee swing lands the instant Attack is pressed and the next is allowed 500 ms later, so contact must show within about 110 ms and every attack ends by 450 ms. Quick Hands takes 50 ms off the cooldown a stack, up to 4 stacks (game.rs QUICK_HANDS_COOLDOWN, progression max_stacks), so it can fall to 300 ms. The game quickens the frames after contact (up to twice as fast) to end before the player's next swing, and holds the contact frame 50 ms (90 ms for a stagger) when the blow lands; a swing that comes sooner still starts again from its first frame.",
   "contact_ms": [80, 110],
   "max_total_ms": 450,
   "cooldown_ms": 500

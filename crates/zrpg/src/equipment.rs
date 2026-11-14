@@ -1,7 +1,8 @@
 //! The equipment screen: an old paper doll. A figure stands in a lit
 //! alcove, ringed by the eleven slots it can wear (helmet, necklace, armor,
 //! both hands, gloves, belt, two rings, bow and quiver); beside it, your stats and what the
-//! chosen slot holds. I (gamepad Start) opens and closes it; the world holds
+//! chosen slot holds (the right hand: the weapon in it, and the spare that T
+//! changes it for). I (gamepad Start) opens and closes it; the world holds
 //! still while it is open. Arrows (or WASD) move between slots.
 //!
 //! The art is in `assets/equipment`, made by `tools/make_equipment_art.py`:
@@ -123,12 +124,14 @@ fn empty_png(slot: Slot) -> &'static [u8] {
     }
 }
 
-fn gear_png(gear: Gear) -> &'static [u8] {
+/// Each piece's 16 x 16 icon (the HUD shows the weapon in hand's too).
+pub(crate) fn gear_png(gear: Gear) -> &'static [u8] {
     match gear {
         Gear::Sword => include_bytes!("../assets/equipment/gear/sword.png"),
         Gear::Torch => include_bytes!("../assets/equipment/gear/torch.png"),
         Gear::HuntingBow => include_bytes!("../assets/equipment/gear/bow.png"),
         Gear::Quiver => include_bytes!("../assets/equipment/gear/quiver.png"),
+        Gear::Scepter => include_bytes!("../assets/equipment/gear/scepter.png"),
     }
 }
 
@@ -421,8 +424,12 @@ fn show(
         } else if is_gear {
             gear.map_or("Empty".to_string(), |g| g.name().to_string())
         } else if is_text {
-            gear.map_or("Nothing worn here yet.", |g| g.description())
-                .to_string()
+            let about = gear.map_or("Nothing worn here yet.", |g| g.description());
+            // In the right hand: what T changes it for.
+            match kit.spare().filter(|_| slot == Slot::RightHand) {
+                Some(spare) => format!("{about}\n\nT  CHANGE FOR\n{}", spare.name()),
+                None => about.to_string(),
+            }
         } else {
             continue;
         };

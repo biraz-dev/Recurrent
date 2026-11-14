@@ -2,14 +2,15 @@
 //! confused with auto mode, which plays the game for real.)
 //!
 //! `ZRPG_SCRIPT="w w e shot d shot quit"` presses one action per tick
-//! (`w s a d q e f r`, `1` for the item slot, `z x c b n g` for spells, `v` to shoot, or
-//! `auto`, `mute`, `map`, `gear`),
+//! (`w s a d q e f r`, `t` to change weapons, `1` for the item slot,
+//! `z x c b n g` for spells, `v` to shoot, or `auto`, `mute`, `map`, `gear`),
 //! idles on `wait`, saves `zrpg-N.png` on `shot`, and exits on `quit`.
 //! `slow` runs the game at a twentieth of its speed (steps keep their real
 //! pace), to catch quick effects like spells on screen; `fast` undoes it.
 //! For the HUD and the hand there are also `help`, `speed:K`, `tick:S`,
-//! `levelup` and `stock` (see `looking_step`); `ZRPG_WINDOW=WxH` sets the
-//! window's size. Does nothing when the variable is unset.
+//! `levelup`, `stock` and `strike:NAME` (see `looking_step`);
+//! `ZRPG_WINDOW=WxH` sets the window's size. Does nothing when the variable
+//! is unset.
 
 use std::collections::VecDeque;
 
@@ -53,6 +54,7 @@ fn tick(
     mut exit: MessageWriter<AppExit>,
     mut run: ResMut<crate::Run>,
     mut card: ResMut<crate::controls::ControlsCard>,
+    mut hands: ResMut<crate::weapon_view::WeaponView>,
 ) {
     if !pilot.timer.tick(time.delta()).just_finished() {
         return;
@@ -68,6 +70,7 @@ fn tick(
         "q" => Action::TurnLeft,
         "e" => Action::TurnRight,
         "f" => Action::Attack,
+        "t" => Action::Swap,
         "auto" => Action::Auto,
         "mute" => Action::Mute,
         "map" => Action::Map,
@@ -103,7 +106,9 @@ fn tick(
             return;
         }
         other => {
-            if !looking_step(other, &mut pilot, &mut virtual_time, &mut run, &mut card) {
+            if let Some(name) = other.strip_prefix("strike:") {
+                hands.choose(name);
+            } else if !looking_step(other, &mut pilot, &mut virtual_time, &mut run, &mut card) {
                 warn!("script: unknown step {other:?}");
             }
             return;
@@ -117,7 +122,8 @@ fn tick(
 /// takes a step every S seconds of real time (so `speed:0.075` shoots a
 /// swing every 30 ms of game time); `levelup` offers an ability; `stock`
 /// puts potions in the belt, gold in the purse and half a level in the XP
-/// line, and spends some Health and Chi.
+/// line, and spends some Health and Chi. (`strike:NAME`, handled by the
+/// caller, makes the next swing that attack, as `weapon_view` names them.)
 fn looking_step(
     step: &str,
     pilot: &mut Script,

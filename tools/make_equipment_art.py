@@ -13,7 +13,10 @@ Writes, under crates/zrpg/assets/equipment/:
     empty/<slot>.png      16x16 faint outline shown in an empty slot:
                           helmet, necklace, armor, right_hand, left_hand,
                           gloves, belt, ring
-    gear/<gear>.png       16x16 icon for each piece: sword, torch
+    gear/<gear>.png       16x16 icon for each piece: sword, torch, scepter
+                          (the scepter also stands for itself in the HUD)
+
+`make_equipment_art.py gear/scepter.png` writes just the files named.
 
 Requires Pillow.
 """
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import math
 import random
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -291,6 +295,35 @@ def sword() -> Image.Image:
     )
 
 
+def scepter() -> Image.Image:
+    """The gilded scepter of `assets/weapons/mace.png`: an onion of gilt ribs
+    over blue enamel with a gold finial and collar, on a dark leather haft
+    with a gilt butt cap; lit from the upper left like the sword."""
+    return pattern(
+        [
+            "...........Y....",
+            "..........gYd...",
+            ".........gGbd...",
+            "........gBGbGd..",
+            ".......gGBGbGbd.",
+            ".......GBGbGbGd.",
+            ".......gBGbGbGd.",
+            "........gGbGbd..",
+            ".........dCCd...",
+            ".........khC....",
+            "........khk.....",
+            ".......khk......",
+            "......khk.......",
+            ".....khk........",
+            "...Cgkk.........",
+            "...gC...........",
+        ],
+        {"Y": (252, 230, 150), "G": (236, 192, 96), "g": (184, 134, 56), "d": (112, 76, 32),
+         "B": (52, 72, 160), "b": (28, 38, 104), "C": (214, 168, 74), "h": (112, 72, 44),
+         "k": (56, 36, 22)},
+    )
+
+
 def torch() -> Image.Image:
     return pattern(
         [
@@ -333,8 +366,12 @@ def main():
         OUT / "empty/ring.png": ghost(g_ring),
         OUT / "gear/sword.png": sword(),
         OUT / "gear/torch.png": torch(),
+        OUT / "gear/scepter.png": scepter(),
     }
+    only = sys.argv[1:]
     for path, img in out.items():
+        if only and str(path.relative_to(OUT)) not in only:
+            continue
         img.save(path, optimize=True)
         print(path.relative_to(ROOT), img.size)
 

@@ -229,7 +229,7 @@ struct Queue(Vec<(f32, Effect)>);
 
 /// Turn this frame's spell events into effects.
 fn queue_effects(
-    mut events: MessageReader<GameEvent>,
+    shown: Res<crate::weapon_view::Shown>,
     mut queue: ResMut<Queue>,
     cams: Query<&Transform, With<PlayerCamera>>,
     sprites: Query<(&EnemySprite, &GlobalTransform)>,
@@ -252,7 +252,7 @@ fn queue_effects(
             });
         feet + Vec3::Y * CHEST
     };
-    for GameEvent(event) in events.read() {
+    for event in shown.iter() {
         match *event {
             Event::SpellCast {
                 spell: Spell::PsionicBlade,

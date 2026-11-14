@@ -1,8 +1,9 @@
 //! The HUD, kept quiet: two slim columns of dark wells at the canvas's
 //! edges, with colour only in the icons and gauges.
 //!
-//! - At the left, the body: the item belt, the level with its XP line, the
-//!   gold, and Health and Chi as two slim gauges.
+//! - At the left, the body: the weapon in hand (and the key that changes
+//!   it), the item belt, the level with its XP line, the gold, and Health
+//!   and Chi as two slim gauges.
 //! - At the top right, the abilities: the six spell slots (`spells.rs`)
 //!   and the bow's (`archery.rs`), ending above the blade's rest pose.
 //!
@@ -19,7 +20,7 @@ use zrpg_core::Event;
 use crate::auto::AutoMode;
 use crate::screen::Canvas;
 use crate::view::{PlayerCamera, ScreenFade};
-use crate::{Frame, GameEvent, Run};
+use crate::{Frame, Run, textures};
 
 /// Canvas pixels between the columns and the canvas's edges.
 const EDGE: f32 = 4.0;
@@ -27,6 +28,8 @@ const EDGE: f32 = 4.0;
 pub(crate) const WELL_SIZE: f32 = 18.0;
 /// Room for a key's letter beside an ability's well.
 const KEY_WIDTH: f32 = 4.0;
+/// The key that changes weapons (`Action::Swap`), beside the weapon's well.
+const SWAP_KEY: &str = "T";
 /// The slim gauges' fill, (wide, tall), and the gap between them.
 const GAUGE: (f32, f32) = (4.0, 40.0);
 const GAUGE_GAP: f32 = 2.0;
@@ -80,6 +83,7 @@ impl Plugin for HudPlugin {
                     update_transition,
                     update_auto_label,
                     update_belt,
+                    update_weapon,
                     shade_the_corners,
                     place_columns,
                 )
@@ -118,6 +122,13 @@ struct XpFill;
 struct LevelLabel;
 #[derive(Component)]
 struct GoldLabel;
+/// The weapon in hand's icon.
+#[derive(Component)]
+struct WeaponIcon;
+/// The icons of the weapons the right hand can hold, by
+/// `weapon_view::index_of`.
+#[derive(Resource)]
+struct WeaponIcons(Vec<Handle<Image>>);
 /// A belt slot, for the item at this index of `Item::ALL`.
 #[derive(Component)]
 struct ItemSlot(usize);
@@ -254,6 +265,12 @@ pub(crate) fn spawn_hud(
     };
     let vignette = images.add(vignette_image());
     let coin = images.add(coin_image());
+    let weapons: Vec<Handle<Image>> = [zrpg_core::Gear::Sword, zrpg_core::Gear::Scepter]
+        .into_iter()
+        .map(|g| images.add(textures::embedded(crate::equipment::gear_png(g))))
+        .collect();
+    let in_hand = weapons[0].clone();
+    commands.insert_resource(WeaponIcons(weapons));
 
     let full = || Node {
         position_type: PositionType::Absolute,
@@ -303,6 +320,13 @@ pub(crate) fn spawn_hud(
                 },
             ))
             .with_children(|body| {
+                // The weapon in hand, with the key that changes it.
+                body.spawn(key_row()).with_children(|row| {
+                    row.spawn(well()).with_children(|cell| {
+                        cell.spawn((WeaponIcon, ImageNode::new(in_hand).with_color(ICON_TINT)));
+                    });
+                    row.spawn(key_beside(SWAP_KEY));
+                });
                 // The item belt: one well per item carried, keyed from 1.
                 body.spawn(Node {
                     flex_direction: FlexDirection::Column,
@@ -637,8 +661,26 @@ fn update_belt(
     }
 }
 
-fn react_to_events(mut events: MessageReader<GameEvent>, mut fx: ResMut<HudFx>) {
-    for GameEvent(event) in events.read() {
+/// The weapon in hand's icon (it changes as the core does, the view's a
+/// moment later, out of sight).
+fn update_weapon(
+    run: Res<Run>,
+    icons: Option<Res<WeaponIcons>>,
+    mut icon: Query<&mut ImageNode, With<WeaponIcon>>,
+) {
+    let Some(icons) = icons else {
+        return;
+    };
+    let want = &icons.0[crate::weapon_view::index_of(run.player.weapon())];
+    for mut image in &mut icon {
+        if image.image != *want {
+            image.image = want.clone();
+        }
+    }
+}
+
+fn react_to_events(shown: Res<crate::weapon_view::Shown>, mut fx: ResMut<HudFx>) {
+    for event in shown.iter() {
         match event {
             Event::EnemyStruck { damage, .. } if *damage > 0 => fx.hurt = HURT_FLASH_SECS,
             Event::Exhausted => fx.exhausted = EXHAUSTED_FLASH_SECS,
@@ -797,7 +839,7 @@ fn update_auto_label(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::weapon_view::{SWORD, rest_top_at_right};
+    use crate::weapon_view::{WEAPONS, rest_top_at_right};
 
     /// The ability column: six spells and the bow, with their gaps.
     fn ability_column_bottom() -> f32 {
@@ -810,12 +852,15 @@ mod tests {
         // Within the column's own width at the right edge, on the first
         // canvas (the tightest: a wider one moves the blade no closer).
         let width = (EDGE + WELL_SIZE + 1.0 + KEY_WIDTH) as i32;
-        let blade = rest_top_at_right(&SWORD, width).unwrap_or(crate::screen::HEIGHT as i32);
         let bottom = ability_column_bottom();
-        assert!(
-            bottom + 4.0 < blade as f32,
-            "column to {bottom}, blade from {blade}"
-        );
+        for weapon in &WEAPONS {
+            let top = rest_top_at_right(weapon, width).unwrap_or(crate::screen::HEIGHT as i32);
+            assert!(
+                bottom + 4.0 < top as f32,
+                "{}: column to {bottom}, weapon from {top}",
+                weapon.name
+            );
+        }
         // And short of the ground band on the shortest common canvas.
         let short = Canvas::for_window(1920, 1080);
         assert!(bottom < short.ground_band());
@@ -823,8 +868,9 @@ mod tests {
 
     #[test]
     fn the_body_column_keeps_out_of_the_ground_band() {
-        // Gauges, gold, level and XP, and the belt with its one item.
-        let tall = WELL_SIZE + 3.0 + 9.0 + 3.0 + 7.0 + 3.0 + GAUGE.1 + 2.0;
+        // Gauges, gold, level and XP, the belt with its one item, and the
+        // weapon in hand.
+        let tall = WELL_SIZE + 3.0 + WELL_SIZE + 3.0 + 9.0 + 3.0 + 7.0 + 3.0 + GAUGE.1 + 2.0;
         for (w, h) in [
             (960, 720),
             (1280, 720),

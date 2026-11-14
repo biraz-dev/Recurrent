@@ -32,7 +32,8 @@ use zrpg_core::{Enemy, EnemyId, EnemyKind, EnemyState, Event};
 use crate::atmosphere::{GradedMaterial, Look};
 use crate::level::{GroundHeights, cell_center};
 use crate::view::PlayerCamera;
-use crate::{Frame, GameEvent, Run, sheets, textures};
+use crate::weapon_view::Shown;
+use crate::{Frame, Run, sheets, textures};
 
 /// The zombie, made from `art/zombie-reference.png` by `tools/make_sprite.py`.
 /// Embedded so no platform has to load files at runtime.
@@ -50,6 +51,10 @@ const KNOCKBACK: f32 = 0.09;
 const FULL_FORCE_DAMAGE: f32 = 8.0;
 /// The faint warm tint of a fresh wound, at full force.
 const WOUND_TINT: Color = Color::srgb(1.0, 0.6, 0.55);
+/// A stagger flashes the body white for this long, this bright (added
+/// light, so it shows in the dark too).
+const STAGGER_FLASH_SECS: f32 = 0.1;
+const STAGGER_FLASH: f32 = 2.2;
 const LUNGE_SECS: f32 = 0.2;
 /// Dying: like an apparition in a dream, the body pales, drifts up and
 /// comes apart pixel by pixel over this long.
@@ -211,10 +216,15 @@ pub(crate) struct EnemySprite {
     cycle_t: f32,
     attack: Option<Attack>,
     attacks_made: u32,
+    /// How far into its wind-up it was last seen (0..1): held while a blow
+    /// that staggers it is still to be seen landing.
+    lead_in: f32,
     /// 0..1, how far into the wind-up pose (eased each frame).
     wind: f32,
     /// The last blow landed: (force 0..1, seconds since).
     impact: Option<(f32, f32)>,
+    /// Seconds left of a stagger's white flash.
+    flash: f32,
     lunge: f32,
     dying: Option<Dying>,
     /// Steps taken so far; alternates the lurch from side to side.
@@ -235,13 +245,15 @@ impl EnemySprite {
                 let c = &sheet.attacks[clip];
                 let hit = c.hit.unwrap_or(FRAMES / 2).clamp(1, FRAMES - 1);
                 let frame = match since_strike {
-                    // Lead-in frames spread over the core's wind-up.
+                    // Lead-in frames spread over the core's wind-up; once
+                    // the core has moved on (a blow that staggers it, not
+                    // yet seen), it holds where it was.
                     None => {
-                        let progress = enemy.map_or(0.0, |e| match e.state {
-                            EnemyState::WindUp { left } => 1.0 - left / e.stats().wind_up,
-                            _ => 1.0,
-                        });
-                        ((progress * hit as f32) as usize).min(hit - 1)
+                        let progress = match enemy.map(|e| (e.state, e.stats().wind_up)) {
+                            Some((EnemyState::WindUp { left }, wind_up)) => 1.0 - left / wind_up,
+                            _ => self.lead_in,
+                        };
+                        ((progress.max(0.0) * hit as f32) as usize).min(hit - 1)
                     }
                     Some(t) => (hit + (t * c.fps) as usize).min(FRAMES - 1),
                 };
@@ -311,8 +323,10 @@ fn sync_roster(
                 cycle_t: 0.0,
                 attack: None,
                 attacks_made: 0,
+                lead_in: 0.0,
                 wind: 0.0,
                 impact: None,
+                flash: 0.0,
                 lunge: 0.0,
                 dying: None,
                 steps: 0,
@@ -341,13 +355,11 @@ fn cell_transform(frame: usize, row: usize) -> Affine2 {
     )
 }
 
-fn react_to_events(
-    mut events: MessageReader<GameEvent>,
-    run: Res<Run>,
-    mut sprites: Query<&mut EnemySprite>,
-) {
+/// Creatures move, wind up, flinch and die as the player sees it
+/// (`Shown`): a blow lands when the weapon is seen to land it.
+fn react_to_events(shown: Res<Shown>, run: Res<Run>, mut sprites: Query<&mut EnemySprite>) {
     let player = cell_center(run.player.pos);
-    for GameEvent(event) in events.read() {
+    for event in shown.iter() {
         let id = match *event {
             Event::EnemyMoved { id, .. }
             | Event::EnemyWindUp { id }
@@ -372,6 +384,7 @@ fn react_to_events(
                 let clip =
                     (zrpg_core::rng::mix64(id as u64 ^ (s.attacks_made as u64) << 32) % 3) as usize;
                 s.attacks_made += 1;
+                s.lead_in = 0.0;
                 s.attack = Some(Attack {
                     clip,
                     since_strike: None,
@@ -385,9 +398,10 @@ fn react_to_events(
                 let force = impact_force(damage);
                 let ringing = s.impact.map_or(0.0, |(f, age)| f * impact_fade(age));
                 s.impact = Some((force.max(ringing), 0.0));
-                // A stagger knocks it out of its attack.
+                // A stagger knocks it out of its attack, in a flash of white.
                 if staggered {
                     s.attack = None;
+                    s.flash = STAGGER_FLASH_SECS;
                 }
             }
             Event::EnemyStruck { .. } => {
@@ -474,8 +488,16 @@ fn animate(
         let (force, impact_age) = s.impact.unwrap_or((0.0, 0.0));
         let impact = force * impact_fade(impact_age);
         s.lunge = (s.lunge - dt).max(0.0);
+        s.flash = (s.flash - dt).max(0.0);
         let enemy = run.enemies.iter().find(|e| e.id == s.id);
-        let winding = enemy.is_some_and(|e| e.is_winding_up());
+        if let Some(e) = enemy
+            && let EnemyState::WindUp { left } = e.state
+        {
+            s.lead_in = 1.0 - left / e.stats().wind_up;
+        }
+        // Winding up as seen: from its tell until it strikes, or until a
+        // blow that staggers it is seen to land.
+        let winding = s.attack.is_some_and(|a| a.since_strike.is_none());
         let target = if winding { 1.0 } else { 0.0 };
         s.wind += (target - s.wind) * (dt * 10.0).min(1.0);
 
@@ -555,8 +577,12 @@ fn animate(
             .with_rotation(rotation)
             .with_scale(Vec3::new(sx, sy, 1.0));
 
-        // Tint and glow: red on hit, hot orange while winding up.
-        let (color, glow) = if let Some(d) = s.dying {
+        // Tint and glow: white in a stagger (even a killing one), red on
+        // hit, hot orange while winding up.
+        let (color, glow) = if s.flash > 0.0 {
+            let k = s.flash / STAGGER_FLASH_SECS;
+            (Color::WHITE, LinearRgba::WHITE * (STAGGER_FLASH * k * k))
+        } else if let Some(d) = s.dying {
             // Paling into an apparition.
             let k = d.progress();
             (
@@ -643,8 +669,10 @@ mod tests {
                 since_strike: None,
             }),
             attacks_made: 1,
+            lead_in: 0.0,
             wind: 0.0,
             impact: None,
+            flash: 0.0,
             lunge: 0.0,
             dying: None,
             steps: 0,
@@ -662,6 +690,13 @@ mod tests {
             assert_eq!(row, 3, "front view, third attack");
             last = frame;
         }
+        // Staggered (or killed) in the core by a blow not yet seen to land:
+        // it holds its wind-up where it was.
+        s.lead_in = 0.5;
+        let held = (0.5 * hit as f32) as usize;
+        enemy.state = EnemyState::Recover { left: 0.7 };
+        assert_eq!(s.cell(sheet, Some(&enemy)).0, held);
+        assert_eq!(s.cell(sheet, None).0, held);
         // The blow shows the kit's hit frame, then the follow-through.
         s.attack.as_mut().unwrap().since_strike = Some(0.0);
         assert_eq!(s.cell(sheet, Some(&enemy)).0, hit);

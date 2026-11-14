@@ -41,7 +41,8 @@ See [docs/PLATFORMS.md](docs/PLATFORMS.md) for web and Android details and
 | Turn right    | E / →             | D-pad →, left stick → |
 | Strafe left   | A                 | LB, right stick ←    |
 | Strafe right  | D                 | RB, right stick →    |
-| Attack        | Space / F         | A, RT                |
+| Attack        | Space / F         | A                    |
+| Change weapon (sword, scepter) | T | RT              |
 | Shoot an arrow | V                | X                    |
 | Auto mode on/off | P              | Y                    |
 | Map: corner, full, hidden | Tab | LT                  |
@@ -66,7 +67,25 @@ you come close, then chase. When one is next to you it **winds up** (rears up
 and glows orange) before it strikes:
 
 - **Step away** during the wind-up and the blow misses.
-- **Hit it** during the wind-up and it staggers, cancelling the strike.
+- **Hit it** during the wind-up and it staggers, cancelling the strike: it
+  flashes white, the blow rings heavier, and your weapon bites a moment
+  longer.
+
+You carry two weapons: the worn sword in hand and a **gilded scepter** at
+your belt. T (pad: RT) changes them over; the one comes down, the other up,
+and you can't swing for that quarter second. The scepter is heavier: a
+swing costs a little more Chi (3.5 against 3) and the next comes later
+(0.75 s against 0.5), but it hits half as hard again (3 to 6 against 2 to
+4), and a blow during a wind-up staggers a third of a second longer. Swings
+vary: the sword cuts four ways (a broad forehand, a rising backhand, an
+overhead chop and a thrust), the scepter two (an overhead smash and a side
+sweep), each swing a different one from the last. Auto mode fights with
+the sword.
+
+A blow lands the moment you press Attack, but you see, hear and feel it
+when your weapon gets there, about a tenth of a second later: the flinch,
+the sound, the gold and the death all wait for that frame, which holds a
+moment as it bites.
 
 No numbers: you see a blow land. A shockwave ripples out through the
 creature from where it was struck, bending its picture as it passes; the
@@ -96,7 +115,7 @@ short cooldown. Damage grows by one every six levels.
 | Spark | Z | 2 | a faint flurry of 3 to 5 little hits (1 each) on the first foe straight ahead, up to 3 cells away |
 | Chain Lightning | X | 5 | strikes the nearest foe within 4 cells, then arcs on to up to three more nearby: 5, 4, 3, 2 damage |
 | Lightning Bolt | C | 4 | a straight bolt 6 cells down your line of sight, through everything in it: 4 damage each |
-| Psionic Blade | B | 6 | conjures a blade of violet light in place of your sword for 5 swings (hit or miss): 6 to 9 a hit, and the swings cost no Chi; then it comes apart and your worn sword is back. Casting again renews it |
+| Psionic Blade | B | 6 | conjures a blade of violet light in place of your weapon for 5 swings (hit or miss): 6 to 9 a hit, as quick as the sword, and the swings cost no Chi; then it comes apart and your weapon is back. Casting again renews it |
 | Magic Hammer | N | 3 | after Dungeon Hack: throws a hammer down the line that thwacks the first foe (5 to 7) and flies back to your hand. Two can be in the air at once: tap twice, thwack thwack |
 | Spark Barrage | G (hold) | ½ a spark | after Lands of Lore's Spark: hold it to hose about eleven little sparks a second down the line, each a missile of its own (1 damage) |
 
@@ -119,20 +138,24 @@ Press I (gamepad: Start) for the equipment screen, an old paper doll: your
 figure in a lit alcove, ringed by eleven slots (bow, helmet, quiver,
 necklace, armor, right and left hand, gloves, belt and two rings), with
 your stats beside it. The arrows move between slots and show what each
-holds; the world holds still until you close it. You start with the sword
-in your right hand, the torch in your left, and a hunting bow and quiver;
-the other slots wait for gear (none drops yet).
+holds (the right hand: the weapon in it, and the spare T changes it for);
+the world holds still until you close it. You start with the sword in your
+right hand and the gilded scepter at your belt, the torch in your left, and
+a hunting bow and quiver; the other slots wait for gear (none drops yet).
 
 The rules are in `zrpg_core::equipment`; the screen is
 `crates/zrpg/src/equipment.rs`. Its art (the stone backdrop, the figure,
-the slot frame, a faint outline for each empty slot and the sword and torch
-icons) is placeholder pixel art from `tools/make_equipment_art.py`, in
+the slot frame, a faint outline for each empty slot and the sword, scepter
+and torch icons) is placeholder pixel art from
+`tools/make_equipment_art.py`, in
 `crates/zrpg/assets/equipment`; repaint any of it at the same size.
 
 ## Archery
 
-Press V (gamepad: X) to loose an arrow down your line of sight. It really
-flies (fourteen cells a second, up to eight cells), so a creature can step
+Press V (gamepad: X) to loose an arrow down your line of sight: the weapon
+in your hand drops away while you draw and loose, and comes back up after.
+The arrow really flies (fourteen cells a second, up to eight cells), so a
+creature can step
 into its path or out of it, and it strikes the first one it meets for 3 to
 5 (more with level). Shooting costs no Chi, only arrows: you start with 15
 and the quiver holds 60. An arrow that misses falls where it stops,
@@ -217,7 +240,12 @@ attacks, but the core alone decides when a blow lands, and the attack frames
 are stretched to meet it. There is no death animation in the kits; creatures
 collapse as the zombie does. The sword's broad swing is retimed the same
 way: a blow lands the moment you press Attack, so its wind-up is cut short
-and the whole swing fits inside the half-second before the next.
+and the whole swing fits inside the half-second before the next. Its other
+cuts, the scepter and the bow in your hands are paintings made for the game
+(`tools/make_weapon_view.py`, with the timings in `tools/weapon_view.json`),
+in the sword's own hand and sleeve; `cargo run -p zrpg --example armory`
+plays every attack, a hit, a stagger, a kill, a change of weapons and a shot
+frame by frame (`--shots DIR` saves them).
 
 ## Stages, levels and abilities
 
@@ -360,7 +388,7 @@ swallows the far end of a corridor. The first two are a small shader that
 extends Bevy's standard material (`depth_grade.wgsl`); torch flames skip it
 all and burn through the dark.
 
-The screen's corners fall into shadow (less so in the sun). The sword in
+The screen's corners fall into shadow (less so in the sun). The weapon in
 your hand is lit by where you are: sunlight in the ruins, and below, the
 stage's torch colour, flickering with your torch. It sways a pixel or two
 as you breathe and bobs with each step. And the air is never quite empty

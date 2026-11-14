@@ -19,7 +19,8 @@ use crate::level::cell_center;
 use crate::lighting::Flame;
 use crate::synth;
 use crate::view::PlayerCamera;
-use crate::{Frame, GameEvent, Run};
+use crate::weapon_view::Shown;
+use crate::{Frame, Run};
 
 /// The mixer: each sound's loudness, in one place (linear gain).
 mod mix {
@@ -59,6 +60,8 @@ mod mix {
     pub const THWACK: f32 = 0.85;
     pub const CATCH: f32 = 0.5;
     pub const ZIP: f32 = 0.22;
+    pub const STAGGER: f32 = 0.9;
+    pub const SWAP: f32 = 0.35;
 }
 
 /// Rodio fades spatial sounds with the inverse square of distance, which is
@@ -126,6 +129,8 @@ struct Sounds {
     thwack: Handle<AudioSource>,
     catch: Handle<AudioSource>,
     zip: Handle<AudioSource>,
+    stagger: Handle<AudioSource>,
+    swap: Handle<AudioSource>,
 }
 
 fn synthesize(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) {
@@ -174,6 +179,8 @@ fn synthesize(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) 
         thwack: add(synth::thwack(33)),
         catch: add(synth::catch(34)),
         zip: add(synth::zip(35)),
+        stagger: add(synth::stagger(36)),
+        swap: add(synth::swap(37)),
     });
 }
 
@@ -240,9 +247,11 @@ fn wobble(n: u32) -> f32 {
     0.94 + (h % 1000) as f32 / 1000.0 * 0.12
 }
 
+/// Sounds follow what is seen (`Shown`): a blow is heard when the weapon
+/// lands it.
 fn play_event_sounds(
     mut commands: Commands,
-    mut events: MessageReader<GameEvent>,
+    shown: Res<Shown>,
     run: Res<Run>,
     sounds: Res<Sounds>,
     muted: Res<Muted>,
@@ -261,7 +270,7 @@ fn play_event_sounds(
             .find(|e| e.id == id)
             .map_or(1.0, |e| voice(e.kind))
     };
-    for GameEvent(event) in events.read() {
+    for event in shown.iter() {
         *count = count.wrapping_add(1);
         // A creature's own cries are pitched to its voice.
         let pitch = match *event {
@@ -291,6 +300,12 @@ fn play_event_sounds(
             Event::EnemyWindUp { id } => sfx(&sounds.groan, mix::GROAN, enemy_at(id)),
             Event::EnemyStruck { damage, .. } if damage > 0 => sfx(&sounds.hurt, mix::HURT, None),
             Event::EnemyStruck { id, .. } => sfx(&sounds.whiff, mix::WHIFF, enemy_at(id)),
+            // A stagger is heard apart from any other hit: heavier.
+            Event::EnemyHurt {
+                id,
+                staggered: true,
+                ..
+            } => sfx(&sounds.stagger, mix::STAGGER, enemy_at(id)),
             Event::EnemyHurt { id, .. } => sfx(&sounds.hit, mix::HIT, enemy_at(id)),
             Event::EnemyDied { at, .. } => sfx(&sounds.crumble, mix::CRUMBLE, Some(ear_level(at))),
             Event::PlayerDied => sfx(&sounds.death, mix::DEATH, None),
@@ -338,6 +353,7 @@ fn play_event_sounds(
             Event::GoldDropped { at, .. } => {
                 sfx(&sounds.coin_drop, mix::COIN_DROP, Some(ear_level(at)))
             }
+            Event::Swapped { .. } => sfx(&sounds.swap, mix::SWAP, None),
         }
     }
 }

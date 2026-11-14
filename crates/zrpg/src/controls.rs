@@ -19,11 +19,12 @@ use crate::{Frame, Run};
 /// The keys that show and hide the card.
 const HELP_KEYS: [KeyCode; 2] = [KeyCode::KeyH, KeyCode::F1];
 /// What each row of the card covers, in the order shown.
-const ROWS: [(&str, &[Action]); 12] = [
+const ROWS: [(&str, &[Action]); 13] = [
     ("STEP", &[Action::Forward, Action::Back]),
     ("STRAFE", &[Action::StrafeLeft, Action::StrafeRight]),
     ("TURN", &[Action::TurnLeft, Action::TurnRight]),
     ("ATTACK", &[Action::Attack]),
+    ("WEAPON", &[Action::Swap]),
     ("SHOOT", &[Action::Shoot]),
     ("SPELLS", &Action::SPELLS),
     ("POTION", &Action::ITEMS),
@@ -326,7 +327,8 @@ mod tests {
     fn rows_name_the_real_bindings() {
         let (keys, pad) = row_text(&[Action::Attack]);
         assert_eq!(keys, "SPACE F");
-        assert_eq!(pad, "A RT");
+        assert_eq!(pad, "A");
+        assert_eq!(row_text(&[Action::Swap]), ("T".into(), "RT".into()));
         let (keys, pad) = row_text(&[Action::Forward, Action::Back]);
         assert_eq!(keys, "W UP S DOWN");
         assert_eq!(pad, "D-PAD L-STICK");
