@@ -326,6 +326,12 @@ const TORCH_SPACING: i32 = 4;
 /// The sconce (bracket and torch) on the wall: size and height of its foot.
 pub(crate) const SCONCE_SIZE: Vec2 = Vec2::new(0.2, 0.3);
 pub(crate) const SCONCE_BOTTOM: f32 = 0.42;
+/// How far up its picture the sconce's cup is (its middle row, 4.5 of 24
+/// from the top): the torch leans out from its plate so the cup sits under
+/// the flame.
+const SCONCE_CUP: f32 = 1.0 - 4.5 / 24.0;
+/// The sconce's side card is as wide as its cup and plate (6 of 16 pixels).
+const SCONCE_SIDE: f32 = 6.0 / 16.0;
 
 /// Trim profiles, as (distance out from the wall, height) from the bottom up:
 /// a chamfered skirting block where wall meets floor...
@@ -1472,12 +1478,27 @@ impl LevelGeometry {
     }
 
     /// A sconce (bracket and torch) on the wall of cell `p` toward `dir`.
+    ///
+    /// The torch leans out from its plate on the wall so that its cup holds
+    /// the flame, which burns `rig::at::FLAME_OUT` out from the wall (any
+    /// nearer and the flame, turning to face you, would cut into the
+    /// stone). It is two cards crossed along the torch: one across the
+    /// wall, as painted, and one out of it, as wide as the cup, whose
+    /// inner half (the plate's) is set into the wall. From the front it
+    /// stands on the wall; from along the wall it reaches out to its
+    /// flame, where a flat card would leave the flame floating beside it.
     fn add_sconce(&mut self, p: GridPos, dir: Facing) {
-        let r = grid_dir(dir.right());
-        let foot = rig::sconce_foot(cell_center(p), grid_dir(dir));
-        let (half, up) = (r * SCONCE_SIZE.x * 0.5, Vec3::Y * SCONCE_SIZE.y);
-        self.sconces.quad(
-            [foot - half, foot + half, foot + half + up, foot - half + up],
+        let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
+        let foot = rig::sconce_foot(cell_center(p), f);
+        let lean = -f * (rig::at::FLAME_OUT - DECAL_OFFSET * 2.0) / SCONCE_CUP;
+        let top = foot + Vec3::Y * SCONCE_SIZE.y + lean;
+        let half = r * SCONCE_SIZE.x * 0.5;
+        self.sconces
+            .quad([foot - half, foot + half, top + half, top - half], 1.0);
+        let (side, u) = (-f * SCONCE_SIZE.x * SCONCE_SIDE * 0.5, SCONCE_SIDE * 0.5);
+        self.sconces.quad_uv(
+            [foot + side, foot - side, top - side, top + side],
+            [[0.5 - u, 1.], [0.5 + u, 1.], [0.5 + u, 0.], [0.5 - u, 0.]],
             1.0,
         );
     }
@@ -2168,16 +2189,20 @@ mod tests {
             let mut built = [0; 4];
             for seed in 0..12 {
                 let (_, geo) = rigged(theme, seed);
-                for b in [
-                    &geo.vents,
-                    &geo.grates,
-                    &geo.windows,
-                    &geo.sconces,
-                    &geo.walls[2],
-                ] {
+                for b in [&geo.vents, &geo.grates, &geo.windows, &geo.walls[2]] {
                     for p in &b.positions {
                         assert!(inside(p), "{theme:?}: {p:?} outside the room");
                     }
+                }
+                // A sconce's plate is set into its wall, half the side card
+                // deep; the rest of it is in the room.
+                let set_in = SCONCE_SIZE.x * SCONCE_SIDE * 0.5;
+                for p in &geo.sconces.positions {
+                    let room = 1.0 - set_in..=11.0 + set_in;
+                    assert!(
+                        room.contains(&p[0]) && room.contains(&p[2]),
+                        "{theme:?}: sconce at {p:?} outside the room"
+                    );
                 }
                 // Vents lie on the floor and grates in the ceiling.
                 for p in &geo.vents.positions {

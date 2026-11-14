@@ -89,7 +89,8 @@ fn cluster_on_the_cpu(settings: Option<ResMut<GlobalClusterSettings>>) {
 #[derive(Resource)]
 pub struct TorchAssets {
     flame_mesh: Handle<Mesh>,
-    flame_image: Handle<Image>,
+    /// The flame as painted, and repainted in its cold ramp.
+    flame_images: Flames,
     /// Plain torches' flames, in the place's torch colour.
     flame_material: Handle<StandardMaterial>,
     crystal_mesh: Handle<Mesh>,
@@ -110,13 +111,21 @@ pub struct TorchAssets {
 pub struct HandTorchLight;
 
 /// A soft glow around a light: it turns to the camera, moves with its light
-/// and fades into the haze with distance.
+/// and fades into the haze with distance. Beside a wall it never cuts into
+/// the stone ([`clear_of_walls`]).
 #[derive(Component)]
 pub struct Halo {
+    at: Vec3,
     radius: f32,
     phase: f32,
     motion: Motion,
+    walls: Walls,
 }
+
+/// The walls beside a halo (none, its wall, or a corner's two): each as
+/// the normal out of it into the room, and how far the halo's centre is
+/// from it.
+type Walls = [Option<(Vec3, f32)>; 2];
 
 /// How bright the torch in your hand burns right now, around 1.0; the
 /// sword in the HUD flickers with it.
@@ -219,14 +228,17 @@ fn load_assets(
 ) {
     let halo_image = images.add(halo_image());
     let torch_halo = materials.add(halo_material(&halo_image, TORCH_COLOR));
-    let flame_image = images.add(textures::embedded(env::FLAME));
-    let flame_material = materials.add(flame_material(&flame_image, TORCH_COLOR));
+    let flame_images = Flames {
+        warm: images.add(textures::embedded(env::FLAME)),
+        cold: images.add(cold_flame_image()),
+    };
+    let flame_material = materials.add(flame_material(&flame_images, TORCH_COLOR));
     commands.insert_resource(TorchAssets {
         halo_mesh: meshes.add(Rectangle::new(1.0, 1.0)),
         halo_image,
         torch_halo,
         flame_mesh: meshes.add(Rectangle::new(FLAME_SIZE.x, FLAME_SIZE.y)),
-        flame_image,
+        flame_images,
         flame_material,
         crystal_mesh: meshes.add(Rectangle::new(CRYSTAL_SIZE.x, CRYSTAL_SIZE.y)),
         crystal_image: images.add(crystal_image()),
@@ -235,11 +247,85 @@ fn load_assets(
     });
 }
 
-/// The flame's colour for a fire burning `color`: the flame picture is
-/// painted in the classic fire's colours, so it is tinted by how far
-/// `color` is from them, and drawn hot (`FLAME_HDR`).
+/// The flame picture, warm as painted (white core, orange body, red tips)
+/// and repainted for cold fires ([`cold_flame_image`]).
+struct Flames {
+    warm: Handle<Image>,
+    cold: Handle<Image>,
+}
+
+impl Flames {
+    /// The picture a fire burning `color` is drawn from.
+    fn of(&self, color: Color) -> &Handle<Image> {
+        if is_cold(color) {
+            &self.cold
+        } else {
+            &self.warm
+        }
+    }
+}
+
+/// A cold fire (a ghost light, a torch in the moonlit halls) burns bluer
+/// than it does red. Tinting the warm flame toward its colour only muddies
+/// its red tips, so it has a ramp of its own ([`COLD_RAMP`]).
+fn is_cold(color: Color) -> bool {
+    let c = color.to_linear();
+    c.blue > c.red
+}
+
+/// A cold flame's colours, keyed on the flame picture's values, from its
+/// tips to its core: deep blue, cyan, and a cold white.
+const COLD_RAMP: [[u8; 3]; 3] = [[40, 70, 200], [110, 210, 255], [235, 250, 255]];
+/// The fire the cold ramp shows as painted, as `TORCH_COLOR` is the warm
+/// picture's: other cold fires are tinted by how far they are from it.
+const COLD_FIRE: Color = Color::srgb(0.55, 0.85, 1.0);
+
+/// The flame picture repainted in `COLD_RAMP`: each of its colours, ranked
+/// by brightness from the tips to the core, takes the ramp's colour at
+/// that rank, so it keeps its shape and its hot core.
+fn cold_flame_image() -> Image {
+    let mut image = textures::embedded(env::FLAME);
+    let data = image.data.as_mut().expect("decoded image has data");
+    let luma = |p: &[u8]| 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32;
+    let mut painted: Vec<[u8; 3]> = data
+        .chunks_exact(4)
+        .filter(|p| p[3] > 0)
+        .map(|p| [p[0], p[1], p[2]])
+        .collect();
+    painted.sort_by(|a, b| luma(a).total_cmp(&luma(b)));
+    painted.dedup();
+    let last = painted.len().saturating_sub(1).max(1) as f32;
+    let lin = |c: u8| (c as f32 / 255.0).powf(2.2);
+    let ramp = |t: f32| -> [u8; 3] {
+        let (i, f) = if t < 0.5 {
+            (0, t * 2.0)
+        } else {
+            (1, t * 2.0 - 1.0)
+        };
+        let (a, b) = (COLD_RAMP[i], COLD_RAMP[i + 1]);
+        core::array::from_fn(|k| {
+            let c = lin(a[k]) + (lin(b[k]) - lin(a[k])) * f;
+            (c.powf(1.0 / 2.2) * 255.0).round() as u8
+        })
+    };
+    for p in data.chunks_exact_mut(4).filter(|p| p[3] > 0) {
+        let rank = painted.iter().position(|c| c == &p[..3]).unwrap_or(0);
+        p[..3].copy_from_slice(&ramp(rank as f32 / last));
+    }
+    image
+}
+
+/// The flame's colour for a fire burning `color`: each flame picture is
+/// painted for one fire (the warm one for `TORCH_COLOR`, the cold one for
+/// `COLD_FIRE`), so it is tinted by how far `color` is from that fire, and
+/// drawn hot (`FLAME_HDR`).
 fn flame_color(color: Color) -> Color {
-    let (c, base) = (color.to_linear(), TORCH_COLOR.to_linear());
+    let painted = if is_cold(color) {
+        COLD_FIRE
+    } else {
+        TORCH_COLOR
+    };
+    let (c, base) = (color.to_linear(), painted.to_linear());
     let k = FLAME_HDR;
     Color::linear_rgb(
         c.red / base.red * k,
@@ -250,10 +336,10 @@ fn flame_color(color: Color) -> Color {
 
 /// Fire makes its own light: unlit, and it shines through the fog like a
 /// beacon at the end of a corridor.
-fn flame_material(image: &Handle<Image>, color: Color) -> StandardMaterial {
+fn flame_material(images: &Flames, color: Color) -> StandardMaterial {
     StandardMaterial {
         base_color: flame_color(color),
-        base_color_texture: Some(image.clone()),
+        base_color_texture: Some(images.of(color).clone()),
         unlit: true,
         fog_enabled: false,
         alpha_mode: AlphaMode::Mask(0.5),
@@ -406,29 +492,66 @@ pub fn spawn_halo(
     motion: Motion,
 ) {
     let material = materials.add(halo_material(&assets.halo_image, color));
-    halo(parent, assets, material, at, radius, phase, motion);
+    let halo = Halo {
+        at,
+        radius,
+        phase,
+        motion,
+        walls: [None; 2],
+    };
+    spawn_halo_card(parent, assets, material, halo);
 }
 
-fn halo(
+fn spawn_halo_card(
     parent: &mut ChildSpawnerCommands,
     assets: &TorchAssets,
     material: Handle<StandardMaterial>,
-    at: Vec3,
-    radius: f32,
-    phase: f32,
-    motion: Motion,
+    halo: Halo,
 ) {
+    let place = Transform::from_translation(halo.at).with_scale(Vec3::splat(halo.radius * 2.0));
     parent.spawn((
-        Halo {
-            radius,
-            phase,
-            motion,
-        },
+        halo,
         Mesh3d(assets.halo_mesh.clone()),
         MeshMaterial3d(material),
-        Transform::from_translation(at).with_scale(Vec3::splat(radius * 2.0)),
+        place,
         NotShadowCaster,
     ));
+}
+
+/// Where a halo of `radius` around `at` is drawn, and how large, so that,
+/// spread along `across` (its own horizontal as it turns to face you), it
+/// never cuts into the `walls` beside it, which would slice its glow off
+/// in a straight line: it shrinks, down to half its size, and stands out
+/// from the stone by whatever is still left over.
+fn clear_of_walls(at: Vec3, radius: f32, across: Vec3, walls: &Walls) -> (Vec3, f32) {
+    let mut r = radius;
+    for &(n, clear) in walls.iter().flatten() {
+        let k = across.dot(n).abs();
+        if k > 1e-4 {
+            r = r.min((clear / k).max(radius * 0.5));
+        }
+    }
+    let shift = walls
+        .iter()
+        .flatten()
+        .map(|&(n, clear)| n * (r * across.dot(n).abs() - clear).max(0.0))
+        .sum::<Vec3>();
+    (at + shift, r)
+}
+
+/// The walls beside a fixture's part at `at`: its wall, or its corner's
+/// two.
+fn walls_beside(fixture: &Fixture, at: Vec3) -> Walls {
+    let c = cell_center(fixture.cell);
+    let wall = |dir: zrpg_core::Facing| {
+        let f = grid_dir(dir);
+        Some((-f, 0.5 - (at - c).dot(f)))
+    };
+    match fixture.mount {
+        Mount::Wall(dir) => [wall(dir), None],
+        Mount::Corner(dir) => [wall(dir), wall(dir.right())],
+        Mount::Floor | Mount::Ceiling => [None; 2],
+    }
 }
 
 /// The player's torch: how bright, how far and where it is held follow the
@@ -530,7 +653,7 @@ pub fn spawn_fixture(
         (assets.flame_material.clone(), assets.torch_halo.clone())
     } else {
         (
-            materials.add(flame_material(&assets.flame_image, light.color)),
+            materials.add(flame_material(&assets.flame_images, light.color)),
             materials.add(halo_material(&assets.halo_image, light.color)),
         )
     };
@@ -585,15 +708,14 @@ pub fn spawn_fixture(
                 ));
             }
             Part::Halo { at, radius } => {
-                halo(
-                    parent,
-                    assets,
-                    halo_material.clone(),
+                let halo = Halo {
                     at,
                     radius,
                     phase,
                     motion,
-                );
+                    walls: walls_beside(fixture, at),
+                };
+                spawn_halo_card(parent, assets, halo_material.clone(), halo);
             }
             Part::Shaft { at } => {
                 parent.spawn((
@@ -698,13 +820,14 @@ fn flicker(
     {
         m.base_color = halo;
     }
-    let flame = flame_color(color);
+    let (flame, image) = (flame_color(color), assets.flame_images.of(color));
     if materials
         .get(&assets.flame_material)
-        .is_some_and(|m| m.base_color != flame)
+        .is_some_and(|m| m.base_color != flame || m.base_color_texture.as_ref() != Some(image))
         && let Some(mut m) = materials.get_mut(&assets.flame_material)
     {
         m.base_color = flame;
+        m.base_color_texture = Some(image.clone());
     }
 }
 
@@ -783,8 +906,12 @@ fn animate_flames(
         };
         let d = at.translation().distance(eye);
         let haze = (-(d * density).powi(2)).exp().powf(0.6);
-        tf.rotation = Quat::from_rotation_y(yaw);
-        tf.scale = Vec3::splat(halo.radius * 2.0 * swell * haze);
+        let facing = Quat::from_rotation_y(yaw);
+        let radius = halo.radius * swell * haze;
+        let (place, radius) = clear_of_walls(halo.at, radius, facing * Vec3::X, &halo.walls);
+        tf.rotation = facing;
+        tf.translation = place;
+        tf.scale = Vec3::splat(radius * 2.0);
     }
     for mut tf in &mut cards {
         tf.rotation = Quat::from_rotation_y(yaw);
@@ -807,18 +934,110 @@ fn animate_flames(
 mod tests {
     use super::*;
 
+    /// The crypt's ghost light: its accent, a cold teal fire.
+    fn ghost() -> Color {
+        let accent = rig::motif(zrpg_core::Theme::Crypt).accent;
+        assert_eq!(accent.kind, Kind::GhostLight);
+        accent.color
+    }
+
+    /// A picture's distinct colours where it is opaque, and its alpha.
+    fn painted(image: &Image) -> (Vec<[u8; 3]>, Vec<u8>) {
+        let data = image.data.as_ref().unwrap();
+        let mut colours: Vec<[u8; 3]> = data
+            .chunks_exact(4)
+            .filter(|p| p[3] > 0)
+            .map(|p| [p[0], p[1], p[2]])
+            .collect();
+        colours.sort();
+        colours.dedup();
+        (colours, data.chunks_exact(4).map(|p| p[3]).collect())
+    }
+
+    #[test]
+    fn cold_fires_burn_in_their_own_colours() {
+        // The ghost light burns cold; torches and candles warm.
+        assert!(is_cold(ghost()) && !is_cold(TORCH_COLOR) && !is_cold(rig::CANDLE));
+        // The cold flame is the warm one's shape, each of its colours
+        // repainted, the darkest (its tips) to the deep blue of the ramp,
+        // the brightest (its core) to the ramp's cold white.
+        let warm = textures::embedded(env::FLAME);
+        let cold = cold_flame_image();
+        let ((warm_colours, warm_alpha), (cold_colours, cold_alpha)) =
+            (painted(&warm), painted(&cold));
+        assert_eq!(warm_alpha, cold_alpha);
+        assert_eq!(warm_colours.len(), cold_colours.len());
+        assert!(cold_colours.contains(&COLD_RAMP[0]) && cold_colours.contains(&COLD_RAMP[2]));
+        // Drawn for the ghost light, every part of it stays in the ghost's
+        // family: blue and green above red, never the olive or muddy pink
+        // a tint of the warm flame's red tips gave it.
+        let tint = flame_color(ghost()).to_linear();
+        for [r, g, b] in cold_colours {
+            let c = Color::srgb_u8(r, g, b).to_linear();
+            let (r, g, b) = (c.red * tint.red, c.green * tint.green, c.blue * tint.blue);
+            assert!(g > r && b > r, "a ghost flame shows {r:.2} {g:.2} {b:.2}");
+        }
+    }
+
+    #[test]
+    fn halos_never_cut_into_their_walls() {
+        // Every halo by a wall, seen from all round: its glow, spread across
+        // as it turns to face you, stays in front of the stone, and keeps
+        // at least half its size; seen square on, it is whole.
+        for kind in Kind::ALL {
+            let east = zrpg_core::Facing::East;
+            let Some(mount) = [Mount::Wall(east), Mount::Corner(east)]
+                .into_iter()
+                .find(|&m| kind.fits(m))
+            else {
+                continue;
+            };
+            let mut fixture = Fixture::classic_torch(zrpg_core::GridPos::new(3, 4), east);
+            (fixture.kind, fixture.mount) = (kind, mount);
+            for part in parts(&fixture) {
+                let Part::Halo { at, radius } = part else {
+                    continue;
+                };
+                let walls = walls_beside(&fixture, at);
+                assert!(walls[0].is_some(), "{kind:?}: no wall beside its halo");
+                for step in 0..72 {
+                    let yaw = step as f32 / 72.0 * std::f32::consts::TAU;
+                    let across = Quat::from_rotation_y(yaw) * Vec3::X;
+                    let (place, r) = clear_of_walls(at, radius, across, &walls);
+                    assert!((radius * 0.5 - 1e-5..=radius + 1e-5).contains(&r));
+                    for &(n, clear) in walls.iter().flatten() {
+                        let from_wall = clear + (place - at).dot(n);
+                        assert!(
+                            from_wall + 1e-5 >= r * across.dot(n).abs(),
+                            "{kind:?} at {yaw:.2}: its halo cuts into the wall"
+                        );
+                    }
+                }
+                if let Mount::Wall(dir) = mount {
+                    let square_on = grid_dir(dir.right());
+                    assert_eq!(clear_of_walls(at, radius, square_on, &walls), (at, radius));
+                }
+            }
+        }
+    }
+
     #[test]
     fn flames_tonemap_to_near_white_at_their_core() {
         // The flame picture's core, tinted for each place's fire and drawn
         // hot, then Reinhard on luminance (as the camera does it): at least
         // L* 88 (luminance 0.72), the look brief's near-white, even for the
-        // ember deep's deep orange fire.
-        let core = Color::srgb_u8(255, 246, 200).to_linear();
+        // ember deep's deep orange fire, and cold fires' own core.
         let fires = zrpg_core::Theme::ALL
             .map(|theme| Look::stage(theme).torch)
             .into_iter()
-            .chain([Look::DUNGEON.torch, rig::CANDLE]);
+            .chain([Look::DUNGEON.torch, rig::CANDLE, ghost()]);
         for fire in fires {
+            let [r, g, b] = if is_cold(fire) {
+                COLD_RAMP[2]
+            } else {
+                [255, 246, 200]
+            };
+            let core = Color::srgb_u8(r, g, b).to_linear();
             let tint = flame_color(fire).to_linear();
             let hot = LinearRgba::rgb(
                 core.red * tint.red,
