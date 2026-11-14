@@ -72,8 +72,13 @@ const FERN_SLIDE: f32 = 0.2;
 /// tried this much narrower there before it is left out: a vine shows the
 /// middle of its picture, a fern is smaller.
 const NARROWER: f32 = 0.7;
-/// Vine card size; it hangs from the top of the 4 m wall.
+/// Vine card size; it hangs from the top of the stone behind it, a 4 m
+/// wall or a lower one.
 const VINES_SIZE: Vec2 = Vec2::new(0.62, 0.95);
+/// Where a vine looks for that top: this far into the stone behind it...
+const VINE_PROBE: f32 = 0.06;
+/// ...and how far above the ground its foot must stay.
+const VINE_FOOT: f32 = 0.2;
 /// The kit's walls are 0.4 m thick, centred on the cell edge (its 2 m wall
 /// module spans 0.2 m either side); cards sit just off their face.
 const WALL_FACE: f32 = 0.5 - 0.4 * SCALE / 2.0 - 0.012;
@@ -177,7 +182,7 @@ pub fn load(
         meshes: merged,
         wall_faces,
     } = parse(LEVEL);
-    let (ferns, vines) = foliage(&wall_faces, &stone(&merged));
+    let (ferns, vines) = foliage(&wall_faces, &stone(&merged), &tops(&merged));
     let sky = plain.add(StandardMaterial {
         unlit: true,
         fog_enabled: false,
@@ -338,7 +343,10 @@ fn sky_dome(look: &Look) -> Mesh {
 /// the `stone` ([`clear_of`]): one that would go into it (a pilaster beside
 /// it, a block at the foot of a wall) moves to the middle of its wall, then
 /// narrows (`NARROWER`), and only if that will not do either is left out.
-fn foliage(faces: &[(GridPos, Facing)], stone: &[[Vec3; 3]]) -> (Mesh, Mesh) {
+/// A vine hangs from the top of the stone behind it, found among the
+/// `tops` ([`stone_top`]): walls are not all 4 m, and one hung from a
+/// fixed height stood up into the sky over a lower one.
+fn foliage(faces: &[(GridPos, Facing)], stone: &[[Vec3; 3]], tops: &[[Vec3; 3]]) -> (Mesh, Mesh) {
     let mut ferns = Cards::default();
     let mut vines = Cards::default();
     for &(cell, dir) in faces {
@@ -346,11 +354,14 @@ fn foliage(faces: &[(GridPos, Facing)], stone: &[[Vec3; 3]]) -> (Mesh, Mesh) {
         let toward = grid_dir(dir);
         let along = grid_dir(dir.right());
         let floor = cell_center(cell) + Vec3::Y * surface(cell);
-        let near: Vec<[Vec3; 3]> = stone
-            .iter()
-            .filter(|t| t.iter().any(|p| p.xz().distance(floor.xz()) < 1.5))
-            .copied()
-            .collect();
+        let close = |faces: &[[Vec3; 3]]| -> Vec<[Vec3; 3]> {
+            faces
+                .iter()
+                .filter(|t| t.iter().any(|p| p.xz().distance(floor.xz()) < 1.5))
+                .copied()
+                .collect()
+        };
+        let (near, near_tops) = (close(stone), close(tops));
         if ground(cell) == Ground::Dry && roll(1) < FERN_SHARE {
             // Two crossed cards, turned a little from the wall, nudged
             // along it.
@@ -379,15 +390,23 @@ fn foliage(faces: &[(GridPos, Facing)], stone: &[[Vec3; 3]]) -> (Mesh, Mesh) {
         if roll(4) < VINES_SHARE {
             let length = 0.75 + 0.5 * roll(6);
             let vine = |(slide, width): (f32, f32)| {
-                let at =
-                    cell_center(cell) + toward * WALL_FACE + along * slide + Vec3::Y * WALL_TOP;
-                let card = corners(at, along, VINES_SIZE * Vec2::new(width, length), true);
-                (card, width)
+                let size = VINES_SIZE * Vec2::new(width, length);
+                let at = cell_center(cell) + toward * WALL_FACE + along * slide;
+                // The top of the stone behind its top edge, the lowest of
+                // three points along it.
+                let half = along * size.x * 0.49;
+                let behind = toward * VINE_PROBE;
+                let mut top = WALL_TOP;
+                for p in [at - half, at, at + half] {
+                    top = top.min(stone_top(&near_tops, p + behind, surface(cell))?);
+                }
+                let card = corners(at + Vec3::Y * top, along, size, true);
+                (top - size.y > surface(cell) + VINE_FOOT).then_some((card, width))
             };
             let tries = [((roll(5) - 0.5) * 0.45, 1.0), (0.0, 1.0), (0.0, NARROWER)];
             if let Some((card, width)) = tries
-                .map(vine)
                 .into_iter()
+                .filter_map(vine)
                 .find(|(c, _)| clear_of(&near, cell, c))
             {
                 vines.card(&card, width);
@@ -407,6 +426,18 @@ fn face_roll(cell: GridPos, dir: Facing, salt: u64) -> f32 {
 /// The ruin's upright faces (walls, columns, blocks; floors and slabs
 /// aside), as triangles: what foliage stands clear of.
 fn stone(meshes: &[Mesh]) -> Vec<[Vec3; 3]> {
+    triangles(meshes, |n| n.y.abs() < 0.7)
+}
+
+/// The ruin's faces turned up (floors, slabs, the tops of walls; not the
+/// undersides of the corridor's roof): where a vine finds the top of the
+/// stone behind it.
+fn tops(meshes: &[Mesh]) -> Vec<[Vec3; 3]> {
+    triangles(meshes, |n| n.y >= 0.7)
+}
+
+/// The triangles of `meshes` whose normal `keep` keeps.
+fn triangles(meshes: &[Mesh], keep: impl Fn(Vec3) -> bool) -> Vec<[Vec3; 3]> {
     let mut out = Vec::new();
     for mesh in meshes {
         let Some(VertexAttributeValues::Float32x3(ps)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
@@ -420,12 +451,23 @@ fn stone(meshes: &[Mesh]) -> Vec<[Vec3; 3]> {
         for t in idx.chunks_exact(3) {
             let tri = [t[0], t[1], t[2]].map(|i| Vec3::from_array(ps[i]));
             let n = (tri[1] - tri[0]).cross(tri[2] - tri[0]).normalize_or_zero();
-            if n.y.abs() < 0.7 {
+            if keep(n) {
                 out.push(tri);
             }
         }
     }
     out
+}
+
+/// The top of the stone under `p` (its height aside): the first of the
+/// `tops` straight down from the top of a wall, above `ground`; none if
+/// nothing stands there.
+fn stone_top(tops: &[[Vec3; 3]], p: Vec3, ground: f32) -> Option<f32> {
+    let (a, b) = (p.with_y(WALL_TOP + 0.01), p.with_y(ground + 0.05));
+    tops.iter()
+        .filter_map(|t| hit(a, b, t))
+        .min_by(f32::total_cmp)
+        .map(|at| a.y + (b.y - a.y) * at)
 }
 
 /// Whether a card with `corners`, growing in `cell`, stands clear of the
@@ -443,19 +485,24 @@ fn clear_of(stone: &[[Vec3; 3]], cell: GridPos, corners: &[Vec3; 4]) -> bool {
     })
 }
 
-/// Whether the segment from `a` to `b` passes through triangle `t`
-/// (Möller and Trumbore).
+/// Whether the segment from `a` to `b` passes through triangle `t`.
 fn crosses(a: Vec3, b: Vec3, t: &[Vec3; 3]) -> bool {
+    hit(a, b, t).is_some()
+}
+
+/// Where the segment from `a` to `b` passes through triangle `t`, as a
+/// share of the way from `a` (Möller and Trumbore).
+fn hit(a: Vec3, b: Vec3, t: &[Vec3; 3]) -> Option<f32> {
     let (e1, e2, d) = (t[1] - t[0], t[2] - t[0], b - a);
     let p = d.cross(e2);
     let det = e1.dot(p);
     if det.abs() < 1e-9 {
-        return false;
+        return None;
     }
     let s = (a - t[0]) / det;
     let (u, q) = (s.dot(p), s.cross(e1));
     let (v, at) = (d.dot(q), e2.dot(q));
-    u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&at)
+    (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&at)).then_some(at)
 }
 
 /// The corners of an upright card centred on `at` horizontally, spanning
@@ -586,12 +633,14 @@ mod tests {
     /// none is buried in a wall or sliced off by one, every face the kit
     /// means to carry a vine shows one, and nearly every fern grows. (Placed
     /// for walls 0.2 m thick, every vine was buried in the 0.4 m stone, and
-    /// many ferns lost their wall-side wing.)
+    /// many ferns lost their wall-side wing.) Every vine has stone behind
+    /// the whole of its top edge: none stands up into the sky over a wall
+    /// lower than the rest.
     #[test]
     fn foliage_stands_in_front_of_the_stone() {
         let Parsed { meshes, wall_faces } = parse(LEVEL);
         let stone = stone(&meshes);
-        let (ferns, vines) = foliage(&wall_faces, &stone);
+        let (ferns, vines) = foliage(&wall_faces, &stone, &tops(&meshes));
         let cards = |mesh: &Mesh| -> Vec<[Vec3; 4]> {
             positions(mesh)
                 .chunks_exact(4)
@@ -609,6 +658,32 @@ mod tests {
                 "{card:?} in the stone"
             );
         }
+        // Just under each vine's top edge, at either end and in the middle,
+        // stone stands right behind it (a wall's face, or its coping's
+        // bevel).
+        let all = triangles(&meshes, |_| true);
+        let mut low = 0;
+        for card in &vines {
+            let (left, right) = (card[3], card[2]);
+            let middle = card.iter().sum::<Vec3>() / 4.0;
+            let out = (middle - cell_center(cell_of(card))).with_y(0.0);
+            let into = if out.x.abs() > out.z.abs() {
+                Vec3::X * out.x.signum()
+            } else {
+                Vec3::Z * out.z.signum()
+            };
+            for k in [0.02, 0.5, 0.98] {
+                let p = left.lerp(right, k) - Vec3::Y * 0.02;
+                assert!(
+                    all.iter().any(|t| crosses(p, p + into * 0.1, t)),
+                    "{card:?}: no stone behind its top at {p}"
+                );
+            }
+            low += usize::from(left.y < WALL_TOP - 0.05);
+        }
+        // Some hang from walls lower than the rest (the court's, behind
+        // the pool).
+        assert!(low > 0, "every vine hangs from the top of a 4 m wall");
         let meant = |share: f32, salt: u64, fern: bool| {
             let faces = wall_faces.iter().filter(|&&(cell, dir)| {
                 face_roll(cell, dir, salt) < share && (!fern || ground(cell) == Ground::Dry)
