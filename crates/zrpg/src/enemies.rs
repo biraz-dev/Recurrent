@@ -39,6 +39,14 @@
 //! seen under one from any distance. What a creature holds out sideways
 //! past the lane's edge is beyond what the bays promise: it can pass behind
 //! a rib's haunch as it passes into a corridor's wall.
+//!
+//! ## Tells
+//!
+//! Winding up, hurt or staggered, a creature stays itself: the glow of a
+//! tell follows its own picture (`depth_grade.wgsl`), so its lights flare
+//! and its darks stay dark, and a wind-up also runs a hot rim round its
+//! outline, pulsing, which reads at a glance in the dark and in torchlight
+//! alike.
 
 use std::f32::consts::PI;
 
@@ -69,12 +77,24 @@ const STEP_ANIM_SECS: f32 = 0.3;
 const IMPACT_SECS: f32 = 0.38;
 const KNOCKBACK: f32 = 0.09;
 const FULL_FORCE_DAMAGE: f32 = 8.0;
-/// The faint warm tint of a fresh wound, at full force.
+/// The faint warm tint of a fresh wound, at full force, and the glow of
+/// it: light added to the body's own picture, so it shows in the dark too.
 const WOUND_TINT: Color = Color::srgb(1.0, 0.6, 0.55);
+const WOUND_GLOW: LinearRgba = LinearRgba::rgb(0.26, 0.08, 0.05);
 /// A stagger flashes the body white for this long, this bright (added
-/// light, so it shows in the dark too).
+/// light, so it shows in the dark too). The flash keeps this much of the
+/// drawing: its darks lift only as far as the rest of this allows.
 const STAGGER_FLASH_SECS: f32 = 0.1;
 const STAGGER_FLASH: f32 = 2.2;
+const STAGGER_OWN: f32 = 0.8;
+/// Winding up: the warm lean of the body's own colours at the height of
+/// it (slight: a pale wraith stays pale), the glow its lit parts take on,
+/// and how fast the whole tell throbs, how deep, and how much of it is
+/// there from the first moment.
+const TELL_LEAN: Color = Color::srgb(1.0, 0.95, 0.88);
+const TELL_GLOW: LinearRgba = LinearRgba::rgb(0.2, 0.11, 0.045);
+const TELL_HZ: f32 = 3.0;
+const TELL_THROB: f32 = 0.35;
 /// The zombie's own motion: how far it sways and lurches (radians, about
 /// its feet), how it breathes, and how it rears up and swells as it winds
 /// up.
@@ -410,6 +430,56 @@ impl Stance {
         let rise = (DISSOLVE_RISE * ease).min(room + DISSOLVE_DRAW * self.top * ease);
         let most = outline.most_stretch(self.scale, headroom, lifted + rise);
         (rise, (1.0 + DISSOLVE_STRETCH * ease).min(most))
+    }
+}
+
+/// A creature's tint and glow: what its lit colour is multiplied by, the
+/// light added to it, how far that light follows its own picture (1: its
+/// darks stay dark; 0: a flat glow), and how bright the rim round its
+/// outline is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Tells {
+    tint: Color,
+    glow: LinearRgba,
+    own: f32,
+    rim: f32,
+}
+
+/// White in a stagger (even a killing one), paling as it dies, a red
+/// flush on a hit, and a warm throb with a hot rim while winding up
+/// (`throb` 0..1 is where its pulse is).
+fn tells(flash: f32, dying: Option<f32>, impact: f32, wind: f32, throb: f32) -> Tells {
+    if flash > 0.0 {
+        let k = flash / STAGGER_FLASH_SECS;
+        Tells {
+            tint: Color::WHITE,
+            glow: LinearRgba::WHITE * (STAGGER_FLASH * k * k),
+            own: STAGGER_OWN,
+            rim: 0.0,
+        }
+    } else if let Some(k) = dying {
+        // Paling into an apparition: a flat veil of light, as it was.
+        Tells {
+            tint: Color::WHITE.mix(&DREAM_PALE, k),
+            glow: LinearRgba::rgb(0.05, 0.07, 0.1) * k,
+            own: 0.0,
+            rim: 0.0,
+        }
+    } else if impact > 0.0 {
+        Tells {
+            tint: Color::WHITE.mix(&WOUND_TINT, 0.5 * impact),
+            glow: WOUND_GLOW * impact,
+            own: 1.0,
+            rim: 0.0,
+        }
+    } else {
+        let pulse = wind * (1.0 - TELL_THROB * (1.0 - throb));
+        Tells {
+            tint: Color::WHITE.mix(&TELL_LEAN, wind),
+            glow: TELL_GLOW * pulse,
+            own: 1.0,
+            rim: pulse,
+        }
     }
 }
 
@@ -934,28 +1004,20 @@ fn animate(
             .with_scale(Vec3::new(sx * fit, sy * fit, 1.0));
 
         // Tint and glow: white in a stagger (even a killing one), red on
-        // hit, hot orange while winding up.
-        let (color, glow) = if s.flash > 0.0 {
-            let k = s.flash / STAGGER_FLASH_SECS;
-            (Color::WHITE, LinearRgba::WHITE * (STAGGER_FLASH * k * k))
-        } else if let Some(d) = s.dying {
-            // Paling into an apparition.
-            let k = d.progress();
-            (
-                Color::WHITE.mix(&DREAM_PALE, k),
-                LinearRgba::rgb(0.05, 0.07, 0.1) * k,
-            )
-        } else if impact > 0.0 {
-            (
-                Color::WHITE.mix(&WOUND_TINT, 0.5 * impact),
-                LinearRgba::rgb(0.06, 0.02, 0.01) * impact,
-            )
-        } else {
-            (
-                Color::srgb(1.0, 1.0 - 0.25 * s.wind, 1.0 - 0.55 * s.wind),
-                LinearRgba::rgb(0.11, 0.045, 0.005) * s.wind,
-            )
-        };
+        // hit, a warm throb and a hot rim while winding up.
+        let throb = 0.5 + 0.5 * (now * TELL_HZ * std::f32::consts::TAU).sin();
+        let Tells {
+            tint: color,
+            glow,
+            own,
+            rim,
+        } = tells(
+            s.flash,
+            s.dying.map(|d| d.progress()),
+            impact,
+            s.wind,
+            throb,
+        );
         let uv = match s.sheet {
             Some(sheet) => {
                 let (frame, row) = s.cell(sheet, enemy);
@@ -976,13 +1038,15 @@ fn animate(
                 || m.base.emissive != glow
                 || m.base.uv_transform != uv
                 || m.extension.dissolve() != dissolve
-                || m.extension.impact() != (impact, impact_age))
+                || m.extension.impact() != (impact, impact_age)
+                || m.extension.tell() != (rim, own))
         {
             m.base.base_color = color;
             m.base.emissive = glow;
             m.base.uv_transform = uv;
             m.extension.set_dissolve(dissolve, grid);
             m.extension.set_impact(impact, impact_age);
+            m.extension.set_tell(rim, own);
         }
     }
 }
@@ -1579,5 +1643,39 @@ mod tests {
         // The zombie's still is cut at its soles.
         let o = outline(EnemyKind::Zombie);
         assert!((o.top - SPRITE_HEIGHT).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_tell_keeps_the_creatures_own_colours() {
+        let at_rest = tells(0.0, None, 0.0, 0.0, 0.5);
+        assert_eq!(at_rest.tint, Color::WHITE);
+        assert_eq!(at_rest.glow.with_alpha(1.0), LinearRgba::BLACK);
+        assert_eq!(at_rest.rim, 0.0);
+        // Winding up: the body's own colours, leaning warm by a little
+        // (the old tell took more than half the blue out of them), a glow
+        // that follows its picture, and a rim that is always there and
+        // throbs.
+        let (low, high) = (
+            tells(0.0, None, 0.0, 1.0, 0.0),
+            tells(0.0, None, 0.0, 1.0, 1.0),
+        );
+        for t in [low, high] {
+            let c = t.tint.to_srgba();
+            assert!(c.red > 0.99 && c.green > 0.9 && c.blue > 0.8, "{c:?}");
+            assert_eq!(t.own, 1.0);
+            assert!(t.rim > 0.5 && t.glow.red > t.glow.blue);
+        }
+        assert!(high.rim > low.rim + 0.2 && high.rim == 1.0);
+        // It comes on with the wind-up.
+        assert!(tells(0.0, None, 0.0, 0.3, 1.0).rim < 0.31);
+        // A wound flushes its picture; a stagger's flash keeps most of the
+        // drawing; neither rims it.
+        let hurt = tells(0.0, None, 1.0, 0.7, 0.5);
+        assert_eq!((hurt.own, hurt.rim), (1.0, 0.0));
+        let flash = tells(STAGGER_FLASH_SECS, None, 1.0, 0.7, 0.5);
+        assert!(flash.own >= 0.5 && flash.rim == 0.0 && flash.glow.green > 1.0);
+        // Dying, it pales under a flat veil, as it did.
+        let dying = tells(0.0, Some(0.5), 0.0, 0.0, 0.5);
+        assert_eq!((dying.own, dying.rim), (0.0, 0.0));
     }
 }
