@@ -389,6 +389,9 @@ struct Part {
     listed: bool,
     /// Dark, as a shape before the light.
     frame: bool,
+    /// It hangs aside: on no corner of a cell of your way, nor of a cell
+    /// straight in from a way into its room.
+    aside: bool,
     halo: Option<(f32, Color)>,
     glow: f32,
 }
@@ -400,6 +403,7 @@ const fn part(names: &'static [&'static str], spots: &'static [Spot]) -> Part {
         near: Near::Hero,
         listed: false,
         frame: false,
+        aside: false,
         halo: None,
         glow: 0.0,
     }
@@ -416,6 +420,13 @@ impl Part {
     const fn listed(self) -> Part {
         Part {
             listed: true,
+            ..self
+        }
+    }
+
+    const fn aside(self) -> Part {
+        Part {
+            aside: true,
             ..self
         }
     }
@@ -557,7 +568,7 @@ const HAUNTED: Cast = Cast {
         part(&["torn_chair"], &[Corner, Foot]),
         part(&["candelabra"], &[Vertex]).by_host().frame(),
         part(&["dust_petals"], &[FLOOR]),
-        part(&["chandelier"], &[Vertex]).by_host().frame(),
+        part(&["chandelier"], &[Vertex]).by_host().frame().aside(),
     ],
     row_vertex: &["candelabra"],
     row_side: &["censer"],
@@ -1828,6 +1839,9 @@ impl Planner<'_> {
                 if upright && view.is_some_and(|(cell, facing)| me.hides_hero(cell, facing, c)) {
                     return None;
                 }
+                if part.aside && me.on_axis(c.at()) {
+                    return None;
+                }
                 match part.near {
                     // By the chief piece, and no sliver from where the
                     // arrangement is looked at.
@@ -1878,6 +1892,29 @@ impl Planner<'_> {
             .iter()
             .filter(|p| p.order.group != group && !matches!(p.role, Role::Row | Role::Start))
             .all(|p| p.at().distance(c) >= GROUPS_APART)
+    }
+
+    /// Whether the vertex at `at` is a corner of a cell of your way, or
+    /// of a cell on a line straight in from a way into its room: where
+    /// you would walk right beside what stands there.
+    fn on_axis(&self, at: Vec2) -> bool {
+        let e = 1e-3;
+        [(-e, -e), (e, -e), (-e, e), (e, e)]
+            .into_iter()
+            .map(|(dx, dy)| cell_at(at + Vec2::new(dx, dy)))
+            .any(|c| {
+                self.path.contains(&c)
+                    || Facing::ALL.into_iter().any(|d| {
+                        // Back along `d` from `c`, still in its room, to
+                        // a way in.
+                        let room = self.room(c);
+                        let mut p = c;
+                        while self.room(p + d) == room && self.walk(p + d) {
+                            p = p + d;
+                        }
+                        room.is_some() && self.walk(p + d) && self.room(p + d) != room
+                    })
+            })
     }
 
     /// Whether `cand`, seen from `from` looking toward `dir`, stands
@@ -2042,7 +2079,15 @@ impl Planner<'_> {
             hero.is_some_and(|at| c.at().distance(at) <= 2.0 && side(c.at()) == side(at))
                 || me.hides_hero(from, dir, c)
         };
-        let pairs: &[(u8, i32)] = if length >= 5 && !leads {
+        // A second pair, two cells nearer, on a long line that does not
+        // lead to the signature, where the row has pieces that stand:
+        // four of one hanger in a line is a curtain, not a row.
+        let stands = self
+            .cast
+            .row_vertex
+            .iter()
+            .any(|name| self.art(name).is_some_and(|a| a.kind == Kind::Standing));
+        let pairs: &[(u8, i32)] = if length >= 5 && !leads && stands {
             &[(0, 0), (1, 2)]
         } else {
             &[(0, 0)]
@@ -3162,8 +3207,36 @@ mod tests {
                     );
                 }
             }
-            // No chandelier hangs on a line that holds a candelabra row.
+            // Where a stage's rows are all of one hanger (chains, hooks,
+            // lamps), a row is one pair: four in a line are a curtain.
+            let cast = cast(case.theme);
+            let stands = cast.row_vertex.iter().any(|name| {
+                prop_view::art(cast.place, name).is_some_and(|a| a.kind == Kind::Standing)
+            });
+            for &(_, _, group) in &props.rows {
+                let pieces = props
+                    .pieces
+                    .iter()
+                    .filter(|p| p.order.group == group && p.upright())
+                    .count();
+                assert!(
+                    stands || pieces <= 2,
+                    "{}: {pieces} hangers in a row",
+                    case.name
+                );
+            }
+            // No chandelier hangs on a line that holds a candelabra row,
+            // nor over a corner of a cell of your way.
             if let Some(chandelier) = props.pieces.iter().find(|p| p.order.name == "chandelier") {
+                let way = path(&case.floor);
+                for (dx, dy) in [(-0.1, -0.1), (0.1, -0.1), (-0.1, 0.1), (0.1, 0.1)] {
+                    let cell = cell_at(chandelier.at() + Vec2::new(dx, dy));
+                    assert!(
+                        !way.contains(&cell),
+                        "{}: the chandelier is by your way",
+                        case.name
+                    );
+                }
                 for &(from, dir, group) in &props.rows {
                     let v = chandelier.at() - mid(from);
                     let (side, ahead) = (v.dot(dir2(dir.right())).abs(), v.dot(dir2(dir)));
