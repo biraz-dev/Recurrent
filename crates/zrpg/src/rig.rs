@@ -653,16 +653,16 @@ pub fn motif(theme: Theme) -> Motif {
             // pool of warm light on the flags under it in the cold dark,
             // the vault lit over it, the walls round it in half light,
             // and gone within four cells.
-            key: spec(CandleRing, WAX_CANDLE, 9000.0, 4.0, None),
+            key: spec(CandleRing, WAX_CANDLE, 9000.0, 3.6, None),
             // Where the long lines end, a cluster as bright as a room's:
             // the crypt has no torches, all its light is candles (the
             // stubs left burning in its burial shelves too, `depth.rs`).
-            focal: spec(CandleLedge, WAX_CANDLE, 14000.0, 4.0, None),
+            focal: spec(CandleLedge, WAX_CANDLE, 14000.0, 3.4, None),
             // Two more than the other stages: a ring's room keeps the
             // ledge that ends a long view into it.
             max_focal: MAX_FOCAL + 2,
             accent: accent(GhostLight, GHOST, 1000.0, None),
-            fill: Some(spec(CandleLedge, WAX_CANDLE, 9500.0, 3.6, None)),
+            fill: Some(spec(CandleLedge, WAX_CANDLE, 9500.0, 3.0, None)),
             max_fill: MAX_LIGHTS,
             fill_corridors_only: false,
         },

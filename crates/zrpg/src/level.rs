@@ -161,9 +161,9 @@ impl Dressing {
         };
         match theme {
             // Burial vaults of dressed limestone: a carved panel here and
-            // there, a little ivy where the damp comes through; nothing
-            // grows from the floor.
-            Theme::Crypt => kit(0.1, 0.0, 0.12, 0.07, 0.0, 0.1),
+            // there; nothing grows down here (ivy by candlelight was a
+            // yellow-green streak on the pale stone, a stain, not life).
+            Theme::Crypt => kit(0.1, 0.0, 0.12, 0.0, 0.0, 0.1),
             // Tunnels of teal rock, carved bone plaques on the walls but
             // none in the floors (pale under a lantern, one read as a
             // wooden hatch), little grows. No rib bone on the walls: its
@@ -917,6 +917,11 @@ fn kit_skin(
     // Its doorway is open: the steps go on down through it.
     if let Some(mut m) = materials.get_mut(&arch) {
         m.base.alpha_mode = AlphaMode::Mask(0.5);
+    }
+    // The members and the trims, where the place frames its view: the
+    // nearest of them are what you look past.
+    if let Some(mut m) = materials.get_mut(&trim) {
+        m.extension.frame_harder();
     }
     // Tracery with the moon behind it: the structure surface, its bars lit
     // as stone (its own light shines down, away from it) and its gaps
@@ -2838,12 +2843,34 @@ mod tests {
                 // with a wick for a flame, and the stone round them drawn
                 // by their light.
                 let stubs = geo.stubs.len();
-                assert_eq!(geo.wax.is_empty(), ledges + stubs == 0, "{theme:?}: wax");
+                // And the candles of its hanging rings, over the middle
+                // of their cells, between the ring and the vault.
+                let rings: Vec<Vec3> = geo
+                    .fixtures
+                    .iter()
+                    .filter(|f| f.kind == Kind::CandleRing)
+                    .map(|f| cell_center(f.cell))
+                    .collect();
+                let on_ring = |p: &[f32; 3]| {
+                    rings.iter().any(|c| {
+                        (Vec3::from(*p) - *c).with_y(0.0).length() < at::RING_WIDTH * 0.5 + 0.03
+                            && (at::RING_BOTTOM..WALL_HEIGHT).contains(&p[1])
+                    })
+                };
+                assert_eq!(
+                    geo.wax.is_empty(),
+                    ledges + stubs + rings.len() == 0,
+                    "{theme:?}: wax"
+                );
+                assert!(rings.is_empty() || theme == Theme::Crypt, "{theme:?}: rings");
                 assert!(ledges == 0 || theme == Theme::Crypt, "{theme:?}: ledges");
                 assert!(stubs == 0 || theme == Theme::Crypt, "{theme:?}: stubs");
                 assert_eq!(geo.candlelit.is_empty(), stubs == 0, "{theme:?}");
                 let mut in_wall = 0;
                 for p in &geo.wax.positions {
+                    if on_ring(p) {
+                        continue;
+                    }
                     if !inside(p) {
                         // A stub, in its recess: no deeper than a recess
                         // goes, between its sill and its head.
@@ -2853,12 +2880,15 @@ mod tests {
                         in_wall += 1;
                         continue;
                     }
-                    let reach = at::LEDGE_DEPTH + 1e-4;
+                    // A ledge's candles, and the wax run down its lip (a
+                    // hair proud of it, no further down than a candle's
+                    // width or two).
+                    let reach = at::LEDGE_DEPTH + 0.01;
                     let by_wall = |c: f32| c - 1.0 < reach || 11.0 - c < reach;
                     assert!(by_wall(p[0]) || by_wall(p[2]), "{p:?}");
                     let tallest = at::LEDGE_CANDLES.iter().map(|c| c.1).fold(0.0, f32::max);
                     assert!(
-                        (at::LEDGE_TOP - 1e-5..=at::LEDGE_TOP + tallest + 1e-5).contains(&p[1]),
+                        (at::LEDGE_TOP - 0.06..=at::LEDGE_TOP + tallest + 1e-5).contains(&p[1]),
                         "wax at {p:?}"
                     );
                 }
@@ -3107,9 +3137,15 @@ mod tests {
             // through (`depth::repeat`), at 128 px a cell: a wall along its
             // length (it is one cell high), a floor or a ceiling both ways.
             let n = depth::repeat(theme) as u32;
-            for png in [kit.textures[2], kit.textures[3], kit.arch] {
+            for png in [kit.textures[3], kit.arch] {
                 assert_eq!(size(png), (128, 128), "{}", kit.id);
             }
+            // The structure is a cell's too; dressed stone drawn for a
+            // stage's members (the crypt's) is a cell of it at twice the
+            // texels, since a member is often the nearest thing in view.
+            let dressed = depth::surface_of(theme) == Surface::Dressed;
+            let side = if dressed { 256 } else { 128 };
+            assert_eq!(size(kit.textures[2]), (side, side), "{}", kit.id);
             assert_eq!(size(kit.textures[0]), (128 * n, 128), "{}: wall", kit.id);
             assert_eq!(
                 size(kit.textures[1]),
@@ -3168,8 +3204,10 @@ mod tests {
             let across = step as f32 * 0.005;
             let [_, v] = Surface::Dressed.uv(0.3, across);
             let y = ((v * h as f32) as usize).min(h - 1);
+            // (A block's shaded foot is darker than its face, a joint far
+            // darker than either.)
             assert!(
-                rows[y] > median * 0.8,
+                rows[y] > median * 0.65,
                 "a member {across} wide reads row {y}, a joint ({} against {median})",
                 rows[y]
             );
@@ -3180,7 +3218,7 @@ mod tests {
         // The trims read the same band (`add_trim`: V runs up from 0.5).
         for step in 1..=26 {
             let y = (((0.5 - step as f32 * 0.005) * h as f32) as usize).min(h - 1);
-            assert!(rows[y] > median * 0.8, "a trim reads row {y}, a joint");
+            assert!(rows[y] > median * 0.65, "a trim reads row {y}, a joint");
         }
     }
 

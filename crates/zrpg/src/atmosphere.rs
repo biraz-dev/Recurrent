@@ -300,10 +300,12 @@ impl Look {
             /// round.
             hood: ((f32, f32), (f32, f32)),
             /// How much of its light a surface right at the eye keeps
-            /// (`depth_grade.wgsl`): 1, all of it; and how far what it
-            /// keeps turns to the shade's hue (0: not at all).
+            /// (`depth_grade.wgsl`): 1, all of it; how far what it keeps
+            /// turns to the shade's hue (0: not at all); and the most
+            /// light it shows, however much falls on it (0: no limit).
             frame: f32,
             frame_hue: f32,
+            frame_most: f32,
         }
         const SMOOTH: (f32, f32) = (0.0, 0.0);
         const HOODED: ((f32, f32), (f32, f32)) = (HOOD, HOOD_SPILL);
@@ -345,12 +347,16 @@ impl Look {
                 hood: ((0.3, 0.74), (130.0, 2.0)),
                 // What stands right beside you (a doorway's jambs, the
                 // pilaster you pass, the wall at your shoulder) keeps a
-                // fifth of its light, turned to the cold of the fill (the
-                // hand torch, a hand's breadth from a door frame, made it
-                // the brightest and brownest thing in view): a dark frame
-                // of stone round the candlelight you are walking toward.
-                frame: 0.2,
-                frame_hue: 0.85,
+                // half of its light, turned to the cold of the fill, and
+                // never shows more than a dim wall does (the hand torch,
+                // a hand's breadth from a door frame, made it the
+                // brightest and brownest thing in view; cut to a fifth
+                // of its light, a frame the torch missed was a black
+                // shape with no stone in it): a dark frame of stone round
+                // the candlelight you are walking toward.
+                frame: 0.5,
+                frame_hue: 0.75,
+                frame_most: 0.05,
             },
             // Teal rock and old bone: a dim fill that leans green (what
             // light there is down here has come a long way through wet
@@ -371,6 +377,7 @@ impl Look {
                 hood: HOODED,
                 frame: 1.0,
                 frame_hue: 0.0,
+                frame_most: 0.0,
             },
             // Ochre and gold: a maroon-umber fill and red-leaning shadows,
             // as the kit's concept has them; brazier light. The haze is
@@ -390,6 +397,7 @@ impl Look {
                 hood: HOODED,
                 frame: 1.0,
                 frame_hue: 0.0,
+                frame_most: 0.0,
             },
             // Basalt and lava: an ember-dark fill, near-neutral shadows
             // warmed a little, hot low fires.
@@ -407,6 +415,7 @@ impl Look {
                 hood: HOODED,
                 frame: 1.0,
                 frame_hue: 0.0,
+                frame_most: 0.0,
             },
             // Cold gothic halls: a blue fill; torches warmed from cyan so
             // the crimson damask doesn't turn grey.
@@ -424,6 +433,7 @@ impl Look {
                 hood: HOODED,
                 frame: 1.0,
                 frame_hue: 0.0,
+                frame_most: 0.0,
             },
             // Slate and oak: a neutral, faintly warm fill (the kit's shadows
             // are near neutral), amber lanterns; the cold is the windows'.
@@ -441,6 +451,7 @@ impl Look {
                 hood: HOODED,
                 frame: 1.0,
                 frame_hue: 0.0,
+                frame_most: 0.0,
             },
         };
         let d = Look::DUNGEON;
@@ -458,7 +469,7 @@ impl Look {
                 shade: Vec4::from_array(air.shade),
                 key: Vec4::from_array(air.key),
                 air: Vec4::ZERO,
-                light: Vec4::new(air.steps.0, air.steps.1, air.frame_hue, 0.0),
+                light: Vec4::new(air.steps.0, air.steps.1, air.frame_hue, air.frame_most),
                 ..d.grade
             },
             ambient_color: srgb(air.ambient),
@@ -536,6 +547,7 @@ impl Look {
         // in its own colours.
         look.grade.tint.w = 1.0;
         look.grade.light.z = 0.0;
+        look.grade.light.w = 0.0;
         look.graded(base)
     }
 }
@@ -634,7 +646,8 @@ pub struct DepthGradeUniform {
     /// The light laid in steps: x how many it falls through as it halves
     /// (0: smooth, as everywhere but the crypt), y the share of each step
     /// that is dithered into the next. z: how far the dark frame nearest
-    /// the eye (`tint.w`) turns to the shade's hue. w: spare.
+    /// the eye (`tint.w`) turns to the shade's hue. w: the most light that
+    /// frame shows (0: no limit).
     light: Vec4,
 }
 
@@ -665,6 +678,28 @@ impl DepthGrade {
 
     pub fn impact(&self) -> (f32, f32) {
         (self.grade.dream.z, self.grade.dream.w)
+    }
+
+    /// A place's members (its ribs, pilasters and door frames, and the
+    /// trims cut from the same stone) are framed harder than its walls,
+    /// where the place frames its view at all (`depth_grade.wgsl`; the
+    /// crypt's): the nearest of them keep half as much light again, show
+    /// no more than a wall in shadow does, and are wholly in the shade's
+    /// hue. A wall beside you is a lit surface with a carving on it; a
+    /// door frame a hand's breadth away is what you look past.
+    pub fn frame_harder(&mut self) {
+        if self.grade.light.w > 0.0 {
+            self.grade.tint.w *= 0.5;
+            self.grade.light.w *= 0.6;
+            self.grade.light.z = 1.0;
+        }
+    }
+
+    /// How its frame nearest the eye is drawn: how much light it keeps,
+    /// how far that turns to the shade's hue, and the most it shows.
+    #[cfg(test)]
+    pub fn frame(&self) -> (f32, f32, f32) {
+        (self.grade.tint.w, self.grade.light.z, self.grade.light.w)
     }
 
     /// A creature's tells: a hot rim round its outline, `rim` bright (0:
@@ -750,12 +785,28 @@ mod tests {
             assert_eq!(look.grade.light.x, 0.0, "{:?} steps its light", look.sky);
             assert_eq!(look.grade.tint.w, 1.0, "{:?} frames its view", look.sky);
             assert_eq!(look.grade.light.z, 0.0, "{:?} tints its frame", look.sky);
+            assert_eq!(look.grade.light.w, 0.0, "{:?} limits its frame", look.sky);
         }
         // Creatures and loot are never framed dark: what comes right up
         // to you is seen.
         let actor = Look::stage(Theme::Crypt).graded_actor(StandardMaterial::default());
         assert_eq!(actor.extension.grade.tint.w, 1.0);
         assert_eq!(actor.extension.grade.light.z, 0.0);
+        assert_eq!(actor.extension.grade.light.w, 0.0);
+        assert!(crypt.light.w > 0.0);
+        // Members are framed harder, where a place frames at all.
+        let look = Look::stage(Theme::Crypt);
+        let mut member = look.graded(StandardMaterial::default()).extension;
+        let wall = member.frame();
+        member.frame_harder();
+        let hard = member.frame();
+        assert!(hard.0 < wall.0 && hard.2 < wall.2 && hard.1 == 1.0);
+        let mut other = Look::stage(Theme::Tombs)
+            .graded(StandardMaterial::default())
+            .extension;
+        let before = other.frame();
+        other.frame_harder();
+        assert_eq!(other.frame(), before);
         // The frame turns to the cold of the crypt's shade.
         assert!(crypt.light.z > 0.5 && crypt.light.z <= 1.0);
         assert!(crypt.shade.z > crypt.shade.x);
