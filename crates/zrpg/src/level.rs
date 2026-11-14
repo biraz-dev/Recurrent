@@ -39,6 +39,8 @@ use crate::atmosphere::{GradedMaterial, Look};
 use crate::depth::{self, Bays, Shade, Surface};
 use crate::dreamscape::{self, DreamAssets};
 use crate::lighting::{self, TorchAssets};
+use crate::prop_view::Orders;
+use crate::props::{self, Taken};
 use crate::rig::{self, Fixture, Kind, Mount, at};
 use crate::ruins::{self, RuinsAssets};
 use crate::stage_kits::{self, KITS, StageKit};
@@ -940,6 +942,7 @@ fn rebuild_level(
     ruins_assets: Res<RuinsAssets>,
     dream_assets: Res<DreamAssets>,
     mut ground: ResMut<GroundHeights>,
+    mut orders: ResMut<Orders>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut plain: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -956,6 +959,11 @@ fn rebuild_level(
     let seed = rig::floor_seed(run.run_seed, run.depth);
     let place = run.floor.place;
     let skin = mats.skin(&run.floor);
+    // What stands on this floor: a stage's props, planned below. Every
+    // other floor is left bare here; a place that furnishes itself writes
+    // its own orders after this (`Rebuild`).
+    let mut furnished = Vec::new();
+    commands.insert_resource(props::Props::default());
     let geo = match place {
         Place::Dungeon => {
             *ground = GroundHeights::default();
@@ -988,6 +996,14 @@ fn rebuild_level(
                         Some(&rig),
                         Some(&bays),
                     );
+                    // The stage's props stand where the rig, the bays and
+                    // the dressing left room.
+                    if props::shown() {
+                        let plan = props::plan(floor, seed, stage.theme, &rig, &bays, &geo.taken);
+                        info!("props: {}", plan.census());
+                        furnished = plan.orders();
+                        commands.insert_resource(plan);
+                    }
                     commands.insert_resource(bays);
                     geo
                 }
@@ -1023,6 +1039,9 @@ fn rebuild_level(
         }
     };
     commands.insert_resource(rig::FloorRig(geo.fixtures.clone()));
+    if orders.0 != furnished {
+        orders.0 = furnished;
+    }
     let mut dream = match place {
         Place::Dream(id) => Some(dreamscape::build(id, &dream_assets, &mut meshes)),
         _ => None,
@@ -1259,6 +1278,9 @@ struct LevelGeometry {
     glows: QuadBuilder,
     /// Every light on the floor, for `lighting.rs` to kindle.
     fixtures: Vec<Fixture>,
+    /// What the dressing put where, for whoever furnishes the floor
+    /// (`props.rs`).
+    taken: Taken,
 }
 
 /// What the dressing puts on one wall face (any but the stairs' arch).
@@ -1300,6 +1322,20 @@ pub(crate) fn dress_face(
         panel: d.panels_mid_wall && kind == 3,
         torch: (t < d.torch).then_some(t),
     }
+}
+
+/// What the dressing of a stage floor puts where (as `rebuild_level`
+/// dresses it), for planning its props without building it on screen.
+pub(crate) fn taken(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture], bays: &Bays) -> Taken {
+    LevelGeometry::dress(
+        &floor.map,
+        floor.stairs_dir,
+        seed,
+        &Dressing::for_theme(theme),
+        Some(rig),
+        Some(bays),
+    )
+    .taken
 }
 
 /// How lucky the wall of `p` toward `dir` is for a torch: a candidate below
@@ -1389,6 +1425,7 @@ impl LevelGeometry {
             let stairs = map.get(p) == Tile::StairsDown;
             if stairs {
                 geo.add_stairs(p, stairs_dir, Mouth::beyond(map, p, stairs_dir));
+                geo.taken.cells.extend([p, p + stairs_dir.back()]);
             } else {
                 match &shade {
                     // A stage's floor: dry, and wet where a patch is damp.
@@ -1408,6 +1445,7 @@ impl LevelGeometry {
                 let open = Facing::ALL.into_iter().all(|f| map.is_walkable(p + f));
                 if open && roll(seed, p, 50) < d.inset && !on_floor(p) {
                     geo.add_inset(p, (nw + ne + se + sw) * 0.25 * FLOOR_BRIGHTNESS);
+                    geo.taken.floors.push(p);
                 }
             }
             match &shade {
@@ -1449,6 +1487,7 @@ impl LevelGeometry {
                 if stairs && dir == stairs_dir {
                     let (foot, top) = (light * WALL_FOOT_SHADE, light * WALL_TOP_SHADE);
                     geo.arch.quad_shaded(wall, UV, [foot, foot, top, top]);
+                    geo.taken.dressed.push((p, dir));
                     continue;
                 }
                 let mut face = dress_face(map, p, dir, seed, d);
@@ -1457,6 +1496,9 @@ impl LevelGeometry {
                 if face.panel && on_wall(p, dir) {
                     face.kind = 0;
                     face.panel = false;
+                }
+                if face.kind != 0 {
+                    geo.taken.dressed.push((p, dir));
                 }
                 match &shade {
                     Some(shade) => {
@@ -1482,6 +1524,7 @@ impl LevelGeometry {
                 let salt = 10 + dir as u64;
                 let clear = !face.panel && !on_wall(p, dir) && recess(p, dir).is_none();
                 if clear && roll(seed, p, salt + 10) < d.vines {
+                    geo.taken.dressed.push((p, dir));
                     let lift = -forward * DECAL_OFFSET;
                     let (l, r) = (l + lift, r + lift);
                     let bottom = Vec3::Y * VINES_BOTTOM;
@@ -1612,6 +1655,12 @@ impl LevelGeometry {
             Kind::LavaVent => self.add_vent(f.cell),
             Kind::CeilingLantern => self.add_lantern(f.cell),
             Kind::MoonGrate => self.add_grate(f.cell),
+        }
+        match f.mount {
+            Mount::Wall(dir) => self.taken.lights.push((f.cell, dir)),
+            Mount::Corner(dir) => self.taken.corners.push((f.cell, dir)),
+            Mount::Floor => self.taken.floors.push(f.cell),
+            Mount::Ceiling => self.taken.ceilings.push(f.cell),
         }
         self.fixtures.push(*f);
     }
@@ -1844,6 +1893,7 @@ impl LevelGeometry {
         let dir = walls[(roll(seed, p, 31) * walls.len() as f32) as usize % walls.len()];
         let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
         let base = cell_center(p) + f * 0.3 + r * ((roll(seed, p, 32) - 0.5) * 0.5);
+        self.taken.ferns.push((p, dir, base));
         let half = FERN_SIZE * 0.5;
         for axis in [(f + r).normalize(), (f - r).normalize()] {
             let (a, b) = (base - axis * half, base + axis * half);
