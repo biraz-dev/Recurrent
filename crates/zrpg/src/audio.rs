@@ -71,6 +71,28 @@ const EAR_GAP: f32 = 0.3;
 const SOUND_HEIGHT: f32 = 0.5;
 /// How many footstep variations to cycle through.
 const STEP_VARIANTS: usize = 3;
+/// A wall's thud plays at most this often, and so does a refusal (out of
+/// breath, nothing to strike, no arrows, a potion kept): a held or mashed
+/// button would otherwise stack copies of it.
+const BUMP_GAP: f64 = 0.3;
+const REFUSAL_GAP: f64 = 0.4;
+
+/// Lets a sound through at most once every so often.
+#[derive(Clone, Copy, Debug, Default)]
+struct RateLimit {
+    last: Option<f64>,
+}
+
+impl RateLimit {
+    /// May it play at `now` (seconds), `gap` seconds after the last time?
+    fn allow(&mut self, now: f64, gap: f64) -> bool {
+        if self.last.is_some_and(|t| now - t < gap) {
+            return false;
+        }
+        self.last = Some(now);
+        true
+    }
+}
 
 pub struct SoundPlugin;
 
@@ -240,15 +262,20 @@ fn wobble(n: u32) -> f32 {
     0.94 + (h % 1000) as f32 / 1000.0 * 0.12
 }
 
+#[allow(clippy::too_many_arguments)]
 fn play_event_sounds(
     mut commands: Commands,
+    time: Res<Time>,
     mut events: MessageReader<GameEvent>,
     run: Res<Run>,
     sounds: Res<Sounds>,
     muted: Res<Muted>,
     mut count: Local<u32>,
+    mut gates: Local<(RateLimit, RateLimit)>,
 ) {
     let muted = muted.0;
+    let now = time.elapsed_secs_f64();
+    let (bumps, refusals) = &mut *gates;
     let enemy_at = |id| {
         run.enemies
             .iter()
@@ -283,9 +310,20 @@ fn play_event_sounds(
                 sfx(step, mix::STEP, None)
             }
             Event::Turned { .. } => sfx(&sounds.turn, mix::TURN, None),
-            Event::Bumped { .. } => sfx(&sounds.bump, mix::BUMP, None),
+            Event::Bumped { .. } if bumps.allow(now, BUMP_GAP) => {
+                sfx(&sounds.bump, mix::BUMP, None)
+            }
+            Event::Bumped { .. } => {}
             Event::Swung { .. } => sfx(&sounds.swing, mix::SWING, None),
+            // Refusals: out of breath, nothing to strike, no arrows, a
+            // potion kept (a dull no, like a wall).
+            Event::Exhausted
+            | Event::SpellFizzled { .. }
+            | Event::OutOfArrows
+            | Event::ItemRefused { .. }
+                if !refusals.allow(now, REFUSAL_GAP) => {}
             Event::Exhausted => sfx(&sounds.breath, mix::BREATH, None),
+            Event::ItemRefused { .. } => sfx(&sounds.bump, mix::BUMP, None),
             Event::EnemyNoticed { id } => sfx(&sounds.notice, mix::NOTICE, enemy_at(id)),
             Event::EnemyMoved { to, .. } => sfx(&sounds.shuffle, mix::SHUFFLE, Some(ear_level(to))),
             Event::EnemyWindUp { id } => sfx(&sounds.groan, mix::GROAN, enemy_at(id)),
@@ -393,6 +431,22 @@ mod tests {
     use bevy::audio::Decodable;
 
     use super::*;
+
+    #[test]
+    fn a_held_button_cannot_stack_a_sound() {
+        let mut gate = RateLimit::default();
+        // Holding Spark Barrage on empty Chi: a refusal every frame for a
+        // second at 60 fps.
+        let played = (0..60)
+            .filter(|&i| gate.allow(i as f64 / 60.0, REFUSAL_GAP))
+            .count();
+        assert_eq!(played, 3, "at 0, 0.4 and 0.8 s");
+        // Once quiet for the gap, the next one plays at once.
+        let mut gate = RateLimit::default();
+        assert!(gate.allow(10.0, BUMP_GAP));
+        assert!(!gate.allow(10.29, BUMP_GAP));
+        assert!(gate.allow(10.31, BUMP_GAP));
+    }
 
     /// The synthesized WAVs must decode with the same decoder the game uses.
     #[test]

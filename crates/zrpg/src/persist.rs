@@ -1,7 +1,9 @@
 //! Save and resume. The run is written every few seconds, on every new
-//! floor, and when the app goes to the background; the next launch picks it
-//! up where it was, auto mode and banked level-ups included. Death deletes
-//! it: a new run starts from scratch.
+//! floor and level, and whenever the player may be leaving: the window
+//! closing or losing focus (desktop), the app going to the background, the
+//! tab being hidden (web). The next launch picks it up where it was, auto
+//! mode and banked level-ups included. Death deletes it: a new run starts
+//! from scratch.
 //!
 //! Where it lives: a file in the platform's data folder on desktop
 //! (`ZRPG_SAVE_DIR` overrides), the page's `localStorage` on the web, and
@@ -9,7 +11,9 @@
 //! seed and tools never read or write it.
 
 use bevy::prelude::*;
-use bevy::window::AppLifecycle;
+use bevy::window::{
+    AppLifecycle, ExitSystems, WindowCloseRequested, WindowFocused, WindowOccluded,
+};
 use zrpg_core::{Event, Game};
 
 use crate::auto::AutoMode;
@@ -17,6 +21,8 @@ use crate::{GameEvent, Run};
 
 /// Seconds between routine saves.
 const SAVE_EVERY_SECS: f32 = 5.0;
+/// Seconds between refreshes of the copy a hidden web tab writes out.
+const KEEP_EVERY_SECS: f32 = 0.25;
 /// Our own header byte, ahead of the core's save (which is versioned too).
 const VERSION: u8 = 1;
 
@@ -34,7 +40,40 @@ pub struct PersistPlugin;
 
 impl Plugin for PersistPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PostUpdate, save_now_and_then);
+        if app.world().contains_resource::<Saving>() {
+            snapshot::listen();
+        }
+        // Last, after the window's exit systems: the frame that closes the
+        // window is the app's last, and its `AppExit` is written there.
+        app.add_systems(Last, save_now_and_then.after(ExitSystems));
+    }
+}
+
+/// What a frame asks of the save.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Due {
+    Nothing,
+    Save,
+    /// The run ended.
+    Delete,
+}
+
+/// Whether to save now: `since` seconds after the last save, with `events`
+/// this frame, and `leaving` if the player may be gone after this frame.
+fn due(since: f32, leaving: bool, events: &[Event]) -> Due {
+    if events.contains(&Event::PlayerDied) {
+        return Due::Delete;
+    }
+    let milestone = events.iter().any(|e| {
+        matches!(
+            e,
+            Event::Descended { .. } | Event::LeveledUp { .. } | Event::PerkTaken { .. }
+        )
+    });
+    if leaving || milestone || since >= SAVE_EVERY_SECS {
+        Due::Save
+    } else {
+        Due::Nothing
     }
 }
 
@@ -59,6 +98,33 @@ fn encode(game: &Game, auto: bool) -> Vec<u8> {
     bytes
 }
 
+/// Messages that say the player may be leaving.
+#[derive(bevy::ecs::system::SystemParam)]
+struct Leaving<'w, 's> {
+    lifecycle: MessageReader<'w, 's, AppLifecycle>,
+    exit: MessageReader<'w, 's, AppExit>,
+    close: MessageReader<'w, 's, WindowCloseRequested>,
+    focus: MessageReader<'w, 's, WindowFocused>,
+    sight: MessageReader<'w, 's, WindowOccluded>,
+}
+
+impl Leaving<'_, '_> {
+    /// Read them all: is the player perhaps going?
+    fn now(&mut self) -> bool {
+        // Going to the background may be the last chance on a phone.
+        let suspended = self
+            .lifecycle
+            .read()
+            .filter(|l| matches!(l, AppLifecycle::WillSuspend | AppLifecycle::Suspended))
+            .count();
+        // Closing: asked for this frame, done (the app's last) the next.
+        let closing = self.exit.read().count() + self.close.read().count();
+        let unfocused = self.focus.read().filter(|f| !f.focused).count();
+        let hidden = self.sight.read().filter(|o| o.occluded).count();
+        suspended + closing + unfocused + hidden > 0
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn save_now_and_then(
     saving: Option<Res<Saving>>,
@@ -66,41 +132,93 @@ fn save_now_and_then(
     run: Res<Run>,
     auto: Res<AutoMode>,
     mut events: MessageReader<GameEvent>,
-    mut lifecycle: MessageReader<AppLifecycle>,
-    mut exit: MessageReader<AppExit>,
+    mut leaving: Leaving,
     mut since: Local<f32>,
+    mut kept: Local<f32>,
 ) {
+    let leaving = leaving.now();
     if saving.is_none() {
         events.clear();
         return;
     }
-    *since += time.delta_secs();
-    let mut now = *since >= SAVE_EVERY_SECS;
-    for GameEvent(event) in events.read() {
-        match event {
-            Event::PlayerDied => {
-                store::delete();
-                *since = 0.0;
-                return;
-            }
-            Event::Descended { .. } | Event::LeveledUp { .. } | Event::PerkTaken { .. } => {
-                now = true
-            }
-            _ => {}
+    let dt = time.delta_secs();
+    *since += dt;
+    *kept += dt;
+    let events: Vec<Event> = events.read().map(|e| e.0).collect();
+    match due(*since, leaving, &events) {
+        Due::Delete => {
+            store::delete();
+            snapshot::forget();
+            *since = 0.0;
         }
+        Due::Save if run.player.is_alive() => {
+            *since = 0.0;
+            store::write(&encode(&run, auto.0));
+        }
+        Due::Save | Due::Nothing => {}
     }
-    // Going to the background may be the last chance on a phone.
-    if lifecycle
-        .read()
-        .any(|l| matches!(l, AppLifecycle::WillSuspend | AppLifecycle::Suspended))
-        || exit.read().count() > 0
-    {
-        now = true;
+    // Ready for a web tab hidden before the next save.
+    if *kept >= KEEP_EVERY_SECS && run.player.is_alive() {
+        *kept = 0.0;
+        snapshot::keep(|| encode(&run, auto.0));
     }
-    if now && run.player.is_alive() {
-        *since = 0.0;
-        store::write(&encode(&run, auto.0));
+}
+
+/// On the web, a copy of the run as it stands, written out the moment the
+/// tab is hidden: a hidden tab runs no more frames, so no system would see
+/// it go until it came back (or was closed). Elsewhere the window's own
+/// messages arrive in time, and this does nothing.
+#[cfg(target_arch = "wasm32")]
+mod snapshot {
+    use std::cell::RefCell;
+
+    use js_sys::wasm_bindgen::JsCast;
+    use js_sys::wasm_bindgen::closure::Closure;
+
+    thread_local! {
+        static LATEST: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
     }
+
+    /// Write the copy whenever the page is hidden (`visibilitychange`).
+    pub(super) fn listen() {
+        let Some(document) = web_sys::window().and_then(|w| w.document()) else {
+            return;
+        };
+        let on_change = Closure::<dyn FnMut()>::new(|| {
+            let hidden = web_sys::window()
+                .and_then(|w| w.document())
+                .is_some_and(|d| d.hidden());
+            if hidden {
+                LATEST.with(|latest| {
+                    if let Some(bytes) = latest.borrow().as_deref() {
+                        super::store::write(bytes);
+                    }
+                });
+            }
+        });
+        let _ = document.add_event_listener_with_callback(
+            "visibilitychange",
+            on_change.as_ref().unchecked_ref(),
+        );
+        on_change.forget();
+    }
+
+    pub(super) fn keep(run: impl FnOnce() -> Vec<u8>) {
+        let bytes = run();
+        LATEST.with(|latest| *latest.borrow_mut() = Some(bytes));
+    }
+
+    /// The run ended: nothing to write.
+    pub(super) fn forget() {
+        LATEST.with(|latest| *latest.borrow_mut() = None);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod snapshot {
+    pub(super) fn listen() {}
+    pub(super) fn keep(_run: impl FnOnce() -> Vec<u8>) {}
+    pub(super) fn forget() {}
 }
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -213,9 +331,96 @@ mod tests {
     use super::*;
 
     #[test]
+    fn saves_come_when_the_player_may_be_leaving() {
+        let quiet: [Event; 0] = [];
+        assert_eq!(due(1.0, false, &quiet), Due::Nothing);
+        assert_eq!(
+            due(1.0, true, &quiet),
+            Due::Save,
+            "closing, hidden, unfocused"
+        );
+        assert_eq!(due(SAVE_EVERY_SECS, false, &quiet), Due::Save, "routine");
+        let down = [Event::Descended { depth: 2 }];
+        assert_eq!(due(0.1, false, &down), Due::Save, "a new floor");
+        // Death wins over everything: the run is gone.
+        let died = [Event::Descended { depth: 2 }, Event::PlayerDied];
+        assert_eq!(due(9.0, true, &died), Due::Delete);
+    }
+
+    /// The tests that point `ZRPG_SAVE_DIR` at a folder of their own take
+    /// turns.
+    static SAVE_DIR: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// A way for the player to leave, as the app hears of it.
+    type Leave = (&'static str, fn(&mut World));
+
+    /// Each kind of leaving, as a headless app sees it, saves the run; and
+    /// the run comes back from the save.
+    #[test]
+    fn every_way_of_leaving_saves_a_run_that_resumes() {
+        let _turn = SAVE_DIR.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("zrpg-leave-test-{}", std::process::id()));
+        // SAFETY: only the tests holding `SAVE_DIR` touch the variable.
+        unsafe { std::env::set_var("ZRPG_SAVE_DIR", &dir) };
+        let leave: [Leave; 5] = [
+            ("exit", |w| {
+                w.write_message(AppExit::Success);
+            }),
+            ("close", |w| {
+                w.write_message(WindowCloseRequested {
+                    window: Entity::PLACEHOLDER,
+                });
+            }),
+            ("focus", |w| {
+                w.write_message(WindowFocused {
+                    window: Entity::PLACEHOLDER,
+                    focused: false,
+                });
+            }),
+            ("hidden", |w| {
+                w.write_message(WindowOccluded {
+                    window: Entity::PLACEHOLDER,
+                    occluded: true,
+                });
+            }),
+            ("suspend", |w| {
+                w.write_message(AppLifecycle::WillSuspend);
+            }),
+        ];
+        for (name, how) in leave {
+            store::delete();
+            let mut game = Game::new(31);
+            game.player.hp -= 4;
+            game.player.gold = 12;
+            let mut app = App::new();
+            app.insert_resource(Run(game.clone()))
+                .insert_resource(AutoMode(true))
+                .insert_resource(Saving)
+                .init_resource::<Time>()
+                .add_message::<GameEvent>()
+                .add_message::<AppLifecycle>()
+                .add_message::<WindowCloseRequested>()
+                .add_message::<WindowFocused>()
+                .add_message::<WindowOccluded>()
+                .add_plugins(PersistPlugin);
+            app.update();
+            assert!(store::read().is_none(), "{name}: nothing saved yet");
+            how(app.world_mut());
+            app.update();
+            let back = resume().unwrap_or_else(|| panic!("{name}: saved and resumes"));
+            assert!(back.auto, "{name}");
+            assert_eq!(back.game.player, game.player, "{name}");
+            assert_eq!(back.game.run_seed, 31, "{name}");
+        }
+        store::delete();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_run_survives_the_trip_through_storage() {
+        let _turn = SAVE_DIR.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("zrpg-save-test-{}", std::process::id()));
-        // SAFETY: this test is the only one that touches the variable.
+        // SAFETY: only the tests holding `SAVE_DIR` touch the variable.
         unsafe { std::env::set_var("ZRPG_SAVE_DIR", &dir) };
         let mut game = Game::new(77);
         game.player.hp -= 3;

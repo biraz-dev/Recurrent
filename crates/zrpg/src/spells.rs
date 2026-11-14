@@ -68,7 +68,7 @@ impl Plugin for SpellsPlugin {
             .add_systems(PostStartup, spawn_bar)
             .add_systems(
                 Update,
-                cast.after(crate::auto::toggle).before(Frame::Command),
+                cast.after(crate::auto::think).before(Frame::Command),
             )
             .add_systems(
                 Update,
@@ -147,9 +147,10 @@ fn glow(color: Color) -> StandardMaterial {
 }
 
 /// Z, X, C, B and N cast; G casts for as long as it is held (the
-/// barrage's cooldown sets its rate of fire).
-fn cast(
+/// barrage's cooldown sets its rate of fire). The bot presses them too.
+pub(crate) fn cast(
     actions: Res<Actions>,
+    bot: Res<crate::auto::Bot>,
     hold: crate::Hold,
     mut run: ResMut<Run>,
     mut writer: MessageWriter<GameEvent>,
@@ -160,7 +161,7 @@ fn cast(
     }
     for (key, spell) in Action::SPELLS.into_iter().zip(Spell::ALL) {
         let held = spell == Spell::SparkBarrage && actions.pressed(key);
-        if actions.just_pressed(key) || held {
+        if actions.just_pressed(key) || held || bot.presses(key) {
             run.apply(Command::Cast(spell), &mut buf);
         }
     }

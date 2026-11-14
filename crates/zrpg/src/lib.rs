@@ -21,7 +21,9 @@ mod level;
 mod lighting;
 mod loot;
 mod motes;
+mod notice;
 mod palettes;
+mod pause;
 mod persist;
 mod picker;
 mod platform;
@@ -58,18 +60,24 @@ impl Run {
 #[derive(Message, Clone, Copy, Debug)]
 pub struct GameEvent(pub Event);
 
-/// The screens that stop the world while open: the ability picker and the
-/// equipment screen.
+/// What stops the world: the ability picker, the equipment screen, the
+/// full-screen map and the pause.
 #[derive(SystemParam)]
 pub struct Hold<'w> {
     picker: Res<'w, picker::Picker>,
     sheet: Res<'w, equipment::Sheet>,
+    map: Res<'w, automap::MapMode>,
+    pause: Res<'w, pause::Pause>,
 }
 
 impl Hold<'_> {
-    /// While true, the game neither runs nor takes commands.
+    /// While true, the game neither runs nor takes commands (the bot's
+    /// included).
     pub fn holds_the_game(&self) -> bool {
-        self.picker.holds_the_game() || self.sheet.is_open()
+        self.picker.holds_the_game()
+            || self.sheet.is_open()
+            || *self.map == automap::MapMode::Full
+            || self.pause.is_paused()
     }
 
     /// Whether a screen covers the view (so the sword and map step aside).
@@ -163,6 +171,8 @@ fn build(saves: bool) -> App {
         equipment::EquipmentPlugin,
         motes::MotesPlugin,
         archery::ArcheryPlugin,
+        notice::NoticePlugin,
+        pause::PausePlugin,
     ))
     .add_systems(
         Update,
@@ -201,24 +211,213 @@ fn simulate(
 const DEATH_LINGER: f32 = 0.8;
 /// In auto mode the game picks itself up after this long.
 const AUTO_RESTART: f32 = 2.5;
+/// Seconds a first press of Restart waits for the second that confirms it.
+const CONFIRM_SECS: f32 = 2.0;
 
-/// Instant restart on a fresh seed: any time with Restart, with Attack once
-/// dead, or by itself in auto mode.
+/// Restart asks before it throws a run away: a first press asks, and a
+/// second within `CONFIRM_SECS` confirms.
+#[derive(Debug, Default)]
+struct Confirm {
+    left: f32,
+}
+
+impl Confirm {
+    fn tick(&mut self, dt: f32) {
+        self.left = (self.left - dt).max(0.0);
+    }
+
+    /// A press: true when it confirms the one before; otherwise it asks.
+    fn press(&mut self) -> bool {
+        let confirms = self.left > 0.0;
+        self.left = if confirms { 0.0 } else { CONFIRM_SECS };
+        confirms
+    }
+}
+
+/// A new run on a fresh seed: Restart pressed twice (once is enough when
+/// dead), Attack once dead, or by itself in auto mode.
+#[allow(clippy::too_many_arguments)]
 fn restart(
     time: Res<Time>,
     actions: Res<Actions>,
     auto: Res<auto::AutoMode>,
     mut run: ResMut<Run>,
+    mut pause: ResMut<pause::Pause>,
+    mut notice: ResMut<notice::Notice>,
     mut dead_for: Local<f32>,
+    mut confirm: Local<Confirm>,
 ) {
+    let dt = time.delta_secs();
     *dead_for = if run.player.is_alive() {
         0.0
     } else {
-        *dead_for + time.delta_secs()
+        *dead_for + dt
     };
-    let rise = (*dead_for > DEATH_LINGER && actions.just_pressed(Action::Attack))
+    confirm.tick(dt);
+    let mut fresh = (*dead_for > DEATH_LINGER && actions.just_pressed(Action::Attack))
         || (auto.0 && *dead_for > AUTO_RESTART);
-    if actions.just_pressed(Action::Restart) || rise {
+    if actions.just_pressed(Action::Restart) {
+        // A run under way is worth a second press; a finished one isn't.
+        if !run.player.is_alive() || confirm.press() {
+            fresh = true;
+        } else {
+            let key = Action::Restart.label(actions.by_pad(Action::Restart));
+            notice.show(
+                format!("Press {key} again to start a new run"),
+                CONFIRM_SECS,
+            );
+        }
+    }
+    if fresh {
         *run = Run::new(zrpg_core::rng::mix64(run.run_seed ^ platform::clock_seed()));
+        *confirm = Confirm::default();
+        *pause = pause::Pause::default();
+        notice.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing;
+    use super::*;
+
+    #[test]
+    fn restart_needs_a_second_press_within_two_seconds() {
+        let mut c = Confirm::default();
+        assert!(!c.press(), "the first press only asks");
+        c.tick(1.9);
+        assert!(c.press(), "a second in time confirms");
+        assert!(!c.press(), "and the next asks afresh");
+        c.tick(CONFIRM_SECS + 0.01);
+        assert!(!c.press(), "too late: asks again");
+    }
+
+    #[test]
+    fn one_press_of_restart_keeps_the_run_and_says_how_to_confirm() {
+        let mut app = testing::app(Game::new(5));
+        let seed = app.world().resource::<Run>().run_seed;
+        testing::press(&mut app, &[Action::Restart]);
+        assert_eq!(app.world().resource::<Run>().run_seed, seed, "kept");
+        let notice = app.world().resource::<notice::Notice>();
+        assert_eq!(
+            notice.line().map(|(text, _)| text),
+            Some("Press R again to start a new run")
+        );
+        // Released, then pressed again a second later: a new run.
+        testing::run_for(&mut app, &[], 1.0);
+        testing::press(&mut app, &[Action::Restart]);
+        assert_ne!(app.world().resource::<Run>().run_seed, seed, "new run");
+        // Once dead, one press is enough.
+        let mut app = testing::app(Game::new(5));
+        app.world_mut().resource_mut::<Run>().player.hp = 0;
+        testing::press(&mut app, &[Action::Restart]);
+        assert_ne!(app.world().resource::<Run>().run_seed, seed);
+    }
+}
+
+/// The game's input, command and simulation systems in their real order,
+/// headless (no window, rendering or sound; time advanced by hand), for
+/// tests that drive the game the way a player or the bot does.
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::time::Duration;
+
+    use bevy::window::{WindowFocused, WindowOccluded};
+
+    use super::*;
+
+    /// One frame, in seconds.
+    pub const DT: f32 = 1.0 / 60.0;
+
+    /// Every game event published so far.
+    #[derive(Resource, Default)]
+    pub struct Seen(pub Vec<Event>);
+
+    fn collect(mut events: MessageReader<GameEvent>, mut seen: ResMut<Seen>) {
+        seen.0.extend(events.read().map(|e| e.0));
+    }
+
+    pub fn app(game: Game) -> App {
+        let mut app = App::new();
+        app.insert_resource(Run(game))
+            .insert_resource(auto::AutoMode(false))
+            .init_resource::<Time>()
+            .init_resource::<Actions>()
+            .init_resource::<auto::Bot>()
+            .init_resource::<picker::Picker>()
+            .init_resource::<equipment::Sheet>()
+            .init_resource::<automap::MapMode>()
+            .init_resource::<pause::Pause>()
+            .init_resource::<notice::Notice>()
+            .init_resource::<Seen>()
+            .add_message::<GameEvent>()
+            .add_message::<WindowFocused>()
+            .add_message::<WindowOccluded>()
+            .add_systems(PreUpdate, pause::watch)
+            .add_systems(
+                Update,
+                (
+                    restart,
+                    auto::toggle,
+                    picker::drive,
+                    equipment::drive,
+                    auto::think,
+                    spells::cast,
+                    archery::shoot,
+                    loot::use_items,
+                    view::drive_player,
+                    simulate,
+                    collect,
+                )
+                    .chain(),
+            );
+        view::spawn_test_camera(app.world_mut());
+        app
+    }
+
+    /// A corridor along y = 1 from x = 1 to `len`, the stairs at its far
+    /// end, the player at x = 2 facing east down it, nobody else about.
+    pub fn corridor(len: i32) -> Game {
+        use zrpg_core::{Facing, GridPos, Map, Tile};
+        let mut g = Game::new(0);
+        let mut map = Map::filled(len + 2, 3, Tile::Wall);
+        for x in 1..=len {
+            map.set(GridPos::new(x, 1), Tile::Floor);
+        }
+        map.set(GridPos::new(len, 1), Tile::StairsDown);
+        g.floor.map = map;
+        g.floor.stairs = GridPos::new(len, 1);
+        g.player.pos = GridPos::new(2, 1);
+        g.player.facing = Facing::East;
+        g.enemies.clear();
+        g.drops.clear();
+        g
+    }
+
+    /// One frame with exactly `held` held down (fresh ones count as pressed).
+    pub fn frame(app: &mut App, held: &[Action]) {
+        frame_of(app, held, DT);
+    }
+
+    /// One frame of `dt` seconds with exactly `held` held down.
+    pub fn frame_of(app: &mut App, held: &[Action], dt: f32) {
+        app.world_mut().resource_mut::<Actions>().hold(held);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs_f32(dt));
+        app.update();
+    }
+
+    /// Frames for `seconds` with `held` held down.
+    pub fn run_for(app: &mut App, held: &[Action], seconds: f32) {
+        for _ in 0..(seconds / DT).round() as usize {
+            frame(app, held);
+        }
+    }
+
+    /// A tap: pressed for one frame, then let go.
+    pub fn press(app: &mut App, keys: &[Action]) {
+        frame(app, keys);
+        frame(app, &[]);
     }
 }

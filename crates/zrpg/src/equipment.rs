@@ -71,6 +71,10 @@ impl Sheet {
     pub fn is_open(&self) -> bool {
         self.open
     }
+
+    pub fn close(&mut self) {
+        self.open = false;
+    }
 }
 
 #[derive(Component)]
@@ -226,7 +230,7 @@ fn spawn(
                 panel.spawn((ChosenText, Text::new(""), font(7.0), TextColor(DIM)));
             });
             root.spawn((
-                Text::new("ARROWS  choose\nI  close"),
+                Text::new("ARROWS  choose\nI or ESC  close"),
                 font(6.0),
                 TextColor(DIM),
                 at(px0, 206.0),
@@ -235,8 +239,9 @@ fn spawn(
     commands.insert_resource(icons);
 }
 
-/// I opens and closes; arrows move between slots.
-fn drive(
+/// I opens and closes (so does Esc, see `pause.rs`); arrows move between
+/// slots.
+pub(crate) fn drive(
     actions: Res<Actions>,
     picker: Res<crate::picker::Picker>,
     run: Res<Run>,

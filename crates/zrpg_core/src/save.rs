@@ -4,7 +4,10 @@
 //! (the player, the enemies, waiting level-ups, the RNG) is.
 //!
 //! The format is versioned little-endian bytes. A save that doesn't parse,
-//! or comes from an unknown version, is ignored rather than trusted.
+//! or comes from an unknown version, is ignored rather than trusted. A save
+//! whose floor has since changed (a newer generator, a redrawn map) still
+//! loads: a player left inside a wall starts again at the floor's start, and
+//! creatures, pools and missiles left inside walls are gone.
 //! Version 2 added gold, version 3 six creature items, version 4 kept only
 //! the Health Potion, version 5 arrows (in the quiver, lying about and in
 //! the air), version 6 the psionic blade and spell missiles in the air,
@@ -146,10 +149,13 @@ impl Game {
         game.rng = Rng::new(r.u64()?);
 
         let map = &game.floor.map;
-        let pos = GridPos::new(r.i32()?, r.i32()?);
-        let facing = *Facing::ALL.get(r.u8()? as usize)?;
+        let mut pos = GridPos::new(r.i32()?, r.i32()?);
+        let mut facing = *Facing::ALL.get(r.u8()? as usize)?;
+        // The floor was made by an older generator and has changed under
+        // the save: carry on from its start rather than lose the run.
         if !map.is_walkable(pos) {
-            return None;
+            pos = game.floor.start;
+            facing = game.floor.start_facing;
         }
         let mut player = Player {
             pos,
@@ -204,8 +210,9 @@ impl Game {
                     _ => Bag::default(),
                 };
                 let arrows = if version >= 5 { r.u32()? } else { 0 };
+                // Lost in a wall that wasn't there before.
                 if !game.floor.map.is_walkable(pos) {
-                    return None;
+                    continue;
                 }
                 drops.push(Drop {
                     pos,
@@ -232,7 +239,10 @@ impl Game {
                     f.dist = r.f32()?;
                     f.cell = GridPos::new(r.i32()?, r.i32()?);
                     f.entered = r.u32()?;
-                    flights.push(f);
+                    let map = &game.floor.map;
+                    if map.is_walkable(f.from) && map.is_walkable(f.cell) {
+                        flights.push(f);
+                    }
                 }
                 game.flights = flights;
             }
@@ -267,8 +277,10 @@ impl Game {
                 3 => EnemyState::Recover { left },
                 _ => return None,
             };
-            if !map.is_walkable(pos) {
-                return None;
+            // Gone with the old floor: walled in, or standing where the
+            // player now starts.
+            if !map.is_walkable(pos) || pos == game.player.pos {
+                continue;
             }
             enemies.push(e);
         }
@@ -394,6 +406,53 @@ mod tests {
         let mut out = Vec::new();
         back.apply(Command::Choose(0), &mut out);
         assert!(matches!(out[0], Event::PerkTaken { .. }));
+    }
+
+    #[test]
+    fn a_save_outlives_a_changed_floor() {
+        // As if a newer generator drew this floor differently: the player,
+        // a creature, a pool and an arrow in the air are now inside walls.
+        let mut g = Game::new(11);
+        let map = &g.floor.map;
+        let walls: Vec<GridPos> = (0..map.height())
+            .flat_map(|y| (0..map.width()).map(move |x| GridPos::new(x, y)))
+            .filter(|&p| !map.is_walkable(p))
+            .take(3)
+            .collect();
+        let open = g.floor.stairs;
+        g.player.pos = walls[0];
+        g.player.facing = g.floor.start_facing.back();
+        g.player.hp -= 3;
+        g.player.gold = 42;
+        g.enemies.push(Enemy::new(900, walls[1]));
+        let pool = |pos| Drop {
+            pos,
+            gold: 5,
+            items: Bag::default(),
+            arrows: 0,
+        };
+        g.drops = alloc::vec![pool(walls[2]), pool(open)];
+        g.flights
+            .push(Flight::new(77, Missile::Arrow, walls[2], Facing::North));
+
+        let back = Game::load(&g.save()).expect("the run carries on");
+        assert_eq!(back.player.pos, back.floor.start, "back at the start");
+        assert_eq!(back.player.facing, back.floor.start_facing);
+        assert_eq!(back.player.hp, g.player.hp);
+        assert_eq!(back.player.gold, 42);
+        assert_eq!(back.player.level, g.player.level);
+        assert!(back.enemies.iter().all(|e| e.id != 900));
+        let kept: Vec<_> = g
+            .enemies
+            .iter()
+            .filter(|e| e.id != 900 && e.pos != back.floor.start)
+            .collect();
+        assert_eq!(back.enemies.iter().collect::<Vec<_>>(), kept);
+        assert_eq!(back.drops, [pool(open)]);
+        assert!(back.flights.is_empty());
+        // Saved again, it is an ordinary save.
+        let again = back.save();
+        assert_eq!(Game::load(&again).expect("loads").save(), again);
     }
 
     #[test]

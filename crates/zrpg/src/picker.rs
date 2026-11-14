@@ -3,7 +3,10 @@
 //! It opens whenever a level-up is waiting and you are in control: at once
 //! in normal play, or when you take over from auto mode, which banks its
 //! level-ups for you. The world holds still while it is open. Left and right
-//! (turn or strafe) choose; Attack or Forward takes.
+//! (turn or strafe) choose; Attack or Forward takes. Each set of cards
+//! takes no press until it has shown for a moment and the take buttons have
+//! been let go, so a swing in mid-fight, or the press that takes over from
+//! auto mode, never picks a card unseen.
 
 use bevy::prelude::*;
 use zrpg_core::{Command, Perk};
@@ -16,6 +19,10 @@ use crate::{Frame, GameEvent, Run, publish};
 /// After taking an ability, input is ignored briefly so the press that took
 /// it doesn't also swing or step.
 const SETTLE_SECS: f32 = 0.25;
+/// Cards must show this long before a press counts.
+const ARM_SECS: f32 = 0.3;
+/// The buttons that take a card.
+const TAKE: [Action; 2] = [Action::Attack, Action::Forward];
 const GOLD: Color = Color::srgb(0.95, 0.75, 0.2);
 const INK: Color = Color::srgb(0.9, 0.86, 0.78);
 const DIM: Color = Color::srgb(0.62, 0.58, 0.52);
@@ -43,6 +50,29 @@ pub struct Picker {
     open: bool,
     selected: usize,
     settle: f32,
+    /// Readiness for the cards on show.
+    arming: Arming,
+}
+
+/// Whether the cards on show may take a press yet: only once they have
+/// shown for `ARM_SECS` and, after that, no take button was held. A press
+/// that counts is then always a fresh one.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Arming {
+    shown: f32,
+    armed: bool,
+}
+
+impl Arming {
+    /// `dt` seconds more on show, with a take button `held` or not; true
+    /// once presses count.
+    fn update(&mut self, dt: f32, held: bool) -> bool {
+        self.shown += dt;
+        if self.shown >= ARM_SECS && !held {
+            self.armed = true;
+        }
+        self.armed
+    }
 }
 
 impl Picker {
@@ -149,14 +179,20 @@ pub(crate) fn drive(
     mut writer: MessageWriter<GameEvent>,
     mut buf: Local<Vec<zrpg_core::Event>>,
 ) {
-    picker.settle = (picker.settle - time.delta_secs()).max(0.0);
+    let dt = time.delta_secs();
+    picker.settle = (picker.settle - dt).max(0.0);
     let waiting = !run.pending.is_empty() && run.player.is_alive();
     let open = waiting && !auto.0;
     if open && !picker.open {
         picker.selected = 1;
+        picker.arming = Arming::default();
     }
     picker.open = open;
-    if !open || picker.settle > 0.0 {
+    if !open {
+        return;
+    }
+    let held = TAKE.iter().any(|&a| actions.pressed(a));
+    if !picker.arming.update(dt, held) || picker.settle > 0.0 {
         return;
     }
     let count = run.pending[0].len();
@@ -167,11 +203,13 @@ pub(crate) fn drive(
     if pressed(&[Action::TurnRight, Action::StrafeRight]) {
         picker.selected = (picker.selected + 1).min(count.saturating_sub(1));
     }
-    if pressed(&[Action::Attack, Action::Forward]) {
+    if pressed(&TAKE) {
         run.apply(Command::Choose(picker.selected as u8), &mut buf);
         publish(&mut buf, &mut writer);
         picker.settle = SETTLE_SECS;
         picker.selected = 1;
+        // The next set waiting needs a fresh look, and a fresh press.
+        picker.arming = Arming::default();
         picker.open = !run.pending.is_empty();
     }
 }
@@ -275,5 +313,77 @@ fn set<F: bevy::ecs::query::QueryFilter>(q: &mut Query<&mut Text, F>, label: Str
         if text.0 != label {
             text.0 = label.clone();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use zrpg_core::{Game, Perk};
+
+    use super::*;
+    use crate::testing;
+
+    #[test]
+    fn cards_take_no_press_until_shown_and_let_go() {
+        let mut a = Arming::default();
+        // Released at once, still too soon.
+        assert!(!a.update(0.1, false));
+        assert!(!a.update(0.15, false));
+        assert!(a.update(0.1, false), "shown 0.35 s and let go");
+        // A button held since the cards came up must be let go first.
+        let mut a = Arming::default();
+        for _ in 0..30 {
+            assert!(!a.update(0.05, true));
+        }
+        assert!(a.update(0.05, false));
+    }
+
+    fn banked(levels: usize) -> Game {
+        let mut g = testing::corridor(10);
+        for _ in 0..levels {
+            g.pending
+                .push(vec![Perk::Vigor, Perk::Scholar, Perk::Evasion]);
+        }
+        g
+    }
+
+    fn pending(app: &App) -> usize {
+        app.world().resource::<Run>().pending.len()
+    }
+
+    #[test]
+    fn taking_over_from_auto_mode_picks_nothing_unseen() {
+        let mut app = testing::app(banked(2));
+        app.insert_resource(AutoMode(true));
+        // The press that takes over opens the picker and takes nothing,
+        // however long it is held.
+        testing::run_for(&mut app, &[Action::Forward], 0.6);
+        assert!(!app.world().resource::<AutoMode>().0, "took over");
+        assert!(app.world().resource::<Picker>().is_open());
+        assert_eq!(pending(&app), 2);
+        // Let go, then a fresh press takes the middle card.
+        testing::frame(&mut app, &[]);
+        testing::press(&mut app, &[Action::Attack]);
+        assert_eq!(pending(&app), 1);
+        // The next set comes up armed afresh: a quick press is ignored...
+        testing::press(&mut app, &[Action::Attack]);
+        assert_eq!(pending(&app), 1);
+        // ...a press once it has shown for a moment counts.
+        testing::run_for(&mut app, &[], 0.6);
+        testing::press(&mut app, &[Action::Attack]);
+        assert_eq!(pending(&app), 0);
+    }
+
+    #[test]
+    fn a_swing_in_mid_fight_does_not_pick_a_card() {
+        let mut app = testing::app(banked(1));
+        // Mashing Attack as the level comes: every press lands within the
+        // moment the cards take to show.
+        for _ in 0..4 {
+            testing::press(&mut app, &[Action::Attack]);
+            testing::frame(&mut app, &[]);
+        }
+        assert_eq!(pending(&app), 1, "nothing taken blind");
+        assert!(app.world().resource::<Picker>().is_open());
     }
 }

@@ -3,7 +3,8 @@
 //!
 //! `ZRPG_SCRIPT="w w e shot d shot quit"` presses one action per tick
 //! (`w s a d q e f r`, `1` for the item slot, `z x c b n g` for spells, `v` to shoot, or
-//! `auto`, `mute`, `map`, `gear`),
+//! `auto`, `mute`, `map`, `gear`, `esc`; a new run takes `r r`, as it asks
+//! for a second press),
 //! idles on `wait`, saves `zrpg-N.png` on `shot`, and exits on `quit`.
 //! `slow` runs the game at a twentieth of its speed (steps keep their real
 //! pace), to catch quick effects like spells on screen; `fast` undoes it.
@@ -77,6 +78,7 @@ fn tick(
         "gear" => Action::Gear,
         "v" => Action::Shoot,
         "r" => Action::Restart,
+        "esc" => Action::Pause,
         "shot" => {
             let path = format!("zrpg-{}.png", pilot.shots);
             info!(

@@ -42,7 +42,7 @@ impl Plugin for ArcheryPlugin {
             .add_systems(PostStartup, spawn_slot)
             .add_systems(
                 Update,
-                shoot.after(crate::auto::toggle).before(Frame::Command),
+                shoot.after(crate::auto::think).before(Frame::Command),
             )
             .add_systems(Update, (fly, update_slot).in_set(Frame::Present));
     }
@@ -120,9 +120,10 @@ fn load(
     });
 }
 
-/// V shoots.
-fn shoot(
+/// V shoots (for the bot too).
+pub(crate) fn shoot(
     actions: Res<Actions>,
+    bot: Res<crate::auto::Bot>,
     hold: crate::Hold,
     mut run: ResMut<Run>,
     mut writer: MessageWriter<GameEvent>,
@@ -131,7 +132,7 @@ fn shoot(
     if hold.holds_the_game() || !run.player.is_alive() {
         return;
     }
-    if actions.just_pressed(Action::Shoot) {
+    if actions.just_pressed(Action::Shoot) || bot.presses(Action::Shoot) {
         run.apply(Command::Shoot, &mut buf);
     }
     publish(&mut buf, &mut writer);

@@ -23,6 +23,25 @@ mod android {
     pub const R2: KeyCode = code(105);
     pub const SELECT: KeyCode = code(109);
     pub const START: KeyCode = code(108);
+
+    /// The handheld's buttons by name, as the screen calls them.
+    pub const NAMES: [(KeyCode, &str); 10] = [
+        (A, "A"),
+        (B, "B"),
+        (X, "X"),
+        (Y, "Y"),
+        (L1, "L1"),
+        (R1, "R1"),
+        (L2, "L2"),
+        (R2, "R2"),
+        (SELECT, "SELECT"),
+        (START, "START"),
+    ];
+
+    /// One of the handheld's buttons (not a keyboard key)?
+    pub fn is_pad(key: KeyCode) -> bool {
+        matches!(key, KeyCode::Unidentified(NativeKeyCode::Android(_)))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,10 +74,12 @@ pub enum Action {
     Gear,
     /// Loose an arrow.
     Shoot,
+    /// Pause or resume (Esc).
+    Pause,
 }
 
 impl Action {
-    pub const ALL: [Action; 20] = [
+    pub const ALL: [Action; 21] = [
         Action::Forward,
         Action::Back,
         Action::StrafeLeft,
@@ -79,6 +100,7 @@ impl Action {
         Action::Spell6,
         Action::Gear,
         Action::Shoot,
+        Action::Pause,
     ];
 
     /// The item slots, in order.
@@ -116,6 +138,7 @@ impl Action {
             Action::Spell6 => &[KeyG],
             Action::Gear => &[KeyI, android::START],
             Action::Shoot => &[KeyV, android::X],
+            Action::Pause => &[Escape],
         }
     }
 
@@ -138,8 +161,35 @@ impl Action {
             Action::Shoot => &[West],
             Action::Spell4 => &[RightThumb],
             Action::Spell5 => &[LeftThumb],
-            Action::Item1 | Action::Spell2 | Action::Spell3 | Action::Spell6 => &[],
+            Action::Item1 | Action::Spell2 | Action::Spell3 | Action::Spell6 | Action::Pause => &[],
         }
+    }
+
+    /// What to call this action's button on screen: its first key, or with
+    /// `pad` its first pad button (or the handheld's). From the bindings
+    /// above, so a hint never names the wrong one.
+    pub fn label(self, pad: bool) -> &'static str {
+        let named = if pad {
+            let handheld = || {
+                self.keys()
+                    .iter()
+                    .find(|&&k| android::is_pad(k))
+                    .map(|&k| key_name(k))
+            };
+            let button = || self.buttons().first().map(|&b| button_name(b));
+            // Android's handhelds print their own names on the buttons.
+            if cfg!(target_os = "android") {
+                handheld().or_else(button)
+            } else {
+                button().or_else(handheld)
+            }
+        } else {
+            self.keys()
+                .iter()
+                .find(|&&k| !android::is_pad(k))
+                .map(|&k| key_name(k))
+        };
+        named.unwrap_or("?")
     }
 
     /// Left stick moves/turns, right stick strafes. Returns `(axis, sign)`.
@@ -157,6 +207,67 @@ impl Action {
     }
 }
 
+/// A key's name as printed on it.
+fn key_name(key: KeyCode) -> &'static str {
+    use KeyCode::*;
+    if let Some(&(_, name)) = android::NAMES.iter().find(|(k, _)| *k == key) {
+        return name;
+    }
+    match key {
+        KeyA => "A",
+        KeyB => "B",
+        KeyC => "C",
+        KeyD => "D",
+        KeyE => "E",
+        KeyF => "F",
+        KeyG => "G",
+        KeyI => "I",
+        KeyM => "M",
+        KeyN => "N",
+        KeyP => "P",
+        KeyQ => "Q",
+        KeyR => "R",
+        KeyS => "S",
+        KeyV => "V",
+        KeyW => "W",
+        KeyX => "X",
+        KeyZ => "Z",
+        Digit1 => "1",
+        Space => "SPACE",
+        Tab => "TAB",
+        Escape => "ESC",
+        ArrowUp => "UP",
+        ArrowDown => "DOWN",
+        ArrowLeft => "LEFT",
+        ArrowRight => "RIGHT",
+        _ => "?",
+    }
+}
+
+/// A pad button's name, the common way round (Xbox letters for the face).
+fn button_name(button: GamepadButton) -> &'static str {
+    use GamepadButton::*;
+    match button {
+        South => "A",
+        East => "B",
+        West => "X",
+        North => "Y",
+        LeftTrigger => "LB",
+        RightTrigger => "RB",
+        LeftTrigger2 => "LT",
+        RightTrigger2 => "RT",
+        Select => "SELECT",
+        Start => "START",
+        LeftThumb => "L3",
+        RightThumb => "R3",
+        DPadUp => "UP",
+        DPadDown => "DOWN",
+        DPadLeft => "LEFT",
+        DPadRight => "RIGHT",
+        _ => "?",
+    }
+}
+
 /// Stick deflection that counts as "pressed". Releasing needs a smaller
 /// deflection (hysteresis) so a resting thumb doesn't chatter.
 const STICK_PRESS: f32 = 0.6;
@@ -166,6 +277,10 @@ const STICK_RELEASE: f32 = 0.4;
 pub struct Actions {
     held: [bool; Action::ALL.len()],
     just: [bool; Action::ALL.len()],
+    /// This frame's press came from a pad (or the handheld's buttons).
+    by_pad: [bool; Action::ALL.len()],
+    /// The latest press came from a pad: hints name its buttons.
+    pad_last: bool,
     /// Action injected by code (scripts, touch UI later) for one frame.
     injected: Option<Action>,
 }
@@ -179,8 +294,40 @@ impl Actions {
         self.just[a as usize]
     }
 
+    /// Was this frame's press of `a` made on a pad?
+    pub fn by_pad(&self, a: Action) -> bool {
+        self.by_pad[a as usize]
+    }
+
+    /// Is the player on a pad (their latest press was on one)?
+    pub fn pad_in_use(&self) -> bool {
+        self.pad_last
+    }
+
     pub fn inject(&mut self, a: Action) {
         self.injected = Some(a);
+    }
+
+    /// Forget this frame's presses but those of `keep`: they were meant
+    /// for a screen over the game (the pause), not for the game.
+    pub fn swallow_except(&mut self, keep: &[Action]) {
+        for a in Action::ALL {
+            if !keep.contains(&a) {
+                self.just[a as usize] = false;
+            }
+        }
+    }
+
+    /// Hold exactly `held` this frame, as `read_devices` would see it (for
+    /// tests, which have no keyboard).
+    #[cfg(test)]
+    pub fn hold(&mut self, held: &[Action]) {
+        for a in Action::ALL {
+            let i = a as usize;
+            let now = held.contains(&a);
+            self.just[i] = now && !self.held[i];
+            self.held[i] = now;
+        }
     }
 }
 
@@ -193,7 +340,7 @@ impl Plugin for InputPlugin {
     }
 }
 
-fn read_devices(
+pub(crate) fn read_devices(
     keys: Res<ButtonInput<KeyCode>>,
     gamepads: Query<&Gamepad>,
     mut actions: ResMut<Actions>,
@@ -204,6 +351,10 @@ fn read_devices(
         let was_held = actions.held[i];
         let mut held = a.keys().iter().any(|k| keys.pressed(*k));
         let mut just = a.keys().iter().any(|k| keys.just_pressed(*k));
+        let typed = injected == Some(a)
+            || a.keys()
+                .iter()
+                .any(|&k| keys.just_pressed(k) && !android::is_pad(k));
         for pad in &gamepads {
             held |= a.buttons().iter().any(|b| pad.pressed(*b));
             just |= a.buttons().iter().any(|b| pad.just_pressed(*b));
@@ -218,5 +369,39 @@ fn read_devices(
         }
         actions.just[i] = just || (held && !was_held);
         actions.held[i] = held;
+        // Not typed on the keyboard: it came from a pad's button or stick.
+        actions.by_pad[i] = actions.just[i] && !typed;
+        if actions.just[i] {
+            actions.pad_last = actions.by_pad[i];
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hints_name_the_real_buttons() {
+        assert_eq!(Action::Restart.label(false), "R");
+        assert_eq!(Action::Restart.label(true), "SELECT");
+        assert_eq!(Action::Map.label(false), "TAB");
+        assert_eq!(Action::Map.label(true), "LT");
+        assert_eq!(Action::Pause.label(false), "ESC");
+        assert_eq!(Action::Item1.label(false), "1");
+        // Every action a hint might name has a name on the keyboard.
+        for a in Action::ALL {
+            assert_ne!(a.label(false), "?", "{a:?}");
+        }
+    }
+
+    #[test]
+    fn swallowed_presses_are_gone_but_kept_ones_stay() {
+        let mut actions = Actions::default();
+        actions.hold(&[Action::Forward, Action::Pause, Action::Mute]);
+        actions.swallow_except(&[Action::Pause, Action::Mute]);
+        assert!(!actions.just_pressed(Action::Forward));
+        assert!(actions.pressed(Action::Forward), "still held");
+        assert!(actions.just_pressed(Action::Pause) && actions.just_pressed(Action::Mute));
     }
 }

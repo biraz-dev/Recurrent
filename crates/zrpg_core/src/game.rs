@@ -153,6 +153,11 @@ pub enum Event {
     ItemUsed {
         item: Item,
     },
+    /// Kept an item instead of using it, for `reason`.
+    ItemRefused {
+        item: Item,
+        reason: Refusal,
+    },
     /// A spell went off from `from`; `reach` is where its line ends (the
     /// bolt) or its first target.
     SpellCast {
@@ -218,6 +223,13 @@ pub enum Event {
     ArrowsTaken {
         amount: u32,
     },
+}
+
+/// Why an item was kept rather than used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// A potion at full Health would only be wasted.
+    FullHealth,
 }
 
 /// A pool of gold, and perhaps items, where something vanished.
@@ -334,6 +346,17 @@ impl Player {
     /// Ready to swing and able to pay for it (the psionic blade is free).
     pub fn can_attack(&self) -> bool {
         self.attack_cooldown <= 0.0 && (self.blade > 0 || self.energy >= self.attack_cost())
+    }
+
+    /// Would walking onto `drop` take anything? Not when the bag and the
+    /// quiver are too full for what lies there (see `Game::pick_up`).
+    pub fn can_take_from(&self, drop: &Drop) -> bool {
+        drop.gold > 0
+            || (drop.arrows > 0 && self.arrows < arrow_tuning::MAX_ARROWS)
+            || drop
+                .items
+                .items()
+                .any(|(item, _)| self.bag.has_room_for(item))
     }
 }
 
@@ -463,12 +486,21 @@ impl Game {
         }
     }
 
-    /// Use one `item` from the bag.
+    /// Use one `item` from the bag, unless it would be wasted.
     fn use_item(&mut self, item: Item, out: &mut Vec<Event>) {
-        if !self.player.bag.take(item) {
+        let p = &self.player;
+        if p.bag.count(item) == 0 {
+            return;
+        }
+        let refusal = match item {
+            Item::HealthPotion => (p.hp >= p.max_hp).then_some(Refusal::FullHealth),
+        };
+        if let Some(reason) = refusal {
+            out.push(Event::ItemRefused { item, reason });
             return;
         }
         let p = &mut self.player;
+        p.bag.take(item);
         match item {
             Item::HealthPotion => p.hp = (p.hp + item_tuning::POTION_HEAL).min(p.max_hp),
         }
@@ -1415,6 +1447,39 @@ mod tests {
         g.player.hp = 5;
         g.apply(Command::UseItem(Item::HealthPotion), &mut out);
         assert_eq!(g.player.hp, 15);
+    }
+
+    #[test]
+    fn a_potion_at_full_health_is_kept() {
+        let mut g = corridor(3);
+        let mut out = Vec::new();
+        g.player.bag.add(Item::HealthPotion);
+        g.apply(Command::UseItem(Item::HealthPotion), &mut out);
+        assert_eq!(
+            out,
+            [Event::ItemRefused {
+                item: Item::HealthPotion,
+                reason: Refusal::FullHealth,
+            }]
+        );
+        assert_eq!(g.player.bag.count(Item::HealthPotion), 1, "not wasted");
+        // One point short of full, it is drunk.
+        out.clear();
+        g.player.hp -= 1;
+        g.apply(Command::UseItem(Item::HealthPotion), &mut out);
+        assert_eq!(
+            out,
+            [Event::ItemUsed {
+                item: Item::HealthPotion
+            }]
+        );
+        assert_eq!(g.player.hp, g.player.max_hp);
+        assert_eq!(g.player.bag.count(Item::HealthPotion), 0);
+        // With none left, nothing happens at all.
+        out.clear();
+        g.player.hp = 1;
+        g.apply(Command::UseItem(Item::HealthPotion), &mut out);
+        assert!(out.is_empty());
     }
 
     /// A corridor with enemies at the given x positions, the player at x=1

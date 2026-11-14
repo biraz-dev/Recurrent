@@ -11,7 +11,8 @@
 //! 2. Enemy next to it: face it and swing. When the enemy winds up, hit it to
 //!    stagger it, or step out of reach if a swing isn't ready.
 //! 3. Healthy and an enemy is awake: go and fight it.
-//! 4. Gold lying a few steps away: go and pick it up.
+//! 4. Gold lying a few steps away: go and pick it up (unless the bag and
+//!    quiver have no room for what lies there).
 //! 5. Otherwise: walk the shortest way to the stairs, facing where it walks.
 
 use crate::enemy::Enemy;
@@ -59,6 +60,8 @@ pub fn next_command(game: &Game) -> Option<Command> {
         let dist = map.distances(p.pos);
         game.drops
             .iter()
+            // Loot it has no room for would only lure it back and forth.
+            .filter(|d| p.can_take_from(d))
             .filter_map(|d| dist[map.index(d.pos)].map(|n| (n, d.pos)))
             // Loot under its own feet is already as close as it gets.
             .filter(|&(n, _)| n > 0 && n <= GOLD_DETOUR)
@@ -144,11 +147,12 @@ fn spell_to_cast(game: &Game) -> Option<Spell> {
         .then_some(Spell::Spark)
 }
 
-/// Something awake straight ahead and not yet in reach, and an arrow.
+/// Something awake straight ahead and not yet in reach, a bow and an arrow.
 fn worth_a_shot(game: &Game) -> bool {
     let p = &game.player;
     p.arrows > 0
         && p.bow_cooldown <= 0.0
+        && p.equipment.get(crate::equipment::Slot::Bow).is_some()
         && game.arrow_target().is_some_and(|e| {
             e.state != crate::enemy::EnemyState::Dormant && e.pos.manhattan(p.pos) >= 2
         })
@@ -354,6 +358,82 @@ mod tests {
             Some(Command::Step(Step::Back)),
             "exhausted: back off"
         );
+    }
+
+    /// An empty corridor along y = 1, x from 1 to 9, with the stairs at the
+    /// east end, the player at `x` facing east, and a pool holding a potion
+    /// and arrows at `pool_x`.
+    fn corridor_with_pool(x: i32, pool_x: i32) -> Game {
+        use crate::game::Drop;
+        use crate::items::Bag;
+        use crate::map::{Map, Tile};
+
+        let mut g = Game::new(0);
+        let mut map = Map::filled(11, 3, Tile::Wall);
+        for x in 1..10 {
+            map.set(GridPos::new(x, 1), Tile::Floor);
+        }
+        map.set(GridPos::new(9, 1), Tile::StairsDown);
+        g.floor.map = map;
+        g.floor.stairs = GridPos::new(9, 1);
+        g.enemies.clear();
+        g.player.pos = GridPos::new(x, 1);
+        g.player.facing = Facing::East;
+        let mut items = Bag::default();
+        items.add(Item::HealthPotion);
+        g.drops = alloc::vec![Drop {
+            pos: GridPos::new(pool_x, 1),
+            gold: 0,
+            items,
+            arrows: 4,
+        }];
+        g
+    }
+
+    /// Commands the bot gives, applied at once, until it takes the stairs
+    /// (or `limit` runs out).
+    fn walk_until_descending(g: &mut Game, limit: usize) -> Option<usize> {
+        let mut out = Vec::new();
+        (0..limit).find(|_| match next_command(g) {
+            Some(Command::Descend) => true,
+            Some(cmd) => {
+                g.apply(cmd, &mut out);
+                false
+            }
+            None => false,
+        })
+    }
+
+    #[test]
+    fn bot_fetches_loot_it_has_room_for() {
+        let mut g = corridor_with_pool(5, 3);
+        // Behind it: it turns round for the pool.
+        assert_eq!(next_command(&g), Some(Command::Turn(Turn::Left)));
+        let taken = walk_until_descending(&mut g, 60).expect("reaches the stairs");
+        assert!(taken > 4, "went for the pool first");
+        assert!(g.drops.is_empty(), "took everything");
+        assert_eq!(g.player.bag.count(Item::HealthPotion), 1);
+    }
+
+    #[test]
+    fn bot_ignores_loot_it_cannot_carry() {
+        let mut g = corridor_with_pool(4, 3);
+        for _ in 0..crate::items::MAX_CARRIED {
+            g.player.bag.add(Item::HealthPotion);
+        }
+        g.player.arrows = crate::archery::tuning::MAX_ARROWS;
+        // A full bag and quiver: the pool holds nothing for it, so it
+        // heads straight down the corridor instead of pacing over the pool
+        // for ever.
+        assert_eq!(next_command(&g), Some(Command::Step(Step::Forward)));
+        assert_eq!(walk_until_descending(&mut g, 60), Some(5));
+        assert_eq!(g.drops.len(), 1, "left where it lies");
+        // Room for the arrows alone is reason enough to fetch them.
+        let mut g = corridor_with_pool(4, 3);
+        for _ in 0..crate::items::MAX_CARRIED {
+            g.player.bag.add(Item::HealthPotion);
+        }
+        assert_eq!(next_command(&g), Some(Command::Turn(Turn::Left)));
     }
 
     #[test]

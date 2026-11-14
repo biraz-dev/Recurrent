@@ -37,7 +37,7 @@ impl Plugin for LootPlugin {
         app.add_systems(Startup, load)
             .add_systems(
                 Update,
-                use_items.after(crate::auto::toggle).before(Frame::Command),
+                use_items.after(crate::auto::think).before(Frame::Command),
             )
             .add_systems(
                 Update,
@@ -152,9 +152,10 @@ pub fn icon(item: Item) -> Image {
     crate::textures::embedded(png)
 }
 
-/// Number keys use the item in that belt slot.
-fn use_items(
+/// Number keys use the item in that belt slot (the bot presses them too).
+pub(crate) fn use_items(
     actions: Res<Actions>,
+    bot: Res<crate::auto::Bot>,
     hold: crate::Hold,
     mut run: ResMut<Run>,
     mut writer: MessageWriter<GameEvent>,
@@ -164,7 +165,7 @@ fn use_items(
         return;
     }
     for (slot, item) in Action::ITEMS.into_iter().zip(Item::ALL) {
-        if actions.just_pressed(slot) {
+        if actions.just_pressed(slot) || bot.presses(slot) {
             run.apply(Command::UseItem(item), &mut buf);
         }
     }

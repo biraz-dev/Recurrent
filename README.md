@@ -49,10 +49,14 @@ See [docs/PLATFORMS.md](docs/PLATFORMS.md) for web and Android details and
 | Drink a Health Potion | 1         |                      |
 | Equipment screen | I              | Start                |
 | Sound on/off  | M                 |                      |
-| Restart (new seed) | R (or Attack once dead) | Select / Back |
+| Pause / resume | Esc              | Start resumes        |
+| Restart (new seed) | R twice (once, or Attack, when dead) | Select / Back, twice |
 
 Hold a direction to keep walking; hold Attack to keep swinging. Taps made
-mid-step are buffered.
+mid-step are buffered. The world holds still while the full map, the
+equipment screen or a level-up is up, and when you pause; losing the window
+(or hiding the browser tab) pauses too. Esc also closes the equipment
+screen and the full map.
 
 ## Combat
 
@@ -75,12 +79,14 @@ rise again in a fresh dungeon.
 The dead dissolve like apparitions in a dream: they pale, drift up and come
 apart pixel by pixel, leaving a pool of **gold** where they stood (more for
 tougher creatures and deeper floors) and sometimes a **Health Potion**
-(about one kill in seven), which heals 10; press 1 to drink one.
+(about one kill in seven), which heals 10; press 1 to drink one (not at
+full health: it would be wasted, so it stays in the bag).
 
 Walk over a pool to take everything in it (up to nine potions). Your
 purse shows beside your level and your potions on the belt above it, with
 the key that uses them. Loot left behind stays behind when you take the
-stairs. Auto mode picks up nearby loot and uses items when they help.
+stairs. Auto mode picks up nearby loot it has room for and uses items when
+they help.
 
 ## Spells
 

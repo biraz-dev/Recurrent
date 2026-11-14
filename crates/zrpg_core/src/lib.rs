@@ -34,7 +34,7 @@ pub use archery::Flight;
 pub use dungeon::{Dreams, Floor, GenParams, Place};
 pub use enemy::{Enemy, EnemyId, EnemyKind, EnemyState};
 pub use equipment::{Equipment, Gear, Slot};
-pub use game::{Command, Drop, Event, Game, Player};
+pub use game::{Command, Drop, Event, Game, Player, Refusal};
 pub use grid::{Facing, GridPos, Step, Turn};
 pub use items::{Bag, Item};
 pub use map::{Map, Tile};

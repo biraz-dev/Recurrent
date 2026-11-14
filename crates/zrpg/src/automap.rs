@@ -3,7 +3,9 @@
 //! stays dark. Creatures are not on it.
 //!
 //! Tab (gamepad: LT) cycles it: a small, faint map in the top-left corner,
-//! then the whole map over a dimmed screen, then hidden.
+//! then the whole map over a dimmed screen, then hidden. The world holds
+//! while the whole map is up (see `Hold`), and a hint says how to close it
+//! (Esc closes it too).
 
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
@@ -80,6 +82,11 @@ struct Explored {
 struct AutomapLayer;
 #[derive(Component)]
 struct AutomapImage;
+/// "TAB to close", under the full map.
+#[derive(Component)]
+struct CloseHint;
+
+const HINT: Color = Color::srgb(0.62, 0.58, 0.52);
 
 fn spawn(
     mut commands: Commands,
@@ -114,7 +121,32 @@ fn spawn(
                     ..default()
                 },
             ));
+            layer
+                .spawn(Node {
+                    position_type: PositionType::Absolute,
+                    width: percent(100),
+                    bottom: px(3),
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                })
+                .with_children(|row| {
+                    row.spawn((
+                        CloseHint,
+                        Text::new(""),
+                        TextFont {
+                            font_size: FontSize::Px(7.0),
+                            ..default()
+                        },
+                        TextColor(HINT),
+                        Visibility::Hidden,
+                    ));
+                });
         });
+}
+
+/// The hint under the full map, naming the button the player uses.
+fn close_hint(pad: bool) -> String {
+    format!("{} to close", Action::Map.label(pad))
 }
 
 fn blank(w: u32, h: u32) -> Image {
@@ -175,15 +207,17 @@ fn explore(run: Res<Run>, mut explored: ResMut<Explored>) {
     }
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn draw(
     run: Res<Run>,
     mode: Res<MapMode>,
     hold: crate::Hold,
+    actions: Res<Actions>,
     mut explored: ResMut<Explored>,
     mut images: ResMut<Assets<Image>>,
     mut layers: Query<(&mut Visibility, &mut BackgroundColor), With<AutomapLayer>>,
     mut nodes: Query<(&mut ImageNode, &mut Node), With<AutomapImage>>,
+    mut hints: Query<(&mut Text, &mut Visibility), (With<CloseHint>, Without<AutomapLayer>)>,
 ) {
     let (Ok((mut vis, mut backdrop)), Ok((mut image, mut node))) =
         (layers.single_mut(), nodes.single_mut())
@@ -198,6 +232,21 @@ fn draw(
     };
     if *vis != want {
         *vis = want;
+    }
+    for (mut text, mut hint_vis) in &mut hints {
+        let full = show && *mode == MapMode::Full;
+        let want = if full {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *hint_vis != want {
+            *hint_vis = want;
+        }
+        let label = close_hint(actions.pad_in_use());
+        if full && text.0 != label {
+            text.0 = label;
+        }
     }
     if !show {
         return;
@@ -303,6 +352,24 @@ mod tests {
                 MapMode::Corner
             ]
         );
+    }
+
+    #[test]
+    fn the_full_map_names_its_real_button_and_holds_the_world() {
+        // The map is on Tab (M is the sound), LT on a pad.
+        assert_eq!(close_hint(false), "TAB to close");
+        assert_eq!(close_hint(true), "LT to close");
+        // While it is up, nothing moves: not you, not them.
+        let mut g = crate::testing::corridor(10);
+        let mut zombie = zrpg_core::Enemy::new(1, GridPos::new(6, 1));
+        zombie.state = zrpg_core::EnemyState::Chasing;
+        g.enemies = vec![zombie];
+        let mut app = crate::testing::app(g);
+        app.insert_resource(MapMode::Full);
+        crate::testing::run_for(&mut app, &[Action::Forward], 2.0);
+        let run = app.world().resource::<Run>();
+        assert_eq!(run.player.pos, GridPos::new(2, 1));
+        assert_eq!(run.enemies[0].pos, GridPos::new(6, 1));
     }
 
     #[test]

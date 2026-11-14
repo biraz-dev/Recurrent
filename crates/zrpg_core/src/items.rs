@@ -61,13 +61,17 @@ impl Bag {
         self.counts.iter().all(|&n| n == 0)
     }
 
+    /// Is there room for one more?
+    pub fn has_room_for(&self, item: Item) -> bool {
+        self.count(item) < MAX_CARRIED
+    }
+
     /// Add one; returns false if there is no room.
     pub fn add(&mut self, item: Item) -> bool {
-        let n = &mut self.counts[item.index()];
-        if *n >= MAX_CARRIED {
+        if !self.has_room_for(item) {
             return false;
         }
-        *n += 1;
+        self.counts[item.index()] += 1;
         true
     }
 
