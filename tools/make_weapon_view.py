@@ -9,22 +9,23 @@ names where it comes from:
     source   a raw painting under art/generated/ (a whole 4:3 screen, as
              tools/paint.py returned it), or an existing atlas such as
              crates/zrpg/assets/sword.png together with
-    cell     which 320 x 240 cell of that atlas (4 columns, row-major);
+    cell     which 320 x 240 cell of that atlas (4 columns, row-major),
+             copied exactly as it is there;
              or null for an empty frame (the weapon below the view)
 
-The same painting may appear more than once, nudged: the mace's return
-frames are its rest pose lowered, rising back into place.
-
-and may give, to register the pose with the others:
+and a painting may give, to register the pose with the others:
 
     crop     [left, top, right, bottom] of the source to use (default: all
              of it, which should be 4:3)
     scale    how large the crop is drawn, as a fraction of the screen
              (default 1: it fills the screen). The pose stays anchored at
              the screen's bottom-right corner, where the arm enters.
-    nudge    [right, down] in screen pixels, applied last
+    nudge    [right, down] in screen pixels, applied last (a cell may be
+             nudged too)
 
-and, for the attacks:
+The same painting may appear more than once, nudged: the mace's return
+frames are its rest pose lowered, rising back into place. And, for the
+attacks:
 
     ms       how long it shows when an attack plays it (a proposal)
     contact  true on the frame where the blow lands
@@ -39,29 +40,46 @@ the frames as whole 320 x 240 screen overlays, drawn at the screen origin,
 in a sheet 4 frames wide, row-major, with no padding and transparent
 wherever nothing is painted.
 
-Per frame: crop, downscale by area to 320 x 240 (times the scale), place and
-nudge, cut the alpha at one half (every pixel is solid or clear, as the
-game's sword is), then drop stray specks and fill pinholes of a few pixels.
+Per painted frame: crop, downscale by area to 320 x 240 (times the scale),
+place and nudge, cut the alpha at one half (every painted pixel ends solid
+or clear), then drop stray specks and fill pinholes of a few pixels.
 
-Per weapon:
+Frames copied from an atlas (cell) skip all of that and everything below:
+they keep the atlas's own colours and soft alpha, so a sword cut that plays
+the kit's frames shows them exactly as crates/zrpg/assets/sword.png does.
 
-  - Values. The painted frames' lightness (Oklab L) is mapped into the range
-    of the sword kit's own frames: the darkest and lightest few percent of
-    the new frames land on those of the kit, linearly in between, so new art
-    sits at the sword's brightness. Frames copied from the kit keep theirs.
+Per weapon, over its painted frames:
+
+  - Shared colours. Every weapon is held in the same bare hand and charcoal
+    sleeve as the sword, so those two are matched to the sword kit's own
+    frames (manifest: shared_colours). The clear cases of each (skin: warm,
+    lit; sleeve: grey, dark) are averaged in Oklab, here and in the kit.
+    Lightness then follows one curve through (0, 0), the sleeve's mean, the
+    skin's mean and (1, 1), each mean landing on the kit's, linear between,
+    so the whole painting sits at the sword's brightness without its gold
+    or blue setting the scale; and colours near each material move by the
+    difference of its mean a and b to the kit's (fading out over a soft
+    margin), so the hand keeps the kit's warmth.
   - Palette. One palette of at most 32 colours is found from all of the
-    weapon's frames together, in Oklab (median cut, then k-means), so the
-    poses cannot flicker against each other, and every pixel takes its
-    nearest palette colour.
+    weapon's painted frames together, in Oklab (median cut, then k-means),
+    so the poses cannot flicker against each other. A few of its colours
+    are the kit's own: found once from the kit's hand (skin and grip,
+    shadows included) and sleeve, and kept as they are (manifest:
+    shared_colours.palette_entries), so a hand is painted in the same
+    colours whatever it holds. Every painted pixel takes its nearest palette
+    colour; a clear case of skin or sleeve, its nearest of that kind. It
+    prints how far the hand and sleeve then are from the kit's (Oklab
+    distance of the means).
 
 With --previews DIR it also writes, for each weapon, a labelled contact
 sheet (2x) and, for each attack, an animated GIF at 3x nearest playing the
 proposed timings, with the weapon at rest before and after (the long holds
-are for the preview only). It checks every attack against the game's rule:
-a swing lands the instant Attack is pressed and the next is allowed 500 ms
-later, so contact must show within about 110 ms and the attack must end by
-450 ms. It prints each attack as a (frame, seconds) table, like the sword's
-SWING in crates/zrpg/src/hud.rs.
+are for the preview only; a kit cell's soft edge is reduced to the GIF's
+256 colours there, and only there). It checks every attack against the
+game's rule: a swing lands the instant Attack is pressed and the next is
+allowed 500 ms later, so contact must show within about 110 ms and the
+attack must end by 450 ms. It prints each attack as a (frame, seconds)
+table, like the sword's SWING in crates/zrpg/src/hud.rs.
 
 Standard library and Pillow only.
 """
@@ -222,50 +240,106 @@ def clean(pixels: list, min_px: int) -> tuple[int, int]:
     return specks, holes
 
 
-# --- Values: map lightness into the sword kit's range --------------------------
+# --- Shared colours: the hand and sleeve, matched to the sword kit's --------------
 
 
-def percentile(sorted_values: list, q: float) -> float:
-    i = (len(sorted_values) - 1) * q / 100
-    lo = math.floor(i)
-    hi = min(lo + 1, len(sorted_values) - 1)
-    return sorted_values[lo] + (sorted_values[hi] - sorted_values[lo]) * (i - lo)
+def ramp(v: float, lo: float, hi: float) -> float:
+    """0 at or below lo, 1 at or above hi, linear between."""
+    if hi <= lo:
+        return float(v >= lo)
+    return min(max((v - lo) / (hi - lo), 0.0), 1.0)
 
 
-def lightness(frames: list) -> list:
-    """Sorted Oklab L of every solid pixel of the given pixel lists."""
-    cache, out = {}, []
-    for pixels in frames:
+def lch(lab: tuple[float, float, float]) -> tuple[float, float, float]:
+    """Oklab as lightness, chroma and hue in degrees."""
+    L, a, b = lab
+    return L, math.hypot(a, b), math.degrees(math.atan2(b, a)) % 360
+
+
+def is_core(lab, gate: dict) -> bool:
+    """Whether a colour is a clear case of the material the gate describes:
+    its L, C (and hue, if the gate has one) inside the gate's ranges."""
+    L, C, h = lch(lab)
+    return (
+        gate["L"][0] <= L <= gate["L"][1]
+        and gate["C"][0] <= C <= gate["C"][1]
+        and ("hue" not in gate or gate["hue"][0] <= h <= gate["hue"][1])
+    )
+
+
+def membership(lab, gate: dict) -> float:
+    """1 inside the gate, falling linearly to 0 over its soft margins."""
+    L, C, h = lch(lab)
+    soft = gate["soft"]
+    w = 1.0
+    for v, key in ((L, "L"), (C, "C"), (h, "hue")):
+        if key in gate:
+            lo, hi = gate[key]
+            w = min(w, ramp(v, lo - soft[key], lo), 1.0 - ramp(v, hi, hi + soft[key]))
+    return w
+
+
+def core_means(pixel_lists: list, gates: dict) -> dict:
+    """Mean Oklab colour of each material's clear cases among the solid pixels,
+    with how many pixels that is: {material: (n, (L, a, b))}."""
+    sums = {k: [0, 0.0, 0.0, 0.0] for k in gates}
+    cache: dict = {}
+    for pixels in pixel_lists:
         for r, g, b, a in pixels:
-            if a == 255:
-                rgb = (r, g, b)
-                if rgb not in cache:
-                    cache[rgb] = oklab(rgb)[0]
-                out.append(cache[rgb])
-    out.sort()
-    return out
+            if a != 255:
+                continue
+            rgb = (r, g, b)
+            if rgb not in cache:
+                lab = oklab(rgb)
+                cache[rgb] = (lab, [k for k, gate in gates.items() if is_core(lab, gate)])
+            lab, kinds = cache[rgb]
+            for k in kinds:
+                s = sums[k]
+                s[0] += 1
+                for i in range(3):
+                    s[i + 1] += lab[i]
+    return {k: (s[0], tuple(v / s[0] for v in s[1:])) for k, s in sums.items() if s[0]}
 
 
-def value_map(new_L: list, kit_L: list, q: tuple[float, float]):
-    """A monotone curve for L: 0 -> 0, the new frames' q-th percentiles -> the
-    kit's, 1 -> 1, linear between those points."""
-    src = [0.0, percentile(new_L, q[0]), percentile(new_L, q[1]), 1.0]
-    dst = [0.0, percentile(kit_L, q[0]), percentile(kit_L, q[1]), 1.0]
+def shared_colour_map(ours: dict, kit: dict, gates: dict):
+    """The colour change that puts our hand and sleeve on the kit's (see the
+    docstring): one lightness curve for every colour, and a shift of a and b
+    for the colours near each material. Materials we lack are left alone."""
+    kinds = [k for k in gates if k in ours and k in kit]
+    points = sorted((ours[k][1][0], kit[k][1][0]) for k in kinds)
+    xs, ys = [0.0] + [p[0] for p in points] + [1.0], [0.0] + [p[1] for p in points] + [1.0]
+    assert all(x0 < x1 for x0, x1 in zip(xs, xs[1:])) and all(y0 < y1 for y0, y1 in zip(ys, ys[1:])), (
+        f"shared colours out of order: {points}"
+    )
+    shift = {k: (kit[k][1][1] - ours[k][1][1], kit[k][1][2] - ours[k][1][2]) for k in kinds}
 
     def curve(L: float) -> float:
-        for i in range(3):
-            if L <= src[i + 1] or i == 2:
-                t = (L - src[i]) / (src[i + 1] - src[i]) if src[i + 1] > src[i] else 0.0
-                return dst[i] + (dst[i + 1] - dst[i]) * t
+        for x0, y0, x1, y1 in zip(xs, ys, xs[1:], ys[1:]):
+            if L <= x1:
+                return y0 + (y1 - y0) * (L - x0) / (x1 - x0)
         return L
 
-    return curve, src[1:3], dst[1:3]
+    def colour(rgb: tuple[int, int, int]) -> tuple[int, int, int]:
+        lab = oklab(rgb)
+        a, b = lab[1], lab[2]
+        for k in kinds:
+            w = membership(lab, gates[k])
+            a += w * shift[k][0]
+            b += w * shift[k][1]
+        return srgb((curve(lab[0]), a, b))
+
+    return colour, {k: (ours[k][1][0], kit[k][1][0], shift[k]) for k in kinds}
+
+
+def distances(ours: dict, kit: dict) -> dict:
+    """Oklab distance between our mean of each material and the kit's."""
+    return {k: math.dist(ours[k][1], kit[k][1]) for k in ours if k in kit}
 
 
 # --- Palette: median cut, then k-means, in Oklab ---------------------------------
 
 
-def find_palette(colours: dict, size: int, weight_power: float) -> list:
+def find_palette(colours: dict, size: int, weight_power: float, fixed: list | tuple = ()) -> list:
     """Up to `size` Oklab colours for the given {rgb: pixel count}.
 
     Colours are first gathered into bins (sRGB at 5 bits a channel) to keep
@@ -273,6 +347,10 @@ def find_palette(colours: dict, size: int, weight_power: float) -> list:
     `weight_power` (below 1, small details such as highlights and the accent
     count for more than their area alone). Median cut gives the start;
     weighted k-means refines it.
+
+    `fixed` Oklab colours belong to the palette as given (they come first):
+    k-means gives them the colours nearest them but never moves them, and
+    median cut starts the rest from the colours they leave uncovered.
     """
     bins: dict = {}
     for rgb, n in colours.items():
@@ -283,17 +361,23 @@ def find_palette(colours: dict, size: int, weight_power: float) -> list:
         for i in range(3):
             acc[i + 1] += lab[i] * n
     points = [((s0 / n, s1 / n, s2 / n), n**weight_power) for n, s0, s1, s2 in bins.values()]
-    if len(points) <= size:
-        return [p for p, _ in points]
+    fixed = list(fixed)
+    free = size - len(fixed)
+    assert free >= 0, "more fixed colours than the palette holds"
+    # What the fixed colours already cover (closer than about one shade).
+    cover = 0.03**2
+    open_points = [(p, w) for p, w in points if all(dist2(p, f) > cover for f in fixed)]
+    if len(open_points) <= free:
+        return fixed + [p for p, _ in open_points]
 
     def mean(group):
         total = sum(w for _, w in group)
         return tuple(sum(p[i] * w for p, w in group) / total for i in range(3))
 
     # Median cut: split the box with the most weighted spread, across its
-    # longest axis, at the weighted median, until there are `size` boxes.
-    boxes = [points]
-    while len(boxes) < size:
+    # longest axis, at the weighted median, until there are `free` boxes.
+    boxes = [open_points]
+    while len(boxes) < free:
         best, best_score, best_axis = None, -1.0, 0
         for b in boxes:
             if len(b) < 2:
@@ -315,17 +399,18 @@ def find_palette(colours: dict, size: int, weight_power: float) -> list:
         cut = min(max(cut, 1), len(best) - 1)  # both halves keep a colour
         boxes.remove(best)
         boxes += [best[:cut], best[cut:]]
-    centres = [mean(b) for b in boxes if b]
+    centres = fixed + [mean(b) for b in boxes if b]
 
-    # Weighted k-means (Lloyd), until the centres stop moving.
+    # Weighted k-means (Lloyd) over every colour, until the centres stop
+    # moving; the fixed ones stay where they are.
     for _ in range(40):
         groups = [[] for _ in centres]
         for p, w in points:
             k = min(range(len(centres)), key=lambda j: dist2(p, centres[j]))
             groups[k].append((p, w))
         moved = 0.0
-        new = []
-        for c, g in zip(centres, groups):
+        new = list(fixed)
+        for c, g in zip(centres[len(fixed):], groups[len(fixed):]):
             m = mean(g) if g else c
             moved = max(moved, dist2(c, m))
             new.append(m)
@@ -377,8 +462,10 @@ def contact_sheet(weapon: dict, frames: list, palette_rgb: list, out: Path) -> N
 
 def attack_gif(frames: dict, steps: list, palette_rgb: list, out: Path) -> None:
     """Rest, the attack at its timings, rest; 3x nearest on the preview grey.
-    Every frame shares one exact palette (the weapon's colours plus the grey),
-    so nothing is re-quantized or dithered."""
+    A painted frame uses the weapon's exact palette plus the grey, so nothing
+    is re-quantized or dithered. A kit cell's soft edge over the grey makes
+    more colours than a GIF frame holds; such a frame gets its own palette
+    of 256 (median cut, no dither), in the preview only."""
     colours = [PREVIEW_BG] + [c for c in palette_rgb if c != PREVIEW_BG]
     flat = [v for c in colours for v in c] + [0] * (768 - 3 * len(colours))
     index = {c: i for i, c in enumerate(colours)}
@@ -386,8 +473,12 @@ def attack_gif(frames: dict, steps: list, palette_rgb: list, out: Path) -> None:
     images, durations = [], []
     for name, ms in shown:
         rgb = on_bg(frames[name], 3)
-        p = Image.frombytes("P", rgb.size, bytes(index[c] for c in pixels_of(rgb)))
-        p.putpalette(flat)
+        px = pixels_of(rgb)
+        if all(c in index for c in set(px)):
+            p = Image.frombytes("P", rgb.size, bytes(index[c] for c in px))
+            p.putpalette(flat)
+        else:
+            p = rgb.quantize(256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
         images.append(p)
         durations.append(ms)
     images[0].save(out, save_all=True, append_images=images[1:], duration=durations, loop=0, optimize=False, disposal=1)
@@ -421,28 +512,36 @@ def check_timing(weapon: dict, attack: dict, steps: list, rules: dict) -> tuple[
     return contact_ms, total
 
 
-def make(weapon: dict, cfg: dict, kit_L: list, previews: Path | None) -> None:
+def make(weapon: dict, cfg: dict, kit_means: dict, kit_entries: list, previews: Path | None) -> None:
     name = weapon["name"]
     names = [f["name"] for f in weapon["frames"]]
     assert len(set(names)) == len(names), f"{name}: frame names must be unique"
     assert names[0] == "idle", f"{name}: frame 0 must be the weapon at rest, named idle"
     print(f"{name}: {len(names)} frames")
 
-    # Frames, solid or clear, cleaned.
+    # Frames: a cell copied exactly; a painting solid or clear, cleaned; an
+    # empty frame clear.
     cut = round(255 * cfg["alpha_cut"])
-    pixels = []
-    for f in weapon["frames"]:
+    frames: list = [None] * len(names)
+    pixels: dict = {}
+    for i, f in enumerate(weapon["frames"]):
+        if "cell" in f:
+            assert "crop" not in f and f.get("scale", 1) == 1, f"{name}/{f['name']}: a cell is copied as it is"
+            frames[i] = place(f)
+            continue
         px = cut_alpha(place(f), cut)
         specks, holes = clean(px, cfg["min_speck_px"])
         if specks or holes:
             print(f"  {f['name']}: dropped {specks} speck(s), filled {holes} pinhole(s)")
-        pixels.append(px)
+        pixels[i] = px
+    painted = [i for i, f in enumerate(weapon["frames"]) if f.get("source") is not None and "cell" not in f]
 
-    # Values: painted frames into the kit's lightness range.
-    painted = [i for i, f in enumerate(weapon["frames"]) if (f.get("source") or "").startswith("art/generated/")]
-    q = tuple(cfg["value_match"]["percentiles"])
-    curve, src, dst = value_map(lightness([pixels[i] for i in painted]), kit_L, q)
-    print(f"  lightness p{q[0]:g}/p{q[1]:g}: painted {src[0]:.3f}/{src[1]:.3f} -> kit {dst[0]:.3f}/{dst[1]:.3f}")
+    # Shared colours: our hand and sleeve onto the kit's.
+    gates = cfg["shared_colours"]["materials"]
+    ours = core_means([pixels[i] for i in painted], gates)
+    colour, moves = shared_colour_map(ours, kit_means, gates)
+    for k, (L0, L1, (da, db)) in moves.items():
+        print(f"  {k}: L {L0:.3f} -> {L1:.3f}, a {da:+.3f}, b {db:+.3f}")
     mapped: dict = {}
     for i in painted:
         px = pixels[i]
@@ -450,28 +549,34 @@ def make(weapon: dict, cfg: dict, kit_L: list, previews: Path | None) -> None:
             if a == 255:
                 rgb = (r, g, b)
                 if rgb not in mapped:
-                    L, A, B = oklab(rgb)
-                    mapped[rgb] = srgb((curve(L), A, B))
+                    mapped[rgb] = colour(rgb)
                 px[j] = mapped[rgb] + (255,)
 
-    # One palette for every frame of the weapon.
+    # One palette for all the painted frames, the kit's hand and sleeve
+    # colours among it.
     counts: dict = {}
-    for px in pixels:
+    for px in pixels.values():
         for r, g, b, a in px:
             if a == 255:
                 counts[(r, g, b)] = counts.get((r, g, b), 0) + 1
-    centres = find_palette(counts, cfg["palette_size"], cfg["palette_weight_power"])
+    centres = find_palette(counts, cfg["palette_size"], cfg["palette_weight_power"], kit_entries) if counts else []
     palette_rgb = sorted({srgb(c) for c in centres}, key=lambda c: oklab(c)[0])
     palette_lab = [oklab(c) for c in palette_rgb]
+    # A clear case of skin or sleeve takes the nearest palette colour of its
+    # own kind, so a hand lit brighter than the kit's cannot pick up flecks
+    # of gold or wood.
+    pools = {k: [i for i, lab in enumerate(palette_lab) if is_core(lab, gate)] for k, gate in gates.items()}
     nearest: dict = {}
     for rgb in counts:
         lab = oklab(rgb)
-        nearest[rgb] = palette_rgb[min(range(len(palette_lab)), key=lambda k: dist2(lab, palette_lab[k]))]
-    frames = []
-    for px in pixels:
-        solid = (nearest[(r, g, b)] + (255,) if a == 255 else (0, 0, 0, 0) for r, g, b, a in px)
-        frames.append(Image.frombytes("RGBA", SCREEN, bytes(v for p in solid for v in p)))
-    print(f"  palette: {len(palette_rgb)} colours")
+        pool = next((pools[k] for k, gate in gates.items() if pools[k] and is_core(lab, gate)), range(len(palette_lab)))
+        nearest[rgb] = palette_rgb[min(pool, key=lambda k: dist2(lab, palette_lab[k]))]
+    for i, px in pixels.items():
+        solid = [nearest[(r, g, b)] + (255,) if a == 255 else (0, 0, 0, 0) for r, g, b, a in px]
+        pixels[i] = solid
+        frames[i] = Image.frombytes("RGBA", SCREEN, bytes(v for p in solid for v in p))
+    after = distances(core_means([pixels[i] for i in painted], gates), kit_means)
+    print(f"  palette: {len(palette_rgb)} colours; " + ", ".join(f"{k} {d:.3f} from the kit's" for k, d in after.items()))
 
     # The atlas.
     rows = math.ceil(len(frames) / COLUMNS)
@@ -507,19 +612,33 @@ def main() -> None:
     if a.previews:
         a.previews.mkdir(parents=True, exist_ok=True)
 
-    # The sword kit's frames set the lightness range for new art.
-    ref = cfg["value_match"]
+    # The sword kit's own hand and sleeve, which new art is matched to.
+    ref = cfg["shared_colours"]
     kit = Image.open(ROOT / ref["atlas"]).convert("RGBA")
     cut = round(255 * cfg["alpha_cut"])
     kit_frames = []
     for i in ref["cells"]:
         x, y = (i % COLUMNS) * SCREEN[0], (i // COLUMNS) * SCREEN[1]
         kit_frames.append(cut_alpha(kit.crop((x, y, x + SCREEN[0], y + SCREEN[1])), cut))
-    kit_L = lightness(kit_frames)
+    kit_means = core_means(kit_frames, ref["materials"])
+    for k, (n, (L, A, B)) in kit_means.items():
+        print(f"kit {k}: {n} px, Oklab {L:.3f} {A:+.3f} {B:+.3f}")
+    # And the colours every weapon's palette takes from the kit's hand and
+    # sleeve, so a hand is painted in the same few colours whatever it holds.
+    kit_entries = []
+    for k, spec in ref["palette_entries"].items():
+        counts: dict = {}
+        for px in kit_frames:
+            for r, g, b, al in px:
+                if al == 255 and is_core(oklab((r, g, b)), spec):
+                    counts[(r, g, b)] = counts.get((r, g, b), 0) + 1
+        found = find_palette(counts, spec["count"], cfg["palette_weight_power"])
+        print(f"kit {k} colours: " + " ".join("#%02x%02x%02x" % srgb(c) for c in sorted(found)))
+        kit_entries += sorted(found)
 
     for weapon in cfg["weapons"]:
         if a.weapon in (None, weapon["name"]):
-            make(weapon, cfg, kit_L, a.previews)
+            make(weapon, cfg, kit_means, kit_entries, a.previews)
 
 
 if __name__ == "__main__":

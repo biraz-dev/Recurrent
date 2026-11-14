@@ -1,19 +1,26 @@
 {
- "about": "First-person weapon overlays, made by tools/make_weapon_view.py from paintings in art/generated/ (each with its prompt, references and model in the JSON beside it). Frames are listed in atlas order; frame 0 is the weapon at rest. ms and contact are proposals for the game's tables (see SWING in crates/zrpg/src/hud.rs). Nothing here is wired into the game yet.",
+ "about": "First-person weapon overlays, made by tools/make_weapon_view.py from paintings in art/generated/ (each with its prompt, references and model in the JSON beside it). Frames are listed in atlas order; frame 0 is the weapon at rest. ms and contact are proposals for the game's tables (see SWING in crates/zrpg/src/hud.rs). Nothing here is wired into the game yet: hud.rs draws one 4 x 3 sheet (SWORD_SHEET) with one SWING table, while these atlases are 4 frames wide with their own row counts (mace 4 x 3, sword_moves 4 x 4, bow 4 x 1), so wiring them needs a sheet size and a (frame, seconds) table per weapon and attack.",
  "screen": [320, 240],
  "columns": 4,
  "alpha_cut": 0.5,
  "min_speck_px": 4,
  "palette_size": 32,
  "palette_weight_power": 0.6,
- "value_match": {
-  "about": "Painted frames take the lightness range (Oklab L at these percentiles of solid pixels) of the sword kit's own frames; cell 11 repeats cell 0.",
+ "shared_colours": {
+  "about": "Every weapon is held in the sword's bare hand and charcoal sleeve, so the painted frames' hand and sleeve are matched to the sword kit's own frames (cells 0-10 of the atlas; cell 11 repeats cell 0). materials: the clear cases of each (inside these Oklab gates: L, chroma C, hue in degrees) are averaged here and in the kit; one lightness curve takes our means onto the kit's, and colours near each material (within the soft margins) shift by the difference of a and b, so the gold, blue or wood of a weapon do not set the scale. palette_entries: so many of each weapon's palette colours are found from the kit's own hand (skin and grip, shadows included) and sleeve and kept as they are, so a hand is painted in the same colours whatever it holds.",
   "atlas": "crates/zrpg/assets/sword.png",
   "cells": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-  "percentiles": [2, 98]
+  "materials": {
+   "skin": {"L": [0.5, 1.0], "C": [0.06, 1.0], "hue": [40, 66], "soft": {"L": 0.15, "C": 0.03, "hue": 10}},
+   "sleeve": {"L": [0.15, 0.42], "C": [0.0, 0.03], "soft": {"L": 0.07, "C": 0.02}}
+  },
+  "palette_entries": {
+   "hand": {"count": 7, "L": [0.2, 0.85], "C": [0.03, 1.0], "hue": [30, 62]},
+   "sleeve": {"count": 3, "L": [0.15, 0.42], "C": [0.0, 0.03]}
+  }
  },
  "timing": {
-  "about": "A melee swing lands the instant Attack is pressed and the next is allowed 500 ms later (450 ms with Quick Hands), so contact must show within about 110 ms and every attack ends by 450 ms.",
+  "about": "A melee swing lands the instant Attack is pressed and the next is allowed 500 ms later, so contact must show within about 110 ms and every attack ends by 450 ms. Quick Hands takes 50 ms off the cooldown a stack, up to 4 stacks (game.rs QUICK_HANDS_COOLDOWN, progression max_stacks), so it can fall to 300 ms: then the next swing lands while an attack is still recovering, and the game starts the swing again from its first frame (hud.rs restarts it on every Swung, as it already does with the sword's 450 ms SWING). When wiring, the recovery holds could be scaled to the player's cooldown.",
   "contact_ms": [80, 110],
   "max_total_ms": 450,
   "cooldown_ms": 500
@@ -38,28 +45,34 @@
     {"name": "sweep_windup", "source": "art/generated/mace-sweep-windup/mace-sweep-windup-20261114-030938-1.png", "ms": 90, "note": "drawn back, the head out at the right edge at mid height"},
     {"name": "sweep_contact", "source": "art/generated/mace-sweep/mace-sweep-20261114-030938-1.png", "ms": 50, "contact": true, "note": "the head crossing the centre, right to left"},
     {"name": "sweep_follow", "source": "art/generated/mace-sweep-follow/mace-sweep-follow-20261114-030945-1.png", "ms": 60, "note": "the head leaving at the left edge"},
+    {"name": "lowered", "source": null, "ms": 50, "note": "empty: the mace below the view, between the follow-through at the left or bottom and its return at the right, as the sword kit's lowered reset"},
     {"name": "return_low", "source": "art/generated/mace-idle-a/mace-idle-a-20261114-030408-1.png", "nudge": [8, 126], "ms": 60, "note": "derived: the rest pose lowered, the head just showing at the bottom right as it comes back up"},
     {"name": "rise", "source": "art/generated/mace-idle-a/mace-idle-a-20261114-030408-1.png", "nudge": [8, 58], "ms": 60, "note": "derived: the rest pose, lower"},
     {"name": "settle", "source": "art/generated/mace-idle-a/mace-idle-a-20261114-030408-1.png", "nudge": [8, 22], "ms": 50, "note": "derived: the rest pose, a little low"}
    ],
    "attacks": [
-    {"name": "smash", "about": "overhead smash: up, down through the lower centre, out at the bottom, back up at the right", "frames": ["raise", "smash_contact", "smash_follow", "return_low", "rise", "settle"]},
-    {"name": "sweep", "about": "side sweep, right to left at mid height, then back up at the right", "frames": ["sweep_windup", "sweep_contact", "sweep_follow", "return_low", "rise", "settle"]}
+    {"name": "smash", "about": "overhead smash: up, down through the lower centre, out at the bottom, below the view, back up at the right", "frames": ["raise", "smash_contact", "smash_follow", "lowered", "return_low", "rise", "settle"]},
+    {"name": "sweep", "about": "side sweep, right to left at mid height, out at the left, below the view, then back up at the right", "frames": ["sweep_windup", "sweep_contact", "sweep_follow", "lowered", "return_low", "rise", "settle"]}
    ]
   },
   {
    "name": "sword_moves",
    "atlas": "crates/zrpg/assets/weapons/sword_moves.png",
-   "about": "More cuts for the sword in crates/zrpg/assets/sword.png (unchanged), to vary its one broad swing. The kit's own rest, draw-back and recovery frames are copied in (through this weapon's palette) so each attack plays from this one sheet.",
+   "about": "More cuts for the sword in crates/zrpg/assets/sword.png (unchanged), to vary its one broad swing. The kit's own rest, draw-back and recovery frames are copied in exactly (the same pixels as sword.png, soft edges and all) so each attack plays from this one sheet.",
+   "not_used": {
+    "art/generated/sword-chop-b/sword-chop-b-20261114-031050-1.png": "replaced by sword-chop-b-2: the fist rose as the blow landed, the blade hung straight down below it at full length (no grip bends that far: a dagger plunge, not a chop), the sleeve was about twice as long as the kit's longest, and the pommel was a flat dome",
+    "art/generated/sword-chop-c/sword-chop-c-20261114-031051-1.png": "replaced by sword-chop-c-2: its pommel was a brown, ridged knob of leather or wood, not the kit's steel ball, so the sword would change pommel in mid-swing",
+    "art/generated/sword-thrust-a/sword-thrust-a-20261114-031240-1.png": "replaced by sword-thrust-a-2: the fist sat where it rests, so the thrust had no real draw-back"
+   },
    "frames": [
     {"name": "idle", "source": "crates/zrpg/assets/sword.png", "cell": 0, "note": "the kit's rest pose"},
     {"name": "backhand_windup", "source": "art/generated/sword-backhand-a/sword-backhand-a-20261114-030711-1.png", "ms": 90, "note": "low at the left, the blade low across the bottom"},
     {"name": "backhand_contact", "source": "art/generated/sword-backhand-b/sword-backhand-b-20261114-030711-1.png", "ms": 40, "contact": true, "note": "rising through the centre"},
     {"name": "backhand_follow", "source": "art/generated/sword-backhand-c/sword-backhand-c-20261114-030711-1.png", "ms": 60, "note": "out at the top right"},
     {"name": "chop_raised", "source": "art/generated/sword-chop-a/sword-chop-a-20261114-031050-1.png", "ms": 60, "note": "raised high, the blade over the top edge"},
-    {"name": "chop_contact", "source": "art/generated/sword-chop-b/sword-chop-b-20261114-031050-1.png", "ms": 40, "contact": true, "note": "the blade near vertical down the centre"},
-    {"name": "chop_low", "source": "art/generated/sword-chop-c/sword-chop-c-20261114-031051-1.png", "ms": 60, "note": "low, the point down near the bottom centre"},
-    {"name": "thrust_back", "source": "art/generated/sword-thrust-a/sword-thrust-a-20261114-031240-1.png", "ms": 90, "note": "drawn back, the blade foreshortened toward the centre"},
+    {"name": "chop_contact", "source": "art/generated/sword-chop-b-2/sword-chop-b-2-20261114-035349-1.png", "nudge": [10, 40], "ms": 40, "contact": true, "note": "the blade coming down in front, pointing down and away below the centre; the fist lower and further left than when raised, the steel pommel ball above it"},
+    {"name": "chop_low", "source": "art/generated/sword-chop-c-2/sword-chop-c-2-20261114-041437-1.png", "nudge": [6, 16], "ms": 60, "note": "carried on down: the fist low, a little right of centre, the steel pommel ball on top, the point running out at the bottom centre"},
+    {"name": "thrust_back", "source": "art/generated/sword-thrust-a-2/sword-thrust-a-2-20261114-035349-1.png", "nudge": [20, 14], "ms": 90, "note": "drawn back low into the lower right corner, the fist partly below the bottom edge, the blade foreshortened toward the centre"},
     {"name": "thrust_out", "source": "art/generated/sword-thrust-b/sword-thrust-b-20261114-031240-1.png", "ms": 60, "contact": true, "note": "extended, the point driving into the screen centre"},
     {"name": "kit_draw_back", "source": "crates/zrpg/assets/sword.png", "cell": 1, "ms": 60, "note": "the kit's draw-back: hand high right, blade up"},
     {"name": "kit_lowered", "source": "crates/zrpg/assets/sword.png", "cell": 7, "ms": 50, "note": "the kit's lowered reset, below the view"},
@@ -76,11 +89,12 @@
   {
    "name": "bow",
    "atlas": "crates/zrpg/assets/weapons/bow.png",
-   "about": "The hunting bow: ash wood, gut string. Frame 0 is the bow raised with an arrow nocked.",
+   "about": "The hunting bow: ash wood, gut string. Shoot is its own action (key V) while the sword stays in hand, so the bow shows only while a shot plays: frame 0 is empty, and the sword's rest frame is what the game shows otherwise.",
    "not_used": {
     "art/generated/bow-raised/bow-raised-20261114-031414-1.png": "the arrow is held upright beside the string, not across the bow",
     "art/generated/bow-raised-2/bow-raised-2-20261114-032107-1.png": "it repeats the full draw",
-    "art/generated/bow-release/bow-release-20261114-031609-1.png": "the bow is shorter than in the draw"
+    "art/generated/bow-release/bow-release-20261114-031609-1.png": "the bow is shorter than in the draw",
+    "art/generated/bow-raised-3/bow-raised-3-20261114-032247-1.png": "the string runs past the right hand instead of to the nock, so the arrow is not on the string; and the bow stands upright across the screen centre. The bow needs no rest pose (frame 0 is empty)"
    },
    "timing": {
     "about": "The bow has its own cooldown (zrpg_core archery: 850 ms); the arrow leaves on the press, so the release shows within about 110 ms.",
@@ -89,7 +103,7 @@
     "cooldown_ms": 850
    },
    "frames": [
-    {"name": "idle", "source": "art/generated/bow-raised-3/bow-raised-3-20261114-032247-1.png", "note": "raised, an arrow nocked, the string barely taken up"},
+    {"name": "idle", "source": null, "note": "empty: the bow is drawn only while a shot plays"},
     {"name": "draw", "source": "art/generated/bow-draw/bow-draw-20261114-031609-1.png", "ms": 100, "note": "full draw"},
     {"name": "release", "source": "art/generated/bow-release-2/bow-release-2-20261114-032136-1.png", "ms": 240, "contact": true, "note": "loosed: string at rest, the hand open"}
    ],
