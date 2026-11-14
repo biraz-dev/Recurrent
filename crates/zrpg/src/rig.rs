@@ -55,11 +55,12 @@ const MAX_FOCAL: usize = 3;
 /// A straight corridor of at least this many cells is lit for its own
 /// sake, before the rooms are: no walk between rooms is all one dark. The
 /// stage's fill lights its middle, if nothing lights the corridor yet or
-/// it is at least `LONG_CORRIDOR` cells; and in one of `LIT_ENDS` cells or
+/// it is `LONG_CORRIDOR` cells or more; and in one of `LIT_ENDS` cells or
 /// more, the stage's focal light hangs on the wall that ends the view down
-/// it, each way (the lit end you walk toward: the rock it stops at, or the
-/// far wall of the room it opens into). A corridor takes two lights at
-/// most, and the corridors of one floor `CORRIDOR_LIGHTS` between them,
+/// it (the lit end you walk toward: the rock it stops at, or the far wall
+/// of the room it opens into). A corridor takes two lights at most, or
+/// three (both its ends and its middle) if it is `LONG_CORRIDOR` cells or
+/// more, and the corridors of one floor `CORRIDOR_LIGHTS` between them,
 /// the longest first.
 const LIT_CORRIDOR: i32 = 3;
 const LIT_ENDS: i32 = 4;
@@ -1116,13 +1117,13 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme) -> Vec<Fixture> {
         rig.place_first(Role::Focal, &motif.focal, spots);
     }
 
-    // The corridors next, the longest first, at most two lights each: the
-    // focal light on the wall that ends the view down a corridor (or on a
-    // side wall of that last cell), first the way it stops soonest (the
-    // corridor's own end wall, where it has one); the fill in its middle
-    // (from the middle outward: on a side wall, the luckier first, overhead
-    // or underfoot); then the focal light the other way, if the corridor
-    // has room for one more.
+    // The corridors next, the longest first: the focal light on the wall
+    // that ends the view down a corridor (or on a side wall of that last
+    // cell), first the way it stops soonest (the corridor's own end wall,
+    // where it has one); the fill in its middle (from the middle outward:
+    // on a side wall, the luckier first, overhead or underfoot); then the
+    // focal light the other way, if the corridor is long or has only one
+    // light yet.
     let before_corridors = rig.placed.len();
     let in_corridor = |p: GridPos| map.is_walkable(p) && room_at(p).is_none();
     for run in corridors(map, floor.stairs, in_corridor) {
@@ -1189,7 +1190,7 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme) -> Vec<Fixture> {
             })
             .collect();
         rig.place_first(Role::Fill, &fill, spots);
-        if rig.placed.len() - before_run < 2 {
+        if rig.placed.len() - before_run < 2 || len >= LONG_CORRIDOR {
             light_end(&mut rig, ends[1]);
         }
     }
