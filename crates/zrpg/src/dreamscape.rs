@@ -10,9 +10,17 @@
 //!
 //! Materials follow the kit's contract: the four roles bind by name to its
 //! diffuse candidates (no normal or roughness maps are supplied, so none are
-//! invented); wall and ground repeat every 2 m, structure and detail panels
-//! clamp. Crisp pixels up close, mipmaps far away. The detail role glows
-//! faintly, and the lights breathe slowly.
+//! invented); wall and ground repeat every 2 m. Structure and detail are
+//! panels: the sanctum's clamp, each face taking the whole texture; a
+//! patchwork's repeat too, because its long thin faces (ribs, planks, rails)
+//! carry the texture at the walls' scale, repeating along their length,
+//! where a whole texture squeezed into the strip read as a barcode
+//! (`make_patchwork.py`'s `panel_uv`). Crisp pixels up close, mipmaps far
+//! away. The detail role glows faintly, and the lights breathe slowly.
+//!
+//! A patchwork is closed behind its walls: `make_patchwork.py` stands a
+//! backing of each room's wall surface behind every wall, so a gap in a
+//! module shows more wall and never the clear colour.
 //!
 //! Crossing from one room of a patchwork into the next, the haze, the sky
 //! colour and the ambient light blend into the new room's ([`thresholds`]).
@@ -38,11 +46,16 @@ const SANCTUM_ROLES: [&[u8]; 4] = [
     include_bytes!("../assets/dream/mindglass-sanctum/structure.png"),
     include_bytes!("../assets/dream/mindglass-sanctum/detail.png"),
 ];
-/// Which roles repeat (wall, ground); the others clamp, as panels.
-const REPEATS: [bool; 4] = [true, true, false, false];
+/// Which of the sanctum's roles repeat (wall, ground); the others clamp, as
+/// panels.
+const SANCTUM_REPEATS: [bool; 4] = [true, true, false, false];
+/// A patchwork's all repeat: its long thin panels run on past the texture.
+const PATCHWORK_REPEATS: [bool; 4] = [true; 4];
 /// The roles' places in those tables.
 const GROUND: usize = 1;
 const STRUCTURE: usize = 2;
+#[cfg(test)]
+const DETAIL: usize = 3;
 const ROUGHNESS: [f32; 4] = [0.85, 0.7, 0.8, 0.55];
 /// How brightly each role glows by itself (the kit supplies no emission
 /// map, so this is the colour texture, faintly): just enough to show the
@@ -126,12 +139,12 @@ pub fn theme_look(theme: usize) -> Look {
     look
 }
 
-/// One role's material: its texture brightened by `gain`, with its own
-/// roughness and a faint glow of its own colours.
+/// One role's material: its texture (repeating or clamped) brightened by
+/// `gain`, with its own roughness and a faint glow of its own colours.
 #[allow(clippy::too_many_arguments)]
 fn role_material(
     png: &[u8],
-    role: usize,
+    repeat: bool,
     look: &Look,
     gain: f32,
     roughness: f32,
@@ -139,7 +152,7 @@ fn role_material(
     images: &mut Assets<Image>,
     materials: &mut Assets<GradedMaterial>,
 ) -> Handle<GradedMaterial> {
-    let texture = images.add(textures::kit_image(png, REPEATS[role]));
+    let texture = images.add(textures::kit_image(png, repeat));
     materials.add(look.graded(StandardMaterial {
         base_color: Color::linear_rgb(gain, gain, gain),
         base_color_texture: Some(texture.clone()),
@@ -175,7 +188,7 @@ pub fn load(
         .map(|role| {
             role_material(
                 SANCTUM_ROLES[role],
-                role,
+                SANCTUM_REPEATS[role],
                 &Look::SANCTUM,
                 SANCTUM_GAIN[role],
                 SANCTUM_ROUGHNESS[role],
@@ -205,7 +218,7 @@ pub fn load(
         .map(|(t, role)| {
             role_material(
                 THEMES[t].textures[role],
-                role,
+                PATCHWORK_REPEATS[role],
                 &theme_look(t),
                 1.0,
                 ROUGHNESS[role],
@@ -443,8 +456,10 @@ mod tests {
         for (k, bytes) in FLOORS.iter().enumerate() {
             let (meshes, mut r) = library.place(bytes, THEMES.len());
             let triangles: usize = meshes.iter().map(|m| m.indices.len() / 3).sum();
-            // `make_patchwork.py`'s budget, for modest hardware.
-            assert!(triangles <= 45_000, "floor {k}: {triangles} triangles");
+            // `make_patchwork.py`'s budget for the kit's modules, for modest
+            // hardware, and the backing behind the walls (a few quads a
+            // wall, and a tray under each cell of pavers).
+            assert!(triangles <= 47_000, "floor {k}: {triangles} triangles");
             let glows = read_glows(&mut r);
             assert!(!glows.is_empty(), "floor {k} has no light");
             let (w, h) = (r.u32() as i32, r.u32() as i32);
@@ -457,5 +472,59 @@ mod tests {
                 assert!((t as usize) < THEMES.len(), "floor {k}: {p:?} has no theme");
             }
         }
+    }
+
+    /// How unevenly a triangle's texels lie on it: how many times longer
+    /// they are along their longest direction than across it (1 is square
+    /// texels), or None where its UVs are degenerate.
+    fn stretch(p: [Vec3; 3], uv: [Vec2; 3]) -> Option<f32> {
+        let (e1, e2) = (p[1] - p[0], p[2] - p[0]);
+        let (t1, t2) = (uv[1] - uv[0], uv[2] - uv[0]);
+        let det = t1.perp_dot(t2);
+        if det.abs() < 1e-12 {
+            return None;
+        }
+        // What one unit of U and of V span along the triangle.
+        let du = (e1 * t2.y - e2 * t1.y) / det;
+        let dv = (e2 * t1.x - e1 * t2.x) / det;
+        let (a, b, c) = (du.length_squared(), du.dot(dv), dv.length_squared());
+        let half = (a + c) / 2.0;
+        let disc = (half * half - (a * c - b * b)).max(0.0).sqrt();
+        Some(((half + disc) / (half - disc).max(1e-18)).sqrt())
+    }
+
+    /// No barcodes: in every patchwork floor as shipped, no structure or
+    /// detail triangle over 0.05 m2 carries its texture stretched more than
+    /// 4:1 (a whole texture squeezed into a rib 4 m by 0.22 m was 18:1).
+    #[test]
+    fn patchwork_panels_are_not_stretched() {
+        let library = Library::parse(MODULES);
+        // 0.05 m2, in game units.
+        let big = 0.05 * SCALE * SCALE;
+        let mut checked = 0;
+        for (k, bytes) in FLOORS.iter().enumerate() {
+            let (meshes, _) = library.place(bytes, THEMES.len());
+            for (slot, mesh) in meshes.iter().enumerate() {
+                if slot % 4 != STRUCTURE && slot % 4 != DETAIL {
+                    continue;
+                }
+                for tri in mesh.indices.chunks_exact(3) {
+                    let p = [0, 1, 2].map(|i| Vec3::from_array(mesh.positions[tri[i] as usize]));
+                    if (p[1] - p[0]).cross(p[2] - p[0]).length() / 2.0 <= big {
+                        continue;
+                    }
+                    let uv = [0, 1, 2].map(|i| Vec2::from_array(mesh.uvs[tri[i] as usize]));
+                    let worst = stretch(p, uv).unwrap_or(f32::INFINITY);
+                    assert!(
+                        worst <= 4.0,
+                        "floor {k}, {} role {}: a face's texture is stretched {worst:.1}:1",
+                        THEMES[slot / 4].id,
+                        slot % 4,
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 10_000, "only {checked} panel triangles checked");
     }
 }

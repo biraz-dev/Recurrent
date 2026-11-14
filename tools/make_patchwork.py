@@ -45,11 +45,28 @@ sizes as authored (exhibits only ever shrunk to fit their pad); roles bound
 by name; walkability from the layout, never triangles. Material overrides
 follow the kit's own assembler: a bark, leaf, stone or water module takes
 the role whose surface describes it best, and its UVs are rebound for the
-new role (metric planar /2 for wall and ground, each face island 0-1 for
-structure and detail). Every floor is checked before anything is written:
-the 1.2 m x 2.4 m lane is clear of every collision guide on every walkable
-edge (doorways open), edges are symmetric, every walkable cell is reachable
-from the start, sentries stand on walkable cells.
+new role (metric planar /2 for wall and ground). Structure and detail are
+panels, each face island taking the whole texture, but only where the face
+is near square: a long thin one (a rib, a plank, a rail) carries the
+texture at the walls' scale instead, repeating along its length, because a
+whole texture squeezed into a strip reads as a barcode (`panel_uv`; the
+game repeats these roles' textures). No structure or detail triangle over
+0.05 m2 is left with texels stretched more than 4:1 (`check_stretch`).
+
+The kit's wall modules leave gaps (between planks, round a ragged cave
+wall, over a short one), and a floor of pavers has open joints. So the
+world is closed behind them: a backing of each room's wall surface behind
+every wall, a strip of ground under it and of wall over it, and a tray of
+ground under each cell of pavers (`backing_pieces`, `tray_prims`). Nothing
+of this stands in a lane, and none of it is drawn in front of a module.
+
+Every floor is checked before anything is written: the 1.2 m x 2.4 m lane
+is clear of every collision guide on every walkable edge (doorways open),
+edges are symmetric, every walkable cell is reachable from the start,
+sentries stand on walkable cells; the backing's lines close round the open
+cells (`check_backing`), and no ray from the eye in any walkable cell,
+level or pitched to the top or bottom of the view, gets past the floors,
+ceilings and backing to the clear colour behind the world (`check_sealed`).
 
 Standard library only.
 """
@@ -82,11 +99,34 @@ LANE_HEADROOM = 2.4
 # Room walls meet the coffered ceiling's underside here; shorter walls get a
 # plain wall of the theme's own surface behind them.
 CEILING_UNDERSIDE = 3.84
+# That is its beams' underside; between them its slab is this high.
+CEILING_SLAB = 4.0
 # The most a wall may stand into its cell (half the cell less half the lane).
 WALL_FRONT_LIMIT = 0.4
 # Exhibits fit a pad this wide and stay under the ceiling.
 PAD = 1.8
 PROP_HEIGHT_LIMIT = 3.6
+# Walls and grounds carry a texture every 2 m, and so do structure and
+# detail faces too long and thin to take one whole (`panel_uv`): those
+# stretched more than this one way than the other. (A panel 2.5 m by 1.2
+# keeps its whole medallion, drawn tall.)
+TEXTURE_METRES = 2.0
+PANEL_STRETCH_LIMIT = 3.0
+# No structure or detail triangle bigger than this (m2) may carry texels
+# longer one way than the other by more than this (`check_stretch`).
+STRETCH_AREA = 0.05
+STRETCH_LIMIT = 4.0
+# Behind every wall of an open cell, a backing of its room's wall surface
+# stands this far behind the wall module's deepest point, from the floor to
+# the ceiling's slab, closed over and under (`backing_prims`): whatever gap
+# a module leaves shows more wall, never the clear colour behind the world.
+BACKING_GAP = 0.02
+# Where the eye is in a dream (m; atmosphere.rs), and the rays `check_sealed`
+# sends out from it: this many around, at each of these pitches (degrees;
+# the view is 60 degrees tall).
+EYE_HEIGHT = 1.5
+SIGHT_TURNS = 48
+SIGHT_PITCHES = (-30, -15, 0, 15, 30)
 
 FLOORS = 12
 SEED = 0x5EED_D2EA
@@ -195,21 +235,33 @@ def role_remap(module_id, descriptions):
 
 
 def rebind_uv(prim, src, dst):
-    """New UVs for a primitive whose role changed, as the kit's assembler
-    does: metric planar by dominant normal / 2 for wall and ground, each
-    disconnected island normalised to 0-1 for structure and detail."""
-    pos, nrm, uv, idx = prim["pos"], prim["nrm"], prim["uv"], prim["idx"]
-    if src == dst:
-        return list(uv)
+    """UVs for a primitive drawn in role `dst` (made for `src`): a wall or
+    ground keeps its own, and one taken from another role is mapped as the
+    kit's assembler does, metric planar by dominant normal, a texture every
+    2 m; structure and detail go by `panel_uv`."""
     if dst in ("wall", "ground"):
-        dims = [(2, 1), (0, 2), (0, 1)]
-        out = []
-        for p, n in zip(pos, nrm):
-            axis = max(range(3), key=lambda a: abs(n[a]))
-            a, b = dims[axis]
-            out.append((p[a] / 2, p[b] / 2))
-        return out
-    parent = list(range(len(pos)))
+        if src == dst:
+            return list(prim["uv"])
+        return planar_uv(prim["pos"], prim["nrm"])
+    return panel_uv(prim)
+
+
+def planar_uv(pos, nrm):
+    """Metric planar UVs by each vertex's dominant normal: a texture every
+    `TEXTURE_METRES`, as the kit maps its walls and grounds."""
+    dims = [(2, 1), (0, 2), (0, 1)]
+    out = []
+    for p, n in zip(pos, nrm):
+        axis = max(range(3), key=lambda a: abs(n[a]))
+        a, b = dims[axis]
+        out.append((p[a] / TEXTURE_METRES, p[b] / TEXTURE_METRES))
+    return out
+
+
+def uv_islands(idx, count):
+    """Each UV island's triangles (by first index), islands being the
+    vertices that triangles join, in the order they first appear."""
+    parent = list(range(count))
 
     def find(a):
         while parent[a] != a:
@@ -222,30 +274,175 @@ def rebind_uv(prim, src, dst):
         for b in idx[t + 1 : t + 3]:
             parent[find(b)] = a
     groups = {}
-    for v in range(len(pos)):
-        groups.setdefault(find(v), []).append(v)
+    for t in range(0, len(idx), 3):
+        groups.setdefault(find(idx[t]), []).append(t)
+    return list(groups.values())
+
+
+def uv_frame(pos, uv, idx, t):
+    """How a triangle's UVs lie on it: the metres that one unit of U and one
+    of V span along it (as vectors), and its area; None where its UVs are
+    degenerate."""
+    a, b, c = idx[t : t + 3]
+    e1 = [pos[b][k] - pos[a][k] for k in range(3)]
+    e2 = [pos[c][k] - pos[a][k] for k in range(3)]
+    t1 = (uv[b][0] - uv[a][0], uv[b][1] - uv[a][1])
+    t2 = (uv[c][0] - uv[a][0], uv[c][1] - uv[a][1])
+    det = t1[0] * t2[1] - t1[1] * t2[0]
+    n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]
+    area = 0.5 * math.sqrt(sum(x * x for x in n))
+    if abs(det) < 1e-12 or area < 1e-12:
+        return None
+    du = [(e1[k] * t2[1] - e2[k] * t1[1]) / det for k in range(3)]
+    dv = [(e2[k] * t1[0] - e1[k] * t2[0]) / det for k in range(3)]
+    return du, dv, area
+
+
+def stretch(frame):
+    """How unevenly a triangle's texels lie on it (from its `uv_frame`): how
+    many times longer they are along their longest direction than across
+    it. 1 is square texels, whatever their size."""
+    du, dv, _ = frame
+    a = sum(x * x for x in du)
+    c = sum(x * x for x in dv)
+    b = sum(x * y for x, y in zip(du, dv))
+    half, det = (a + c) / 2, a * c - b * b
+    disc = math.sqrt(max(half * half - det, 0.0))
+    return math.sqrt((half + disc) / max(half - disc, 1e-18))
+
+
+def worst_stretch(pos, uv, idx, tris):
+    """The worst `stretch` among those triangles over `STRETCH_AREA`; a
+    triangle that big with no usable UVs counts as endlessly stretched."""
+    worst = 1.0
+    for t in tris:
+        frame = uv_frame(pos, uv, idx, t)
+        if frame:
+            if frame[2] > STRETCH_AREA:
+                worst = max(worst, stretch(frame))
+        else:
+            a, b, c = (pos[i] for i in idx[t : t + 3])
+            e1 = [b[k] - a[k] for k in range(3)]
+            e2 = [c[k] - a[k] for k in range(3)]
+            n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]
+            if 0.5 * math.sqrt(sum(x * x for x in n)) > STRETCH_AREA:
+                return math.inf
+    return worst
+
+
+def panel_uv(prim):
+    """UVs for structure and detail. The kit paints these as panels and maps
+    each face (each UV island) onto the whole texture: right for a face
+    near square, but a long thin one (a rib, a plank, a rail) gets the
+    texture squeezed into a strip and reads as a barcode. An island
+    stretched more than `PANEL_STRETCH_LIMIT` keeps its aspect instead: one
+    scale for U and V, the walls' (a texture every 2 m), so its long side
+    repeats; it lies where a planar projection along its own U and V would
+    put it, so faces side by side carry on one texture. The texture's V
+    runs along such a strip: the kit maps V up a post and U along a beam,
+    but these textures' grain (canes, planks, bars, mullions) runs along
+    V, and across a beam it reads as a ladder, so a strip that runs along
+    U takes the texture a quarter turn round. A face the kit
+    mapped askew (a tapering sliver onto the whole square) is still
+    stretched after that, past `STRETCH_LIMIT`: it is laid flat, at that
+    same scale, its U kept the way it ran. An island with no usable UVs is
+    projected as a wall is."""
+    pos, nrm, uv, idx = prim["pos"], prim["nrm"], prim["uv"], prim["idx"]
     out = list(uv)
-    for verts in groups.values():
-        us = [uv[v][0] for v in verts]
-        vs = [uv[v][1] for v in verts]
-        lo_u, lo_v = min(us), min(vs)
-        su, sv = max(us) - lo_u, max(vs) - lo_v
-        for v in verts:
-            out[v] = (
-                (uv[v][0] - lo_u) / su if su > 1e-9 else 0.0,
-                (uv[v][1] - lo_v) / sv if sv > 1e-9 else 0.0,
-            )
+    for tris in uv_islands(idx, len(pos)):
+        verts = sorted({v for t in tris for v in idx[t : t + 3]})
+        frames = [(t, f) for t in tris if (f := uv_frame(pos, uv, idx, t))]
+        if not frames:
+            flat = planar_uv([pos[v] for v in verts], [nrm[v] for v in verts])
+            for v, p in zip(verts, flat):
+                out[v] = p
+            continue
+        area = sum(f[2] for _, f in frames)
+        # Metres per unit of U and of V, and their directions, by area.
+        mu = sum(math.sqrt(sum(x * x for x in f[0])) * f[2] for _, f in frames) / area
+        mv = sum(math.sqrt(sum(x * x for x in f[1])) * f[2] for _, f in frames) / area
+        axes = []
+        for k in (0, 1):
+            d = [sum(f[k][i] * f[2] for _, f in frames) for i in range(3)]
+            length = math.sqrt(sum(x * x for x in d)) or 1.0
+            axes.append([x / length for x in d])
+        if max(mu, mv) > PANEL_STRETCH_LIMIT * min(mu, mv):
+            u0 = min(uv[v][0] for v in verts)
+            v0 = min(uv[v][1] for v in verts)
+            t, (du, dv, _) = frames[0]
+            a = idx[t]
+            corner = [pos[a][k] + du[k] * (u0 - uv[a][0]) + dv[k] * (v0 - uv[a][1]) for k in range(3)]
+            off = [sum(corner[k] * axis[k] for k in range(3)) for axis in axes]
+            long_u = mu * (max(uv[v][0] for v in verts) - u0) > mv * (max(uv[v][1] for v in verts) - v0)
+            for v in verts:
+                # Metres along the island's U and V, in textures.
+                along_u = (off[0] + (uv[v][0] - u0) * mu) / TEXTURE_METRES
+                along_v = (off[1] + (uv[v][1] - v0) * mv) / TEXTURE_METRES
+                out[v] = (along_v, -along_u) if long_u else (along_u, along_v)
+        if worst_stretch(pos, out, idx, tris) > STRETCH_LIMIT:
+            # Laid flat: U as it ran, V square to it, the way V ran.
+            u_axis, v_axis = axes
+            lean = sum(a * b for a, b in zip(u_axis, v_axis))
+            v_axis = [b - lean * a for a, b in zip(u_axis, v_axis)]
+            length = math.sqrt(sum(x * x for x in v_axis))
+            if length < 1e-6:
+                flat = planar_uv([pos[v] for v in verts], [nrm[v] for v in verts])
+            else:
+                v_axis = [x / length for x in v_axis]
+                flat = [
+                    tuple(sum(pos[v][k] * axis[k] for k in range(3)) / TEXTURE_METRES for axis in (u_axis, v_axis))
+                    for v in verts
+                ]
+            for v, p in zip(verts, flat):
+                out[v] = p
     return out
 
 
+def check_stretch(module_id, role, pos, uv, idx):
+    """No structure or detail triangle over `STRETCH_AREA` carries texels
+    stretched past `STRETCH_LIMIT`: no texture squeezed into a strip."""
+    if role not in ("structure", "detail"):
+        return
+    worst = worst_stretch(pos, uv, idx, range(0, len(idx), 3))
+    assert worst <= STRETCH_LIMIT, f"{module_id}: a {role} face's texture is stretched {worst:.1f}:1"
+
+
 class Library:
-    """Module meshes, each once per material remap, with roles applied."""
+    """Module meshes, each once per material remap, with roles applied; and
+    the backings' pieces, made here (`backing`)."""
 
     def __init__(self, catalog):
         self.catalog = catalog
         self.raw = {}
         self.keys = []
         self.entries = {}
+
+    def backing(self, shape):
+        """The module id of a backing piece of `shape` (see `backing_prims`)."""
+        module_id = "backing " + " ".join("-" if x is None else f"{x:+.3f}" for x in shape)
+        if module_id not in self.raw:
+            self.raw[module_id] = backing_prims(*shape)
+        return module_id
+
+    def tray(self, floor):
+        """The module id of the tray under floor module `floor`, or None if
+        that floor is whole (see `tray_prims`)."""
+        prims = self.raw_prims(floor)
+        top = 0.0
+        for prim in prims:
+            pos, idx = prim["pos"], prim["idx"]
+            for t in range(0, len(idx), 3):
+                a, b, c = (pos[i] for i in idx[t : t + 3])
+                # Twice the triangle's area in plan, counter-clockwise from
+                # above: positive where it faces up.
+                top += max(0.0, (c[0] - a[0]) * (b[2] - a[2]) - (b[0] - a[0]) * (c[2] - a[2])) / 2
+        if top > 4 - 1e-6:
+            return None
+        depth = -min(v[1] for prim in prims for v in prim["pos"])
+        module_id = f"tray {depth:.3f}"
+        if module_id not in self.raw:
+            self.raw[module_id] = tray_prims(depth)
+        return module_id
 
     def raw_prims(self, module_id):
         if module_id not in self.raw:
@@ -289,6 +486,7 @@ class Library:
             for p in prims:
                 role = remap.get(p["role"], p["role"])
                 uv = rebind_uv(p, p["role"], role)
+                check_stretch(module_id, role, p["pos"], uv, p["idx"])
                 assert max(p["idx"]) < 65536
                 out += struct.pack("<II", ROLES.index(role), len(p["pos"]))
                 for vs in (p["pos"], p["nrm"], uv):
@@ -300,6 +498,254 @@ class Library:
                     out += b"\0\0"
         path.write_bytes(out)
         return len(out)
+
+
+# Each wall direction (from its cell): its yaw, and which way along the wall
+# its own +x runs, so that x along it, then out of the room, turn as a
+# wall's module does.
+WALL_YAW = {(0, 1): 0, (0, -1): 180, (-1, 0): -90, (1, 0): 90}
+WALL_RIGHT = {(0, 1): (1, 0), (0, -1): (-1, 0), (-1, 0): (0, 1), (1, 0): (0, -1)}
+
+
+def wall_line(x, z, dx, dz):
+    """Where the wall on side (dx, dz) of cell (x, z) stands, in metres: the
+    middle of the cell's edge."""
+    return (2 * x + 1 + dx, 0, 2 * z + 1 + dz)
+
+
+def backing_prims(depth, end_left, end_right, cap_left, cap_right, step_left, step_right):
+    """A backing piece, in its wall's space (x along it, -1 to 1; y up; z
+    away from the room, the wall line at 0): the backing at `depth`, from
+    the floor to the ceiling's slab, run on (or cut short) at each end
+    by `end_*`; the strips over and under, from the wall line back to it,
+    run on by `cap_*`; and at an end where the backing next to it stands
+    shallower (at depth `step_*`), the step between them. Every face turns
+    toward the room. The strip under takes the room's ground; the rest, its
+    wall."""
+    h = CEILING_SLAB
+    x0, x1 = -1 - end_left, 1 + end_right
+    c0, c1 = -1 - cap_left, 1 + cap_right
+    # Corners counter-clockwise as seen from the room, and the normal.
+    wall = [
+        ([(x1, 0, depth), (x0, 0, depth), (x0, h, depth), (x1, h, depth)], (0, 0, -1)),
+        ([(c0, h, 0), (c1, h, 0), (c1, h, depth), (c0, h, depth)], (0, -1, 0)),
+    ]
+    if step_left is not None:
+        wall.append(([(-1, 0, depth), (-1, 0, step_left), (-1, h, step_left), (-1, h, depth)], (1, 0, 0)))
+    if step_right is not None:
+        wall.append(([(1, 0, step_right), (1, 0, depth), (1, h, depth), (1, h, step_right)], (-1, 0, 0)))
+    ground = [([(c0, 0, 0), (c0, 0, depth), (c1, 0, depth), (c1, 0, 0)], (0, 1, 0))]
+    prims = []
+    for role, quads in (("wall", wall), ("ground", ground)):
+        pos = [list(map(float, p)) for corners, _ in quads for p in corners]
+        nrm = [list(map(float, n)) for _, n in quads for _ in range(4)]
+        idx = [4 * q + i for q in range(len(quads)) for i in (0, 1, 2, 0, 2, 3)]
+        prims.append(dict(role=role, pos=pos, nrm=nrm, uv=planar_uv(pos, nrm), idx=idx))
+    return prims
+
+
+def tray_prims(depth):
+    """What lies under a floor of open joints (pavers, a centimetre apart:
+    looking along a joint, you see between them): a tray of the room's
+    ground, its bottom `depth` down, where the floor module's underside is,
+    and a side at each edge of the cell, turned inward."""
+    quads = [
+        ([(-1, -depth, -1), (-1, -depth, 1), (1, -depth, 1), (1, -depth, -1)], (0, 1, 0)),
+        ([(-1, -depth, 1), (-1, -depth, -1), (-1, 0, -1), (-1, 0, 1)], (1, 0, 0)),
+        ([(1, -depth, -1), (1, -depth, 1), (1, 0, 1), (1, 0, -1)], (-1, 0, 0)),
+        ([(-1, -depth, -1), (1, -depth, -1), (1, 0, -1), (-1, 0, -1)], (0, 0, 1)),
+        ([(1, -depth, 1), (-1, -depth, 1), (-1, 0, 1), (1, 0, 1)], (0, 0, -1)),
+    ]
+    pos = [list(map(float, p)) for corners, _ in quads for p in corners]
+    nrm = [list(map(float, n)) for _, n in quads for _ in range(4)]
+    idx = [4 * q + i for q in range(len(quads)) for i in (0, 1, 2, 0, 2, 3)]
+    return [dict(role="ground", pos=pos, nrm=nrm, uv=planar_uv(pos, nrm), idx=idx)]
+
+
+def backing_depth(theme, lib):
+    """How far behind its wall line a theme's backing stands: a hair behind
+    the deepest point of its wall module, or of the plain wall set behind or
+    beside it, to the centimetre."""
+    deepest = lambda module_id: max(p[2] for prim in lib.raw_prims(module_id) for p in prim["pos"])  # noqa: E731
+    depth = deepest(theme.wall) + theme.wall_setback
+    if theme.wall_backed:
+        depth = max(depth, theme.wall_setback + 0.15 + deepest(BACKER))
+    if theme.wall_overhangs:
+        depth = max(depth, theme.wall_setback + deepest(BACKER))
+    return math.ceil(round((depth + BACKING_GAP) * 100, 6)) / 100
+
+
+def backing_pieces(open_cells, cell_theme):
+    """The backing behind every wall edge of an open cell, as (cell, the
+    wall's direction, theme, shape for `backing_prims`). Along a straight
+    wall the pieces meet end to end; round a room's corner each runs on by
+    its depth to meet the next, and where the wall turns in (beside a door)
+    each stops short by it. Over and under, the strips from the wall line
+    back to the backing do the same, but at a corner it is the north or
+    south wall's strip that covers the corner square, so none overlap.
+    Where the backing beside it stands shallower (a corridor changing
+    theme halfway), a piece adds the step between them."""
+    pieces = []
+    for x, z in sorted(open_cells):
+        theme = cell_theme[(x, z)]
+        depth = theme.backing
+        for dx, dz in DIRS:
+            if (x + dx, z + dz) in open_cells:
+                continue
+            rx, rz = WALL_RIGHT[(dx, dz)]
+            ends, caps, steps = [], [], []
+            for sx, sz in ((-rx, -rz), (rx, rz)):
+                along = (x + sx, z + sz)
+                beyond = (along[0] + dx, along[1] + dz)
+                if along in open_cells and beyond not in open_cells:
+                    other = cell_theme[along].backing
+                    ends.append(0.0)
+                    caps.append(0.0)
+                    steps.append(other if other < depth else None)
+                elif along in open_cells:
+                    assert cell_theme[beyond].backing == depth, (x, z, "turns in to another depth")
+                    ends.append(-depth)
+                    caps.append(-depth if dx else 0.0)
+                    steps.append(None)
+                else:
+                    assert beyond not in open_cells, (x, z, "open only across a corner")
+                    ends.append(depth)
+                    caps.append(0.0 if dx else depth)
+                    steps.append(None)
+            pieces.append(((x, z), (dx, dz), theme, (depth, *ends, *caps, *steps)))
+    return pieces
+
+
+def check_backing(number, pieces, open_cells):
+    """The backing closes round every open cell: in plan its lines, with
+    the steps between depths, join end to end into closed loops; no line
+    of it, nor any strip over or under, stands in an open cell; and no two
+    strips overlap (they would flicker)."""
+    eps = 1e-6
+    count = {}
+    segments, strips = [], []
+    for (x, z), (dx, dz), _, (depth, e0, e1, c0, c1, s0, s1) in pieces:
+        ox, _, oz = wall_line(x, z, dx, dz)
+        rx, rz = WALL_RIGHT[(dx, dz)]
+
+        def plan(u, w):
+            return (ox + u * rx + w * dx, oz + u * rz + w * dz)
+
+        segments.append((plan(-1 - e0, depth), plan(1 + e1, depth)))
+        segments += [(plan(u, s), plan(u, depth)) for u, s in ((-1, s0), (1, s1)) if s is not None]
+        (ax, az), (bx, bz) = plan(-1 - c0, 0), plan(1 + c1, depth)
+        strips.append((min(ax, bx), min(az, bz), max(ax, bx), max(az, bz)))
+    for seg in segments:
+        for px, pz in seg:
+            key = (round(px, 4), round(pz, 4))
+            count[key] = count.get(key, 0) + 1
+        for f in (0.001, 0.5, 0.999):
+            px = seg[0][0] + f * (seg[1][0] - seg[0][0])
+            pz = seg[0][1] + f * (seg[1][1] - seg[0][1])
+            assert (math.floor(px / 2), math.floor(pz / 2)) not in open_cells, f"floor {number}: backing in the open at {px, pz}"
+    loose = sorted(k for k, n in count.items() if n != 2)
+    assert not loose, f"floor {number}: the backing does not close at {loose[:4]}"
+    for i, (ax0, az0, ax1, az1) in enumerate(strips):
+        for px, pz in ((ax0 + eps, az0 + eps), (ax1 - eps, az1 - eps), ((ax0 + ax1) / 2, (az0 + az1) / 2)):
+            assert (math.floor(px / 2), math.floor(pz / 2)) not in open_cells, f"floor {number}: a strip in the open at {px, pz}"
+        for bx0, bz0, bx1, bz1 in strips[i + 1 :]:
+            overlap = min(ax1, bx1) - max(ax0, bx0) > eps and min(az1, bz1) - max(az0, bz0) > eps
+            assert not overlap, f"floor {number}: strips overlap at {ax0, az0}"
+
+
+def world_triangles(inst, lib):
+    """An instance's triangles where it stands: three corners each."""
+    r_ = rot_y(inst["yaw"])
+    s = inst["scale"]
+    for prim in lib.raw_prims(inst["module"]):
+        at = [[c * s + o for c, o in zip(apply(r_, v), inst["pos"])] for v in prim["pos"]]
+        idx = prim["idx"]
+        for t in range(0, len(idx), 3):
+            yield at[idx[t]], at[idx[t + 1]], at[idx[t + 2]]
+
+
+def check_sealed(number, shell, walkable, reach):
+    """Nothing shows behind the world. From the middle of every walkable
+    cell, at the eye's height, rays go out all round (`SIGHT_TURNS` of
+    them, each cell's set turned a little from the last's), level and
+    pitched up and down to the edges of the view (`SIGHT_PITCHES`); each
+    must meet a face of `shell` (the floors, ceilings and backings, as
+    placed) that is turned toward it. One that meets none, passing through
+    a gap or the backs of faces, would show the clear colour. `reach` is
+    how many cells a ray may cross."""
+    eps = 1e-9
+    # Each cell's triangles (those over it in plan), in three bands: by the
+    # floor, by the ceiling, and the rest (the backings, floor to ceiling);
+    # the biggest first, being the likeliest met.
+    low, high = 0.5, CEILING_UNDERSIDE - 0.5
+    buckets = {}
+    for a, b, c in shell:
+        e1 = [b[k] - a[k] for k in range(3)]
+        e2 = [c[k] - a[k] for k in range(3)]
+        n = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
+        nn = n[0] * n[0] + n[1] * n[1] + n[2] * n[2]
+        if nn < 1e-18:
+            continue
+        tri = (-nn, *a, *e1, *e2, *n)
+        xs, ys, zs = ((a[k], b[k], c[k]) for k in range(3))
+        band = 0 if max(ys) <= low else 2 if min(ys) >= high else 1
+        for cx in range(math.floor((min(xs) - 1e-6) / 2), math.floor((max(xs) + 1e-6) / 2) + 1):
+            for cz in range(math.floor((min(zs) - 1e-6) / 2), math.floor((max(zs) + 1e-6) / 2) + 1):
+                buckets.setdefault((cx, cz), ([], [], []))[band].append(tri)
+    for bands in buckets.values():
+        for tris in bands:
+            tris.sort()
+    none = ((), (), ())
+    for k, (x, z) in enumerate(sorted(walkable)):
+        ox, oy, oz = 2 * x + 1.0, EYE_HEIGHT, 2 * z + 1.0
+        for turn in range(SIGHT_TURNS):
+            yaw = 2 * math.pi * (turn + (k * 0.618034) % 1.0) / SIGHT_TURNS
+            for pitch in SIGHT_PITCHES:
+                level = math.cos(math.radians(pitch))
+                dx, dy, dz = level * math.sin(yaw), math.sin(math.radians(pitch)), level * math.cos(yaw)
+                # Cell by cell along the ray (in plan).
+                cx, cz = x, z
+                sx, sz = (1 if dx > 0 else -1), (1 if dz > 0 else -1)
+                tx = ((2 * (cx + (sx > 0)) - ox) / dx) if abs(dx) > eps else math.inf
+                tz = ((2 * (cz + (sz > 0)) - oz) / dz) if abs(dz) > eps else math.inf
+                enter, hit = 0.0, False
+                for _ in range(reach):
+                    leave = min(tx, tz)
+                    y0, y1 = sorted((oy + enter * dy, oy + leave * dy))
+                    bands = buckets.get((cx, cz), none)
+                    for band in (1, 0, 2):
+                        if (band == 0 and y0 > low) or (band == 2 and y1 < high):
+                            continue
+                        for _, ax, ay, az, e1x, e1y, e1z, e2x, e2y, e2z, nx, ny, nz in bands[band]:
+                            facing = nx * dx + ny * dy + nz * dz
+                            if facing >= 0:
+                                continue  # edge on, or its back: not drawn
+                            t = (nx * (ax - ox) + ny * (ay - oy) + nz * (az - oz)) / facing
+                            if t < 0:
+                                continue
+                            # Where the ray meets its plane: within its edges?
+                            px, py, pz = ox + t * dx - ax, oy + t * dy - ay, oz + t * dz - az
+                            nn = nx * nx + ny * ny + nz * nz
+                            u = (nx * (py * e2z - pz * e2y) + ny * (pz * e2x - px * e2z) + nz * (px * e2y - py * e2x)) / nn
+                            v = (nx * (e1y * pz - e1z * py) + ny * (e1z * px - e1x * pz) + nz * (e1x * py - e1y * px)) / nn
+                            if u >= -1e-7 and v >= -1e-7 and u + v <= 1 + 1e-7:
+                                hit = True
+                                break
+                        if hit:
+                            break
+                    if hit:
+                        break
+                    enter = leave
+                    if tx <= tz:
+                        cx += sx
+                        tx += 2 / abs(dx)
+                    else:
+                        cz += sz
+                        tz += 2 / abs(dz)
+                assert hit, (
+                    f"floor {number}: from {x, z}, a ray {math.degrees(yaw):.1f} degrees round and "
+                    f"{pitch} up reaches the background"
+                )
 
 
 def mean_colour(png_path):
@@ -538,7 +984,7 @@ def build_floor(number, themes, lib, catalog, rng):
     instances = []
 
     def place(module_id, pos, yaw, theme, scale=1.0, role="scenery", remap=None):
-        assert module_id in catalog, module_id
+        assert module_id in catalog or role == "backing", module_id
         if remap is None:
             remap = role_remap(module_id, theme.descriptions)
         instances.append(
@@ -656,6 +1102,21 @@ def build_floor(number, themes, lib, catalog, rng):
     if tris > TRIANGLE_BUDGET:
         raise OverBudget(tris)
 
+    # The backing behind the walls (not counted against the budget, which
+    # is the kit's modules', so a floor draws as it always has).
+    backing = backing_pieces(open_cells, cell_theme)
+    for (x, z), (dx, dz), t, shape in backing:
+        place(lib.backing(shape), wall_line(x, z, dx, dz), WALL_YAW[(dx, dz)], t, role="backing", remap={})
+    # And the trays under floors of open joints.
+    for x, z in sorted(open_cells):
+        t = cell_theme[(x, z)]
+        tray = lib.tray(t.floor)
+        if tray and (x, z) != goal:
+            place(tray, (2 * x + 1, 0, 2 * z + 1), 0, t, role="backing", remap={})
+    backing_tris = sum(
+        len(p["idx"]) // 3 for i in instances if i["role"] == "backing" for p in lib.raw_prims(i["module"])
+    )
+
     # --- Checks ----------------------------------------------------------
     def world_boxes(inst):
         r_ = rot_y(inst["yaw"])
@@ -672,7 +1133,7 @@ def build_floor(number, themes, lib, catalog, rng):
             n = (x + dx, z + dz)
             if n in walkable:
                 edges.add(((x, z), n))
-    blockers = [i for i in instances if i["role"] not in ("floor", "ceiling")]
+    blockers = [i for i in instances if i["role"] not in ("floor", "ceiling", "backing")]
     boxes = [(i, lo, hi) for i in blockers for lo, hi in world_boxes(i)]
     eps = 1e-4
     for a, b in edges:
@@ -698,6 +1159,18 @@ def build_floor(number, themes, lib, catalog, rng):
     assert seen == walkable, f"floor {number}: unreachable {sorted(walkable - seen)}"
     for s in sentries:
         assert s in walkable
+    check_backing(number, backing, open_cells)
+    # The shell that closes the world: floors, ceilings and backings as
+    # placed, and the way down's cell, whose floor is the game's stairs.
+    shell = [
+        tri for inst in instances if inst["role"] in ("floor", "ceiling", "backing") for tri in world_triangles(inst, lib)
+    ]
+    gx, gz = 2 * goal[0], 2 * goal[1]
+    shell += [
+        ((gx, 0, gz), (gx, 0, gz + 2), (gx + 2, 0, gz + 2)),
+        ((gx, 0, gz), (gx + 2, 0, gz + 2), (gx + 2, 0, gz)),
+    ]
+    check_sealed(number, shell, walkable, width + height)
 
     # --- The core's map ----------------------------------------------------
     rows = []
@@ -763,6 +1236,7 @@ def build_floor(number, themes, lib, catalog, rng):
         stairs_dir=stairs_dir,
         sentries=sentries,
         tris=tris,
+        backing_tris=backing_tris,
     )
 
 
@@ -775,6 +1249,8 @@ def main():
     rec = recipes()
     themes = [Theme(t, rec[t], catalog) for t in POOL]
     lib = Library(catalog)
+    for t in themes:
+        t.backing = backing_depth(t, lib)
     (ASSETS / "patchwork").mkdir(parents=True, exist_ok=True)
     (CORE / "patchwork").mkdir(parents=True, exist_ok=True)
     rng = random.Random(SEED)
@@ -872,7 +1348,8 @@ def main():
         rooms = " > ".join(f"{t}({r})" for r, t in f["rooms"])
         print(
             f"floor {f['number']:02d} {f['size'][0]}x{f['size'][1]}: {rooms}; "
-            f"{f['walkable']} walkable, {f['instances']} instances, {f['tris']} triangles, {f['glows']} lights, "
+            f"{f['walkable']} walkable, {f['instances']} instances, {f['tris']} triangles "
+            f"(and {f['backing_tris']} of backing), {f['glows']} lights, "
             f"{len(f['sentries'])} sentries"
         )
         for cell, home, other, prop in f["strays"]:
