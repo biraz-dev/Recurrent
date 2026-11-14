@@ -6,7 +6,8 @@
 //! Esc first closes the equipment screen or the full map. A pause never
 //! starts over the ability picker or the death screen, and one asked for on
 //! the way down the stairs starts on the next floor. Losing the window while
-//! a screen already holds the world changes nothing.
+//! a screen already holds the world changes nothing, nor does it in tools,
+//! scripted or seeded runs (see [`StayAwake`]).
 
 use bevy::prelude::*;
 use bevy::window::{WindowFocused, WindowOccluded};
@@ -39,6 +40,12 @@ pub struct Pause {
     /// Asked for while it couldn't start yet (on the way downstairs).
     wanted: bool,
 }
+
+/// Losing the window doesn't pause: tools, scripted and seeded runs (tests,
+/// screenshots) keep going whatever a window manager does with focus. Esc
+/// still pauses them.
+#[derive(Resource)]
+pub struct StayAwake;
 
 /// What else is going on, as far as pausing goes.
 #[derive(Clone, Copy, Debug, Default)]
@@ -119,6 +126,7 @@ pub(crate) fn watch(
     mut notice: ResMut<Notice>,
     mut focus: MessageReader<WindowFocused>,
     mut sight: MessageReader<WindowOccluded>,
+    awake: Option<Res<StayAwake>>,
 ) {
     let scene = Scene {
         picker: picker.is_open(),
@@ -132,7 +140,7 @@ pub(crate) fn watch(
     let hidden = sight.read().filter(|o| o.occluded).count() > 0;
     let desktop = cfg!(not(any(target_arch = "wasm32", target_os = "android")));
     let web = cfg!(target_arch = "wasm32");
-    if (unfocused && desktop) || (hidden && (desktop || web)) {
+    if awake.is_none() && ((unfocused && desktop) || (hidden && (desktop || web))) {
         pause.away(scene);
     }
 
@@ -360,5 +368,19 @@ mod tests {
         });
         testing::frame(&mut app, &[]);
         assert!(paused(&app), "out of sight");
+    }
+
+    #[test]
+    fn a_scripted_run_keeps_going_without_focus() {
+        let mut app = hunted();
+        app.insert_resource(StayAwake);
+        app.world_mut().write_message(WindowFocused {
+            window: Entity::PLACEHOLDER,
+            focused: false,
+        });
+        testing::frame(&mut app, &[]);
+        assert!(!paused(&app));
+        testing::press(&mut app, &[Action::Pause]);
+        assert!(paused(&app), "Esc still pauses");
     }
 }

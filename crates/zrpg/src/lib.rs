@@ -131,6 +131,10 @@ fn build(saves: bool) -> App {
     if saves {
         app.insert_resource(persist::Saving);
     }
+    // Tools, scripts and seeded runs keep going when the window loses focus.
+    if testing || !saves {
+        app.insert_resource(pause::StayAwake);
+    }
     app.add_plugins(
         DefaultPlugins
             .set(WindowPlugin {
