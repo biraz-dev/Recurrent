@@ -329,8 +329,11 @@ pub(crate) const SCONCE_SIZE: Vec2 = Vec2::new(0.2, 0.3);
 pub(crate) const SCONCE_BOTTOM: f32 = 0.42;
 /// How far up its picture the sconce's cup is (its middle row, 4.5 of 24
 /// from the top): the torch leans out from its plate so the cup sits under
-/// the flame.
+/// the flame...
 const SCONCE_CUP: f32 = 1.0 - 4.5 / 24.0;
+/// ...whose foot rests on its rim, the top of the cup's first row (3 of
+/// 24).
+pub(crate) const SCONCE_RIM: f32 = 1.0 - 3.0 / 24.0;
 /// The sconce's side card is as wide as its cup and plate (6 of 16 pixels).
 const SCONCE_SIDE: f32 = 6.0 / 16.0;
 

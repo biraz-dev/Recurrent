@@ -32,7 +32,7 @@ use crate::{Frame, Run};
 pub const TORCH_COLOR: Color = Color::srgb(1.0, 0.84, 0.64);
 /// Cool shadows against warm torchlight.
 pub const AMBIENT_COLOR: Color = Color::srgb(0.72, 0.78, 0.88);
-const FLAME_SIZE: Vec2 = Vec2::new(0.13, 0.2);
+const FLAME_SIZE: Vec2 = Vec2::new(0.13, rig::at::FLAME_HEIGHT);
 /// Fire outshines whatever it lights: flames burn at this many times their
 /// painted colour (linear), so their cores tonemap to near-white.
 const FLAME_HDR: f32 = 6.0;
@@ -59,6 +59,12 @@ const WINDOW_HALO_RADIUS: f32 = 0.25;
 const GHOST_HALO_RADIUS: f32 = 0.18;
 /// The halo texture's size, in pixels.
 const HALO_PX: u32 = 32;
+/// A sconce's candle flames: this size against a torch's, either side of
+/// the middle of its cup by this much (their feet on its rim), one sunk
+/// this far into it.
+const CANDLE_FLAME: f32 = 0.5;
+const CANDLES_APART: f32 = 0.022;
+const CANDLE_SUNK: f32 = 0.012;
 
 pub struct LightingPlugin;
 
@@ -195,9 +201,13 @@ fn breath_of(kind: Kind) -> (f32, f32) {
     }
 }
 
-/// A flame card: it turns to face you and dances.
+/// A flame card: it turns to face you and dances, from its foot, which
+/// stays where it rests (a sconce's cup, a brazier's coals).
 #[derive(Component)]
 pub struct Flame {
+    /// Where its picture's foot rests (`rig::at::FLAME_BASE` below its
+    /// middle, at its size).
+    foot: Vec3,
     phase: f32,
     /// Its size against a torch's flame.
     size: f32,
@@ -627,15 +637,22 @@ fn parts(fixture: &Fixture) -> Vec<Part> {
     match fixture.kind {
         Kind::WallTorch => vec![flame(at, 1.0, 1.0, true), halo(at, TORCH_HALO_RADIUS)],
         Kind::Candles => {
-            // Two small flames side by side, one a little lower.
+            // Two small flames side by side on the sconce's cup, where a
+            // torch's flame would stand, one sunk a little lower.
             let along = match fixture.mount {
                 Mount::Wall(dir) | Mount::Corner(dir) => grid_dir(dir.right()),
                 Mount::Floor | Mount::Ceiling => Vec3::X,
             };
+            let on_cup = at - Vec3::Y * rig::at::FLAME_BASE * (1.0 - CANDLE_FLAME);
             vec![
-                flame(at - along * 0.045 - Vec3::Y * 0.03, 0.5, 1.2, true),
-                flame(at + along * 0.045 - Vec3::Y * 0.045, 0.5, 1.2, false),
-                halo(at - Vec3::Y * 0.04, 0.16),
+                flame(on_cup - along * CANDLES_APART, CANDLE_FLAME, 1.2, true),
+                flame(
+                    on_cup + along * CANDLES_APART - Vec3::Y * CANDLE_SUNK,
+                    CANDLE_FLAME,
+                    1.2,
+                    false,
+                ),
+                halo(on_cup, 0.16),
             ]
         }
         Kind::Brazier => vec![flame(at, 1.5, 0.9, true), halo(at + Vec3::Y * 0.04, 0.28)],
@@ -696,6 +713,7 @@ pub fn spawn_fixture(
             } => {
                 parent.spawn((
                     Flame {
+                        foot: at - Vec3::Y * rig::at::FLAME_BASE * size,
                         phase,
                         size,
                         pace,
@@ -943,6 +961,8 @@ fn animate_flames(
         tf.rotation = Quat::from_rotation_y(yaw)
             * Quat::from_rotation_z(0.06 * (t * 5.0 * pace + flame.phase).sin());
         tf.scale = Vec3::new(2.0 - stretch, stretch, 1.0) * flame.size;
+        // It sways and stretches about its foot, which stays put.
+        tf.translation = flame.foot + tf.rotation * Vec3::Y * (rig::at::FLAME_BASE * tf.scale.y);
     }
 }
 
@@ -1079,6 +1099,72 @@ mod tests {
         for (fixture, at, _) in wall_halos() {
             if matches!(fixture.kind, Kind::ColdWindow | Kind::Crystal) {
                 assert_eq!(at, fixture.anchor(), "{:?}", fixture.kind);
+            }
+        }
+    }
+
+    #[test]
+    fn sconce_flames_stand_on_the_cup() {
+        // The sconce picture's highest painted row is its cup's rim; the
+        // flame picture's lowest, the flame's foot. A torch's flame stands
+        // on the rim (within one of the flame's pixels), as do both of a
+        // sconce's candle flames, one sunk a little into the cup; all over
+        // the cup, not beside it. Neither hangs down round the stem, nor
+        // does the cup cross a flame's belly.
+        let painted_rows = |image: &Image| {
+            let (w, h) = (image.width() as usize, image.height() as usize);
+            let data = image.data.as_ref().unwrap();
+            let opaque = |x: usize, y: usize| data[(y * w + x) * 4 + 3] > 0;
+            let rows: Vec<usize> = (0..h).filter(|&y| (0..w).any(|x| opaque(x, y))).collect();
+            let top = rows[0];
+            let cols: Vec<usize> = (0..w).filter(|&x| opaque(x, top)).collect();
+            (
+                top,
+                *rows.last().unwrap(),
+                (w, h),
+                (cols[0], *cols.last().unwrap()),
+            )
+        };
+        let (rim_row, _, (sconce_w, sconce_h), (cup_l, cup_r)) =
+            painted_rows(&textures::embedded(env::SCONCE.color));
+        let (_, foot_row, (_, flame_h), _) = painted_rows(&textures::embedded(env::FLAME));
+        let east = zrpg_core::Facing::East;
+        for kind in [Kind::WallTorch, Kind::Candles] {
+            let mut fixture = Fixture::classic_torch(zrpg_core::GridPos::new(3, 4), east);
+            fixture.kind = kind;
+            let foot = rig::sconce_foot(cell_center(fixture.cell), grid_dir(east));
+            let size = level::SCONCE_SIZE;
+            let rim = foot.y + size.y * (1.0 - rim_row as f32 / sconce_h as f32);
+            assert!((rim - (foot.y + size.y * level::SCONCE_RIM)).abs() < 1e-5);
+            // The cup, across the wall, from the middle of the sconce.
+            let cup = [cup_l, cup_r + 1].map(|c| size.x * (c as f32 / sconce_w as f32 - 0.5));
+            let cup_depth = size.y * 3.0 / sconce_h as f32;
+            let flames: Vec<(Vec3, f32)> = parts(&fixture)
+                .into_iter()
+                .filter_map(|p| match p {
+                    Part::Flame { at, size, .. } => Some((at, size)),
+                    _ => None,
+                })
+                .collect();
+            assert!(!flames.is_empty());
+            // Where the flame picture's foot is, down from its middle.
+            let picture_foot = (foot_row + 1) as f32 / flame_h as f32 - 0.5;
+            assert!((rig::at::FLAME_BASE - FLAME_SIZE.y * picture_foot).abs() < 1e-6);
+            for (at, scale) in flames {
+                let pixel = FLAME_SIZE.y * scale / flame_h as f32;
+                let flame_foot = at.y - FLAME_SIZE.y * scale * picture_foot;
+                assert!(
+                    flame_foot <= rim + pixel && flame_foot >= rim - cup_depth * 0.5,
+                    "{kind:?}: its foot at {flame_foot:.3}, the rim at {rim:.3}"
+                );
+                if kind == Kind::WallTorch {
+                    assert!((flame_foot - rim).abs() <= pixel, "{kind:?}");
+                }
+                let across = (at - foot).dot(grid_dir(east.right()));
+                assert!(
+                    (cup[0]..=cup[1]).contains(&across),
+                    "{kind:?}: a flame beside the cup ({across:.3}, cup {cup:?})"
+                );
             }
         }
     }

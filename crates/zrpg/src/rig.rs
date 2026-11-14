@@ -35,7 +35,7 @@ use zrpg_core::{Facing, Floor, GridPos, Map, Theme};
 
 use crate::atmosphere::Look;
 use crate::level::{
-    self, DECAL_OFFSET, Dressing, SCONCE_BOTTOM, SCONCE_SIZE, cell_center, grid_dir,
+    self, DECAL_OFFSET, Dressing, SCONCE_BOTTOM, SCONCE_RIM, SCONCE_SIZE, cell_center, grid_dir,
 };
 
 /// A floor's rig holds at most this many lights (the hand torch aside).
@@ -89,6 +89,12 @@ pub mod at {
     /// A sconce's flame burns this far out from its wall: further than half
     /// its card is wide, so a look along the wall never slices it.
     pub const FLAME_OUT: f32 = 0.085;
+    /// A flame's card is this tall, and its picture burns down to this far
+    /// below the card's middle (the foot of its lowest painted row, 23 of
+    /// 24): where it rests on what holds it, a sconce's cup or a brazier's
+    /// coals.
+    pub const FLAME_HEIGHT: f32 = 0.2;
+    pub const FLAME_BASE: f32 = FLAME_HEIGHT * (23.0 / 24.0 - 0.5);
     /// A wall torch's light stands this far in front of its flame, so its
     /// own wall is lit at a slant: the stonework shows, and the hot spot
     /// spreads instead of burning white behind the flame.
@@ -359,9 +365,10 @@ impl Fixture {
         let f = || grid_dir(self.wall());
         let up = |y: f32| Vec3::Y * y;
         match self.kind {
-            // A sconce: just above its cup, out from the wall.
+            // A sconce: its flame stands on the cup's rim, out from the
+            // wall (the torch leans out to it).
             Kind::WallTorch | Kind::Candles => {
-                sconce_foot(c, f()) + up(SCONCE_SIZE.y * 0.88)
+                sconce_foot(c, f()) + up(SCONCE_SIZE.y * SCONCE_RIM + at::FLAME_BASE)
                     - f() * (at::FLAME_OUT - DECAL_OFFSET * 2.0)
             }
             Kind::ColdWindow => c + f() * (0.5 - DECAL_OFFSET) + up(at::WINDOW_MIDDLE),
