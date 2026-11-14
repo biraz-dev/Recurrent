@@ -1636,25 +1636,42 @@ impl Planner<'_> {
             .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
-    /// Any view along your way that shows `p`, best from a cell or two
-    /// off and toward the middle.
-    fn any_look(&self, p: Vec2, width: f32) -> Option<(GridPos, Facing)> {
+    /// Whether `cand`, looked at toward `facing`, shows as a sliver: a
+    /// piece at a wall's foot that cannot turn far, seen along its wall.
+    fn edge_on(cand: &Cand, facing: Facing) -> bool {
+        let swing = match cand.order.form {
+            Form::Card { swing } => swing,
+            Form::Flat | Form::Decal => 0.0,
+        };
+        cand.spot == Spot::Foot && swing < FOOT_SWINGS[1] - 1e-3 && cand.wall != Some(facing)
+    }
+
+    /// Any view along your way that shows all of `cand`, and how well
+    /// (the lower the better): best from a cell or two off, toward the
+    /// middle, and not along the wall of a piece that would show as a
+    /// sliver.
+    fn any_look(&self, cand: &Cand) -> Option<(f32, GridPos, Facing)> {
         self.looks
             .iter()
             .filter_map(|&(cell, facing)| {
-                let (far, bearing) = sees(self.map, cell, facing, p)?;
+                let (far, bearing) = sees(self.map, cell, facing, cand.at())?;
                 // All of it well inside the frame.
-                let half = (width * 0.5 / far).atan();
-                (far <= HERO_FAR + EYE_BACK + 1.0 && bearing.abs() + half <= VIEW_WITHIN).then_some(
-                    (
-                        (far - 1.5 - EYE_BACK).abs() + bearing.abs() * 0.5,
-                        cell,
-                        facing,
-                    ),
-                )
+                let half = (cand.size.x * 0.5 / far).atan();
+                if far > HERO_FAR + EYE_BACK + 1.0 || bearing.abs() + half > VIEW_WITHIN {
+                    return None;
+                }
+                let sliver = if Self::edge_on(cand, facing) {
+                    1.0
+                } else {
+                    0.0
+                };
+                Some((
+                    (far - 1.5 - EYE_BACK).abs() + bearing.abs() * 0.5 + sliver,
+                    cell,
+                    facing,
+                ))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, cell, facing)| (cell, facing))
     }
 
     /// The cells about `c` an arrangement there may use: within `reach`
@@ -1775,7 +1792,7 @@ impl Planner<'_> {
             .hero_look(&hero)
             .map(|(_, cell, facing)| (cell, facing));
         self.signature_seen = look.is_some();
-        let view = look.or_else(|| self.any_look(at, hero.size.x));
+        let view = look.or_else(|| self.any_look(&hero).map(|(_, cell, facing)| (cell, facing)));
         if let Some((cell, facing)) = view {
             self.views.push(Shot {
                 name: "signature",
@@ -1812,9 +1829,12 @@ impl Planner<'_> {
                     return None;
                 }
                 match part.near {
+                    // By the chief piece, and no sliver from where the
+                    // arrangement is looked at.
                     Near::Hero => {
                         let far = c.at().distance(at);
-                        (far <= 1.3).then_some(far)
+                        let sliver = view.is_some_and(|(_, facing)| Self::edge_on(c, facing));
+                        (far <= 1.3).then_some(far + if sliver { 0.5 } else { 0.0 })
                     }
                     // By the light, on the side it is looked at from: a
                     // dark shape before it.
@@ -2142,14 +2162,9 @@ impl Planner<'_> {
                 return None;
             }
             let light = me.pool_on(at)?;
-            let (cell, facing) = me.any_look(at, c.size.x)?;
-            let (far, bearing) = sees(me.map, cell, facing, at)?;
-            // Deep in the light, a cell or two off, toward the middle.
-            (far <= HERO_FAR + EYE_BACK).then_some(
-                flat(light.light_at()).distance(at) / light.light.range * 2.0
-                    + (far - 1.5 - EYE_BACK).abs() * 0.3
-                    + bearing.abs() * 0.5,
-            )
+            // Deep in the light, and well seen as you come.
+            let (view, ..) = me.any_look(c)?;
+            Some(flat(light.light_at()).distance(at) / light.light.range * 2.0 + view)
         };
         let Some(cand) = self.best(chief, &cells, Role::Vignette, &|c| rate(self, c)) else {
             return;
@@ -2157,7 +2172,7 @@ impl Planner<'_> {
         let at = cand.at();
         let home = cand.cell;
         let light = self.pool_on(at).map(Fixture::light_at);
-        if let Some((cell, facing)) = self.any_look(at, cand.size.x) {
+        if let Some((_, cell, facing)) = self.any_look(&cand) {
             self.views.push(Shot {
                 name: "vignette",
                 at: cell,
