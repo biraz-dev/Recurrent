@@ -57,7 +57,7 @@ pub const FLOOR_LIFT: f32 = 0.006;
 /// the mist lie over them, and every halo and beam shows in front.
 pub const DECALS_FIRST: f32 = -300.0;
 /// The dark class is drawn at this share of the lit one's brightness.
-pub const FRAME_GAIN: f32 = 0.4;
+pub const FRAME_GAIN: f32 = 0.55;
 /// A standing flat's foot is baked this dark: it stands in its own shade.
 const FLAT_FOOT_SHADE: f32 = 0.75;
 /// A card's pool of shade reaches this share of its width from its foot,
@@ -1331,7 +1331,7 @@ mod tests {
         let dark = silhouette_material(sheet);
         assert!(dark.unlit && !dark.fog_enabled);
         assert_eq!(dark.alpha_mode, AlphaMode::Mask(0.5));
-        // The dark class is 0.4 of the lit one, on every stage.
+        // The dark class is a share of the lit one, on every stage.
         for theme in zrpg_core::Theme::ALL {
             let mut floor = Game::new(5).floor;
             floor.place = Place::Dungeon;
