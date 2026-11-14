@@ -20,6 +20,12 @@
 //! A stage floor's lights follow its light rig (`rig.rs`): candles,
 //! braziers, lanterns, vents, grates, windows and the rest are built here
 //! from the stage's own surfaces. The original dungeon keeps its torches.
+//!
+//! A stage floor also has its bays (`depth.rs`): ribs across its ceilings,
+//! pilasters and posts on its walls, a few recesses set into them, and its
+//! floor, ceiling and walls cut finer than a quad a cell, every vertex
+//! baked with its shade. They are built into the same meshes as the rest;
+//! the original dungeon is built as it always was.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::math::Affine2;
@@ -290,7 +296,7 @@ const STYLES: [SkinStyle; 6] = [
         },
         roughness: [0.9, 0.85, 0.95, 0.8],
         saturation: [1.0; 4],
-        ground_glow: 0.25,
+        ground_glow: 0.5,
         foliage: Color::WHITE,
     },
     // Haunted: silver-blue ashlar, grid tiles polished enough that the

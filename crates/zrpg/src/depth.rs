@@ -979,8 +979,8 @@ fn face(
 const RIB_UNDER: f32 = 0.16;
 const RIB_EDGE: f32 = 0.6;
 const RIB_TOP: f32 = 0.3;
-const SHAFT: [f32; 4] = [0.45, 0.82, 0.82, 0.58];
-const INNER_FACE: f32 = 0.6;
+const SHAFT: [f32; 4] = [0.3, 0.52, 0.52, 0.36];
+const INNER_FACE: f32 = 0.55;
 
 fn add_rib(into: &mut QuadBuilder, rib: &Rib, style: &Style, seed: u64) {
     let pts = rib.profile(style, seed);
@@ -1204,7 +1204,7 @@ fn add_pilaster(into: &mut QuadBuilder, p: &Pilaster, style: &Style, seed: u64) 
             (f, r),
             (half + CAPITAL, proud + CAPITAL),
             [h - 0.045, h],
-            [0.95, 0.7, 0.4],
+            [0.66, 0.4, 0.22],
         );
     }
 }
@@ -1258,7 +1258,7 @@ const BAR_WIDTH: f32 = 0.028;
 const BAR_SET: f32 = 0.03;
 /// A cold glow's strength against a window's glass, at its foot and its
 /// top; an ember glow's against a vent's rock.
-const COLD_GLOW: [f32; 2] = [0.012, 0.05];
+const COLD_GLOW: [f32; 2] = [0.006, 0.034];
 const EMBER_GLOW: [f32; 2] = [0.2, 0.0];
 
 /// Build the inside of `recess` (the hole in its wall's face is left by
@@ -1360,6 +1360,8 @@ pub(crate) fn add_recess(into: RecessInto, recess: &Recess) {
 const CELL_CUTS: [f32; 7] = [0.0, 0.12, 0.3, 0.5, 0.7, 0.88, 1.0];
 const WALL_CUTS_ACROSS: [f32; 4] = [0.0, 0.14, 0.86, 1.0];
 const WALL_CUTS_UP: [f32; 6] = [0.0, 0.1, 0.3, 0.7, 0.87, 1.0];
+/// Cuts nearer than this merge into one.
+const CUT_APART: f32 = 0.03;
 /// How dark a floor is right at a wall's foot, and a ceiling at its edge;
 /// how far out from the wall that shade reaches; and how much each solid
 /// cell round a corner dims the cells that meet there (the broad shade
@@ -1724,15 +1726,19 @@ impl<'a> Shade<'a> {
             across.extend([0.5 - x.half, 0.5 + x.half]);
             up.extend([x.sill, x.head]);
         }
-        for cuts in [&mut across, &mut up] {
+        // Cuts too close together merge; a recess's own edges are kept
+        // exactly (its sides across, its sill and head up), so the hole in
+        // the wall is the recess's and no wider.
+        let edges = recess.map(|x| ([0.5 - x.half, 0.5 + x.half], [x.sill, x.head]));
+        for (cuts, edges) in [
+            (&mut across, edges.map(|e| e.0)),
+            (&mut up, edges.map(|e| e.1)),
+        ] {
             cuts.sort_by(f32::total_cmp);
-            cuts.dedup_by(|a, b| (*a - *b).abs() < 0.03);
-            // A recess's own edges are kept exactly.
-            if let Some(x) = recess {
-                for edge in [0.5 - x.half, 0.5 + x.half, x.sill, x.head] {
-                    if let Some(c) = cuts.iter_mut().find(|c| (**c - edge).abs() < 0.03) {
-                        *c = edge;
-                    }
+            cuts.dedup_by(|a, b| (*a - *b).abs() < CUT_APART);
+            for edge in edges.into_iter().flatten() {
+                if let Some(c) = cuts.iter_mut().find(|c| (**c - edge).abs() < CUT_APART) {
+                    *c = edge;
                 }
             }
         }
@@ -2244,6 +2250,49 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_recessed_wall_has_a_hole_the_size_of_its_recess() {
+        let mut checked = 0;
+        for case in cases().step_by(3) {
+            let map = &case.floor.map;
+            let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
+            for r in &case.bays.recesses {
+                let mut wall = QuadBuilder::default();
+                shade.wall(&mut wall, r.cell, r.dir);
+                // The wall's quads cover the face but for the recess: their
+                // areas add up to the rest of it.
+                let area: f32 = wall
+                    .positions
+                    .chunks(4)
+                    .map(|q| {
+                        let [a, b, _, d] = [0, 1, 2, 3].map(|i| Vec3::from(q[i]));
+                        (b - a).length() * (d - a).length()
+                    })
+                    .sum();
+                let hole = 2.0 * r.half * (r.head - r.sill);
+                assert!(
+                    (area - (WALL_HEIGHT - hole)).abs() < 1e-4,
+                    "{}: {r:?} leaves {area} of its wall",
+                    case.name()
+                );
+                // And none of them lies over the recess.
+                let (f, right) = (grid_dir(r.dir), grid_dir(r.dir.right()));
+                let mid = cell_center(r.cell) + f * 0.5;
+                for q in wall.positions.chunks(4) {
+                    let c = q.iter().map(|p| Vec3::from(*p)).sum::<Vec3>() / 4.0;
+                    let along = (c - mid).dot(right).abs();
+                    assert!(
+                        along > r.half || c.y < r.sill || c.y > r.head,
+                        "{}: wall over {r:?}",
+                        case.name()
+                    );
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 50);
     }
 
     #[test]
