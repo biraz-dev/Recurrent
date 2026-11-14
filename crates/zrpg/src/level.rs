@@ -225,7 +225,10 @@ struct SkinStyle {
 const STYLES: [SkinStyle; 6] = [
     // Crypt: lavender-grey ashlar, flagstones and a vault painted for it
     // (its ceiling is its own, `StageKit::ceiling`); the steps are the
-    // floor's flags, the trims the kit's dressed stone.
+    // floor's flags; the trims, ribs and pilasters are dressed stone
+    // drawn for it, kept a shade under the walls: the members are dark
+    // bands the lit walls are seen between, and the nearest of them a
+    // dark frame.
     SkinStyle {
         ceiling: Role::Wall,
         stairs: Role::Ground,
@@ -234,7 +237,7 @@ const STYLES: [SkinStyle; 6] = [
             ground: 1.05,
             structure: 0.8,
             detail: 1.2,
-            trim: 0.95,
+            trim: 0.7,
             ceiling: 2.0,
             stairs: 1.05,
         },
