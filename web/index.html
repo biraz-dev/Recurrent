@@ -2,63 +2,755 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ZRPG</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>ZRPG – an RPG for busy people</title>
+  <meta name="description" content="ZRPG is a first-person dungeon crawl for short sittings: grid steps, quarter turns, real-time fights and endless seeded floors. It plays in the browser with a keyboard, a gamepad or touch.">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="ZRPG">
+  <meta property="og:description" content="An RPG for busy people: a first-person dungeon crawl that plays in the browser.">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="icon" href="icon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="ZRPG">
   <style>
-    html, body { margin: 0; height: 100%; background: #000; }
-    main { position: fixed; inset: 0; }
-    canvas { display: block; width: 100%; height: 100%; outline: none; }
-    #status {
-      position: absolute; inset: 0; display: grid; place-items: center;
-      color: #c9bfae; font: 16px/1.4 monospace; pointer-events: none;
+    /* The game's palette: near-black, warm stone, and the HUD's golds
+       (crates/zrpg/src/hud.rs: GOLD_COLOR, LEVEL_COLOR, the slot edges). */
+    :root {
+      --ink: rgba(12, 10, 8, 0.94);
+      --stone: #c9bfae;
+      --stone-dim: #8c8272;
+      --edge: rgba(230, 204, 153, 0.35);
+      --gold: #f2bf33;
+      --pale-gold: #f2d98c;
+      --safe-t: env(safe-area-inset-top, 0px);
+      --safe-r: env(safe-area-inset-right, 0px);
+      --safe-b: env(safe-area-inset-bottom, 0px);
+      --safe-l: env(safe-area-inset-left, 0px);
+      /* One thumb button: never under 48 CSS px. */
+      --u: clamp(48px, 14.5vmin, 64px);
     }
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    body {
+      color: var(--stone);
+      font: 14px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-user-select: none; user-select: none;
+      -webkit-touch-callout: none;
+      overscroll-behavior: none;
+    }
+    #stage { position: fixed; inset: 0; }
+    canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+    [hidden] { display: none !important; }
+    button { font: inherit; color: inherit; cursor: pointer; }
+
+    /* The card: loading, then the controls on demand, or what went wrong. */
+    #card {
+      position: fixed; left: 50%; top: 50%; z-index: 3;
+      transform: translate(-50%, -50%);
+      box-sizing: border-box;
+      width: min(37rem, calc(100vw - 24px));
+      max-height: calc(100% - 20px); overflow: auto;
+      padding: 18px 22px 10px;
+      background: var(--ink);
+      border: 1px solid var(--edge); border-radius: 4px;
+      box-shadow: 0 0 0 1px #000, 0 16px 48px rgba(0, 0, 0, 0.8);
+      transition: opacity 0.6s ease, visibility 0s 0s;
+      pointer-events: none; /* while loading, a click still reaches the canvas */
+    }
+    #card.gone { opacity: 0; visibility: hidden; transition: opacity 0.6s ease, visibility 0s 0.6s; }
+    #card.help, #card.error, #card.stalled { pointer-events: auto; }
+    h1 {
+      margin: 0; color: var(--pale-gold);
+      font: 700 2.5rem/1 Georgia, "Times New Roman", serif; letter-spacing: 0.2em;
+      text-shadow: 0 2px 0 #3b2a0c;
+    }
+    .tagline { margin: 4px 0 14px; font: italic 1rem/1.3 Georgia, "Times New Roman", serif; }
+    .bar { height: 8px; border: 1px solid var(--edge); border-radius: 2px; background: #1b1610; overflow: hidden; }
+    .bar i { display: block; height: 100%; width: 0; background: linear-gradient(#f7d46a, var(--gold) 55%, #b98a1c); transition: width 0.15s linear; }
+    .bar.busy i { width: 28%; animation: busy 1.3s ease-in-out infinite alternate; }
+    @keyframes busy { from { transform: translateX(-20%); } to { transform: translateX(280%); } }
+    #note { margin: 6px 0 12px; min-height: 1.45em; font-size: 0.8rem; color: var(--stone-dim); }
+    #card.stalled #note { color: var(--pale-gold); }
+    .keys {
+      display: grid; grid-template-columns: max-content 1fr max-content 1fr;
+      gap: 4px 10px; margin: 0; font-size: 0.78rem; align-items: baseline;
+    }
+    .keys dt { text-align: right; white-space: nowrap; }
+    .keys dd { margin: 0; white-space: nowrap; }
+    kbd {
+      display: inline-block; min-width: 0.9em; padding: 0 4px; margin-left: 2px;
+      border: 1px solid var(--edge); border-bottom-width: 2px; border-radius: 3px;
+      background: #1d1813; color: var(--pale-gold); font: inherit; line-height: 1.4; text-align: center;
+    }
+    .aside { margin: 10px 0 0; font-size: 0.75rem; color: var(--stone-dim); }
+    .touch-help { margin: 0; padding: 0; list-style: none; font-size: 0.8rem; }
+    .touch-help li { margin: 0 0 5px; }
+    .touch-help b { color: var(--pale-gold); font-weight: normal; }
+    html.touch .keyboard-help, html:not(.touch) .touch-help { display: none; }
+    .close-hint { display: none; margin: 10px 0 0; font-size: 0.75rem; color: var(--stone-dim); }
+    #card.help .close-hint { display: block; }
+    #card.help #load, #card.error #load, #card.error #controls { display: none; }
+    #fail { display: none; }
+    #card.error #fail { display: block; }
+    #fail h2 { margin: 0 0 6px; font: 700 1.1rem/1.3 Georgia, "Times New Roman", serif; color: var(--pale-gold); }
+    #fail p { margin: 0 0 10px; font-size: 0.85rem; }
+    #fail pre {
+      margin: 0; max-height: 9em; overflow: auto; padding: 8px;
+      border: 1px solid var(--edge); background: #000; color: #e0a090;
+      font-size: 0.72rem; white-space: pre-wrap; word-break: break-word;
+      -webkit-user-select: text; user-select: text;
+    }
+    #reload {
+      display: none; margin: 12px 0 2px; padding: 7px 18px;
+      border: 1px solid var(--gold); border-radius: 3px; background: #2a2012; color: var(--pale-gold);
+    }
+    #card.error #reload, #card.stalled #reload { display: inline-block; }
+    #reload:hover, #reload:focus-visible { background: #3a2c14; outline: none; }
+    .build { margin: 10px 0 0; text-align: right; font-size: 0.68rem; color: #6f6656; }
+    @media (max-width: 36rem) {
+      .keys { grid-template-columns: max-content 1fr; }
+    }
+    @media (max-height: 420px) {
+      #card { padding-top: 12px; }
+      h1 { font-size: 2rem; }
+      .tagline { margin-bottom: 10px; }
+    }
+
+    /* Corner buttons: the controls card and full screen. */
+    #corner {
+      position: fixed; z-index: 4; display: flex; gap: 8px;
+      top: calc(10px + var(--safe-t)); right: calc(10px + var(--safe-r));
+    }
+    #corner button {
+      width: 34px; height: 34px; padding: 0; display: grid; place-items: center;
+      border: 1px solid var(--edge); border-radius: 50%;
+      background: rgba(12, 10, 8, 0.55); color: var(--pale-gold);
+      font: 700 16px/1 Georgia, "Times New Roman", serif;
+      opacity: 0.75; touch-action: manipulation;
+    }
+    #corner button:hover, #corner button:focus-visible { opacity: 1; outline: none; border-color: var(--gold); }
+    html.touch #corner button { width: 44px; height: 44px; font-size: 19px; }
+    #corner svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+    #fs .leave, html.fullscreen #fs .enter { display: none; }
+    html.fullscreen #fs .leave { display: inline; }
+
+    /* Thumb controls, on touch screens only. The left thumb walks and turns,
+       the right thumb fights; the middle of the view stays clear. */
+    #touch { position: fixed; inset: 0; z-index: 2; pointer-events: none; opacity: 0.85; }
+    #touch button {
+      position: absolute; box-sizing: border-box; margin: 0; padding: 0;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+      border: 1.5px solid rgba(230, 204, 153, 0.45);
+      background: rgba(12, 10, 8, 0.42); color: var(--pale-gold);
+      pointer-events: auto; touch-action: none;
+      -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    }
+    #touch button.on { background: rgba(242, 191, 51, 0.4); border-color: var(--gold); color: #fff6d8; }
+    #touch svg {
+      width: 46%; height: 46%; fill: none; stroke: currentColor;
+      stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round;
+    }
+    #touch span { font: 700 9px/1 system-ui, sans-serif; letter-spacing: 0.08em; text-transform: uppercase; }
+    #pad {
+      position: absolute; display: grid; gap: 6px;
+      grid-template-columns: repeat(3, var(--u)); grid-template-rows: repeat(2, var(--u));
+      left: calc(14px + var(--safe-l)); bottom: calc(14px + var(--safe-b));
+    }
+    #pad button { position: static; width: var(--u); height: var(--u); border-radius: 10px; }
+    #acts {
+      position: absolute; width: calc(var(--u) * 2.85); height: calc(var(--u) * 2.85);
+      right: calc(14px + var(--safe-r)); bottom: calc(14px + var(--safe-b));
+    }
+    #acts button { width: var(--u); height: var(--u); border-radius: 50%; }
+    #acts .attack { width: calc(var(--u) * 1.6); height: calc(var(--u) * 1.6); right: 0; bottom: 0; }
+    #acts .attack svg { width: 40%; height: 40%; }
+    #acts .attack span { font-size: 10px; }
+    #acts .shoot { right: calc(var(--u) * 1.83); bottom: calc(var(--u) * 0.08); }
+    #acts .spark { right: calc(var(--u) * 0.15); bottom: calc(var(--u) * 1.83); }
+    #acts .potion { right: calc(var(--u) * 1.5); bottom: calc(var(--u) * 1.5); width: calc(var(--u) * 0.92); height: calc(var(--u) * 0.92); }
+    #acts .spark svg, #acts .potion .liquid { fill: currentColor; stroke: none; }
+    #acts .potion .liquid { fill: #c72924; }
+
+    /* Phones held upright: the view goes to the top and the thumbs get the
+       space below it. */
+    html.portrait #stage { bottom: auto; top: var(--safe-t); height: calc(100vw * 0.75); }
+    html.portrait #pad, html.portrait #acts { bottom: calc(28px + var(--safe-b)); }
+    html.portrait[data-state="running"] #corner { top: calc(100vw * 0.75 + var(--safe-t) + 10px); }
   </style>
 </head>
 <body>
-  <main>
-    <canvas id="zrpg" tabindex="0"></canvas>
-    <div id="status">Loading…</div>
+  <main id="stage">
+    <canvas id="zrpg" tabindex="0" aria-label="ZRPG"></canvas>
   </main>
-  <script type="module">
-    import init from "./zrpg.js";
 
-    // Browsers keep audio suspended until the player interacts with the
-    // page. Track every AudioContext the game creates and resume them on the
-    // first click, tap or key press.
-    const contexts = [];
-    const NativeAudioContext = window.AudioContext || window.webkitAudioContext;
-    if (NativeAudioContext) {
-      window.AudioContext = class extends NativeAudioContext {
+  <section id="card">
+    <h1>ZRPG</h1>
+    <p class="tagline">An RPG for busy people.</p>
+    <div id="load">
+      <div class="bar" role="progressbar" aria-label="Download" aria-valuemin="0" aria-valuemax="100"><i id="fill"></i></div>
+      <p id="note">Loading…</p>
+    </div>
+    <div id="controls">
+      <dl class="keys keyboard-help">
+        <dt><kbd>W</kbd><kbd>S</kbd> <kbd>↑</kbd><kbd>↓</kbd></dt><dd>forward, back</dd>
+        <dt><kbd>Q</kbd><kbd>E</kbd> <kbd>←</kbd><kbd>→</kbd></dt><dd>turn</dd>
+        <dt><kbd>A</kbd><kbd>D</kbd></dt><dd>sidestep</dd>
+        <dt><kbd>Space</kbd><kbd>F</kbd></dt><dd>attack</dd>
+        <dt><kbd>V</kbd></dt><dd>shoot an arrow</dd>
+        <dt><kbd>Z</kbd><kbd>X</kbd><kbd>C</kbd><kbd>B</kbd><kbd>N</kbd></dt><dd>spells</dd>
+        <dt><kbd>G</kbd></dt><dd>Spark Barrage (hold)</dd>
+        <dt><kbd>1</kbd></dt><dd>drink a potion</dd>
+        <dt><kbd>Tab</kbd></dt><dd>map</dd>
+        <dt><kbd>I</kbd></dt><dd>equipment</dd>
+        <dt><kbd>M</kbd></dt><dd>sound on, off</dd>
+        <dt><kbd>P</kbd></dt><dd>auto play</dd>
+      </dl>
+      <p class="aside keyboard-help">Hold a direction to keep walking; <kbd>R</kbd> starts a new run. Sound starts with your first key or click. Gamepads work too (press a button first).</p>
+      <ul class="touch-help">
+        <li><b>Left thumb</b> forward, back, turn and sidestep. Hold to keep walking.</li>
+        <li><b>Right thumb</b> attack (hold to keep swinging), bow, Spark and a potion.</li>
+        <li>Sound starts with your first tap. A keyboard or gamepad works too.</li>
+      </ul>
+    </div>
+    <div id="fail" role="alert">
+      <h2 id="fail-title">ZRPG stopped</h2>
+      <p id="fail-hint"></p>
+      <pre id="fail-text"></pre>
+    </div>
+    <button id="reload" type="button">Reload</button>
+    <p class="close-hint">Click, tap or press a key to close.</p>
+    <p class="build" id="build"></p>
+  </section>
+
+  <div id="corner">
+    <button id="fs" type="button" aria-label="Full screen" title="Full screen" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path class="enter" d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>
+        <path class="leave" d="M9 4v5H4M15 4v5h5M20 15h-5v5M4 15h5v5"/>
+      </svg>
+    </button>
+    <button id="help" type="button" aria-label="Controls" title="Controls" hidden>?</button>
+  </div>
+
+  <div id="touch" hidden>
+    <div id="pad">
+      <button type="button" data-code="KeyQ" aria-label="Turn left"><svg viewBox="0 0 24 24"><path d="M18 20v-6a7 7 0 0 0-7-7H5M9 3 5 7l4 4"/></svg></button>
+      <button type="button" data-code="KeyW" aria-label="Forward"><svg viewBox="0 0 24 24"><path d="M12 20V5M6 11l6-6 6 6"/></svg></button>
+      <button type="button" data-code="KeyE" aria-label="Turn right"><svg viewBox="0 0 24 24"><path d="M6 20v-6a7 7 0 0 1 7-7h6M15 3l4 4-4 4"/></svg></button>
+      <button type="button" data-code="KeyA" aria-label="Sidestep left"><svg viewBox="0 0 24 24"><path d="M20 12H5M10 7l-5 5 5 5"/></svg></button>
+      <button type="button" data-code="KeyS" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M12 4v15M6 13l6 6 6-6"/></svg></button>
+      <button type="button" data-code="KeyD" aria-label="Sidestep right"><svg viewBox="0 0 24 24"><path d="M4 12h15M14 7l5 5-5 5"/></svg></button>
+    </div>
+    <div id="acts">
+      <button type="button" class="attack" data-code="Space" aria-label="Attack"><svg viewBox="0 0 24 24"><path d="M20 4 9.5 14.5M6.5 11.5l6 6M8 16l-4 4M20 4h-3.5M20 4v3.5"/></svg><span>Attack</span></button>
+      <button type="button" class="shoot" data-code="KeyV" aria-label="Shoot an arrow"><svg viewBox="0 0 24 24"><path d="M7 3c7 3 7 15 0 18M7 3v18M4 12h15M16 9l3 3-3 3"/></svg><span>Bow</span></button>
+      <button type="button" class="spark" data-code="KeyZ" aria-label="Cast Spark"><svg viewBox="0 0 24 24"><path d="M12 2.5l1.8 7.7 7.7 1.8-7.7 1.8-1.8 7.7-1.8-7.7L2.5 12l7.7-1.8z"/></svg><span>Spark</span></button>
+      <button type="button" class="potion" data-code="Digit1" aria-label="Drink a potion"><svg viewBox="0 0 24 24"><path class="liquid" d="M7.4 14h9.2l1.6 3a1.6 1.6 0 0 1-1.4 2.4H7.2A1.6 1.6 0 0 1 5.8 17z"/><path d="M9.5 3h5M10.5 3v5.5L5 18a2.2 2.2 0 0 0 2 3.2h10a2.2 2.2 0 0 0 2-3.2l-5.5-9.5V3"/></svg><span>Potion</span></button>
+    </div>
+  </div>
+
+  <noscript><p style="position:fixed;inset:auto 0 45%;text-align:center;color:#c9bfae">ZRPG needs JavaScript.</p></noscript>
+
+  <script>
+    // The guard: any failure, even one of the script below failing to parse,
+    // ends on the card with a readable message and a Reload button, never on
+    // a silent black page. Written in old syntax so old browsers run it too.
+    (function () {
+      var z = (window.zrpg = { state: "loading", error: null });
+      var panic = "";
+      // Rust panics reach the console as "panicked at <file>: <message>"
+      // just before the wasm traps with a bare "unreachable". Keep the
+      // message: it says far more than the trap.
+      var consoleError = console.error;
+      console.error = function () {
+        try {
+          var text = Array.prototype.join.call(arguments, " ");
+          if (text.indexOf("panicked at") >= 0) panic = text;
+        } catch (e) {}
+        return consoleError.apply(console, arguments);
+      };
+      z.panic = function () { return panic; };
+      z.ignorable = function (message) {
+        // Noise rather than failure: a resize observer that ran late, and
+        // the exception older winit versions threw to leave their startup.
+        return !message || /ResizeObserver loop|Using exceptions for control flow|^Script error\.?$/.test(message);
+      };
+      z.fail = function (title, detail, hint) {
+        if (z.state === "error") return;
+        z.state = "error";
+        z.error = title + ": " + detail;
+        document.documentElement.setAttribute("data-state", "error");
+        document.getElementById("fail-title").textContent = title;
+        document.getElementById("fail-hint").textContent =
+          hint || "Reload the page to try again.";
+        document.getElementById("fail-text").textContent = detail;
+        document.getElementById("touch").hidden = true;
+        document.getElementById("help").hidden = true;
+        var card = document.getElementById("card");
+        card.className = "error";
+        if (z.onfail) try { z.onfail(); } catch (e) {}
+        try { document.getElementById("reload").focus(); } catch (e) {}
+      };
+      function stopped(message) {
+        if (z.ignorable(message)) return;
+        var running = z.state === "running";
+        z.fail(running ? "ZRPG stopped" : "ZRPG could not start", panic || message,
+          running ? z.carryOn : undefined);
+      }
+      window.addEventListener("error", function (e) {
+        stopped(e.message || (e.error && String(e.error)) || "");
+      });
+      window.addEventListener("unhandledrejection", function (e) {
+        var r = e.reason;
+        // A browser API saying no (sound before a tap, a wake lock, full
+        // screen) is not a failure of the game.
+        if (!r || (typeof DOMException !== "undefined" && r instanceof DOMException)) return;
+        stopped(r.message ? String(r.name || "Error") + ": " + r.message : String(r));
+      });
+      document.getElementById("reload").onclick = function () { location.reload(); };
+    })();
+  </script>
+  <script nomodule>
+    window.zrpg.fail("ZRPG can't run here", "This browser is too old for the game.", "Try a current browser.");
+  </script>
+
+  <script type="module">
+    // scripts/build-web.sh rewrites this line with the commit, its date and
+    // the wasm's size in bytes; "dev" means an unstamped page.
+    const BUILD = { hash: "dev", date: "", bytes: 0 };
+
+    const z = window.zrpg;
+    const $ = (id) => document.getElementById(id);
+    const root = document.documentElement;
+    const canvas = $("zrpg");
+    const card = $("card");
+    const fill = $("fill");
+    const note = $("note");
+    const helpButton = $("help");
+    const touch = $("touch");
+    const params = new URLSearchParams(location.search);
+    // Seeded runs are for testing and never save (persist.rs).
+    z.carryOn = params.has("seed")
+      ? "Reload to start the seeded run again."
+      : "Reload to carry on: your run is saved every few seconds.";
+    z.build = BUILD.hash;
+
+    const stamp = BUILD.hash === "dev" ? "dev" : `${BUILD.hash}${BUILD.date ? " · " + BUILD.date : ""}`;
+    $("build").textContent = `build ${stamp}`;
+    console.info(`ZRPG build ${stamp}`);
+
+    // Versioned URLs, so a page from one deploy never runs a cached script
+    // or wasm from another.
+    const version = BUILD.hash === "dev" ? "" : `?v=${encodeURIComponent(BUILD.hash)}`;
+    const scriptUrl = new URL(`zrpg.js${version}`, document.baseURI).href;
+    const wasmUrl = new URL(`zrpg_bg.wasm${version}`, document.baseURI).href;
+
+    const setState = (state) => { z.state = state; root.dataset.state = state; };
+    const say = (text) => { note.textContent = text; };
+
+    // ---- Sound ---------------------------------------------------------
+    // Browsers keep audio suspended until the player interacts, and iOS
+    // "interrupts" it for calls and app switches. zrpg.js reads the
+    // AudioContext constructor once, when it loads, so the tracking
+    // subclass must be in place before the import below.
+    const sounds = new Set();
+    for (const name of ["AudioContext", "webkitAudioContext"]) {
+      const Native = window[name];
+      if (typeof Native !== "function") continue;
+      window[name] = class extends Native {
         constructor(...args) {
           super(...args);
-          contexts.push(this);
+          sounds.add(this);
         }
       };
-      const resume = () => contexts.forEach(c => c.state === "suspended" && c.resume());
-      for (const e of ["pointerdown", "keydown", "touchstart"]) {
-        window.addEventListener(e, resume, { capture: true });
-      }
     }
+    const wakeSound = () => {
+      for (const c of sounds) {
+        if (c.state === "suspended" || c.state === "interrupted") c.resume().catch(() => {});
+      }
+    };
+    z.sound = () => [...sounds].map((c) => c.state);
 
-    const canvas = document.getElementById("zrpg");
-    const status = document.getElementById("status");
-    // Keyboard input goes to the canvas, so keep it focused.
-    canvas.addEventListener("pointerdown", () => canvas.focus());
-    canvas.focus();
+    // ---- Keep the screen on --------------------------------------------
+    let wakeLock = null;
+    let asking = false;
+    const keepAwake = async () => {
+      if (!navigator.wakeLock || wakeLock || asking || z.state === "error") return;
+      if (document.visibilityState !== "visible") return;
+      asking = true;
+      try {
+        wakeLock = await navigator.wakeLock.request("screen");
+        wakeLock.addEventListener("release", () => { wakeLock = null; });
+      } catch {
+        // Refused (no tap yet, battery saver, a policy): ask again on the
+        // next tap or key.
+      }
+      asking = false;
+    };
+    z.awake = () => !!wakeLock;
 
-    try {
-      await init();
-      status.remove();
-    } catch (e) {
-      // winit leaves its startup via a deliberate exception once the game
-      // loop is running; that one means success.
-      if (String(e).includes("Using exceptions for control flow")) {
-        status.remove();
-      } else {
-        status.textContent = "ZRPG could not start: " + e;
+    // A tap or key is what browsers count as permission for sound, so every
+    // kind is listened for: a touch only counts on its release.
+    const gesture = () => { wakeSound(); keepAwake(); };
+    for (const type of ["pointerdown", "pointerup", "touchend", "mousedown", "keydown", "click"]) {
+      addEventListener(type, gesture, { capture: true, passive: true });
+    }
+    const visible = () => document.visibilityState === "visible";
+    document.addEventListener("visibilitychange", () => {
+      if (visible()) gesture();
+      else releaseKeys();
+    });
+    addEventListener("pageshow", () => { if (visible()) gesture(); });
+    keepAwake();
+
+    // ---- Full screen ---------------------------------------------------
+    const fsButton = $("fs");
+    const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+    const requestFs = root.requestFullscreen || root.webkitRequestFullscreen;
+    const exitFs = document.exitFullscreen || document.webkitExitFullscreen;
+    // iPhones have no Fullscreen API (Add to Home Screen does it there),
+    // and an installed app is full screen already.
+    fsButton.hidden = !(requestFs && (document.fullscreenEnabled || document.webkitFullscreenEnabled))
+      || matchMedia("(display-mode: fullscreen)").matches;
+    fsButton.addEventListener("click", async () => {
+      try {
+        if (fullscreenElement()) await exitFs.call(document);
+        else await requestFs.call(root, { navigationUI: "hide" });
+      } catch {
+        // Refused: stay as we are.
+      }
+      canvas.focus({ preventScroll: true });
+    });
+    const fsChanged = () => root.classList.toggle("fullscreen", !!fullscreenElement());
+    document.addEventListener("fullscreenchange", fsChanged);
+    document.addEventListener("webkitfullscreenchange", fsChanged);
+
+    // ---- The controls card on demand -------------------------------------
+    const helpOpen = () => card.classList.contains("help");
+    const showHelp = (open) => {
+      if (z.state !== "running") return; // while loading, the card shows them anyway
+      card.classList.toggle("help", open);
+      card.classList.toggle("gone", !open && z.state === "running");
+      if (!open) canvas.focus({ preventScroll: true });
+    };
+    helpButton.addEventListener("click", () => showHelp(!helpOpen()));
+    // Any click or tap elsewhere closes it, and still does what it does.
+    addEventListener("pointerdown", (e) => {
+      if (helpOpen() && !helpButton.contains(e.target)) showHelp(false);
+    }, { capture: true, passive: true });
+    addEventListener("keydown", (e) => {
+      if (e.key === "?") showHelp(!helpOpen());
+      else if (helpOpen() && e.isTrusted) showHelp(false);
+    });
+
+    // ---- Thumb controls ------------------------------------------------
+    // Each button holds a key: keydown on press, keyup on release, sent to
+    // the canvas, where the game (winit) listens. The keys are the game's
+    // own bindings (crates/zrpg/src/input.rs).
+    const KEYS = {
+      KeyW: "w", KeyS: "s", KeyQ: "q", KeyE: "e", KeyA: "a", KeyD: "d",
+      Space: " ", KeyV: "v", KeyZ: "z", Digit1: "1",
+    };
+    const coarse = matchMedia("(pointer: coarse)");
+    const upright = matchMedia("(orientation: portrait)");
+    let thumbs = coarse.matches;
+    const layout = () => {
+      root.classList.toggle("touch", thumbs);
+      root.classList.toggle("portrait", thumbs && upright.matches);
+      touch.hidden = !(thumbs && z.state === "running");
+    };
+    const watch = (query) =>
+      query.addEventListener ? query.addEventListener("change", layout) : query.addListener(layout);
+    watch(upright);
+    // A touch screen on a laptop: show the thumbs once it is touched.
+    addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "touch" && !thumbs) { thumbs = true; layout(); }
+    }, { capture: true, passive: true });
+    layout();
+
+    const down = new Map(); // key code -> how many fingers hold it
+    const fingers = new Map(); // pointerId -> the button under it
+    const sendKey = (type, code) => {
+      canvas.dispatchEvent(new KeyboardEvent(type, { key: KEYS[code], code, bubbles: true, cancelable: true }));
+    };
+    const hold = (id, button) => {
+      if (fingers.get(id) === button) return;
+      letGo(id);
+      fingers.set(id, button);
+      const code = button.dataset.code;
+      const n = down.get(code) || 0;
+      down.set(code, n + 1);
+      if (!n) sendKey("keydown", code);
+      button.classList.add("on");
+    };
+    const letGo = (id) => {
+      const button = fingers.get(id);
+      if (!button) return;
+      fingers.delete(id);
+      const code = button.dataset.code;
+      const n = (down.get(code) || 1) - 1;
+      if (n) down.set(code, n);
+      else { down.delete(code); sendKey("keyup", code); }
+      if (![...fingers.values()].includes(button)) button.classList.remove("on");
+    };
+    function releaseKeys() {
+      for (const id of [...fingers.keys()]) letGo(id);
+    }
+    touch.addEventListener("pointerdown", (e) => {
+      const button = e.target.closest("button[data-code]");
+      if (!button) return;
+      // No focus change (the game drops every held key when the canvas
+      // loses focus), no text selection, no emulated mouse.
+      e.preventDefault();
+      try { button.setPointerCapture(e.pointerId); } catch {}
+      hold(e.pointerId, button);
+    });
+    touch.addEventListener("pointermove", (e) => {
+      const button = fingers.get(e.pointerId);
+      if (!button || !button.parentElement.matches("#pad")) return;
+      // A thumb sliding across the pad moves to the button now under it.
+      const under = document.elementFromPoint(e.clientX, e.clientY);
+      const next = under && under.closest && under.closest("#pad button[data-code]");
+      if (next) hold(e.pointerId, next);
+    });
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      touch.addEventListener(type, (e) => letGo(e.pointerId));
+    }
+    // No double-tap zoom, long-press menu or emulated clicks on the thumbs.
+    touch.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
+    touch.addEventListener("contextmenu", (e) => e.preventDefault());
+    addEventListener("blur", releaseKeys);
+    addEventListener("pagehide", releaseKeys);
+
+    // ---- Loading -------------------------------------------------------
+    const QUIET_MS = 20000; // no progress for this long: say so, offer Reload
+    const SLOW_START_MS = 20000;
+    const GIVE_UP_MS = 60000;
+    let stalled = false;
+    let downloaded = false;
+    const stopDownload = new AbortController();
+    // A message with the Reload button, or null to take them away.
+    const stall = (message) => {
+      stalled = !!message;
+      card.classList.toggle("stalled", stalled);
+      if (message) say(message);
+    };
+
+    // init() returns as soon as the game's loop runs, well before the first
+    // floor is on screen. Until the canvas shows something, wrap
+    // requestAnimationFrame (winit looks it up on window for every frame)
+    // to look at the canvas right after each of the game's frames, while
+    // the picture is still in the drawing buffer.
+    const nativeRaf = window.requestAnimationFrame;
+    const raf = (callback) => nativeRaf.call(window, callback);
+    let afterGameFrame = null;
+    window.requestAnimationFrame = function (callback) {
+      return raf((time) => {
+        callback(time);
+        if (afterGameFrame) afterGameFrame();
+      });
+    };
+
+    const mb = (bytes) => (bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0);
+    let latest = null;
+    const progress = (loaded, total) => {
+      const first = latest === null;
+      latest = { loaded, total };
+      if (first) raf(paintProgress);
+    };
+    const paintProgress = () => {
+      const { loaded, total } = latest;
+      latest = null;
+      // Never past 100%: with no trustworthy total, show motion instead.
+      const known = total > 0 && loaded <= total;
+      const bar = fill.parentElement;
+      bar.classList.toggle("busy", !known);
+      fill.style.width = known ? `${((100 * loaded) / total).toFixed(1)}%` : "";
+      if (known) bar.setAttribute("aria-valuenow", Math.floor((100 * loaded) / total));
+      else bar.removeAttribute("aria-valuenow");
+      if (!stalled && !downloaded) {
+        say(known ? `Downloading ${mb(loaded)} / ${mb(total)} MB` : `Downloading ${mb(loaded)} MB`);
+      }
+    };
+
+    // Fetch the wasm ourselves to count its bytes, then hand the same stream
+    // to the loader, which compiles it while it arrives.
+    const download = async () => {
+      // From the request on: a long silence before or during the download,
+      // or a start that hangs after it, ends with a Reload button.
+      let last = performance.now();
+      const watchdog = setInterval(() => {
+        if (z.state !== "loading") clearInterval(watchdog);
+        else if (!stalled && performance.now() - last > QUIET_MS) {
+          stall(downloaded
+            ? "Still starting… this is taking a long time."
+            : "Still loading… check your connection, or reload.");
+        }
+      }, 1000);
+      let response;
+      try {
+        response = await fetch(wasmUrl, { signal: stopDownload.signal });
+        if (!response.ok) throw new Error(`${response.status} ${response.statusText}`.trim());
+      } catch (e) {
+        clearInterval(watchdog);
         throw e;
       }
-    }
+      // The stream yields decompressed bytes, but a compressed response's
+      // Content-Length counts the smaller compressed body. The build stamps
+      // the real size; without it, trust Content-Length only uncompressed.
+      const coding = (response.headers.get("content-encoding") || "identity").toLowerCase();
+      const length = Number(response.headers.get("content-length")) || 0;
+      const total = BUILD.bytes || (coding === "identity" ? length : 0);
+      if (!response.body || typeof TransformStream !== "function") {
+        clearInterval(watchdog); // no byte count to watch
+        progress(0, 0);
+        return response;
+      }
+      let loaded = 0;
+      const counter = new TransformStream({
+        transform(chunk, out) {
+          loaded += chunk.byteLength;
+          last = performance.now();
+          if (stalled) stall(null);
+          progress(loaded, total);
+          out.enqueue(chunk);
+        },
+        flush() {
+          downloaded = true;
+          last = performance.now();
+          progress(total || loaded, total || loaded);
+          say("Starting…");
+        },
+      });
+      return new Response(response.body.pipeThrough(counter), {
+        headers: { "content-type": "application/wasm" },
+      });
+    };
+
+    const hasWebGL2 = () => {
+      try {
+        const gl = document.createElement("canvas").getContext("webgl2");
+        if (!gl) return false;
+        const lose = gl.getExtension("WEBGL_lose_context");
+        if (lose) lose.loseContext();
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    // Keep the card up until the game has drawn two looks in a row with
+    // something on screen (a dark first floor still shows its HUD).
+    const firstFrame = () => new Promise((resolve) => {
+      const probe = document.createElement("canvas");
+      probe.width = 32;
+      probe.height = 24;
+      const g = probe.getContext("2d", { willReadFrequently: true });
+      const t0 = performance.now();
+      let frames = 0;
+      let lit = 0;
+      let slow = false;
+      const finish = (seen) => {
+        afterGameFrame = null;
+        window.requestAnimationFrame = nativeRaf;
+        clearInterval(timer);
+        resolve(seen);
+      };
+      afterGameFrame = () => {
+        if (++frames % 3 || !canvas.width || !canvas.height) return;
+        try {
+          g.clearRect(0, 0, probe.width, probe.height);
+          g.drawImage(canvas, 0, 0, probe.width, probe.height);
+          const px = g.getImageData(0, 0, probe.width, probe.height).data;
+          let bright = 0;
+          for (let i = 0; i < px.length; i += 4) if (px[i] + px[i + 1] + px[i + 2] > 48) bright++;
+          lit = bright >= 8 ? lit + 1 : 0;
+        } catch {
+          lit = 0;
+        }
+        if (lit >= 2) finish(true);
+      };
+      const timer = setInterval(() => {
+        const waited = performance.now() - t0;
+        if (z.state !== "starting" || waited > GIVE_UP_MS) finish(false);
+        else if (waited > SLOW_START_MS && !slow) {
+          slow = true;
+          say("Still starting… slow devices take a while.");
+        }
+      }, 500);
+    });
+
+    const failLoad = (what, error) => z.fail("ZRPG could not load", `${what}: ${error && error.message ? error.message : error}`,
+      "Check your connection and reload the page.");
+    // Once the game has failed: let go of held keys, stop any download, and
+    // let the screen sleep again.
+    z.onfail = () => {
+      releaseKeys();
+      stopDownload.abort();
+      if (wakeLock) wakeLock.release().catch(() => {});
+    };
+
+    canvas.addEventListener("webglcontextlost", () => {
+      z.fail("The graphics were reset", "The browser took back the game's graphics memory (phones do this to tabs in the background).", z.carryOn);
+    });
+
+    const main = async () => {
+      if (!hasWebGL2()) {
+        return z.fail("ZRPG can't run here",
+          "This browser offers no WebGL 2, which the game draws with.",
+          "Try another browser, or turn on hardware acceleration in this one.");
+      }
+      // The script and the wasm come down side by side.
+      const script = import(scriptUrl);
+      const wasm = download();
+      script.catch(() => {}); // each is reported below, in turn
+      wasm.catch(() => {});
+      let init;
+      try {
+        ({ default: init } = await script);
+      } catch (e) {
+        return failLoad("The game's script (zrpg.js) did not load", e);
+      }
+      let response;
+      try {
+        response = await wasm;
+      } catch (e) {
+        return failLoad("The game (zrpg_bg.wasm) did not download", e);
+      }
+      try {
+        await init({ module_or_path: response });
+      } catch (e) {
+        const message = String((e && e.message) || e);
+        if (!z.ignorable(message)) {
+          if (!downloaded) return failLoad("The game (zrpg_bg.wasm) did not download", e);
+          return z.fail("ZRPG could not start", z.panic() || message);
+        }
+      }
+      if (z.state === "error") return;
+      stall(null);
+      setState("starting");
+      say("Starting…");
+      const seen = await firstFrame();
+      if (z.state !== "starting") return;
+      z.firstFrame = seen;
+      setState("running");
+      card.classList.add("gone");
+      card.classList.remove("stalled");
+      helpButton.hidden = false;
+      layout();
+      canvas.focus({ preventScroll: true });
+    };
+
+    // Keyboard input goes to the canvas, so keep it focused.
+    canvas.addEventListener("pointerdown", () => canvas.focus({ preventScroll: true }));
+    canvas.focus({ preventScroll: true });
+    main();
   </script>
 </body>
 </html>
