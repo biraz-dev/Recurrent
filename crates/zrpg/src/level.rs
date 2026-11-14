@@ -150,12 +150,12 @@ impl Dressing {
         match theme {
             // Damp burial vaults: frieze panels, ferns and vines.
             Theme::Crypt => kit(0.2, 0.1, 0.2, 0.3, 0.18, 0.1),
-            // Tunnels of teal rock, a stretch of pale rib bone set into a
-            // wall here and there (more of it read as a timber-lined mine),
-            // carved bone plaques on the walls but none in the floors
-            // (pale under a lantern, one read as a wooden hatch), little
-            // grows.
-            Theme::Catacombs => kit(0.15, 0.1, 0.0, 0.05, 0.03, 0.1),
+            // Tunnels of teal rock, carved bone plaques on the walls but
+            // none in the floors (pale under a lantern, one read as a
+            // wooden hatch), little grows. No rib bone on the walls: its
+            // long grain read as timber, a wall of it as a lining of
+            // boards, however pale.
+            Theme::Catacombs => kit(0.15, 0.0, 0.0, 0.05, 0.03, 0.1),
             // Sealed royal tombs: gilded panels, well lit.
             Theme::Tombs => kit(0.3, 0.08, 0.15, 0.03, 0.02, 0.16),
             // Hot, cracked depths: bare, many fires.
@@ -228,8 +228,9 @@ const STYLES: [SkinStyle; 6] = [
         foliage: Color::WHITE,
     },
     // Catacombs: deep teal rock, teal tiles with ivory inlay, rib bone. The
-    // bone's long warm striations read as wooden planks, so it keeps to a
-    // few walls, bleached toward ivory, as are the carved bone plaques; the
+    // bone's long warm striations read as wooden planks, so it faces no
+    // wall (only a crystal's shelf and a lantern's cage are cut from it),
+    // and is bleached toward ivory, as are the carved bone plaques; the
     // trims run in the rock (the kit's trim band is the wall's) and the
     // steps are the floor's tiles.
     SkinStyle {
