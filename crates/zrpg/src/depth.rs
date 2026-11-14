@@ -2297,7 +2297,10 @@ mod tests {
             }
             Kind::CandleRing => {
                 let (lo, hi) = around(Vec3::splat(rig::at::RING_WIDTH * 0.5));
-                (lo.with_y(rig::at::RING_BOTTOM - 0.02), hi.with_y(WALL_HEIGHT))
+                (
+                    lo.with_y(rig::at::RING_BOTTOM - 0.02),
+                    hi.with_y(WALL_HEIGHT),
+                )
             }
             // The grate, and its beam down to the floor.
             Kind::MoonGrate => {

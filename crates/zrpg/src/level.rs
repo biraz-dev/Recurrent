@@ -2056,13 +2056,24 @@ impl LevelGeometry {
             let n = Vec3::Y.cross(b - a).normalize() * half;
             for side in [n, -n] {
                 iron.quad_shaded(
-                    facing([a + side + up0, b + side + up0, b + side + up1, a + side + up1], side),
+                    facing(
+                        [
+                            a + side + up0,
+                            b + side + up0,
+                            b + side + up1,
+                            a + side + up1,
+                        ],
+                        side,
+                    ),
                     uv,
                     [shade[0], shade[0], shade[1], shade[1]],
                 );
             }
             iron.quad_shaded(
-                facing([a - n + up0, b - n + up0, b + n + up0, a + n + up0], Vec3::NEG_Y),
+                facing(
+                    [a - n + up0, b - n + up0, b + n + up0, a + n + up0],
+                    Vec3::NEG_Y,
+                ),
                 uv,
                 [RING_UNDER; 4],
             );
@@ -2862,7 +2873,10 @@ mod tests {
                     ledges + stubs + rings.len() == 0,
                     "{theme:?}: wax"
                 );
-                assert!(rings.is_empty() || theme == Theme::Crypt, "{theme:?}: rings");
+                assert!(
+                    rings.is_empty() || theme == Theme::Crypt,
+                    "{theme:?}: rings"
+                );
                 assert!(ledges == 0 || theme == Theme::Crypt, "{theme:?}: ledges");
                 assert!(stubs == 0 || theme == Theme::Crypt, "{theme:?}: stubs");
                 assert_eq!(geo.candlelit.is_empty(), stubs == 0, "{theme:?}");
@@ -3179,7 +3193,10 @@ mod tests {
         // reads rows that lie inside one course: none is a bed joint,
         // which would run down a pilaster as a dark line.
         let kit = &KITS[Theme::Crypt as usize];
-        assert_eq!(kit.trim_band, 0.5, "the band the members' rows are counted from");
+        assert_eq!(
+            kit.trim_band, 0.5,
+            "the band the members' rows are counted from"
+        );
         assert!(!kit.trim_from_wall);
         let stone = textures::embedded(kit.textures[2]);
         let (w, h) = (stone.width() as usize, stone.height() as usize);
