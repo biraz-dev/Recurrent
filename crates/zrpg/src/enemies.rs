@@ -20,6 +20,25 @@
 //!   its stride first rather than snapping to it.
 //! - The kits have no death animation: the death collapse is drawn here.
 //! - Left and right are separate drawings, never mirrored.
+//!
+//! ## Fitting the place
+//!
+//! A creature is drawn as large as the place it is in has room for, and
+//! never larger than its kit made it. Each sheet says how tall its paint
+//! ever stands above its feet, over every frame of every view, in bands out
+//! from its middle (`sheets.rs`, measured by `tools/make_creatures.py`);
+//! each place says what is overhead where creatures walk ([`Headroom`]):
+//! in the ruins and the dreams the arches of their doorways, high enough
+//! for every kind as its kit made it; the ceiling in the classic dungeon;
+//! and in the stages the ribs, beams and door frames that cross the lane
+//! (`depth.rs`), which hang lower over the lane's edges than over its
+//! middle. A kind's size in a place is the largest at which all of
+//! its paint, in every frame, at the top of its bob and however its own
+//! motion stretches it, stays under that by [`HEAD_MARGIN`]: so nothing
+//! slices the top off a head or a raised blade, standing under a rib or
+//! seen under one from any distance. What a creature holds out sideways
+//! past the lane's edge is beyond what the bays promise: it can pass behind
+//! a rib's haunch as it passes into a corridor's wall.
 
 use std::f32::consts::PI;
 
@@ -27,14 +46,14 @@ use bevy::light::NotShadowCaster;
 use bevy::math::Affine2;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use zrpg_core::{Enemy, EnemyId, EnemyKind, EnemyState, Event, Place};
+use zrpg_core::{Enemy, EnemyId, EnemyKind, EnemyState, Event, Floor, Place, Theme};
 
 use crate::atmosphere::{GradedMaterial, Look};
 use crate::contact::ContactShadow;
-use crate::level::{GroundHeights, cell_center};
+use crate::level::{GroundHeights, WALL_HEIGHT, cell_center};
 use crate::view::PlayerCamera;
 use crate::weapon_view::Shown;
-use crate::{Frame, Run, sheets, textures};
+use crate::{Frame, Run, depth, sheets, textures};
 
 /// The zombie, made from `art/zombie-reference.png` by `tools/make_sprite.py`.
 /// Embedded so no platform has to load files at runtime.
@@ -56,13 +75,24 @@ const WOUND_TINT: Color = Color::srgb(1.0, 0.6, 0.55);
 /// light, so it shows in the dark too).
 const STAGGER_FLASH_SECS: f32 = 0.1;
 const STAGGER_FLASH: f32 = 2.2;
+/// The zombie's own motion: how far it sways and lurches (radians, about
+/// its feet), how it breathes, and how it rears up and swells as it winds
+/// up.
+const SWAY: f32 = 0.035;
+const LURCH: f32 = 0.09;
+const BREATH: f32 = 0.012;
+const REAR: f32 = 0.07;
+const SWELL: f32 = 0.04;
 const LUNGE_SECS: f32 = 0.2;
 /// Dying: like an apparition in a dream, the body pales, drifts up and
 /// comes apart pixel by pixel over this long.
 const DISSOLVE_SECS: f32 = 1.1;
-/// How far it drifts up and stretches as it goes.
+/// How far it drifts up and stretches as it goes, where there is room
+/// overhead; under a low ceiling it rises as far as the room allows and by
+/// drawing in this much of its height.
 const DISSOLVE_RISE: f32 = 0.22;
 const DISSOLVE_STRETCH: f32 = 0.18;
+const DISSOLVE_DRAW: f32 = 0.12;
 /// The pale it turns as it goes.
 const DREAM_PALE: Color = Color::srgb(0.75, 0.85, 1.0);
 
@@ -75,14 +105,29 @@ const CELL_PX: Vec2 = Vec2::new(256.0, 160.0);
 const FRAMES: usize = 6;
 const ACTIONS: usize = 4;
 const ROWS: usize = 4 * ACTIONS;
-/// The kits' ground pivot in a trimmed cell, from its top-left: the feet
-/// stand on the cell's bottom edge.
+/// The kits' ground pivot in a trimmed cell, from its top-left: the middle
+/// of the cell's bottom edge. The soles are drawn a little above it
+/// (`Sheet::feet_px`).
 const PIVOT_PX: Vec2 = Vec2::new(128.0, 160.0);
+/// A creature's outline is measured in this many bands out from its
+/// middle, each this wide on a sheet.
+pub const BANDS: usize = 32;
+const BAND_PX: f32 = 4.0;
 /// How much better another view must fit before the sprite switches to it,
 /// so a creature seen at 45 degrees doesn't flicker between two.
 const VIEW_HYSTERESIS: f32 = 0.15;
-/// Hovering creatures float this far up, bobbing gently.
+/// Hovering creatures bob gently, this far up and down where there is room
+/// overhead...
 const HOVER_HEIGHT: f32 = 0.06;
+/// ...and at least this far under a low ceiling, which their size leaves
+/// room for: four pixels of the view, from one cell off. A smaller bob
+/// rather than a smaller creature; at the bottom of it their tatters brush
+/// the floor.
+const HOVER_LEAST: f32 = 0.0125;
+/// Nothing of a creature comes nearer than this to what is overhead: a
+/// pixel of the view one cell off (0.006), a pixel of its own sheet
+/// (0.006), and a little for the softer edge of its smaller mip levels.
+pub const HEAD_MARGIN: f32 = 0.015;
 /// The pool of shade under a creature (`contact.rs`) reaches this far from
 /// under its feet, as a share of its height.
 const SHADOW_REACH: f32 = 0.45;
@@ -102,6 +147,14 @@ pub struct Sheet {
     pub height: f32,
     /// Standing body height in sheet pixels (front walk, frame 0).
     pub body_px: f32,
+    /// The clear rows between its feet, as it stands and walks, and its
+    /// cells' bottom edge.
+    pub feet_px: f32,
+    /// The tallest its paint ever stands above its feet, in sheet pixels,
+    /// over every frame of every view...
+    pub top_px: f32,
+    /// ...and the same for each band of `BAND_PX` out from its middle.
+    pub tops_px: [u8; BANDS],
     pub locomotion: Clip,
     pub attacks: [Clip; 3],
 }
@@ -110,6 +163,253 @@ impl Sheet {
     /// Wraiths hover: their cycle never stops.
     fn hovers(&self) -> bool {
         self.locomotion.name == "hover"
+    }
+
+    /// World units to a sheet pixel, at full size.
+    fn unit(&self) -> f32 {
+        self.height / self.body_px
+    }
+}
+
+/// How much room a place has overhead where creatures walk, above the
+/// ground: `middle` over the middle of the lane (`depth::MIDDLE_HALF`
+/// either side), falling evenly to `edge` at the lane's edge
+/// (`depth::LANE_HALF`), and `edge` beyond it. Each is already less
+/// [`HEAD_MARGIN`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Headroom {
+    pub middle: f32,
+    pub edge: f32,
+}
+
+impl Headroom {
+    /// A stage: its ribs, beams and door frames cross every lane, no lower
+    /// than `depth::CLEAR_MIDDLE` over its middle and `depth::HEAD_ROOM`
+    /// over its edge. How much higher than that they hang depends on their
+    /// form, so each stage has its own: timber joists and stone lintels
+    /// run level from wall to wall; the crypt's round ribs and the haunted
+    /// halls' pointed ones (the highest over the middle) have begun to
+    /// curve down by the lane's edge; rough rock and basalt teeth hang
+    /// there as low as the bays allow. These are the undersides of the
+    /// lowest rib of each stage, as `depth.rs` shapes them now
+    /// (`depth::lowest_rib` is the check, in this file's tests: should a
+    /// stage's ribs change, it says by how much these must).
+    pub fn stage(theme: Theme) -> Headroom {
+        let (middle, edge) = match theme {
+            Theme::Crypt => (0.895, 0.87),
+            Theme::Catacombs => (0.895, 0.845),
+            Theme::Tombs => (0.9, 0.895),
+            Theme::EmberDeep => (0.895, 0.845),
+            Theme::Haunted => (0.905, 0.865),
+            Theme::FallenKeep => (0.895, 0.89),
+        };
+        Headroom {
+            middle: middle - HEAD_MARGIN,
+            edge: edge - HEAD_MARGIN,
+        }
+    }
+
+    /// The classic dungeon: a bare ceiling.
+    pub const CLASSIC: Headroom = Headroom::under(WALL_HEIGHT);
+    /// The ruins: open sky over the courts; the arches of the doorways are
+    /// the lowest things overhead, 1.5 up over the middle of the lane and
+    /// 1.3 over its edges.
+    pub const RUINS: Headroom = Headroom {
+        middle: 1.5 - HEAD_MARGIN,
+        edge: 1.3 - HEAD_MARGIN,
+    };
+    /// The dreams, the sanctum and every patchwork: tall rooms, and
+    /// doorways whose heads are no lower than 1.37 over the middle of the
+    /// lane and 1.3 over its edges.
+    pub const DREAM: Headroom = Headroom {
+        middle: 1.37 - HEAD_MARGIN,
+        edge: 1.3 - HEAD_MARGIN,
+    };
+
+    /// Under something level, `height` over the ground.
+    const fn under(height: f32) -> Headroom {
+        Headroom {
+            middle: height - HEAD_MARGIN,
+            edge: height - HEAD_MARGIN,
+        }
+    }
+
+    pub fn of(floor: &Floor) -> Headroom {
+        match (floor.place, floor.stage) {
+            (Place::Dungeon, Some(stage)) => Headroom::stage(stage.theme),
+            (Place::Dungeon, None) => Headroom::CLASSIC,
+            (Place::Ruins, _) => Headroom::RUINS,
+            (Place::Dream(_), _) => Headroom::DREAM,
+        }
+    }
+
+    /// What is overhead `off` from the middle of the lane.
+    pub fn at(&self, off: f32) -> f32 {
+        let k = (off - depth::MIDDLE_HALF) / (depth::LANE_HALF - depth::MIDDLE_HALF);
+        self.middle + (self.edge - self.middle) * k.clamp(0.0, 1.0)
+    }
+}
+
+/// How a creature's paint stands at full size: the tallest it reaches
+/// above its feet in each band out from its middle (over every frame it
+/// has), and the most its own motion ever stretches it (across, up) and
+/// tilts it about its feet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Outline {
+    /// The tallest it stands, at rest.
+    top: f32,
+    /// How wide a band is.
+    band: f32,
+    tops: [f32; BANDS],
+    stretch: Vec2,
+    roll: f32,
+}
+
+impl Outline {
+    /// A sheet's, as measured: the drawings carry all its motion.
+    fn of_sheet(sheet: &Sheet) -> Outline {
+        Outline {
+            top: sheet.top_px * sheet.unit(),
+            band: BAND_PX * sheet.unit(),
+            tops: sheet.tops_px.map(|t| f32::from(t) * sheet.unit()),
+            stretch: Vec2::ONE,
+            roll: 0.0,
+        }
+    }
+
+    /// A still's (the zombie), `height` tall, from its picture; it sways,
+    /// breathes and rears up.
+    fn of_still(image: &Image, height: f32) -> Outline {
+        let (w, h) = (image.width() as usize, image.height() as usize);
+        let unit = height / h as f32;
+        let band = w as f32 * 0.5 * unit / BANDS as f32;
+        // Without its pixels (never, for a decoded PNG), the whole card.
+        let mut tops = [height; BANDS];
+        if let Some(data) = image.data.as_ref().filter(|d| d.len() == w * h * 4) {
+            tops = [0.0; BANDS];
+            for x in 0..w {
+                let Some(y) = (0..h).find(|y| data[(y * w + x) * 4 + 3] >= 128) else {
+                    continue;
+                };
+                // Every band the column touches.
+                let (lo, hi) = (x as f32 - w as f32 * 0.5, x as f32 + 1.0 - w as f32 * 0.5);
+                let (near, far) = if lo * hi <= 0.0 {
+                    (0.0, lo.abs().max(hi.abs()))
+                } else {
+                    (lo.abs().min(hi.abs()), lo.abs().max(hi.abs()))
+                };
+                let first = (near * unit / band) as usize;
+                let last = ((far * unit / band - 1e-4) as usize).min(BANDS - 1);
+                for top in &mut tops[first..=last] {
+                    *top = top.max((h - y) as f32 * unit);
+                }
+            }
+        }
+        Outline {
+            top: tops.iter().copied().fold(0.0, f32::max),
+            band,
+            tops,
+            stretch: Vec2::new(1.0 + SWELL, 1.0 + BREATH + REAR),
+            roll: SWAY + LURCH,
+        }
+    }
+
+    /// How much room is left over it at `scale` under `headroom`: the
+    /// least, over all its paint however its motion stretches and tilts
+    /// it, of what is overhead there less how high the paint reaches
+    /// (negative: it does not fit).
+    fn room(&self, scale: f32, headroom: &Headroom) -> f32 {
+        let mut room = f32::MAX;
+        for (i, &top) in self.tops.iter().enumerate() {
+            if top <= 0.0 {
+                continue;
+            }
+            // The band's top, at its inner and outer ends.
+            for x in [i as f32, i as f32 + 1.0] {
+                let p = Vec2::new(x * self.band, top) * self.stretch * scale;
+                // Tilted either way about the feet, and upright.
+                for k in -4..=4 {
+                    let q = Vec2::from_angle(self.roll * k as f32 / 4.0).rotate(p);
+                    room = room.min(headroom.at(q.x.abs()) - q.y);
+                }
+            }
+        }
+        room
+    }
+
+    /// How much taller than it is it can be drawn at `scale` (under 1:
+    /// how much it must draw in), upright and at rest, `lift` off the
+    /// ground, and stay under `headroom`.
+    fn most_stretch(&self, scale: f32, headroom: &Headroom, lift: f32) -> f32 {
+        let mut most = f32::MAX;
+        for (i, &top) in self.tops.iter().enumerate() {
+            if top > 0.0 {
+                let over = headroom.at((i as f32 + 1.0) * self.band * scale);
+                most = most.min((over - lift) / (top * scale));
+            }
+        }
+        most
+    }
+
+    /// The largest size (up to 1, as the kit made it) at which it stays
+    /// under `headroom` with `lift` to spare for a hover's bob.
+    fn fit(&self, headroom: &Headroom, lift: f32) -> f32 {
+        if self.room(1.0, headroom) >= lift {
+            return 1.0;
+        }
+        // Smaller always fits better: paint comes down, and in toward the
+        // middle of the lane, where there is the most room.
+        let (mut lo, mut hi) = (0.0, 1.0);
+        for _ in 0..24 {
+            let mid = (lo + hi) * 0.5;
+            if self.room(mid, headroom) >= lift {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
+}
+
+/// How a kind stands in a place: its size (1 as its kit made it), how far
+/// its hover bobs up and down (none, for what walks), how tall it then
+/// stands, and how much room that leaves overhead.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stance {
+    pub scale: f32,
+    pub hover: f32,
+    pub top: f32,
+    pub room: f32,
+}
+
+impl Stance {
+    fn of(outline: &Outline, hovers: bool, headroom: &Headroom) -> Stance {
+        let least = if hovers { 2.0 * HOVER_LEAST } else { 0.0 };
+        let scale = outline.fit(headroom, least);
+        let room = outline.room(scale, headroom);
+        Stance {
+            scale,
+            hover: if hovers {
+                (room * 0.5).clamp(0.0, HOVER_HEIGHT)
+            } else {
+                0.0
+            },
+            top: outline.top * scale,
+            room,
+        }
+    }
+
+    /// A dying body's drift, `ease` of the way through (0..1), from
+    /// `lifted` off the ground (a hover's bob): how far it has risen, and
+    /// how much taller it is drawn. It rises and stretches as far as there
+    /// is room under `headroom`; under a low ceiling it still rises a
+    /// little, and draws in under it instead.
+    fn drift(&self, outline: &Outline, headroom: &Headroom, ease: f32, lifted: f32) -> (f32, f32) {
+        let room = (self.room - lifted).max(0.0);
+        let rise = (DISSOLVE_RISE * ease).min(room + DISSOLVE_DRAW * self.top * ease);
+        let most = outline.most_stretch(self.scale, headroom, lifted + rise);
+        (rise, (1.0 + DISSOLVE_STRETCH * ease).min(most))
     }
 }
 
@@ -126,11 +426,13 @@ impl Plugin for EnemiesPlugin {
     }
 }
 
-/// A kind's mesh and texture, decoded when a floor needs them.
+/// A kind's mesh and texture, decoded when a floor needs them, and how its
+/// paint stands.
 struct KindArt {
     mesh: Handle<Mesh>,
     texture: Handle<Image>,
     sheet: Option<&'static Sheet>,
+    outline: Outline,
 }
 
 #[derive(Resource, Default)]
@@ -151,15 +453,14 @@ impl EnemyAssets {
                 Some(s) => textures::sprite_mipmaps(textures::embedded(s.png), CELL_PX.as_uvec2()),
                 None => textures::embedded(ZOMBIE_PNG),
             };
-            // Every mesh has its origin at the creature's feet.
+            let outline = match sheet {
+                Some(s) => Outline::of_sheet(s),
+                None => Outline::of_still(&image, SPRITE_HEIGHT),
+            };
+            // Every mesh has its origin at the creature's feet: the soles,
+            // not the pivot a little under them.
             let mesh = match sheet {
-                Some(s) => {
-                    let unit = s.height / s.body_px;
-                    let above = PIVOT_PX.y * unit;
-                    let size = CELL_PX * unit;
-                    Mesh::from(Rectangle::new(size.x, size.y))
-                        .translated_by(Vec3::Y * (above - size.y * 0.5))
-                }
+                Some(s) => sheet_card(s),
                 None => {
                     let aspect = image.width() as f32 / image.height() as f32;
                     Mesh::from(Rectangle::new(SPRITE_HEIGHT * aspect, SPRITE_HEIGHT))
@@ -170,9 +471,19 @@ impl EnemyAssets {
                 mesh: meshes.add(mesh),
                 texture: images.add(image),
                 sheet,
+                outline,
             }
         })
     }
+}
+
+/// The card a sheet's frames are drawn on, at full size, its origin under
+/// the middle of the soles.
+fn sheet_card(sheet: &Sheet) -> Mesh {
+    let unit = sheet.unit();
+    let above = (PIVOT_PX.y - sheet.feet_px) * unit;
+    let size = CELL_PX * unit;
+    Mesh::from(Rectangle::new(size.x, size.y)).translated_by(Vec3::Y * (above - size.y * 0.5))
 }
 
 /// Which way a sprite is seen from: its sheet's views, in row order.
@@ -233,6 +544,12 @@ pub(crate) struct EnemySprite {
     dying: Option<Dying>,
     /// Steps taken so far; alternates the lurch from side to side.
     steps: u32,
+    /// How it stands in this place: its size, its hover, the room left
+    /// over it; and its outline under what is overhead here, for the drift
+    /// of its death.
+    stance: Stance,
+    outline: Outline,
+    headroom: Headroom,
     material: Handle<GradedMaterial>,
 }
 
@@ -297,6 +614,7 @@ fn sync_roster(
         commands.entity(e).despawn();
     }
     let look = Look::of(&run.floor);
+    let headroom = Headroom::of(&run.floor);
     let player = cell_center(run.player.pos);
     // In the stages a creature stands in a pool of shade; the original
     // dungeon, the ruins and the dreams are as they were.
@@ -317,7 +635,12 @@ fn sync_roster(
             ..default()
         }));
         let at = cell_center(enemy.pos);
-        let height = art.sheet.map_or(SPRITE_HEIGHT, |s| s.height);
+        let stance = Stance::of(
+            &art.outline,
+            art.sheet.is_some_and(Sheet::hovers),
+            &headroom,
+        );
+        let height = art.sheet.map_or(SPRITE_HEIGHT, |s| s.height) * stance.scale;
         let mut sprite = commands.spawn((
             EnemySprite {
                 id: enemy.id,
@@ -338,6 +661,9 @@ fn sync_roster(
                 lunge: 0.0,
                 dying: None,
                 steps: 0,
+                stance,
+                outline: art.outline,
+                headroom,
                 material: material.clone(),
             },
             Mesh3d(art.mesh.clone()),
@@ -527,6 +853,8 @@ fn animate(
         }
 
         let mut feet = ground + Vec3::Y * ground_heights.at(ground);
+        // How far its hover has it off the ground.
+        let mut lifted = 0.0;
         let (roll, mut sx, mut sy);
         if let Some(sheet) = s.sheet {
             // The drawings carry the motion; the sprite only leans in.
@@ -550,7 +878,8 @@ fn animate(
             // Hoverers never stop.
             if sheet.hovers() {
                 s.cycle_t += dt;
-                feet.y += HOVER_HEIGHT * (1.0 + (now * 2.1 + s.id as f32).sin());
+                lifted = s.stance.hover * (1.0 + (now * 2.1 + s.id as f32).sin());
+                feet.y += lifted;
             } else if moving || cycle_frame(sheet, s.cycle_t) != 0 {
                 s.cycle_t += dt;
             } else {
@@ -562,9 +891,9 @@ fn animate(
             let phase = now * 1.6 + s.id as f32 * 1.7;
             let step_t = (s.move_t / STEP_ANIM_SECS).min(1.0);
             let side = if s.steps % 2 == 0 { 1.0 } else { -1.0 };
-            roll = 0.035 * phase.sin() + side * 0.09 * (step_t * PI).sin();
-            sy = 1.0 + 0.012 * (phase * 2.0).sin() + 0.07 * s.wind;
-            sx = 1.0 + 0.04 * s.wind;
+            roll = SWAY * phase.sin() + side * LURCH * (step_t * PI).sin();
+            sy = 1.0 + BREATH * (phase * 2.0).sin() + REAR * s.wind;
+            sx = 1.0 + SWELL * s.wind;
             feet += toward * (0.06 * s.wind + 0.3 * lunge);
         }
 
@@ -579,11 +908,13 @@ fn animate(
                 commands.entity(entity).despawn();
                 continue;
             }
-            // Drift up, thin out, and come apart.
+            // Drift up, thin out, and come apart: as far up as there is
+            // room for.
             let k = d.progress();
             let ease = k * (2.0 - k);
-            feet.y += DISSOLVE_RISE * ease;
-            sy = 1.0 + DISSOLVE_STRETCH * ease;
+            let (rise, stretch) = s.stance.drift(&s.outline, &s.headroom, ease, lifted);
+            feet.y += rise;
+            sy = stretch;
             sx = 1.0 - 0.5 * DISSOLVE_STRETCH * ease;
             rotation = facing;
             dissolve = k.powf(0.8);
@@ -595,10 +926,12 @@ fn animate(
                 shadow.strength = left;
             }
         }
-        // Pivot at the feet so swaying never lifts them off the floor.
+        // Pivot at the feet so swaying never lifts them off the floor; as
+        // large as this place has room for.
+        let fit = s.stance.scale;
         *t = Transform::from_translation(feet)
             .with_rotation(rotation)
-            .with_scale(Vec3::new(sx, sy, 1.0));
+            .with_scale(Vec3::new(sx * fit, sy * fit, 1.0));
 
         // Tint and glow: white in a stagger (even a killing one), red on
         // hit, hot orange while winding up.
@@ -699,6 +1032,9 @@ mod tests {
             lunge: 0.0,
             dying: None,
             steps: 0,
+            stance: Stance::of(&Outline::of_sheet(sheet), false, &Headroom::CLASSIC),
+            outline: Outline::of_sheet(sheet),
+            headroom: Headroom::CLASSIC,
             material: Handle::default(),
         };
         let hit = sheet.attacks[2].hit.unwrap();
@@ -736,5 +1072,512 @@ mod tests {
         );
         assert!((lo - Vec2::new(5.0 / 6.0, 15.0 / 16.0)).length() < 1e-6);
         assert!((hi - Vec2::ONE).length() < 1e-6);
+    }
+
+    /// The outline of `kind`, from its sheet or (the zombie) its still.
+    fn outline(kind: EnemyKind) -> Outline {
+        match sheets::sheet(kind) {
+            Some(s) => Outline::of_sheet(s),
+            None => Outline::of_still(&textures::embedded(ZOMBIE_PNG), SPRITE_HEIGHT),
+        }
+    }
+
+    fn hovers(kind: EnemyKind) -> bool {
+        sheets::sheet(kind).is_some_and(Sheet::hovers)
+    }
+
+    /// Every place there is: the classic dungeon, the six stages, the
+    /// ruins, the sanctum and each patchwork dream.
+    fn places() -> Vec<(String, Floor)> {
+        let dungeon = |stage| Floor {
+            place: Place::Dungeon,
+            stage,
+            ..zrpg_core::ruins::floor()
+        };
+        let mut out = vec![("classic".to_owned(), dungeon(None))];
+        for theme in Theme::ALL {
+            let stage = zrpg_core::Stage {
+                theme,
+                number: 1,
+                first_floor: true,
+            };
+            out.push((format!("{theme:?}"), dungeon(Some(stage))));
+        }
+        out.push(("ruins".to_owned(), zrpg_core::ruins::floor()));
+        for id in 0..zrpg_core::dream::count() {
+            out.push((format!("dream {id}"), zrpg_core::dream::floor(id as u8)));
+        }
+        out
+    }
+
+    /// Where each band's top can be, at `scale`, however the outline's own
+    /// motion stretches and tilts it: (how far from the middle, how high).
+    fn reaches(o: &Outline, scale: f32, stretch: Vec2) -> Vec<Vec2> {
+        let mut out = Vec::new();
+        for (i, &top) in o.tops.iter().enumerate().filter(|(_, t)| **t > 0.0) {
+            for x in [i as f32, i as f32 + 1.0] {
+                let p = Vec2::new(x * o.band, top) * stretch * scale;
+                for k in -16..=16 {
+                    let q = Vec2::from_angle(o.roll * k as f32 / 16.0).rotate(p);
+                    out.push(Vec2::new(q.x.abs(), q.y));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_kind_stays_under_what_is_overhead_everywhere() {
+        for (name, floor) in places() {
+            let headroom = Headroom::of(&floor);
+            for kind in EnemyKind::ALL {
+                let o = outline(kind);
+                let st = Stance::of(&o, hovers(kind), &headroom);
+                let what = format!("{kind:?} in {name}: {st:?}");
+                assert!(st.scale > 0.0 && st.scale <= 1.0, "{what}");
+                // Its tallest frame, at full wind-up (the zombie reared up
+                // and tilted), at the top of its bob: under the place's
+                // clearance, and so under the ceiling and every rib by the
+                // margin.
+                let bob = 2.0 * st.hover;
+                for q in reaches(&o, st.scale, o.stretch) {
+                    let top = q.y + bob;
+                    assert!(top <= headroom.at(q.x) + 1e-5, "{what}: {q}");
+                    if floor.place == Place::Dungeon {
+                        assert!(top <= WALL_HEIGHT - HEAD_MARGIN + 1e-5, "{what}: {q}");
+                    }
+                    let Some(stage) = floor.stage else {
+                        continue;
+                    };
+                    for seed in 0..48 {
+                        if q.x <= depth::LANE_HALF {
+                            let rib = depth::lowest_rib(stage.theme, seed, q.x);
+                            assert!(top <= rib - HEAD_MARGIN + 1e-4, "{what}: {q} under {rib}");
+                        }
+                    }
+                }
+                // And it is as large as that allows: its kit's own size, or
+                // within a hundredth of touching.
+                if st.scale < 1.0 {
+                    let least = if hovers(kind) { 2.0 * HOVER_LEAST } else { 0.0 };
+                    assert!(o.room(st.scale * 1.01, &headroom) < least, "{what}");
+                }
+                // A hover always bobs, and never more than where there is
+                // room.
+                if hovers(kind) {
+                    assert!((HOVER_LEAST..=HOVER_HEIGHT).contains(&st.hover), "{what}");
+                } else {
+                    assert_eq!(st.hover, 0.0, "{what}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn creatures_keep_their_size_where_there_is_room() {
+        for (name, floor) in places() {
+            let headroom = Headroom::of(&floor);
+            for kind in EnemyKind::ALL {
+                let st = Stance::of(&outline(kind), hovers(kind), &headroom);
+                let what = format!("{kind:?} in {name}: {st:?}");
+                println!("{what}");
+                match (floor.place, floor.stage) {
+                    // Open overhead: as the kit made it, bobbing freely.
+                    (Place::Ruins | Place::Dream(_), _) => {
+                        assert_eq!(st.scale, 1.0, "{what}");
+                        assert!(!hovers(kind) || st.hover == HOVER_HEIGHT, "{what}");
+                    }
+                    // Under a bare ceiling, and under the ribs: no smaller
+                    // than this (the demon knight, whose raised blade is
+                    // the tallest thing any kind draws).
+                    (Place::Dungeon, None) => assert!(st.scale >= 0.79, "{what}"),
+                    (Place::Dungeon, Some(_)) => assert!(st.scale >= 0.7, "{what}"),
+                }
+                // One cell off (the eye is a quarter of a cell behind its
+                // cell's middle), standing, it fills at least half the
+                // view's height.
+                let standing = sheets::sheet(kind).map_or(SPRITE_HEIGHT, |s| s.height) * st.scale;
+                let view = 2.0 * 1.25 * (crate::view::FOV_DEGREES.to_radians() * 0.5).tan();
+                assert!(standing / view > 0.5, "{what}: {}", standing / view);
+            }
+        }
+    }
+
+    #[test]
+    fn the_stages_headroom_is_under_every_rib() {
+        // What `Headroom::stage` takes the ribs to leave, against the ribs
+        // as `depth.rs` shapes them: every form, every weight, many seeds.
+        for theme in Theme::ALL {
+            let headroom = Headroom::stage(theme);
+            let (mut over_middle, mut over_edge) = (f32::MAX, f32::MAX);
+            for seed in 0..256 {
+                for k in 0..=60 {
+                    let off = depth::LANE_HALF * k as f32 / 60.0;
+                    let rib = depth::lowest_rib(theme, seed, off);
+                    let taken = headroom.at(off) + HEAD_MARGIN;
+                    assert!(
+                        taken <= rib + 1e-4,
+                        "{theme:?} {seed}: takes {taken} at {off}, where a rib hangs at {rib}"
+                    );
+                    if off <= depth::MIDDLE_HALF {
+                        over_middle = over_middle.min(rib);
+                    }
+                }
+                over_edge = over_edge.min(depth::lowest_rib(theme, seed, depth::LANE_HALF));
+            }
+            // And no room is left unused: within a hundredth of the lowest
+            // rib, over the middle and at the edge.
+            let spare = (
+                over_middle - headroom.middle - HEAD_MARGIN,
+                over_edge - headroom.edge - HEAD_MARGIN,
+            );
+            println!("{theme:?}: ribs {over_middle} over the middle, {over_edge} at the edge");
+            assert!(spare.0 < 0.01 && spare.1 < 0.01, "{theme:?}: {spare:?}");
+            // The ceiling is over all of it; the edge is never the higher;
+            // and no stage has less room than the bays promise.
+            assert!(headroom.middle <= Headroom::CLASSIC.middle);
+            assert!(headroom.edge <= headroom.middle);
+            assert_eq!(headroom.at(0.0), headroom.middle);
+            assert_eq!(headroom.at(0.4), headroom.edge);
+            assert!(headroom.middle >= depth::CLEAR_MIDDLE - HEAD_MARGIN);
+            assert!(headroom.edge >= depth::HEAD_ROOM - HEAD_MARGIN);
+        }
+        assert_eq!(Headroom::CLASSIC.at(0.0), WALL_HEIGHT - HEAD_MARGIN);
+    }
+
+    /// Shoulder height: what hangs over a creature is above this.
+    const OVER: f32 = 0.75;
+
+    /// The triangles of a hand-built floor.
+    fn triangles(meshes: &[crate::kit_level::MeshData]) -> Vec<[Vec3; 3]> {
+        meshes
+            .iter()
+            .flat_map(|m| {
+                m.indices
+                    .chunks_exact(3)
+                    .map(|t| [t[0], t[1], t[2]].map(|i| Vec3::from_array(m.positions[i as usize])))
+            })
+            .collect()
+    }
+
+    /// The lowest anything of `tris` hangs over where creatures walk on
+    /// `floor`, above the ground there: straight up from all over each
+    /// walkable cell's lane (its middle, and its ways on to the walkable
+    /// cells beside it), from `OVER` up (what is lower stands beside the
+    /// lane: a pool's parapet, a step).
+    fn lowest_overhead(
+        tris: &[[Vec3; 3]],
+        floor: &Floor,
+        ground: impl Fn(zrpg_core::GridPos) -> f32,
+        lane: f32,
+    ) -> (f32, Vec3) {
+        // The triangles over each cell.
+        let mut over: HashMap<(i32, i32), Vec<usize>> = HashMap::default();
+        for (i, t) in tris.iter().enumerate() {
+            let (lo, hi) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+            for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
+                for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
+                    over.entry((x, z)).or_default().push(i);
+                }
+            }
+        }
+        let mut lowest = (f32::MAX, Vec3::ZERO);
+        for p in floor.map.positions().filter(|&p| floor.map.is_walkable(p)) {
+            let Some(here) = over.get(&(p.x, p.y)) else {
+                continue;
+            };
+            let (centre, floor_y) = (cell_center(p), ground(p));
+            let mut spots = Vec::new();
+            for a in -3..=3 {
+                for b in -3..=3 {
+                    spots.push(Vec2::new(a as f32, b as f32) * lane / 3.0);
+                }
+            }
+            for dir in zrpg_core::Facing::ALL {
+                if !floor.map.can_step(p, dir) {
+                    continue;
+                }
+                let (along, across) = (
+                    crate::level::grid_dir(dir),
+                    crate::level::grid_dir(dir.right()),
+                );
+                for a in 1..=4 {
+                    for b in -3..=3 {
+                        let at = along * (lane + (0.499 - lane) * a as f32 / 4.0)
+                            + across * lane * b as f32 / 3.0;
+                        spots.push(Vec2::new(at.x, at.z));
+                    }
+                }
+            }
+            for spot in spots {
+                let (x, z) = (centre.x + spot.x, centre.z + spot.y);
+                for &i in here {
+                    let [a, b, c] = tris[i];
+                    // Where the upright line through the spot meets the
+                    // triangle's plane, if inside it.
+                    let det = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+                    if det.abs() < 1e-9 {
+                        continue;
+                    }
+                    let u = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / det;
+                    let v = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / det;
+                    if u < 0.0 || v < 0.0 || u + v > 1.0 {
+                        continue;
+                    }
+                    let y = u * a.y + v * b.y + (1.0 - u - v) * c.y - floor_y;
+                    if y > OVER && y < lowest.0 {
+                        lowest = (y, Vec3::new(x, y + floor_y, z));
+                    }
+                }
+            }
+        }
+        lowest
+    }
+
+    #[test]
+    fn the_open_places_have_the_room_they_claim() {
+        use crate::kit_level::{Library, parse};
+        // What hangs lowest over the middle of the lanes of a floor, and
+        // over the whole of them.
+        let over = |name: &str, tris: &[[Vec3; 3]], floor: &Floor, ruins: bool| {
+            let ground = |p| if ruins { crate::ruins::surface(p) } else { 0.0 };
+            let (middle, at) = lowest_overhead(tris, floor, ground, depth::MIDDLE_HALF);
+            let (edge, _) = lowest_overhead(tris, floor, ground, depth::LANE_HALF);
+            println!("{name}: {middle} over the middle (at {at}), {edge} over the lane");
+            (middle, edge)
+        };
+        // The ruins: open sky, a roofed corridor, arches over doorways.
+        let (ruins, _) = parse(include_bytes!("../assets/ruins/level.bin"), 1, |_, _| 0);
+        let floor = zrpg_core::ruins::floor();
+        let (middle, edge) = over("the ruins", &triangles(&ruins), &floor, true);
+        assert!(Headroom::RUINS.middle + HEAD_MARGIN <= middle + 1e-4);
+        assert!(Headroom::RUINS.edge + HEAD_MARGIN <= edge + 1e-4);
+        // The dreams: the sanctum, and every patchwork.
+        let sanctum = include_bytes!("../assets/dream/mindglass-sanctum/level.bin");
+        let (sanctum, _) = parse(sanctum, 1, |_, _| 0);
+        let floor = zrpg_core::dream::sanctum();
+        let mut lowest = over("the sanctum", &triangles(&sanctum), &floor, false);
+        let library = Library::parse(crate::dream_pool::MODULES);
+        for (i, bytes) in crate::dream_pool::FLOORS.iter().enumerate() {
+            let (meshes, _) = library.place(bytes, crate::dream_pool::THEMES.len());
+            let floor = zrpg_core::dream::floor(i as u8 + 1);
+            let (middle, edge) = over(
+                &format!("dream {}", i + 1),
+                &triangles(&meshes),
+                &floor,
+                false,
+            );
+            lowest = (lowest.0.min(middle), lowest.1.min(edge));
+        }
+        let (middle, edge) = (lowest.0 + 1e-4, lowest.1 + 1e-4);
+        assert!(Headroom::DREAM.middle + HEAD_MARGIN <= middle, "{lowest:?}");
+        assert!(Headroom::DREAM.edge + HEAD_MARGIN <= edge, "{lowest:?}");
+    }
+
+    #[test]
+    fn a_dying_body_drifts_no_higher_than_there_is_room() {
+        for (name, floor) in places() {
+            let headroom = Headroom::of(&floor);
+            for kind in EnemyKind::ALL {
+                let o = outline(kind);
+                let st = Stance::of(&o, hovers(kind), &headroom);
+                for bob in [0.0, st.hover, 2.0 * st.hover] {
+                    let mut last = 0.0;
+                    for k in 0..=20 {
+                        let ease = k as f32 / 20.0;
+                        let (rise, stretch) = st.drift(&o, &headroom, ease, bob);
+                        // It always goes up, a little at least.
+                        assert!(rise >= last && stretch > 0.8, "{kind:?} in {name}");
+                        assert!(k == 0 || rise > 0.0, "{kind:?} in {name}");
+                        last = rise;
+                        // Upright and thinning as it goes, drawn `stretch`
+                        // taller: still under what is overhead.
+                        let thin = 1.0 - 0.5 * DISSOLVE_STRETCH * ease;
+                        let still = Outline { roll: 0.0, ..o };
+                        for q in reaches(&still, st.scale, Vec2::new(thin, stretch)) {
+                            assert!(
+                                q.y + bob + rise <= headroom.at(q.x) + 1e-4,
+                                "{kind:?} in {name}: {q} + {bob} + {rise} at {ease}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // With room to spare it drifts as it always did.
+        let o = outline(EnemyKind::Undead);
+        let open = Headroom::under(3.0);
+        let st = Stance::of(&o, false, &open);
+        assert_eq!(
+            st.drift(&o, &open, 1.0, 0.0),
+            (DISSOLVE_RISE, 1.0 + DISSOLVE_STRETCH)
+        );
+        // With none (under a stage's ribs) it still leaves the floor, and
+        // draws in under them.
+        let ribbed = Headroom::stage(Theme::Catacombs);
+        let st = Stance::of(&o, false, &ribbed);
+        let (rise, stretch) = st.drift(&o, &ribbed, 1.0, 0.0);
+        assert!(rise > 0.1 && stretch < 1.0, "{rise} {stretch}");
+        // In the ruins and the dreams, under even their lowest doorway, the
+        // kinds that live there rise the whole way.
+        for (kind, headroom) in [
+            (EnemyKind::Undead, Headroom::RUINS),
+            (EnemyKind::Wraith, Headroom::DREAM),
+        ] {
+            let o = outline(kind);
+            let st = Stance::of(&o, hovers(kind), &headroom);
+            let (rise, _) = st.drift(&o, &headroom, 1.0, 2.0 * st.hover);
+            assert_eq!(rise, DISSOLVE_RISE, "{kind:?}");
+        }
+    }
+
+    /// A sheet's pixels: its width, and whether each is paint (what the
+    /// game's alpha mask keeps).
+    fn paint(sheet: &Sheet) -> (usize, Vec<bool>) {
+        let image = textures::embedded(sheet.png);
+        let (w, h) = (image.width() as usize, image.height() as usize);
+        assert_eq!((w, h), (FRAMES * 256, ROWS * 160));
+        let data = image.data.expect("decoded");
+        assert_eq!(data.len(), w * h * 4, "RGBA8");
+        (w, data.chunks_exact(4).map(|p| p[3] >= 128).collect())
+    }
+
+    #[test]
+    fn the_sheets_measure_as_generated() {
+        // `tools/make_creatures.py` measured each sheet; measure them again
+        // here, from the pictures the game draws.
+        for kind in EnemyKind::ALL {
+            let Some(sheet) = sheets::sheet(kind) else {
+                continue;
+            };
+            let (w, paint) = paint(sheet);
+            let (cw, ch) = (CELL_PX.x as usize, CELL_PX.y as usize);
+            let mut gaps = [0usize; 16];
+            let mut tops = [0usize; BANDS];
+            let mut body = 0;
+            for row in 0..ROWS {
+                for frame in 0..FRAMES {
+                    let at = |x: usize, y: usize| paint[(row * ch + y) * w + frame * cw + x];
+                    let rows: Vec<usize> = (0..ch).filter(|&y| (0..cw).any(|x| at(x, y))).collect();
+                    let (first, last) = (rows[0], rows[rows.len() - 1]);
+                    if row % ACTIONS == 0 {
+                        gaps[ch - 1 - last] += 1;
+                    }
+                    if (row, frame) == (0, 0) {
+                        body = last + 1 - first;
+                    }
+                    for x in 0..cw {
+                        let Some(y) = (0..ch).find(|&y| at(x, y)) else {
+                            continue;
+                        };
+                        // How far the column is from the pivot's, in bands.
+                        let out = if x < cw / 2 {
+                            cw / 2 - 1 - x
+                        } else {
+                            x - cw / 2
+                        };
+                        let band = out / BAND_PX as usize;
+                        tops[band] = tops[band].max(ch - y);
+                    }
+                }
+            }
+            // The gap most locomotion frames leave under the feet; of two
+            // as common, the smaller.
+            let feet = (0..16).rev().max_by_key(|&g| gaps[g]).unwrap();
+            assert_eq!(sheet.feet_px, feet as f32, "{kind:?}: {gaps:?}");
+            let tops = tops.map(|t| t.saturating_sub(feet) as u8);
+            assert_eq!(sheet.tops_px, tops, "{kind:?}");
+            assert_eq!(
+                sheet.top_px,
+                f32::from(*tops.iter().max().unwrap()),
+                "{kind:?}"
+            );
+            // The standing body the kit measured is the one drawn.
+            println!("{kind:?}: body {body} px for the kit's {}", sheet.body_px);
+            // The audit's heights: at full size the tallest frame of every
+            // kind stands between 0.95 and 1.25 (walls are 1.0).
+            let top = sheet.top_px * sheet.unit();
+            println!("{kind:?}: tallest {top:.3}, feet {} px up", sheet.feet_px);
+            assert!((0.95..1.25).contains(&top), "{kind:?}: {top}");
+        }
+    }
+
+    #[test]
+    fn the_sheets_are_the_kits_own_pictures() {
+        // Fitting changes how large a sheet is drawn, never the sheet: each
+        // is still the file `tools/make_creatures.py` packs from its kit
+        // (its length, and an FNV-1a hash of it).
+        let packed = [
+            (EnemyKind::Undead, 492902, 0x3ec93c0475089591u64),
+            (EnemyKind::SkeletonWarrior, 404919, 0x79f2c5f059cad666),
+            (EnemyKind::Mummy, 604577, 0x373aaeee4b1b0cb2),
+            (EnemyKind::RoyalMummy, 539532, 0x49c70e24a5572260),
+            (EnemyKind::EmberSkeleton, 483877, 0x3142b7e5043cf001),
+            (EnemyKind::Wraith, 1069258, 0xecf22a7ae79a5644),
+            (EnemyKind::SkeletonKnight, 382856, 0x2270a08adb42d154),
+            (EnemyKind::InnerDemon, 492140, 0xc58be2c89c457ddc),
+            (EnemyKind::DemonKnight, 470384, 0xb92ece4d4cb501bd),
+        ];
+        for (kind, len, hash) in packed {
+            let png = sheets::sheet(kind).expect("a sheet").png;
+            let fnv = png.iter().fold(0xcbf29ce484222325u64, |h, &b| {
+                (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+            });
+            assert_eq!((png.len(), fnv), (len, hash), "{kind:?}");
+        }
+        let sheets = EnemyKind::ALL
+            .into_iter()
+            .filter(|&k| sheets::sheet(k).is_some());
+        assert_eq!(sheets.count(), packed.len());
+    }
+
+    #[test]
+    fn feet_stand_on_the_floor() {
+        for kind in EnemyKind::ALL {
+            let Some(sheet) = sheets::sheet(kind) else {
+                continue;
+            };
+            // The card's origin is the soles: its bottom edge lies the
+            // feet's gap below the floor, its top the rest of the cell
+            // above.
+            let card = sheet_card(sheet);
+            let Some(bevy::mesh::VertexAttributeValues::Float32x3(ps)) =
+                card.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("a card has positions");
+            };
+            let (lo, hi) = ps.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| {
+                (lo.min(p[1]), hi.max(p[1]))
+            });
+            let unit = sheet.unit();
+            assert!((lo + sheet.feet_px * unit).abs() < 1e-5, "{kind:?}: {lo}");
+            assert!(
+                (hi - (CELL_PX.y - sheet.feet_px) * unit).abs() < 1e-5,
+                "{kind:?}: {hi}"
+            );
+            // Standing (frame 0 of each view) and walking, the soles are
+            // within a sheet pixel of the floor: under a hundredth of a
+            // cell, a pixel of the view one cell off.
+            let (w, paint) = paint(sheet);
+            let (cw, ch) = (CELL_PX.x as usize, CELL_PX.y as usize);
+            for view in 0..4 {
+                for frame in 0..FRAMES {
+                    let row = view * ACTIONS;
+                    let last = (0..ch)
+                        .rev()
+                        .find(|&y| (0..cw).any(|x| paint[(row * ch + y) * w + frame * cw + x]))
+                        .unwrap();
+                    let off = (ch - 1 - last) as f32 - sheet.feet_px;
+                    assert!(
+                        off.abs() <= 1.0,
+                        "{kind:?} view {view} frame {frame}: {off}"
+                    );
+                    assert!(off.abs() * unit < 0.01, "{kind:?}");
+                }
+            }
+        }
+        // The zombie's still is cut at its soles.
+        let o = outline(EnemyKind::Zombie);
+        assert!((o.top - SPRITE_HEIGHT).abs() < 1e-5);
     }
 }

@@ -64,7 +64,10 @@ fn impact(uv: vec2<f32>, force: f32, age: f32) -> vec3<f32> {
     let r = length(d);
     let radius = age * 1.8;
     let ring = exp(-pow((r - radius) / 0.07, 2.0));
-    let push = d / max(r, 0.001) * ring * force * 0.04;
+    var push = d / max(r, 0.001) * ring * force * 0.04;
+    // Out to the sides and down, never up: a blow does not lift the top of
+    // a head toward the ceiling (`enemies.rs` fits creatures under it).
+    push.y = max(push.y, 0.0);
     let shudder = sin(uv.y * 48.0 + age * 95.0) * force * 0.012;
     // Stay inside this frame of the sheet.
     let bent = clamp(uv - push + vec2<f32>(shudder, 0.0), vec2<f32>(0.004), vec2<f32>(0.996));
