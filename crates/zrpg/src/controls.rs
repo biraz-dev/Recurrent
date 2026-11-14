@@ -2,11 +2,15 @@
 //! bindings themselves (`input.rs`), so it cannot drift from them.
 //!
 //! H or F1 shows and hides it. A new run shows it on its first floor until
-//! any key is pressed, once a session; any key or button, or anything that
-//! moves you on, puts it away, so it never covers the view for long. It
-//! sits left of the vanishing point, above the ground band. The help keys
-//! (and F11 for the whole screen, on desktop) are read here directly: they
-//! work the window, not the game.
+//! any key is pressed, once a session (not on the web, whose page has a key
+//! list of its own); any key or button, or anything that moves you on, puts
+//! it away, so it never covers the view for long. It sits left of the
+//! vanishing point, above the ground band. The help keys (and F11 for the
+//! whole screen, on desktop) are read here directly: they work the window,
+//! not the game.
+//!
+//! The HUD's hints name keys the same way ([`hint`], [`KeyHint`]): the
+//! keyboard's, or the pad's buttons while a pad is in use ([`PadInUse`]).
 
 use bevy::prelude::*;
 
@@ -47,8 +51,71 @@ pub struct ControlsPlugin;
 impl Plugin for ControlsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ControlsCard>()
+            .init_resource::<PadInUse>()
             .add_systems(PostStartup, spawn)
-            .add_systems(Update, (greet, toggle, show).chain().in_set(Frame::Present));
+            .add_systems(
+                Update,
+                (notice_the_pad, name_the_keys, greet, toggle, show)
+                    .chain()
+                    .in_set(Frame::Present),
+            );
+    }
+}
+
+/// Whether the player's latest press was on a pad (or a handheld's
+/// buttons): hints then name its buttons.
+#[derive(Resource, Default)]
+pub struct PadInUse(pub bool);
+
+/// A hint naming the button for this action, kept to the device in use.
+#[derive(Component)]
+pub(crate) struct KeyHint(pub Action);
+
+/// What a hint calls an action's button: its first key, or with `pad` its
+/// first pad button (empty if it has none), from the bindings.
+pub(crate) fn hint(action: Action, pad: bool) -> String {
+    let (keys, buttons) = row_text(&[action]);
+    let names = if pad { buttons } else { keys };
+    names.split(' ').next().unwrap_or_default().to_owned()
+}
+
+/// The key that shows the card, as named on it.
+pub(crate) fn help_key() -> String {
+    key_name(HELP_KEYS[0]).unwrap_or_default()
+}
+
+/// A key typed (but not a handheld's raw pad code) means the keyboard; a
+/// pad's button or stick, or a handheld's, means the pad.
+fn notice_the_pad(
+    keys: Res<ButtonInput<KeyCode>>,
+    pads: Query<&Gamepad>,
+    mut pad: ResMut<PadInUse>,
+) {
+    let mut now = None;
+    for key in keys.get_just_pressed() {
+        now = Some(matches!(key, KeyCode::Unidentified(_)));
+    }
+    let stick = |p: &Gamepad| p.left_stick().length() > 0.6 || p.right_stick().length() > 0.6;
+    if pads
+        .iter()
+        .any(|p| p.get_just_pressed().next().is_some() || stick(p))
+    {
+        now = Some(true);
+    }
+    if let Some(now) = now
+        && pad.0 != now
+    {
+        pad.0 = now;
+    }
+}
+
+/// Every [`KeyHint`] names the button of the device in use.
+fn name_the_keys(pad: Res<PadInUse>, mut hints: Query<(&KeyHint, &mut Text)>) {
+    for (hint_of, mut text) in &mut hints {
+        let name = hint(hint_of.0, pad.0);
+        if text.0 != name {
+            text.0 = name;
+        }
     }
 }
 
@@ -237,7 +304,8 @@ fn spawn(mut commands: Commands, cams: Query<Entity, With<PlayerCamera>>) {
 
 /// A new run greets you with the card on its first floor, once a session:
 /// only in the game itself (which saves; not a tool, a seeded or a scripted
-/// run, which can ask for it), and not in auto mode.
+/// run, which can ask for it), not in auto mode, and not on the web, where
+/// the page's own key list greets you.
 fn greet(
     run: Res<Run>,
     auto: Res<AutoMode>,
@@ -245,7 +313,11 @@ fn greet(
     mut card: ResMut<ControlsCard>,
     mut checked: Local<Option<u64>>,
 ) {
-    if card.greeted || saving.is_none() || *checked == Some(run.run_seed) {
+    if cfg!(target_arch = "wasm32")
+        || card.greeted
+        || saving.is_none()
+        || *checked == Some(run.run_seed)
+    {
         return;
     }
     *checked = Some(run.run_seed);
@@ -321,6 +393,15 @@ mod tests {
                 "{action:?} is missing from the controls card"
             );
         }
+    }
+
+    #[test]
+    fn hints_name_the_device_in_use() {
+        assert_eq!(hint(Action::Swap, false), "T");
+        assert_eq!(hint(Action::Swap, true), "RT");
+        assert_eq!(hint(Action::Attack, false), "SPACE");
+        assert_eq!(hint(Action::Mute, true), "");
+        assert_eq!(help_key(), "H");
     }
 
     #[test]

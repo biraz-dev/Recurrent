@@ -9,15 +9,23 @@
 //!
 //! Where the canvas is wide enough, both sit in the extra width outside the
 //! central 320 columns; where it is not, the left column ends above the
-//! ground band, where creatures' feet land. Also here: the vignette, the
-//! hurt flash, the floor banner, the fade between floors, the AUTO label and
-//! the death screen. All of it is drawn into the canvas, so it gets the same
-//! chunky pixels as the world. The weapon in hand is `weapon_view.rs`.
+//! ground band, where creatures' feet land. The counts, the keys' letters
+//! and the AUTO label sit on small plates of the same frame material as the
+//! wells, so they read over sunlit stone and sky. Each row of the columns
+//! makes way for the weapon: while a swing (or the bow) passes over it, it
+//! fades, so the weapon is seen in front of it, not cut by it. Also here:
+//! the vignette, the hurt flash, the floor banner, the fade between floors,
+//! the AUTO label and the death screen. All of it is drawn into the canvas,
+//! so it gets the same chunky pixels as the world. The weapon in hand is
+//! `weapon_view.rs`; the keys the hints name come from the bindings
+//! (`controls.rs`), the pad's while a pad is in use.
 
 use bevy::prelude::*;
 use zrpg_core::Event;
 
 use crate::auto::AutoMode;
+use crate::controls::{KeyHint, PadInUse};
+use crate::input::Action;
 use crate::screen::Canvas;
 use crate::view::{PlayerCamera, ScreenFade};
 use crate::{Frame, Run, textures};
@@ -28,8 +36,6 @@ const EDGE: f32 = 4.0;
 pub(crate) const WELL_SIZE: f32 = 18.0;
 /// Room for a key's letter beside an ability's well.
 const KEY_WIDTH: f32 = 4.0;
-/// The key that changes weapons (`Action::Swap`), beside the weapon's well.
-const SWAP_KEY: &str = "T";
 /// The slim gauges' fill, (wide, tall), and the gap between them.
 const GAUGE: (f32, f32) = (4.0, 40.0);
 const GAUGE_GAP: f32 = 2.0;
@@ -62,6 +68,11 @@ const HURT_FLASH_SECS: f32 = 0.3;
 const EXHAUSTED_FLASH_SECS: f32 = 0.3;
 /// How long the "FLOOR N" banner stays up after descending.
 const BANNER_SECS: f32 = 1.6;
+/// How faint a row of the columns gets while the weapon passes over it (at
+/// once, on the first frame it is there, as if hidden by it), and how long
+/// it takes to come back after.
+const MADE_WAY: f32 = 0.3;
+const COME_BACK_SECS: f32 = 0.15;
 /// How dark the screen's corners are, by torchlight and in the sun.
 const VIGNETTE_DARK: f32 = 0.75;
 const VIGNETTE_SUNLIT: f32 = 0.45;
@@ -89,7 +100,10 @@ impl Plugin for HudPlugin {
                 )
                     .chain()
                     .in_set(Frame::Present),
-            );
+            )
+            // After every colour of the frame is set, and where the hands
+            // are known.
+            .add_systems(PostUpdate, make_way);
     }
 }
 
@@ -144,8 +158,44 @@ struct DeathScreen;
 struct FadeOverlay;
 #[derive(Component)]
 struct FloorBanner;
+/// The AUTO label, and the plate it sits on.
 #[derive(Component)]
 struct AutoLabel;
+#[derive(Component)]
+struct AutoPlate;
+
+/// A row of the HUD's columns that makes way for the weapon: while the
+/// weapon (or the bow) passes over it, it fades to [`MADE_WAY`], so the
+/// weapon is seen in front of it, and comes back as the weapon goes.
+#[derive(Component)]
+pub(crate) struct MakesWay {
+    shown: f32,
+    /// Whether its pieces' colours have been noted ([`Unfaded`]).
+    noted: bool,
+}
+
+impl Default for MakesWay {
+    fn default() -> Self {
+        MakesWay {
+            shown: 1.0,
+            noted: false,
+        }
+    }
+}
+
+/// A piece whose colour another system sets afresh every frame: it fades
+/// from that, not from the colour it was spawned with.
+#[derive(Component)]
+struct Repainted;
+
+/// A piece's colours unfaded.
+#[derive(Component, Clone, Copy)]
+struct Unfaded {
+    background: Option<Color>,
+    border: Option<BorderColor>,
+    text: Option<Color>,
+    shadow: Option<Color>,
+}
 
 /// A slot well for a square icon: its rim and its dark floor. Children sit
 /// inside the rim; place them absolutely to overlap the icon.
@@ -204,23 +254,44 @@ pub(crate) fn key_letter(key: &str) -> impl Bundle {
 
 /// A row of the ability column: the key's letter (spawned first, with
 /// [`key_beside`]), then its well, so the letter never sits on the icon.
-pub(crate) fn key_row() -> Node {
-    Node {
-        align_items: AlignItems::Center,
-        column_gap: px(1),
-        ..default()
-    }
+/// It makes way for the weapon.
+pub(crate) fn key_row() -> (Node, MakesWay) {
+    (
+        Node {
+            align_items: AlignItems::Center,
+            column_gap: px(1),
+            ..default()
+        },
+        MakesWay::default(),
+    )
 }
 
-/// A key's letter, beside its well.
+/// A small plate of the frame material behind a count or a label, so it
+/// reads over sunlit stone and sky as the wells' contents do.
+pub(crate) fn plate() -> (Node, BorderColor, BackgroundColor) {
+    (
+        Node {
+            padding: UiRect::new(px(2), px(1), px(1), px(0)),
+            border: UiRect::all(px(1)),
+            ..default()
+        },
+        rim(),
+        BackgroundColor(WELL),
+    )
+}
+
+/// A key's letter, beside its well, on a small tab of the frame material,
+/// so it reads over sunlit stone as the wells' contents do.
 pub(crate) fn key_beside(key: &str) -> impl Bundle {
     (
         tiny(key, INK),
-        TextLayout::justify(Justify::Right),
+        TextLayout::justify(Justify::Center),
         Node {
-            width: px(KEY_WIDTH),
+            min_width: px(KEY_WIDTH),
+            padding: UiRect::left(px(1)),
             ..default()
         },
+        BackgroundColor(WELL),
     )
 }
 
@@ -265,9 +336,9 @@ pub(crate) fn spawn_hud(
     };
     let vignette = images.add(vignette_image());
     let coin = images.add(coin_image());
-    let weapons: Vec<Handle<Image>> = [zrpg_core::Gear::Sword, zrpg_core::Gear::Scepter]
-        .into_iter()
-        .map(|g| images.add(textures::embedded(crate::equipment::gear_png(g))))
+    let weapons: Vec<Handle<Image>> = crate::weapon_view::WEAPONS
+        .iter()
+        .map(|w| images.add(textures::embedded(crate::equipment::gear_png(w.gear))))
         .collect();
     let in_hand = weapons[0].clone();
     commands.insert_resource(WeaponIcons(weapons));
@@ -325,14 +396,17 @@ pub(crate) fn spawn_hud(
                     row.spawn(well()).with_children(|cell| {
                         cell.spawn((WeaponIcon, ImageNode::new(in_hand).with_color(ICON_TINT)));
                     });
-                    row.spawn(key_beside(SWAP_KEY));
+                    row.spawn((KeyHint(Action::Swap), key_beside("")));
                 });
                 // The item belt: one well per item carried, keyed from 1.
-                body.spawn(Node {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(1),
-                    ..default()
-                })
+                body.spawn((
+                    MakesWay::default(),
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(1),
+                        ..default()
+                    },
+                ))
                 .with_children(|belt| {
                     for (slot, icon) in loot.icons.iter().enumerate() {
                         let (mut node, edge, floor) = well();
@@ -354,60 +428,67 @@ pub(crate) fn spawn_hud(
                             });
                     }
                 });
-                // The level, with XP as a thin line beneath it.
-                body.spawn(Node {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(1),
-                    ..default()
-                })
-                .with_children(|level| {
-                    level.spawn((LevelLabel, tiny("LV 1", INK)));
-                    level
-                        .spawn((
-                            Node {
-                                width: px(WELL_SIZE),
-                                height: px(1),
-                                ..default()
-                            },
-                            BackgroundColor(RIM_SHADE),
-                        ))
-                        .with_children(|line| {
-                            line.spawn((
-                                XpFill,
+                // The level, with XP as a thin line beneath it, on a plate.
+                let (mut node, edge, floor) = plate();
+                node.flex_direction = FlexDirection::Column;
+                node.row_gap = px(1);
+                node.padding.bottom = px(1);
+                body.spawn((MakesWay::default(), node, edge, floor))
+                    .with_children(|level| {
+                        level.spawn((LevelLabel, Repainted, tiny("LV 1", INK)));
+                        level
+                            .spawn((
                                 Node {
-                                    width: percent(0),
-                                    height: percent(100),
+                                    width: px(WELL_SIZE),
+                                    height: px(1),
                                     ..default()
                                 },
-                                BackgroundColor(XP_COLOR),
-                            ));
-                        });
-                });
-                // The gold: a coin and a count.
-                body.spawn(Node {
-                    column_gap: px(2),
-                    align_items: AlignItems::Center,
-                    ..default()
-                })
-                .with_children(|gold| {
-                    gold.spawn((
-                        ImageNode::new(coin),
-                        Node {
-                            width: px(5),
-                            height: px(5),
-                            ..default()
-                        },
-                    ));
-                    gold.spawn((GoldLabel, tiny("0", INK)));
-                });
+                                BackgroundColor(RIM_SHADE),
+                            ))
+                            .with_children(|line| {
+                                line.spawn((
+                                    XpFill,
+                                    Node {
+                                        width: percent(0),
+                                        height: percent(100),
+                                        ..default()
+                                    },
+                                    BackgroundColor(XP_COLOR),
+                                ));
+                            });
+                    });
+                // The gold: a coin and a count, on a plate.
+                let (mut node, edge, floor) = plate();
+                node.column_gap = px(2);
+                node.align_items = AlignItems::Center;
+                body.spawn((MakesWay::default(), node, edge, floor))
+                    .with_children(|gold| {
+                        gold.spawn((
+                            ImageNode::new(coin),
+                            Node {
+                                width: px(5),
+                                height: px(5),
+                                ..default()
+                            },
+                        ));
+                        gold.spawn((GoldLabel, tiny("0", INK)));
+                    });
                 // Health and Chi, side by side.
-                body.spawn(Node {
-                    column_gap: px(GAUGE_GAP),
-                    ..default()
-                })
+                body.spawn((
+                    MakesWay::default(),
+                    Node {
+                        column_gap: px(GAUGE_GAP),
+                        ..default()
+                    },
+                ))
                 .with_children(|gauges| {
                     gauge(gauges, HealthFill, (), HEALTH_COLOR);
-                    gauge(gauges, EnergyFill, EnergyTrack, ENERGY_COLOR);
+                    gauge(
+                        gauges,
+                        (EnergyFill, Repainted),
+                        (EnergyTrack, Repainted),
+                        ENERGY_COLOR,
+                    );
                 });
             });
 
@@ -438,8 +519,8 @@ pub(crate) fn spawn_hud(
                 ));
             });
 
-            // Small, at the top centre: who is playing, how to take over, and
-            // where the keys are.
+            // Small, at the top centre, on a plate: who is playing, how to
+            // take over, and where the keys are.
             root.spawn(Node {
                 position_type: PositionType::Absolute,
                 top: px(EDGE - 1.0),
@@ -448,11 +529,10 @@ pub(crate) fn spawn_hud(
                 ..default()
             })
             .with_children(|row| {
-                row.spawn((
-                    AutoLabel,
-                    tiny("AUTO: ANY KEY TO PLAY, H FOR KEYS", INK),
-                    Visibility::Hidden,
-                ));
+                row.spawn((AutoPlate, MakesWay::default(), plate(), Visibility::Hidden))
+                    .with_children(|plate| {
+                        plate.spawn((AutoLabel, Repainted, tiny(auto_text(false), INK)));
+                    });
             });
             root.spawn((FadeOverlay, full(), BackgroundColor(Color::NONE)));
             root.spawn(Node {
@@ -583,13 +663,8 @@ fn shadow() -> TextShadow {
 }
 
 /// A slim upright gauge: a well whose coloured fill rises from the bottom
-/// as the stat does.
-fn gauge(
-    parent: &mut ChildSpawnerCommands,
-    fill: impl Component,
-    track: impl Bundle,
-    color: Color,
-) {
+/// as the stat does; `fill` and `track` mark the two.
+fn gauge(parent: &mut ChildSpawnerCommands, fill: impl Bundle, track: impl Bundle, color: Color) {
     parent
         .spawn((
             track,
@@ -817,22 +892,138 @@ fn update_transition(
     }
 }
 
+/// The AUTO label: any key takes over, and the help key shows the keys; on
+/// a pad, any button (no button shows the keys).
+fn auto_text(pad: bool) -> String {
+    if pad {
+        "AUTO: ANY BUTTON TO PLAY".into()
+    } else {
+        format!(
+            "AUTO: ANY KEY TO PLAY, {} FOR KEYS",
+            crate::controls::help_key()
+        )
+    }
+}
+
 fn update_auto_label(
     time: Res<Time>,
     auto: Res<AutoMode>,
-    mut label: Query<(&mut Visibility, &mut TextColor), With<AutoLabel>>,
+    pad: Res<PadInUse>,
+    mut plate: Query<&mut Visibility, With<AutoPlate>>,
+    mut label: Query<(&mut Text, &mut TextColor), With<AutoLabel>>,
 ) {
-    for (mut v, mut color) in &mut label {
-        let want = if auto.0 {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
+    let want = if auto.0 {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    for mut v in &mut plate {
         if *v != want {
             *v = want;
         }
-        let pulse = 0.65 + 0.35 * (time.elapsed_secs() * 3.0).sin().abs();
+    }
+    let text = auto_text(pad.0);
+    let pulse = 0.65 + 0.35 * (time.elapsed_secs() * 3.0).sin().abs();
+    for (mut label, mut color) in &mut label {
+        if label.0 != text {
+            label.0 = text.clone();
+        }
         color.0 = INK.with_alpha(pulse);
+    }
+}
+
+/// Each row of the columns fades while the weapon passes over it (the
+/// hands as `weapon_view` placed them this frame) and comes back after.
+/// Its pieces fade from their own colours, noted the first time round, or
+/// from this frame's where another system repaints them every frame.
+#[allow(clippy::type_complexity)]
+fn make_way(
+    mut commands: Commands,
+    time: Res<Time>,
+    reach: Res<crate::weapon_view::Reach>,
+    mut rows: Query<(Entity, &mut MakesWay, &ComputedNode, &UiGlobalTransform)>,
+    children: Query<&Children>,
+    mut pieces: Query<(
+        Option<&mut BackgroundColor>,
+        Option<&mut BorderColor>,
+        Option<&mut TextColor>,
+        Option<&mut TextShadow>,
+        Option<&mut ImageNode>,
+        Option<&Unfaded>,
+        Has<Repainted>,
+    )>,
+) {
+    let dt = time.delta_secs();
+    for (row, mut way, node, at) in &mut rows {
+        let family: Vec<Entity> = std::iter::once(row)
+            .chain(children.iter_descendants(row))
+            .collect();
+        if !way.noted {
+            for &piece in &family {
+                if let Ok((background, border, text, shadow, ..)) = pieces.get(piece) {
+                    commands.entity(piece).insert(Unfaded {
+                        background: background.map(|c| c.0),
+                        border: border.copied(),
+                        text: text.map(|c| c.0),
+                        shadow: shadow.map(|s| s.color),
+                    });
+                }
+            }
+            way.noted = true;
+            continue;
+        }
+        let rect = Rect::from_center_size(at.translation, node.size);
+        let before = way.shown;
+        way.shown = if reach.covers(rect) > 0 {
+            MADE_WAY
+        } else {
+            (way.shown + dt / COME_BACK_SECS * (1.0 - MADE_WAY)).min(1.0)
+        };
+        if way.shown == 1.0 && before == 1.0 {
+            continue;
+        }
+        let k = way.shown;
+        let faded = |c: Color| c.with_alpha(c.alpha() * k);
+        for &piece in &family {
+            let Ok((background, border, text, shadow, image, unfaded, repainted)) =
+                pieces.get_mut(piece)
+            else {
+                continue;
+            };
+            let Some(unfaded) = unfaded.copied() else {
+                continue;
+            };
+            if let Some(mut background) = background {
+                let from = if repainted {
+                    background.0
+                } else {
+                    unfaded.background.unwrap_or(background.0)
+                };
+                background.0 = faded(from);
+            }
+            if let (Some(mut border), Some(from)) = (border, unfaded.border) {
+                *border = BorderColor {
+                    top: faded(from.top),
+                    right: faded(from.right),
+                    bottom: faded(from.bottom),
+                    left: faded(from.left),
+                };
+            }
+            if let Some(mut text) = text {
+                text.0 = if repainted {
+                    faded(text.0)
+                } else {
+                    faded(unfaded.text.unwrap_or(text.0))
+                };
+            }
+            if let (Some(mut shadow), Some(from)) = (shadow, unfaded.shadow) {
+                shadow.color = faded(from);
+            }
+            if let Some(mut image) = image {
+                // Icons are opaque; their tints are set elsewhere.
+                image.color = image.color.with_alpha(k);
+            }
+        }
     }
 }
 
@@ -849,17 +1040,29 @@ mod tests {
 
     #[test]
     fn the_ability_column_ends_above_the_blade() {
-        // Within the column's own width at the right edge, on the first
-        // canvas (the tightest: a wider one moves the blade no closer).
-        let width = (EDGE + WELL_SIZE + 1.0 + KEY_WIDTH) as i32;
+        // Within the column's own width at the right edge, on every canvas:
+        // at rest (the sway and the step only lower it) the weapon never
+        // reaches the column, so the column makes way only mid-swing.
+        let width = (EDGE + WELL_SIZE + 1.0 + KEY_WIDTH + 1.0) as i32;
         let bottom = ability_column_bottom();
-        for weapon in &WEAPONS {
-            let top = rest_top_at_right(weapon, width).unwrap_or(crate::screen::HEIGHT as i32);
-            assert!(
-                bottom + 4.0 < top as f32,
-                "{}: column to {bottom}, weapon from {top}",
-                weapon.name
-            );
+        for (w, h) in [
+            (960, 720),
+            (1920, 1080),
+            (2560, 1440),
+            (1366, 768),
+            (1440, 1080),
+            (2400, 1080),
+        ] {
+            let c = Canvas::for_window(w, h);
+            let canvas = Vec2::new(c.width as f32, c.height as f32);
+            for weapon in &WEAPONS {
+                let top = rest_top_at_right(weapon, canvas, width).unwrap_or(c.height as i32);
+                assert!(
+                    bottom + 4.0 < top as f32,
+                    "{} on {canvas}: column to {bottom}, weapon from {top}",
+                    weapon.name
+                );
+            }
         }
         // And short of the ground band on the shortest common canvas.
         let short = Canvas::for_window(1920, 1080);
@@ -867,10 +1070,17 @@ mod tests {
     }
 
     #[test]
+    fn the_auto_label_names_what_the_device_has() {
+        assert_eq!(auto_text(false), "AUTO: ANY KEY TO PLAY, H FOR KEYS");
+        // No pad button shows the keys: the label does not ask for one.
+        assert!(!auto_text(true).contains("KEYS"));
+    }
+
+    #[test]
     fn the_body_column_keeps_out_of_the_ground_band() {
-        // Gauges, gold, level and XP, the belt with its one item, and the
-        // weapon in hand.
-        let tall = WELL_SIZE + 3.0 + WELL_SIZE + 3.0 + 9.0 + 3.0 + 7.0 + 3.0 + GAUGE.1 + 2.0;
+        // Gauges, gold and level on their plates, the XP line, the belt with
+        // its one item, and the weapon in hand.
+        let tall = WELL_SIZE + 3.0 + WELL_SIZE + 3.0 + 13.0 + 3.0 + 10.0 + 3.0 + GAUGE.1 + 2.0;
         for (w, h) in [
             (960, 720),
             (1280, 720),

@@ -17,10 +17,12 @@
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
-use zrpg::weapon_view::WeaponView;
+use zrpg::weapon_view::{PSIONIC_FORM, SCEPTER, SWORD, WEAPONS, Weapon, WeaponView};
 use zrpg::{Frame, GameEvent, Run};
 use zrpg_core::dungeon::{GenParams, Slot, slot};
-use zrpg_core::{Command, Enemy, EnemyKind, EnemyState, Event, Facing, Floor, GridPos, Map, Theme};
+use zrpg_core::{
+    Command, Enemy, EnemyKind, EnemyState, Event, Facing, Floor, Gear, GridPos, Map, Theme,
+};
 
 /// Frames a second.
 const FPS: f32 = 60.0;
@@ -58,7 +60,8 @@ struct Take {
     floor: Floor,
     at: GridPos,
     facing: Facing,
-    scepter: bool,
+    /// What is in the right hand.
+    gear: Gear,
     foe: Option<Foe>,
     action: Action,
     /// Pictures, in frames from the action: from, to, every so many.
@@ -149,11 +152,17 @@ fn take(name: &str, floor: &Floor, action: Action, frames: (i32, i32, i32)) -> T
         floor: floor.clone(),
         at,
         facing,
-        scepter: false,
+        gear: SWORD.gear,
         foe: None,
         action,
         frames,
     }
+}
+
+/// The same take with `weapon` in hand.
+fn holding(mut take: Take, weapon: &Weapon) -> Take {
+    take.gear = weapon.gear;
+    take
 }
 
 fn takes(seed: u64) -> Vec<Take> {
@@ -161,89 +170,91 @@ fn takes(seed: u64) -> Vec<Take> {
     let ruins = zrpg_core::ruins::floor();
     let dream = zrpg_core::dream::floor(4);
     let mut out = Vec::new();
-    // Every attack, at the air, every frame from the press to rest.
-    for (weapon, attacks) in [
-        ("sword", &["forehand", "backhand", "chop", "thrust"][..]),
-        ("scepter", &["smash", "sweep"][..]),
-    ] {
-        for &name in attacks {
-            let mut t = take(
-                &format!("{weapon}-{name}"),
-                &crypt,
-                Action::Attack(name),
-                (-2, 48, 1),
-            );
-            t.scepter = weapon == "scepter";
-            out.push(t);
+    // Every attack of every weapon, at the air, every frame from the press
+    // to rest.
+    for weapon in &WEAPONS {
+        for attack in weapon.attacks {
+            out.push(holding(
+                take(
+                    &format!("{}-{}", weapon.name, attack.name),
+                    &crypt,
+                    Action::Attack(attack.name),
+                    (-2, 48, 1),
+                ),
+                weapon,
+            ));
         }
     }
-    for name in ["forehand", "backhand", "chop", "thrust"] {
+    // Every cut the psionic blade swings.
+    for attack in WEAPONS[PSIONIC_FORM].attacks {
         out.push(take(
-            &format!("blade-{name}"),
+            &format!("blade-{}", attack.name),
             &crypt,
-            Action::Blade(name),
+            Action::Blade(attack.name),
             (-2, 40, 1),
         ));
     }
     // The blade forms over the scepter, swings, and the scepter is back.
-    let mut blade = take(
-        "blade-over-scepter",
-        &crypt,
-        Action::Blade("forehand"),
-        (-32, 40, 4),
-    );
-    blade.scepter = true;
-    out.push(blade);
-    // Blows on a creature: a hit, a stagger, a kill; with each weapon.
-    for (weapon, scepter) in [("sword", false), ("scepter", true)] {
+    let first_cut = WEAPONS[PSIONIC_FORM].attacks[0].name;
+    out.push(holding(
+        take(
+            "blade-over-scepter",
+            &crypt,
+            Action::Blade(first_cut),
+            (-32, 40, 4),
+        ),
+        &SCEPTER,
+    ));
+    // Blows on a creature: a hit, a stagger, a kill; with each weapon's
+    // first attack.
+    for weapon in &WEAPONS {
         for (what, foe) in [
             ("hit", Foe::Still),
             ("stagger", Foe::WindingUp),
             ("kill", Foe::Frail),
         ] {
-            let name = if scepter { "smash" } else { "forehand" };
-            let mut t = take(
-                &format!("{what}-{weapon}"),
-                &crypt,
-                Action::Attack(name),
-                (-4, if what == "kill" { 80 } else { 40 }, 1),
+            let mut t = holding(
+                take(
+                    &format!("{what}-{}", weapon.name),
+                    &crypt,
+                    Action::Attack(weapon.attacks[0].name),
+                    (-4, if what == "kill" { 80 } else { 40 }, 1),
+                ),
+                weapon,
             );
-            t.scepter = scepter;
             t.foe = Some(foe);
             out.push(t);
         }
     }
     out.push(take("swap-to-scepter", &crypt, Action::Swap, (-2, 24, 1)));
-    let mut back = take("swap-to-sword", &crypt, Action::Swap, (-2, 24, 1));
-    back.scepter = true;
-    out.push(back);
+    out.push(holding(
+        take("swap-to-sword", &crypt, Action::Swap, (-2, 24, 1)),
+        &SCEPTER,
+    ));
     out.push(take("bow-shot", &crypt, Action::Shoot, (-2, 40, 1)));
-    // The scepter at rest and mid-swing in three places.
+    // Each weapon at rest and mid-swing (its last attack) in three places.
     for (place, floor) in [("crypt", &crypt), ("ruins", &ruins), ("dream", &dream)] {
-        let mut rest = take(
-            &format!("scepter-{place}-rest"),
-            floor,
-            Action::Rest,
-            (0, 0, 1),
-        );
-        rest.scepter = true;
-        out.push(rest);
-        let mut swing = take(
-            &format!("scepter-{place}-sweep"),
-            floor,
-            Action::Attack("sweep"),
-            (5, 7, 1),
-        );
-        swing.scepter = true;
-        out.push(swing);
-        let mut sword = take(
-            &format!("sword-{place}-rest"),
-            floor,
-            Action::Rest,
-            (0, 0, 1),
-        );
-        sword.scepter = false;
-        out.push(sword);
+        for weapon in &WEAPONS {
+            out.push(holding(
+                take(
+                    &format!("{}-{place}-rest", weapon.name),
+                    floor,
+                    Action::Rest,
+                    (0, 0, 1),
+                ),
+                weapon,
+            ));
+        }
+        let last = SCEPTER.attacks[SCEPTER.attacks.len() - 1];
+        out.push(holding(
+            take(
+                &format!("scepter-{place}-{}", last.name),
+                floor,
+                Action::Attack(last.name),
+                (5, 7, 1),
+            ),
+            &SCEPTER,
+        ));
     }
     out
 }
@@ -272,7 +283,7 @@ fn play(
         ACTION_AT
     };
     let action = (at * FPS) as i32;
-    let (name, foe, scepter) = (take.name.clone(), take.foe, take.scepter);
+    let (name, foe, gear) = (take.name.clone(), take.foe, take.gear);
     let ahead = take.at + take.facing;
     let mut out = Vec::new();
     if frame == 0 {
@@ -294,7 +305,7 @@ fn play(
             None => Vec::new(),
         };
         let kit = &mut run.player.equipment;
-        if (kit.get(zrpg_core::Slot::RightHand) == Some(zrpg_core::Gear::Scepter)) != scepter {
+        if kit.get(zrpg_core::Slot::RightHand) != Some(gear) {
             kit.swap_weapons();
         }
         info!("armory: {name} at {:?} facing {:?}", take.at, take.facing);

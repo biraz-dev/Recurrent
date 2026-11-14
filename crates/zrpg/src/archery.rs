@@ -136,14 +136,18 @@ fn shoot(
     publish(&mut buf, &mut writer);
 }
 
-/// Keep one missile for each flight in the core, where it has got to.
+/// Keep one missile for each flight in the core, where it has got to. An
+/// arrow shows once the bow is seen loosed (`weapon_view`), a moment after
+/// the core looses it, so the arrow on the string and the one in the air
+/// never show together.
 fn fly(
     mut commands: Commands,
     run: Res<Run>,
+    hands: Res<crate::weapon_view::WeaponView>,
     assets: Res<ArrowAssets>,
     ground: Res<GroundHeights>,
     arrows: Query<(Entity, &ArrowInFlight)>,
-    mut transforms: Query<&mut Transform, With<ArrowInFlight>>,
+    mut transforms: Query<(&mut Transform, &mut Visibility), With<ArrowInFlight>>,
 ) {
     for (entity, arrow) in &arrows {
         if !run.flights.iter().any(|f| f.id == arrow.0) {
@@ -151,7 +155,13 @@ fn fly(
         }
     }
     let eye = Look::of(&run.floor).eye_height - FLIGHT_DROP;
+    let loosed = !hands.drawing_the_bow();
     for f in &run.flights {
+        let seen = if matches!(f.missile, Missile::Arrow) && !loosed {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
         let (dx, dz) = f.dir.delta();
         let dir = Vec3::new(dx as f32, 0.0, dz as f32);
         let right = dir.cross(Vec3::Y);
@@ -179,12 +189,15 @@ fn fly(
             }
         }
         if let Some((entity, _)) = arrows.iter().find(|(_, a)| a.0 == f.id) {
-            if let Ok(mut t) = transforms.get_mut(entity) {
+            if let Ok((mut t, mut visibility)) = transforms.get_mut(entity) {
                 *t = place;
+                if *visibility != seen {
+                    *visibility = seen;
+                }
             }
             continue;
         }
-        let mut flying = commands.spawn((ArrowInFlight(f.id), place, Visibility::default()));
+        let mut flying = commands.spawn((ArrowInFlight(f.id), place, seen));
         match f.missile {
             Missile::Arrow => {}
             Missile::Hammer => {

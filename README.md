@@ -153,7 +153,7 @@ and torch icons) is placeholder pixel art from
 ## Archery
 
 Press V (gamepad: X) to loose an arrow down your line of sight: the weapon
-in your hand drops away while you draw and loose, and comes back up after.
+in your hand is put away while you draw and loose, and comes back up after.
 The arrow really flies (fourteen cells a second, up to eight cells), so a
 creature can step
 into its path or out of it, and it strikes the first one it meets for 3 to

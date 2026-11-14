@@ -339,6 +339,7 @@ fn show(
     sheet: Res<Sheet>,
     run: Res<Run>,
     canvas: Res<crate::screen::Canvas>,
+    pad: Res<crate::controls::PadInUse>,
     icons: Option<Res<Icons>>,
     mut root: Query<&mut Visibility, Or<(With<Root>, With<Surround>)>>,
     mut page: Query<&mut Node, (With<Root>, Without<Cursor>)>,
@@ -425,9 +426,13 @@ fn show(
             gear.map_or("Empty".to_string(), |g| g.name().to_string())
         } else if is_text {
             let about = gear.map_or("Nothing worn here yet.", |g| g.description());
-            // In the right hand: what T changes it for.
+            // In the right hand: what its key (T, or the pad's) changes
+            // it for.
             match kit.spare().filter(|_| slot == Slot::RightHand) {
-                Some(spare) => format!("{about}\n\nT  CHANGE FOR\n{}", spare.name()),
+                Some(spare) => {
+                    let key = crate::controls::hint(crate::input::Action::Swap, pad.0);
+                    format!("{about}\n\n{key}  CHANGE FOR\n{}", spare.name())
+                }
                 None => about.to_string(),
             }
         } else {
