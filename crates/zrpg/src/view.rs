@@ -5,7 +5,10 @@
 //! A tap glides one cell, easing in and out. Holding the key walks on at a
 //! steady pace: the first step eases in, the steps between keep their speed
 //! from cell to cell, and the last eases out when the key is let go or the
-//! way on is blocked. Turns always ease in and out.
+//! way on is blocked. A walk needs a third of a cell to stop gently, so one
+//! let go nearer its cell than that walks on into the next and stops there
+//! (not onto the stairs, nor when another press waits to be made where it
+//! is). Turns always ease in and out.
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
@@ -25,8 +28,18 @@ const STEP_SECS: f32 = 0.16;
 /// A held walk's steady pace, in cells per second: a cell a step.
 const PACE: f32 = 1.0 / STEP_SECS;
 /// A press held this long is a walk, not a tap: its step stops easing out
-/// and keeps the pace into the next.
-const HOLD_SECS: f32 = 0.06;
+/// and keeps the pace into the next. So is one still held on its step's
+/// last frame, however long the frames. Anything shorter is a tap: one
+/// cell, a pure smoothstep.
+const HOLD_SECS: f32 = 0.15;
+/// From its pace, a walk stops in no less than this much of a cell, so it
+/// never brakes harder than [`BRAKE`]. Let go nearer its cell, it walks on
+/// into the next and stops there instead.
+const STOP_ROOM: f32 = 1.0 / 3.0;
+/// The hardest a walk brakes, in cells per second per second: from the
+/// pace to rest in [`STOP_ROOM`]. Gentle enough that even at 30 frames a
+/// second no frame moves a third of the pace less than the one before.
+const BRAKE: f32 = PACE * PACE / (2.0 * STOP_ROOM);
 const TURN_SECS: f32 = 0.13;
 const BUMP_SECS: f32 = 0.14;
 const BUMP_DEPTH: f32 = 0.08;
@@ -111,14 +124,17 @@ enum Motion {
 }
 
 /// The step being walked: the command that gave it, where it leads and
-/// which way, whether a held key gave it (a fresh press may yet be a tap),
-/// and seconds since it began.
+/// which way, whether it is part of a walk (a held key gave it, or it goes
+/// on from a step at the pace; a fresh press may yet be a tap), whether it
+/// was let go too near its cell to stop there (so it keeps the pace into
+/// the next cell, to stop there), and seconds since it began.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Stride {
     cmd: Command,
     to: GridPos,
     dir: Facing,
     held: bool,
+    coast: bool,
     age: f32,
 }
 
@@ -254,11 +270,23 @@ impl Animator {
         }
     }
 
+    /// Is there room left in the glide to stop by its end without braking
+    /// harder than [`BRAKE`]?
+    fn room_to_stop(&self) -> bool {
+        let Motion::Glide { to, .. } = self.motion else {
+            return true;
+        };
+        let u = self.speed();
+        2.0 * BRAKE * self.pose().pos.distance(to.pos) >= u * u
+    }
+
     /// Keep gliding to the same pose, from where and how fast it is now,
     /// but arrive at speed `u1`. Walking on keeps to the time left, so the
-    /// steps stay a step apart. Stopping brakes as gently as it can without
-    /// first speeding up (1.5 to 3 times the distance over the speed); a
-    /// step barely under way eases in and out in the time left, like a tap.
+    /// steps stay a step apart, unless that would first slow below both
+    /// speeds: then it changes speed evenly and arrives sooner. Stopping
+    /// brakes as soon as it can without first speeding up or braking harder
+    /// than [`BRAKE`] (see [`brake_secs`]); a step barely under way eases in
+    /// and out in the time left, like a tap.
     fn retarget(&mut self, u1: f32) {
         let Motion::Glide { to, .. } = self.motion else {
             return;
@@ -269,10 +297,12 @@ impl Animator {
         if left <= 1e-4 || d <= 1e-5 {
             return;
         }
-        let duration = if u1 > 0.0 || u0 * 2.0 * left < d {
+        let duration = if u1 > 0.0 {
+            left.min(2.0 * d / (u0 + u1))
+        } else if u0 * 2.0 * left < d {
             left
         } else {
-            left.clamp(1.5 * d / u0, 3.0 * d / u0)
+            brake_secs(d, u0)
         };
         self.motion = Motion::Glide {
             from: here,
@@ -287,6 +317,27 @@ impl Animator {
 
 fn ease(t: f32) -> f32 {
     glide(t, 0.0, 0.0)
+}
+
+/// How long a glide takes to stop from `u0` (cells per second) in `d`
+/// cells: as soon as it can without first speeding up or braking harder
+/// than [`BRAKE`]. With too little room for that, it brakes evenly, as
+/// gently as the room allows.
+fn brake_secs(d: f32, u0: f32) -> f32 {
+    // Leaving at `v` lengths per duration and arriving at rest, a glide
+    // takes T = v d / u0. From v = 1.5 (the soonest that doesn't first speed
+    // up) to 2 (braking evenly, the gentlest any stop in `d` can be), it
+    // brakes hardest at its end, (6 - 2v) d / T^2: take the least v whose
+    // hardest is no harder than BRAKE.
+    let k = BRAKE * d / (u0 * u0);
+    let v = if k >= 4.0 / 3.0 {
+        1.5
+    } else if k <= 0.5 {
+        2.0
+    } else {
+        ((1.0 + 6.0 * k).sqrt() - 1.0) / k
+    };
+    v * d / u0
 }
 
 /// From 0 to 1 as `t` goes from 0 to 1, leaving at speed `v0` and arriving
@@ -381,6 +432,19 @@ fn way_on(game: &Game, at: GridPos, dir: Facing) -> bool {
         && game.enemy_at(at + dir).is_none()
 }
 
+/// Can a walk let go too near its cell to stop there walk on into the next
+/// cell instead, and stop there? Only a walk (a tap stops where it was
+/// going), with no other press waiting or key held (a turn at a junction
+/// is made at the junction), the way on open and not onto the stairs
+/// (which would take them unasked).
+fn can_coast(game: &Game, stride: &Stride, queued: Option<Command>, actions: &Actions) -> bool {
+    stride.held
+        && queued.is_none()
+        && held_move(actions).is_none()
+        && way_on(game, stride.to, stride.dir)
+        && game.floor.map.get(stride.to + stride.dir) != Tile::StairsDown
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn drive_player(
     time: Res<Time>,
@@ -418,13 +482,14 @@ pub(crate) fn drive_player(
         stride.age += dt;
     }
     // A motion ending now hands its overshoot, and the speed it arrives at,
-    // to a held step that follows at once, so a walk never stalls a frame.
-    let (mut carry, mut arriving) = (0.0, 0.0);
+    // to a step the same way that follows at once, so a walk never stalls a
+    // frame.
+    let (mut carry, mut arriving, mut ended) = (0.0, 0.0, None);
     if anim.busy() && anim.elapsed >= anim.duration {
         carry = anim.elapsed - anim.duration;
         arriving = anim.arriving();
+        ended = anim.stride.take();
         anim.motion = Motion::Idle;
-        anim.stride = None;
     }
 
     // Standing on the stairs takes them: a step onto them, a run resumed
@@ -471,12 +536,18 @@ pub(crate) fn drive_player(
     }
 
     if !anim.busy() {
-        // Holding a direction keeps walking; the bot presses its own keys.
-        let next = anim
-            .queued
-            .take()
+        // Holding a direction keeps walking; a walk let go too late to stop
+        // on the cell it reached walks on into the next; the bot presses its
+        // own keys.
+        let queued = anim.queued.take();
+        let next = queued
             .map(|c| (c, false))
             .or_else(|| held_move(&actions).map(|c| (c, true)))
+            .or_else(|| {
+                ended
+                    .filter(|s| arriving > 0.0 && can_coast(&run, s, queued, &actions))
+                    .map(|s| (s.cmd, true))
+            })
             .or_else(|| {
                 Action::ALL
                     .into_iter()
@@ -485,11 +556,16 @@ pub(crate) fn drive_player(
                     .map(|c| (c, false))
             });
         if let Some((cmd, from_hold)) = next {
+            // Only a step the same way goes on at the pace.
+            let pace = match ended {
+                Some(s) if s.cmd == cmd => arriving,
+                _ => 0.0,
+            };
             let first = buf.len();
             run.apply(cmd, &mut buf);
-            if start_motion(&mut anim, cmd, &buf[first..], from_hold, arriving) {
+            if start_motion(&mut anim, cmd, &buf[first..], from_hold, pace) {
                 // Planned from its start, then caught up by the overshoot.
-                plan_stride(&mut anim, &actions, &run);
+                plan_stride(&mut anim, &actions, &run, dt);
                 anim.elapsed = carry;
             }
             // A held walk into a wall or a creature stays calm: nothing to
@@ -503,31 +579,41 @@ pub(crate) fn drive_player(
             }
         }
     }
-    plan_stride(&mut anim, &actions, &run);
+    plan_stride(&mut anim, &actions, &run, dt);
     publish(&mut buf, &mut writer);
 }
 
 /// How the step under way arrives: still at the walking pace while its key
-/// is held, nothing else waits and the way on is open (a fresh press counts
-/// once held for `HOLD_SECS`, so a tap stays a tap); otherwise easing into
-/// its cell.
-fn plan_stride(anim: &mut Animator, actions: &Actions, game: &Game) {
-    let Some(stride) = anim.stride else {
+/// is held (or pressed again), nothing else waits and the way on is open (a
+/// fresh press counts once held for `HOLD_SECS`, or on its step's last
+/// frame, judged by this one's length `dt`, so a tap stays a tap);
+/// otherwise easing into its cell. A walk let go too near its cell to stop
+/// there gently keeps the pace instead, to walk on into the next cell and
+/// stop there, if it can ([`can_coast`]).
+fn plan_stride(anim: &mut Animator, actions: &Actions, game: &Game, dt: f32) {
+    let Some(mut stride) = anim.stride else {
         return;
     };
-    let walking = held_move(actions) == Some(stride.cmd)
-        && anim.queued.is_none()
-        && (stride.held || stride.age >= HOLD_SECS)
+    let queued = anim.queued;
+    let again = queued == Some(stride.cmd);
+    let last_frame = anim.elapsed + dt >= anim.duration;
+    let walking = (again || (queued.is_none() && held_move(actions) == Some(stride.cmd)))
+        && (stride.held || stride.age >= HOLD_SECS || last_frame)
         && way_on(game, stride.to, stride.dir);
-    let u1 = if walking { PACE } else { 0.0 };
+    stride.coast = !walking
+        && anim.arriving() > 0.0
+        && (stride.coast || !anim.room_to_stop())
+        && can_coast(game, &stride, queued, actions);
+    anim.stride = Some(stride);
+    let u1 = if walking || stride.coast { PACE } else { 0.0 };
     if anim.arriving() != u1 {
         anim.retarget(u1);
     }
 }
 
-/// Start the motion `cmd` led to, given the speed the motion that just
-/// ended arrived at. True when it goes on from that one at its pace: a
-/// held walk's next step.
+/// Start the motion `cmd` led to, given the speed it goes on at from the
+/// step that just ended (0 for anything but a step the same way). True when
+/// it goes on at that pace: a walk's next step.
 fn start_motion(
     anim: &mut Animator,
     cmd: Command,
@@ -549,23 +635,23 @@ fn start_motion(
                     yaw: from.yaw,
                 };
                 anim.rest = to;
-                // A held walk goes on at its pace from the cell it just
-                // reached (`plan_stride` decides whether it stops there);
-                // anything else starts and ends at rest.
-                chained = from_hold && arriving > 0.0;
-                let pace = if chained { arriving } else { 0.0 };
+                // A walk goes on at its pace from the cell it just reached
+                // (`plan_stride` decides whether it stops there); anything
+                // else starts and ends at rest.
+                chained = arriving > 0.0;
                 let glide = Motion::Glide {
                     from,
                     to,
-                    u0: pace,
-                    u1: pace,
+                    u0: arriving,
+                    u1: arriving,
                 };
                 anim.start(glide, STEP_SECS);
                 anim.stride = Some(Stride {
                     cmd,
                     to: cell + dir,
                     dir,
-                    held: from_hold,
+                    held: from_hold || chained,
+                    coast: false,
                     age: 0.0,
                 });
             }
@@ -692,35 +778,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn retargeting_keeps_the_camera_where_and_as_fast_as_it_was() {
-        let mut anim = Animator::new(Pose::default(), (0, 1));
-        let to = Pose {
-            pos: Vec3::X,
-            yaw: 0.0,
-        };
-        let glide = Motion::Glide {
-            from: Pose::default(),
-            to,
-            u0: 0.0,
-            u1: 0.0,
-        };
-        anim.start(glide, STEP_SECS);
-        anim.elapsed = 0.07;
-        let (at, speed) = (anim.pose().pos, anim.speed());
-        anim.retarget(PACE);
-        assert!(anim.pose().pos.distance(at) < 1e-5);
-        assert!((anim.speed() - speed).abs() < 1e-3);
-        // It still gets there when it would have, now at the walking pace.
-        assert!((anim.duration - (STEP_SECS - 0.07)).abs() < 1e-6);
-        anim.elapsed = anim.duration;
-        assert!(anim.pose().pos.distance(to.pos) < 1e-5);
-        assert!((anim.speed() - PACE).abs() < 1e-3);
-    }
-
-    #[test]
-    fn stopping_a_walk_brakes_without_a_surge() {
-        // Half way through a step at the walking pace, the key is let go.
+    /// A step one cell along x at speed `u` (0 for a tap's), `elapsed`
+    /// seconds in.
+    fn step_along_x(u: f32, elapsed: f32) -> Animator {
         let mut anim = Animator::new(Pose::default(), (0, 1));
         let glide = Motion::Glide {
             from: Pose::default(),
@@ -728,27 +788,69 @@ mod tests {
                 pos: Vec3::X,
                 yaw: 0.0,
             },
-            u0: PACE,
-            u1: PACE,
+            u0: u,
+            u1: u,
         };
         anim.start(glide, STEP_SECS);
-        anim.elapsed = STEP_SECS / 2.0;
-        let at = anim.pose().pos;
-        anim.retarget(0.0);
-        assert!(anim.pose().pos.distance(at) < 1e-5);
-        assert!((anim.speed() - PACE).abs() < 1e-3, "no jolt");
-        // Slower every moment, never faster, until it rests on the cell.
-        let mut last = anim.speed();
-        let n = 50;
-        let total = anim.duration;
-        for i in 1..=n {
-            anim.elapsed = total * i as f32 / n as f32;
-            let speed = anim.speed();
-            assert!(speed <= last + 1e-4, "sped up to {speed}");
-            last = speed;
+        anim.elapsed = elapsed;
+        anim
+    }
+
+    #[test]
+    fn retargeting_keeps_the_camera_where_and_as_fast_as_it_was() {
+        // A tap found to be a walk: half way, or almost there and slowing.
+        for elapsed in [0.07, HOLD_SECS] {
+            let mut anim = step_along_x(0.0, elapsed);
+            let (at, speed) = (anim.pose().pos, anim.speed());
+            anim.retarget(PACE);
+            assert!(anim.pose().pos.distance(at) < 1e-5);
+            assert!((anim.speed() - speed).abs() < 1e-3);
+            // It gets there no later than it would have, now at the walking
+            // pace, changing speed evenly: never slower than both on the way
+            // (nor backing up).
+            assert!(anim.duration <= STEP_SECS - elapsed + 1e-6);
+            let total = anim.duration;
+            for i in 0..=20 {
+                anim.elapsed = total * i as f32 / 20.0;
+                assert!(anim.speed() >= speed.min(PACE) - 1e-3, "at {elapsed}");
+            }
+            assert!(anim.pose().pos.distance(Vec3::X) < 1e-5);
+            assert!((anim.speed() - PACE).abs() < 1e-3);
         }
-        assert!(last.abs() < 1e-3);
-        assert!(anim.pose().pos.distance(Vec3::X) < 1e-5);
+    }
+
+    #[test]
+    fn stopping_a_walk_brakes_without_a_surge() {
+        // The key is let go half way through a step at the walking pace,
+        // then only a tenth of a cell before it ends.
+        for left in [0.5, 0.1] {
+            let mut anim = step_along_x(PACE, STEP_SECS * (1.0 - left));
+            let at = anim.pose().pos;
+            assert_eq!(anim.room_to_stop(), left >= STOP_ROOM);
+            anim.retarget(0.0);
+            assert!(anim.pose().pos.distance(at) < 1e-5);
+            assert!((anim.speed() - PACE).abs() < 1e-3, "no jolt");
+            // Slower every moment, never faster, until it rests on the cell;
+            // with room, never harder than BRAKE; without, evenly.
+            let n = 50;
+            let total = anim.duration;
+            let step = total / n as f32;
+            let limit = if left >= STOP_ROOM {
+                BRAKE
+            } else {
+                PACE * PACE / (2.0 * left)
+            };
+            let mut last = anim.speed();
+            for i in 1..=n {
+                anim.elapsed = step * i as f32;
+                let speed = anim.speed();
+                assert!(speed <= last + 1e-4, "sped up to {speed}");
+                assert!(last - speed <= limit * step * 1.01 + 1e-3, "braked hard");
+                last = speed;
+            }
+            assert!(last.abs() < 1e-3);
+            assert!(anim.pose().pos.distance(Vec3::X) < 1e-5);
+        }
     }
 
     fn view_x(app: &mut App) -> f32 {
@@ -776,46 +878,165 @@ mod tests {
 
     #[test]
     fn a_held_walk_glides_at_a_steady_pace() {
-        for fps in [60.0, 144.0] {
-            // Let go part-way through a step, not on a cell.
-            let (xs, released) = walk(fps, 1.03);
+        for fps in [30.0, 60.0, 144.0] {
             let dt = 1.0 / fps;
-            let pace = PACE * dt;
-            let moves: Vec<f32> = xs.windows(2).map(|w| w[1] - w[0]).collect();
-            // After the first step, until the key is let go, every frame
-            // moves the same distance: no stop-start at the cells.
-            let first_step = (STEP_SECS / dt).ceil() as usize + 1;
-            for (i, &m) in moves[first_step..released].iter().enumerate() {
+            // Let go on every frame of a whole step, well into the walk.
+            let frames = (STEP_SECS / dt).ceil() as usize + 1;
+            for k in 0..frames {
+                let held = 0.96 + k as f32 * dt;
+                let (xs, released) = walk(fps, held);
+                let moves: Vec<f32> = xs.windows(2).map(|w| (w[1] - w[0]) / (PACE * dt)).collect();
+                // After the first step, until the key is let go, every frame
+                // moves the same distance: no stop-start at the cells.
+                let first_step = (STEP_SECS / dt).ceil() as usize + 1;
+                for (i, &m) in moves[first_step..released].iter().enumerate() {
+                    assert!(
+                        (m - 1.0).abs() < 0.1,
+                        "{fps} fps, frame {}: moved {m:.3} of the pace",
+                        first_step + i,
+                    );
+                }
+                // Then it eases out to rest on a cell, frame by frame from
+                // the last one held: never faster, never stopping short (no
+                // frame 0.4 of the pace slower than the one before), in a
+                // third of a cell or more from where the key was found let
+                // go (walking on into the next cell if that was nearer one),
+                // and in a third of a second at most.
+                let rest = *xs.last().unwrap();
+                assert!((rest - 0.5).fract().abs() < 1e-3, "rests at {rest}");
+                for w in moves[released - 1..].windows(2) {
+                    assert!(
+                        w[1] <= w[0] + 1e-4,
+                        "{fps} fps, {held}: sped up while stopping"
+                    );
+                    assert!(w[0] - w[1] < 0.4, "{fps} fps, {held}: stopped short");
+                }
+                let stop = rest - xs[released + 1];
                 assert!(
-                    (m / pace - 1.0).abs() < 0.1,
-                    "{fps} fps, frame {}: moved {:.3} of the pace",
-                    first_step + i,
-                    m / pace
+                    (STOP_ROOM - 1e-3..1.0 + STOP_ROOM + 1e-3).contains(&stop),
+                    "{fps} fps, {held}: stopped {stop} on"
                 );
-            }
-            // Then it eases out, slowing frame by frame to rest on a cell.
-            let rest = *xs.last().unwrap();
-            assert!((rest - 0.5).fract().abs() < 1e-3, "rests at {rest}");
-            for w in moves[released..].windows(2) {
-                assert!(w[1] <= w[0] + 1e-5, "{fps} fps: sped up while stopping");
-                assert!(w[0] - w[1] < 0.4 * pace, "{fps} fps: stopped short");
+                let still = moves[released..].iter().position(|m| m.abs() < 1e-6);
+                assert!(
+                    still.is_some_and(|f| f as f32 * dt <= 1.0 / 3.0 + 1e-3),
+                    "{fps} fps, {held}: still after {still:?} frames"
+                );
             }
         }
     }
 
     #[test]
     fn a_tap_still_eases_in_and_out() {
-        let mut app = testing::app(testing::corridor(10));
-        let start = view_x(&mut app);
-        testing::frame(&mut app, &[Action::Forward]);
-        let mut xs = vec![view_x(&mut app)];
-        for _ in 0..12 {
-            testing::frame(&mut app, &[]);
-            xs.push(view_x(&mut app));
+        // However long it is held, a press shorter than a step is a tap: one
+        // cell, exactly the smoothstep it always was.
+        for fps in [30.0, 60.0, 144.0] {
+            let dt = 1.0 / fps;
+            for held in 1..=(STEP_SECS / dt) as usize {
+                let mut app = testing::app(testing::corridor(10));
+                let start = view_x(&mut app);
+                let mut xs = vec![];
+                for k in 0..(0.4 / dt) as usize {
+                    let keys: &[Action] = if k < held { &[Action::Forward] } else { &[] };
+                    testing::frame_of(&mut app, keys, dt);
+                    xs.push(view_x(&mut app) - start);
+                }
+                for (k, &x) in xs.iter().enumerate() {
+                    let t = (k as f32 * dt / STEP_SECS).min(1.0);
+                    assert!(
+                        (x - ease(t)).abs() < 1e-4,
+                        "{fps} fps, {held} held, frame {k}: {x}"
+                    );
+                }
+            }
         }
-        for (k, &x) in xs.iter().enumerate() {
-            let t = (k as f32 * testing::DT / STEP_SECS).min(1.0);
-            assert!((x - start - ease(t)).abs() < 1e-4, "frame {k}: {x}");
+    }
+
+    /// Walk the corridor along `g` at 60 fps until the camera is less than
+    /// `before` short of cell `x`, the player already there; then `then`,
+    /// for one frame, and nothing until all is still.
+    fn walk_up_to(g: Game, x: i32, before: f32, then: &[Action]) -> App {
+        let mut app = testing::app(g);
+        let reached = (0..200).any(|_| {
+            testing::frame(&mut app, &[Action::Forward]);
+            let there = app.world().resource::<Run>().player.pos.x == x;
+            there && view_x(&mut app) > x as f32 + 0.5 - before
+        });
+        assert!(reached, "never came within {before} of cell {x}");
+        testing::frame(&mut app, then);
+        testing::run_for(&mut app, &[], 1.0);
+        app
+    }
+
+    #[test]
+    fn a_walk_let_go_late_walks_on_a_cell_but_never_onto_the_stairs() {
+        // Let go a tenth of a cell before cell 5: on to cell 6 and stop.
+        let app = &mut walk_up_to(testing::corridor(10), 5, 0.1, &[]);
+        assert_eq!(app.world().resource::<Run>().player.pos, GridPos::new(6, 1));
+        assert!((view_x(app) - 6.5).abs() < 1e-4);
+        // The same with the stairs on cell 6: it stops on 5 instead.
+        let app = &mut walk_up_to(testing::corridor(6), 5, 0.1, &[]);
+        let run = app.world().resource::<Run>();
+        assert_eq!((run.depth, run.player.pos), (1, GridPos::new(5, 1)));
+        assert!((view_x(app) - 5.5).abs() < 1e-4);
+        // Let go half a cell before: it stops on that cell.
+        let app = &mut walk_up_to(testing::corridor(10), 5, 0.5, &[]);
+        assert_eq!(app.world().resource::<Run>().player.pos, GridPos::new(5, 1));
+    }
+
+    #[test]
+    fn only_a_walk_with_nothing_else_asked_of_it_walks_on_to_stop() {
+        let mut g = testing::corridor(10);
+        let to = |x, held| Stride {
+            cmd: Command::Step(Step::Forward),
+            to: GridPos::new(x, 1),
+            dir: Facing::East,
+            held,
+            coast: false,
+            age: 0.0,
+        };
+        let idle = Actions::default();
+        assert!(can_coast(&g, &to(5, true), None, &idle));
+        assert!(!can_coast(&g, &to(5, false), None, &idle), "a tap");
+        let turn = Some(Command::Turn(Turn::Right));
+        assert!(!can_coast(&g, &to(5, true), turn, &idle), "a turn waits");
+        let mut strafing = Actions::default();
+        strafing.hold(&[Action::StrafeLeft]);
+        assert!(!can_coast(&g, &to(5, true), None, &strafing), "a key held");
+        assert!(!can_coast(&g, &to(9, true), None, &idle), "onto the stairs");
+        assert!(!can_coast(&g, &to(10, true), None, &idle), "past them");
+        g.enemies.push(zrpg_core::Enemy::new(1, GridPos::new(6, 1)));
+        assert!(!can_coast(&g, &to(5, true), None, &idle), "into a creature");
+    }
+
+    #[test]
+    fn a_turn_pressed_late_in_a_walk_is_made_where_the_walk_was_going() {
+        // A side passage south of cell 5, the turn pressed (Forward let go)
+        // a tenth of a cell before reaching it.
+        let mut g = testing::corridor(10);
+        g.floor.map.set(GridPos::new(5, 2), Tile::Floor);
+        let app = walk_up_to(g, 5, 0.1, &[Action::TurnRight]);
+        let run = app.world().resource::<Run>();
+        assert_eq!(
+            (run.player.pos, run.player.facing),
+            (GridPos::new(5, 1), Facing::South)
+        );
+    }
+
+    #[test]
+    fn pressed_again_while_stopping_a_walk_walks_on_without_stopping() {
+        let mut app = testing::app(testing::corridor(40));
+        testing::run_for(&mut app, &[Action::Forward], 1.03);
+        testing::run_for(&mut app, &[], 2.0 * testing::DT);
+        let mut last = view_x(&mut app);
+        for k in 0..30 {
+            testing::frame(&mut app, &[Action::Forward]);
+            let x = view_x(&mut app);
+            let moved = (x - last) / (PACE * testing::DT);
+            assert!(moved > 0.6, "frame {k}: moved {moved:.2} of the pace");
+            if k > 20 {
+                assert!((moved - 1.0).abs() < 0.01, "back at the pace");
+            }
+            last = x;
         }
     }
 

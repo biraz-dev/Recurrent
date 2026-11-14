@@ -52,8 +52,10 @@ See [docs/PLATFORMS.md](docs/PLATFORMS.md) for web and Android details and
 | Pause / resume | Esc              | Start resumes        |
 | Restart (new seed) | R twice (once, or Attack, when dead) | Select / Back, twice |
 
-Hold a direction to keep walking; hold Attack to keep swinging. Taps made
-mid-step are buffered. The world holds still while the full map, the
+Hold a direction to keep walking; hold Attack to keep swinging. Let go and
+the walk glides to a stop on the cell ahead, or on the one after if you let
+go just before reaching a cell. Taps move one cell and are buffered when
+made mid-step. The world holds still while the full map, the
 equipment screen or a level-up is up, and when you pause; losing the window
 (or hiding the browser tab) pauses too. Esc also closes the equipment
 screen and the full map.
