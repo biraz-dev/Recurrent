@@ -1,0 +1,64 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T16:59:27+00:00",
+ "api_created": 1794675521,
+ "request_id": "req_0d8b7c70b0384c1ba53ac436435bd1c1",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "mainline_instructions": "Call the image tool once. Its prompt is the user's text, passed on as written: do not summarise, reorder or reword it, and add nothing to it, above all no genre, game, studio, artist or franchise names or labels.",
+ "response_id": "resp_0c05c9effc2ea0ce006af89341d7d887d1b30990be12c46082",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1024x1024",
+ "quality": "high",
+ "background": "opaque",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Hand-painted pixel art texture: a flat material swatch of an old burial-crypt floor paved with small, thick, bevelled limestone flagstones, seen from exactly straight above (a plan view: no perspective, no walls, no frame). The picture is only the floor surface, filling the whole image edge to edge.\n\nPaving: about forty flagstones in the image, roughly six across and six or seven down, laid in loose staggered rows like old church paving: mostly squarish and short oblong stones, each between one eighth and one quarter of the image wide, with a few half-size closers. Joints staggered from row to row (not a regular grid, not a checkerboard); rows of slightly different heights. Each stone clearly its own, cushioned and worn at its corners, so it could be counted.\n\nEach flagstone is modelled as a raised, cushion-faced block lit from the upper left: a crisp pale highlight two pixels wide along its top and left edges, a flat face, and a dark shaded edge along its bottom and right; rounded worn corners. The stones differ plainly in value: about half a mid lavender-grey, ten or so darker slate-violet, eight or so paler and a little warmer, like bone. Joints wide and deep, violet-black, some packed with dark earth, a few with a short tuft of dull grey-green moss. Wear, on about a third of the stones: a crack right across, a chipped corner, a shallow chisel-pitted face, a faint dark stain; the rest plain. No two neighbouring stones alike.\n\nThe texture tiles seamlessly in both directions: stones cut by the left edge continue exactly at the right edge, and stones cut by the top edge continue exactly at the bottom edge.\n\nStyle: as if painted by hand at a small size and enlarged: chunky visible square pixels, crisp edges, flat painterly planes of colour with a few deliberate brush marks per stone; no speckle, no noise, no grain, no dithering, no smooth gradients, no blur, no soft haze. About 24 colours in the whole image: a ramp of lavender-greys from pale bone to deep violet shadow, a few blue-greys, a couple of muted warm greys, two dull lichen greens. Even, neutral light across the whole image: no light pool, no vignette, no dark corners, the same brightness at every edge. No text, letters, numerals, glyphs, symbols, carvings, emblems or objects. The reference image shows the wall this floor lies under: take its stone colours and its paint handling only; do not copy its layout.",
+ "references": [
+  {
+   "path": "art/generated/stage-crypt-wall/stage-crypt-wall-20261114-150945-1.png",
+   "sha256": "99b9139a8407285dae4ff2408fbfdae5d436bde13832fb02162fafe5e5366cb2",
+   "size": [
+    1536,
+    1024
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/stage-crypt-floor2/stage-crypt-floor2-20261114-165840-1.png",
+   "sha256": "e9cd329947f1eb02081280691c89225e6194e63c9172538b6f146b9f189b3233",
+   "size": [
+    1024,
+    1024
+   ],
+   "revised_prompt": "Hand-painted pixel art texture: a flat material swatch of an old burial-crypt floor paved with small, thick, bevelled limestone flagstones, seen from exactly straight above (a plan view: no perspective, no walls, no frame). The picture is only the floor surface, filling the whole image edge to edge.\n\nPaving: about forty flagstones in the image, roughly six across and six or seven down, laid in loose staggered rows like old church paving: mostly squarish and short oblong stones, each between one eighth and one quarter of the image wide, with a few half-size closers. Joints staggered from row to row (not a regular grid, not a checkerboard); rows of slightly different heights. Each stone clearly its own, cushioned and worn at its corners, so it could be counted.\n\nEach flagstone is modelled as a raised, cushion-faced block lit from the upper left: a crisp pale highlight two pixels wide along its top and left edges, a flat face, and a dark shaded edge along its bottom and right; rounded worn corners. The stones differ plainly in value: about half a mid lavender-grey, ten or so darker slate-violet, eight or so paler and a little warmer, like bone. Joints wide and deep, violet-black, some packed with dark earth, a few with a short tuft of dull grey-green moss. Wear, on about a third of the stones: a crack right across, a chipped corner, a shallow chisel-pitted face, a faint dark stain; the rest plain. No two neighbouring stones alike.\n\nThe texture tiles seamlessly in both directions: stones cut by the left edge continue exactly at the right edge, and stones cut by the top edge continue exactly at the bottom edge.\n\nStyle: as if painted by hand at a small size and enlarged: chunky visible square pixels, crisp edges, flat painterly planes of colour with a few deliberate brush marks per stone; no speckle, no noise, no grain, no dithering, no smooth gradients, no blur, no soft haze. About 24 colours in the whole image: a ramp of lavender-greys from pale bone to deep violet shadow, a few blue-greys, a couple of muted warm greys, two dull lichen greens. Even, neutral light across the whole image: no light pool, no vignette, no dark corners, the same brightness at every edge. No text, letters, numerals, glyphs, symbols, carvings, emblems or objects. The reference image shows the wall this floor lies under: take its stone colours and its paint handling only; do not copy its layout."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 4602,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cache_write_tokens_details": {
+    "ttl_12h_tokens": 0,
+    "ttl_30m_tokens": 0
+   },
+   "cached_tokens": 0
+  },
+  "output_tokens": 573,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 5175
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 46.7
+}

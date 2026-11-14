@@ -28,9 +28,9 @@ wall and ground), and writes:
                                                 one-off patch)
     crates/zrpg/src/stage_kits.rs               the table (generated; do not edit)
 
-The crypt is the exception: its wall, floor and ceiling were painted for it
-and tools/make_crypt_stage.py reduces them (with its kit's dressed stone and
-panel, calmed, and its arch) to crates/zrpg/assets/stages/crypt-catacombs/.
+The crypt is the exception: its wall, floor, ceiling and grave slab were
+painted for it and tools/make_crypt_stage.py reduces them (and draws its
+dressed stone and its arch) to crates/zrpg/assets/stages/crypt-catacombs/.
 Those files are read here as they stand, for the table and the gains; run
 that tool first.
 
