@@ -23,6 +23,9 @@ scripts/build-android.sh            # APK (needs the Android SDK + NDK)
 ```
 
 On the web, `?seed=42` and `?auto` in the page URL do the same as the flags.
+Every push to the default branch that passes the tests publishes the web
+build to GitHub Pages (CI's `pages` job), at the organisation's Pages
+address followed by `/Recurant/`.
 See [docs/PLATFORMS.md](docs/PLATFORMS.md) for web and Android details and
 [docs/TOOLCHAIN.md](docs/TOOLCHAIN.md) for versions and Linux packages.
 
