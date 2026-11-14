@@ -48,7 +48,6 @@ PALE = (210, 240, 255)
 CYAN = (110, 200, 255)
 BLUE = (50, 110, 230)
 GOLD = (255, 220, 120)
-DEEP = (20, 40, 110)
 
 
 def pattern(rows: list[str], palette: dict[str, tuple[int, int, int]]) -> Image.Image:
@@ -64,15 +63,10 @@ def pattern(rows: list[str], palette: dict[str, tuple[int, int, int]]) -> Image.
 
 
 def icon_frame(img: Image.Image) -> Image.Image:
-    """A dark rounded backing, so icons read on any background."""
-    base = Image.new("RGBA", img.size)
-    for y in range(16):
-        for x in range(16):
-            corner = (x in (0, 15)) and (y in (0, 15))
-            if not corner:
-                base.putpixel((x, y), (*DEEP, 200))
-    base.alpha_composite(img)
-    return base
+    """An icon as drawn, on nothing: the HUD sets it in its own dark well
+    (hud.rs), so the colour stays in the glyph. (They had a navy backing,
+    which filled the well and made the spells the loudest thing there.)"""
+    return img
 
 
 def spark_icon() -> Image.Image:
