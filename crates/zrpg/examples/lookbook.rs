@@ -17,7 +17,17 @@
 //! step, all on one dressing of the floor) and its most open spot again with
 //! two of its residents standing awake in view; and after all of those,
 //! for each stage, one of its recesses (a glowing one, if it has any) seen
-//! face on from two cells off.
+//! face on from two cells off. After those come the props' views, the
+//! ruins', the dream rooms' and small life's (none yet).
+//!
+//! With `ZRPG_PROP_PROOF=1` a last set is added, to prove the prop kit
+//! (`prop_view.rs`) before anything is planned with it: a bier set out by
+//! hand at a key candle sconce of the first crypt floor (a coffin along
+//! the wall under the sconce, a plaque on the wall beside it, candles with
+//! a halo, a chain hanging before it), seen from two cells off, then from
+//! one, three and five; a candle standing on a scatter of bones, for a
+//! halo over a floor decal with the mist over both; and one view of the
+//! paints the bier does not use (glowing paint and a silhouette).
 //!
 //! `--only a,b` visits just the views whose names contain one of those
 //! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
@@ -28,7 +38,8 @@
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
-use zrpg::rig::{self, Kind, Mount};
+use zrpg::prop_view::{self, Class, Form, Order, Orders, Style};
+use zrpg::rig::{self, Kind, Mount, Role};
 use zrpg::{Frame, Run};
 use zrpg_core::dungeon::{GenParams, Slot, slot};
 use zrpg_core::rng::mix64;
@@ -50,6 +61,8 @@ struct View {
     dress_as: Option<usize>,
     /// Who stands in view, awake but still (no one, in most views).
     residents: Vec<(EnemyKind, GridPos)>,
+    /// Props set out by hand for this view (the prop kit's proof).
+    props: Vec<Order>,
 }
 
 impl View {
@@ -61,6 +74,7 @@ impl View {
             facing,
             dress_as: None,
             residents: Vec::new(),
+            props: Vec::new(),
         }
     }
 }
@@ -75,6 +89,8 @@ struct Book {
     stock: bool,
     /// The run's own seed, noted at the first view.
     seed: Option<u64>,
+    /// Whether the views' hand-set props are shown (`ZRPG_PROP_PROOF=1`).
+    proof: bool,
 }
 
 fn main() {
@@ -124,6 +140,7 @@ fn main() {
         shots,
         stock: args.iter().any(|a| a == "--stock"),
         seed: None,
+        proof: proof(),
     })
     .add_systems(Update, show.in_set(Frame::Command));
     app.run();
@@ -362,7 +379,221 @@ fn views(seed: u64) -> Vec<View> {
         let view = out.len();
         out.extend(facing_a_recess(name, seed, view, floor));
     }
+    props_views(seed, &stages, &mut out);
+    ruins_views(&mut out);
+    dream_views(&mut out);
+    life_views(seed, &stages, &mut out);
+    if proof() {
+        proof_views(seed, &stages, &mut out);
+    }
     out
+}
+
+/// The stages' props, where each stage shows them best. `stages` holds
+/// each stage's name, the number of its open view and its first floor.
+/// None yet.
+fn props_views(_seed: u64, _stages: &[(String, usize, Floor)], _out: &mut Vec<View>) {}
+
+/// The ruins' judged views. None yet.
+fn ruins_views(_out: &mut Vec<View>) {}
+
+/// The dream rooms' judged views. None yet.
+fn dream_views(_out: &mut Vec<View>) {}
+
+/// Small life, where it shows. None yet.
+fn life_views(_seed: u64, _stages: &[(String, usize, Floor)], _out: &mut Vec<View>) {}
+
+/// Whether the prop kit's proof is asked for (`ZRPG_PROP_PROOF=1`).
+fn proof() -> bool {
+    std::env::var("ZRPG_PROP_PROOF").is_ok_and(|v| v == "1")
+}
+
+/// The middle of a cell on the floor, and a step along a facing, in world
+/// units.
+fn middle(p: GridPos) -> Vec3 {
+    Vec3::new(p.x as f32 + 0.5, 0.0, p.y as f32 + 0.5)
+}
+
+fn step(dir: Facing) -> Vec3 {
+    let (dx, dy) = dir.delta();
+    Vec3::new(dx as f32, 0.0, dy as f32)
+}
+
+/// The prop kit's proof, on the first crypt floor: a bier set out by hand
+/// at one of its key candle sconces (the one with the longest clear walk
+/// up to it), seen from two cells off (`proof-bier`), then from one, three
+/// and five (or as far back as the floor lets you stand); and, on the
+/// floor before the same wall, a candle on a scatter of bones seen from
+/// three cells off (`proof-decal`), where the mist lies over the bones and
+/// the candle's halo shows in front of them, and from two
+/// (`proof-decal-near`), where the mist is thin; last, `proof-paints`:
+/// glowing props and a silhouette from other places' sheets.
+fn proof_views(seed: u64, stages: &[(String, usize, Floor)], out: &mut Vec<View>) {
+    let Some((_, _, floor)) = stages
+        .iter()
+        .find(|(_, _, f)| f.stage.is_some_and(|s| s.theme == Theme::Crypt))
+    else {
+        return;
+    };
+    let map = &floor.map;
+    let first = out.len();
+    let plan = rig::plan(floor, rig::floor_seed(seed, depth_of(first)), Theme::Crypt);
+    // How far back from its cell you can stand and still see it.
+    let walk = |cell: GridPos, dir: Facing| {
+        (1..=6)
+            .take_while(|&n| {
+                let at = (0..n).fold(cell, |p, _| p + dir.back());
+                map.is_walkable(at) && map.in_sight(at, cell) && map.get(at) != Tile::StairsDown
+            })
+            .count() as i32
+    };
+    // Whether the wall goes on beside the sconce's own face, to that side.
+    let walled = |cell: GridPos, dir: Facing, side: Facing| {
+        map.is_walkable(cell + side) && !map.is_walkable(cell + side + dir)
+    };
+    let Some((cell, dir)) = plan
+        .iter()
+        .filter(|f| f.kind == Kind::Candles && f.role == Role::Key)
+        .filter_map(|f| match f.mount {
+            Mount::Wall(dir) => Some((f.cell, dir)),
+            _ => None,
+        })
+        .filter(|&(cell, dir)| walk(cell, dir) >= 2)
+        .max_by_key(|&(cell, dir)| {
+            let sides = [dir.left(), dir.right()]
+                .into_iter()
+                .filter(|&side| walled(cell, dir, side))
+                .count();
+            (walk(cell, dir).min(5), sides)
+        })
+    else {
+        return;
+    };
+    let (f, wall) = (step(dir), middle(cell) + step(dir) * 0.5);
+    // The chain and the candles to the left, the plaque to the right, as
+    // you face the wall; the other way round where the wall stops short.
+    let left = if walled(cell, dir, dir.left()) || !walled(cell, dir, dir.right()) {
+        dir.left()
+    } else {
+        dir.right()
+    };
+    let (l, r) = (step(left), -step(left));
+    let home = prop_view::yaw_toward(-f);
+    let free = Form::Card {
+        swing: std::f32::consts::PI,
+    };
+    let mut bier = vec![
+        // The coffin along the wall, a hand out from it, under the sconce.
+        Order {
+            home,
+            class: Class::Flat,
+            group: 1,
+            ..Order::new("crypt", "coffin", Form::Flat, wall - f * 0.1)
+        },
+        // Candles on the floor at its head.
+        Order {
+            home,
+            halo: Some((0.17, rig::CANDLE)),
+            ground: true,
+            group: 1,
+            ..Order::new("crypt", "candles", free, wall + l * 0.62 - f * 0.2)
+        },
+        // A chain from the ceiling, over the corner of the cell before it:
+        // a dark shape between you and the candlelight.
+        Order {
+            home,
+            hang: true,
+            class: Class::Frame,
+            group: 1,
+            ..Order::new("crypt", "chain_shackle", free, wall - f + l * 0.5 + Vec3::Y)
+        },
+    ];
+    // The plaque on the next face of the wall, if the wall goes on that
+    // way; if the room's side wall is there, on that, beside the bier.
+    let right = left.back();
+    let plaque = |at: Vec3, out: Vec3| Order {
+        home: prop_view::yaw_toward(out),
+        group: 1,
+        ..Order::new(
+            "crypt",
+            "plaque_wreath",
+            Form::Decal,
+            at + out * 0.012 + Vec3::Y * 0.56,
+        )
+    };
+    if walled(cell, dir, right) {
+        bier.push(plaque(wall + r, -f));
+    } else if !map.is_walkable(cell + right) {
+        bier.push(plaque(middle(cell) + r * 0.5, -r));
+    }
+    let back = |n: i32| (0..n).fold(cell, |p, _| p + dir.back());
+    let reach = walk(cell, dir);
+    let mut views = vec![("proof-bier".to_owned(), 2)];
+    for n in [1, 3, 5] {
+        views.push((format!("proof-bier-{n}"), n.min(reach)));
+    }
+    for (name, n) in views {
+        out.push(View {
+            dress_as: Some(first),
+            props: bier.clone(),
+            ..View::new(name, floor.clone(), back(n), dir)
+        });
+    }
+    // A candle on a scatter of bones, on the corner of the cell before
+    // the wall: the candle on the near side of the bones, so its halo
+    // shows over the far side of them.
+    let corner = wall - f + l * 0.5;
+    let bones = vec![
+        Order {
+            home,
+            group: 2,
+            ..Order::new("crypt", "bone_scatter", Form::Decal, corner)
+        },
+        Order {
+            home,
+            halo: Some((0.22, rig::CANDLE)),
+            ground: true,
+            group: 2,
+            ..Order::new("crypt", "skull_candle", free, corner - f * 0.15)
+        },
+    ];
+    for (name, n) in [("proof-decal", 3), ("proof-decal-near", 2)] {
+        out.push(View {
+            dress_as: Some(first),
+            props: bones.clone(),
+            ..View::new(name, floor.clone(), back(n.min(reach)), dir)
+        });
+    }
+    // The paints the bier does not use, on props from other places'
+    // sheets: a fungus under the sconce and a seam of lava before it,
+    // both glowing by their sheets' glow masks (the fungus with a steady
+    // halo), and a far silhouette on the corner.
+    out.push(View {
+        dress_as: Some(first),
+        props: vec![
+            Order {
+                home,
+                glow: 6.0,
+                group: 3,
+                ..Order::new("ember", "crust_seam_small", Form::Decal, wall - f * 0.8)
+            },
+            Order {
+                home,
+                glow: 2.5,
+                halo: Some((0.2, Color::srgb(0.35, 1.0, 0.8))),
+                ground: true,
+                group: 3,
+                ..Order::new("catacombs", "fungus_rock", free, wall - f * 0.2)
+            },
+            Order {
+                home,
+                style: Style::Silhouette,
+                group: 3,
+                ..Order::new("dream", "crystal_shards", free, corner)
+            },
+        ],
+        ..View::new("proof-paints", floor.clone(), back(2), dir)
+    });
 }
 
 /// Facing a recess of `floor`'s bays (as the game will plan them when the
@@ -473,6 +704,7 @@ fn show(
     time: Res<Time>,
     mut book: ResMut<Book>,
     mut run: ResMut<Run>,
+    mut orders: ResMut<Orders>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some((number, name)) = book.views.get(book.next).map(|(i, v)| (*i, v.name.clone())) else {
@@ -502,6 +734,10 @@ fn show(
         run.player.pos = view.at;
         run.player.facing = view.facing;
         info!("lookbook: {name} at {:?} facing {:?}", view.at, view.facing);
+        // The view's hand-set props, in place of whatever stood before.
+        if book.proof && orders.0 != view.props {
+            orders.0 = view.props.clone();
+        }
     }
     // Residents stand awake but never act.
     run.enemies = book.views[book.next]
