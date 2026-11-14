@@ -8,7 +8,9 @@
 //! ends on a lit point, one rare *accent* in the other temperature (a ghost
 //! light, a shrine crystal, candles, a window) tucked away on a shrine or a
 //! dead end, and the stage's *fill* on some of the walls the dressing has
-//! always picked for torches. The way down is lit too.
+//! always picked for torches. The way down is lit too, and so is every
+//! long straight corridor, before the rooms are: the focal light on the
+//! wall it ends in, the fill in its middle.
 //!
 //! [`plan`] is pure: the same floor, seed and stage always give the same
 //! rig, so a floor comes back lit the way it was left. Its rolls use salts
@@ -47,8 +49,22 @@ pub const SPACING: i32 = 3;
 pub const MIN_RANGE: f32 = 1.2;
 /// A focal face ends a straight run of at least this many walkable cells...
 const FOCAL_RUN: i32 = 3;
-/// ...and a floor has at most this many focal fixtures...
+/// ...and a floor has at most this many focal fixtures (a stage whose way
+/// down takes one of them may have more: `Motif::max_focal`)...
 const MAX_FOCAL: usize = 3;
+/// A straight corridor of at least this many cells is lit for its own
+/// sake, before the rooms are: no walk between rooms is all one dark. The
+/// stage's fill lights its middle, if nothing lights the corridor yet or
+/// it is at least `LONG_CORRIDOR` cells; and in one of `LIT_ENDS` cells or
+/// more, the stage's focal light hangs on the wall that ends the view down
+/// it, each way (the lit end you walk toward: the rock it stops at, or the
+/// far wall of the room it opens into). A corridor takes two lights at
+/// most, and the corridors of one floor `CORRIDOR_LIGHTS` between them,
+/// the longest first.
+const LIT_CORRIDOR: i32 = 3;
+const LIT_ENDS: i32 = 4;
+const LONG_CORRIDOR: i32 = 5;
+const CORRIDOR_LIGHTS: usize = 4;
 /// ...and at most this many accents: the second light colour stays rare.
 const MAX_ACCENT: usize = 1;
 /// A whole stretch of wall counts as this many cells of sightline when
@@ -456,15 +472,20 @@ pub struct Spec {
     pub cone: Option<Cone>,
 }
 
-/// A stage's lights: its key, its focal light (in the key's temperature),
-/// its one accent, and its fill (if any, and how many at most).
+/// A stage's lights: its key, its focal light (in the key's temperature)
+/// and how many of those a floor may hold, its one accent, and its fill
+/// (if any, how many at most, and whether it keeps to the corridors).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Motif {
     pub key: Spec,
     pub focal: Spec,
+    pub max_focal: usize,
     pub accent: Spec,
     pub fill: Option<Spec>,
     pub max_fill: usize,
+    /// The fill hangs only in corridors (one that hangs from the ceiling
+    /// or is set into the floor always does).
+    pub fill_corridors_only: bool,
 }
 
 /// Candle flame, as the crypt's niches and the haunted halls' candelabra
@@ -510,8 +531,10 @@ const WINDOW_CONE: Cone = Cone {
 /// the plan's lumens and reach `ACCENT_RANGE`. The fill is wall torches in
 /// the place's torch colour, or the stage's own light again (candle
 /// clusters in the crypt, lanterns down the fallen keep's corridors, lava
-/// vents in the ember deep's), or nothing (the haunted halls). Lumens are
-/// at the source (see `HAZE_GAIN`).
+/// vents in the ember deep's, narrow windows down the haunted halls').
+/// Where the way down takes one of the focal lights (its fill is no flame
+/// on a wall), a floor may hold more of them, so the long lines still end
+/// on a light. Lumens are at the source (see `HAZE_GAIN`).
 pub fn motif(theme: Theme) -> Motif {
     let spec = |kind, color, lumens, range, cone| Spec {
         kind,
@@ -536,9 +559,11 @@ pub fn motif(theme: Theme) -> Motif {
             // the long lines end: everywhere else its light is candles, in
             // clusters on the walls.
             focal: torch(5500.0, 3.0),
+            max_focal: MAX_FOCAL,
             accent: accent(GhostLight, GHOST, 1000.0, None),
             fill: Some(spec(Candles, CANDLE, 2800.0, 2.8, None)),
             max_fill: MAX_LIGHTS,
+            fill_corridors_only: false,
         },
         Theme::Catacombs => Motif {
             key: spec(
@@ -549,23 +574,33 @@ pub fn motif(theme: Theme) -> Motif {
                 Some(LANTERN_CONE),
             ),
             focal: torch(6500.0, 3.2),
+            max_focal: MAX_FOCAL,
             accent: accent(Crystal, SHRINE, 1500.0, None),
             fill: Some(torch(3500.0, 3.0)),
             max_fill: MAX_LIGHTS,
+            fill_corridors_only: false,
         },
         Theme::Tombs => Motif {
             key: spec(Brazier, Color::srgb(1.0, 0.62, 0.25), 6200.0, 3.0, None),
             // Gold torches: the tombs' torch colour.
             focal: torch(6500.0, 3.0),
+            max_focal: MAX_FOCAL,
             accent: accent(Crystal, COLD_CRYSTAL, 1500.0, None),
-            fill: Some(torch(3500.0, 3.0)),
+            // Torches down the passages, bright enough to carry a wall: the
+            // tombs' corridors are long and their stone is dark.
+            fill: Some(torch(5000.0, 3.4)),
             max_fill: MAX_LIGHTS,
+            fill_corridors_only: false,
         },
         Theme::EmberDeep => {
             let vent = spec(LavaVent, Color::srgb(1.0, 0.35, 0.08), 6000.0, 2.2, None);
             Motif {
                 key: vent,
-                focal: torch(6000.0, 3.0),
+                // Torches where the long lines end: the vents light the
+                // floor and the walls' feet, never the wall a corridor
+                // ends on. The way down takes one, so there are more.
+                focal: torch(7000.0, 3.0),
+                max_focal: MAX_FOCAL + 2,
                 accent: accent(Crystal, ICE, 1500.0, None),
                 // Smaller vents down the corridors: red light from below, a
                 // band of it every few cells.
@@ -575,27 +610,34 @@ pub fn motif(theme: Theme) -> Motif {
                     ..vent
                 }),
                 max_fill: 4,
+                fill_corridors_only: true,
             }
         }
         Theme::Haunted => Motif {
             key: spec(MoonGrate, MOON, 7000.0, 2.0, Some(MOON_CONE)),
             // Tall windows full of moon end the halls.
             focal: spec(ColdWindow, MOON, 4000.0, 2.4, Some(WINDOW_CONE)),
+            max_focal: MAX_FOCAL + 1,
             accent: accent(Candles, CANDLE, 1500.0, None),
-            fill: None,
-            max_fill: 0,
+            // Narrower, dimmer windows down the long halls: a wedge of
+            // moon across the floor between two stretches of dark.
+            fill: Some(spec(ColdWindow, MOON, 1800.0, 2.2, Some(WINDOW_CONE))),
+            max_fill: 3,
+            fill_corridors_only: true,
         },
         Theme::FallenKeep => {
             let lantern = spec(CeilingLantern, CANDLE, 8000.0, 2.0, Some(LANTERN_CONE));
             Motif {
                 key: lantern,
                 focal: torch(6500.0, 3.0),
+                max_focal: MAX_FOCAL + 1,
                 // The keep's one cold light: moonlight through a window.
                 accent: accent(ColdWindow, WINDOW_SKY, 2000.0, Some(WINDOW_CONE)),
                 // Lanterns down the corridors, at least SPACING apart: bands
                 // of light and dark.
                 fill: Some(lantern),
                 max_fill: MAX_LIGHTS,
+                fill_corridors_only: true,
             }
         }
     }
@@ -836,7 +878,8 @@ struct Rig<'a> {
     /// The stairs' cell, and the way down (its arch takes no fixture).
     stairs: (GridPos, Facing),
     arrival: &'a Arrival,
-    /// The motif's most fill fixtures.
+    /// The motif's most focal and fill fixtures.
+    max_focal: usize,
     max_fill: usize,
     placed: Vec<Fixture>,
 }
@@ -847,13 +890,13 @@ impl Rig<'_> {
     }
 
     /// Whether the floor holds all the fixtures `role` may have: keys are
-    /// limited by rooms (one each, as `plan` places them), focal fixtures to
-    /// `MAX_FOCAL`, accents to `MAX_ACCENT`, the fill as the motif says; and
-    /// all of them to `MAX_LIGHTS`.
+    /// limited by rooms (one each, as `plan` places them), accents to
+    /// `MAX_ACCENT`, focal fixtures and the fill as the motif says; and all
+    /// of them to `MAX_LIGHTS`.
     fn full(&self, role: Role) -> bool {
         let cap = match role {
             Role::Key => MAX_LIGHTS,
-            Role::Focal => MAX_FOCAL,
+            Role::Focal => self.max_focal,
             Role::Accent => MAX_ACCENT,
             Role::Fill => self.max_fill,
         };
@@ -1006,10 +1049,12 @@ fn key_spots(
 /// Plan the rig of a stage floor, from its map, stairs (whose arch takes no
 /// fixture), start and first view, the floor's dressing seed and its stage.
 /// In order: the way down, the stage's focal fixture where the first view
-/// ends, at most one key per room, the accent on a shrine or a dead end
-/// out of the first view, more focal fixtures (`MAX_FOCAL` in all) on the
-/// walls that end the longest sightlines, then the fill (down the first
-/// view first), until `MAX_LIGHTS`.
+/// ends, the long corridors (`LIT_CORRIDOR`: a lit end, a lit middle), at
+/// most one key per room, the accent on a shrine or a dead end out of the
+/// first view, more focal fixtures (the motif's most in all) on the walls
+/// that end the longest sightlines, then the fill (down the first view
+/// first, then wherever the dressing would hang a torch), until
+/// `MAX_LIGHTS`.
 pub fn plan(floor: &Floor, seed: u64, theme: Theme) -> Vec<Fixture> {
     let map = &floor.map;
     let motif = motif(theme);
@@ -1028,18 +1073,19 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme) -> Vec<Fixture> {
         map,
         stairs,
         arrival: &arrival,
+        max_focal: motif.max_focal,
         max_fill: motif.max_fill,
         placed: Vec::new(),
     };
 
     // The way down is lit first, so it reads as a door at the end of its
     // approach: on the stairs' side walls or those of the cell before them,
-    // where the light falls on the arch, by the stage's fill if that hangs
-    // on a wall, or else by its focal light (a lantern overhead would light
-    // the floor, not the arch; a moonbeam over the steps would end in mid
-    // air).
+    // where the light falls on the arch, by the stage's fill if that is a
+    // flame on a wall, or else by its focal light (a lantern overhead would
+    // light the floor, not the arch; a moonbeam over the steps would end in
+    // mid air; a dim window lights only the floor before it).
     let (way_down, role) = match motif.fill {
-        Some(fill) if fill.kind.mounting() == Mounting::Wall => (fill, Role::Fill),
+        Some(fill) if matches!(fill.kind, Kind::WallTorch | Kind::Candles) => (fill, Role::Fill),
         _ => (motif.focal, Role::Focal),
     };
     let (cell, dir) = stairs;
@@ -1068,6 +1114,84 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme) -> Vec<Fixture> {
                     .map(|m| (before, m)),
             );
         rig.place_first(Role::Focal, &motif.focal, spots);
+    }
+
+    // The corridors next, the longest first, at most two lights each: the
+    // focal light on the wall that ends the view down a corridor (or on a
+    // side wall of that last cell), first the way it stops soonest (the
+    // corridor's own end wall, where it has one); the fill in its middle
+    // (from the middle outward: on a side wall, the luckier first, overhead
+    // or underfoot); then the focal light the other way, if the corridor
+    // has room for one more.
+    let before_corridors = rig.placed.len();
+    let in_corridor = |p: GridPos| map.is_walkable(p) && room_at(p).is_none();
+    for run in corridors(map, floor.stairs, in_corridor) {
+        let spent = |rig: &Rig| rig.placed.len() - before_corridors >= CORRIDOR_LIGHTS;
+        let before_run = rig.placed.len();
+        let len = run.cells.len() as i32;
+        let (first, last) = (run.cells[0], run.cells[run.cells.len() - 1]);
+        // Where the line on from the corridor stops, each way, and how far
+        // on that is.
+        let mut ends = [(last, run.axis), (first, run.axis.back())].map(|(from, dir)| {
+            let (end, beyond) = line(map, from, dir);
+            (beyond, end, dir)
+        });
+        ends.sort_by_key(|&(beyond, ..)| beyond);
+        let light_end = |rig: &mut Rig, (_, end, dir): (i32, GridPos, Facing)| {
+            if spent(rig) || end == floor.stairs || len < LIT_ENDS {
+                return;
+            }
+            let spots = mounts(map, end, motif.focal.kind, &[dir, dir.left(), dir.right()])
+                .into_iter()
+                .map(|m| (end, m));
+            rig.place_first(Role::Focal, &motif.focal, spots);
+        };
+        light_end(&mut rig, ends[0]);
+        let lit = run
+            .cells
+            .iter()
+            .any(|&c| rig.placed.iter().any(|f| f.cell == c));
+        let Some(fill) = motif
+            .fill
+            .filter(|_| !spent(&rig) && (!lit || len >= LONG_CORRIDOR))
+        else {
+            light_end(&mut rig, ends[1]);
+            continue;
+        };
+        let mid = (run.cells.len() as i32 - 1) / 2;
+        let mut cells: Vec<(i32, GridPos)> = run
+            .cells
+            .iter()
+            .enumerate()
+            .map(|(i, &c)| ((i as i32 - mid).abs(), c))
+            .collect();
+        cells.sort_by_key(|&(off, c)| (off, c.y, c.x));
+        let spots: Vec<(GridPos, Mount)> = cells
+            .into_iter()
+            .flat_map(|(_, p)| match fill.kind.mounting() {
+                Mounting::Floor | Mounting::Ceiling => mounts(map, p, fill.kind, &[])
+                    .into_iter()
+                    .map(|m| (p, m))
+                    .collect::<Vec<_>>(),
+                Mounting::Wall | Mounting::Corner => {
+                    let mut sides: Vec<&WallFace> = faces
+                        .iter()
+                        .filter(|f| {
+                            f.cell == p && (f.dir == run.axis.left() || f.dir == run.axis.right())
+                        })
+                        .collect();
+                    sides.sort_by(|a, b| a.torch_roll.total_cmp(&b.torch_roll));
+                    sides
+                        .into_iter()
+                        .flat_map(|f| on_face(map, fill.kind, f))
+                        .collect()
+                }
+            })
+            .collect();
+        rig.place_first(Role::Fill, &fill, spots);
+        if rig.placed.len() - before_run < 2 {
+            light_end(&mut rig, ends[1]);
+        }
     }
 
     for (i, room) in rooms.iter().enumerate() {
@@ -1137,11 +1261,11 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme) -> Vec<Fixture> {
         // the luck of its luckiest wall, so lanterns band the corridors
         // evenly (no closer than SPACING) rather than only where a torch
         // might have hung.
-        let in_corridor = |p: GridPos| map.is_walkable(p) && room_at(p).is_none();
         let off_walls = match fill.kind.mounting() {
             Mounting::Wall | Mounting::Corner => false,
             Mounting::Floor | Mounting::Ceiling => true,
         };
+        let corridors_only = off_walls || motif.fill_corridors_only;
         let mut spots: Vec<(f32, GridPos, Mount)> = if off_walls {
             map.positions()
                 .filter(|&p| in_corridor(p))
@@ -1162,6 +1286,7 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme) -> Vec<Fixture> {
         } else {
             faces
                 .iter()
+                .filter(|f| !corridors_only || in_corridor(f.cell))
                 .filter_map(|f| f.torch.map(|t| (t, f)))
                 .flat_map(|(t, f)| {
                     on_face(map, fill.kind, f)
@@ -1189,6 +1314,8 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme) -> Vec<Fixture> {
                 if in_corridor(p) {
                     first.extend(mounts(map, p, fill.kind, &[]).into_iter().map(|m| (p, m)));
                 }
+            } else if corridors_only && !in_corridor(p) {
+                continue;
             } else {
                 let mut sides: Vec<&WallFace> = faces
                     .iter()
@@ -1204,6 +1331,44 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme) -> Vec<Fixture> {
         rig.place_each(Role::Fill, &fill, spots);
     }
     rig.placed
+}
+
+/// A straight corridor: a run of cells outside every room, along `axis`
+/// (east or south).
+struct Corridor {
+    axis: Facing,
+    cells: Vec<GridPos>,
+}
+
+/// Every straight corridor of at least `LIT_CORRIDOR` cells (cells that
+/// are `in_corridor`: walkable and in no room; the stairs' cell is no part
+/// of one), the longest first; ties by place.
+fn corridors(map: &Map, stairs: GridPos, in_corridor: impl Fn(GridPos) -> bool) -> Vec<Corridor> {
+    let mut runs = Vec::new();
+    for axis in [Facing::East, Facing::South] {
+        let lane = |p: GridPos| map.in_bounds(p) && p != stairs && in_corridor(p);
+        for first in map
+            .positions()
+            .filter(|&p| lane(p) && !lane(p + axis.back()))
+        {
+            let mut cells = vec![first];
+            while lane(cells[cells.len() - 1] + axis) {
+                cells.push(cells[cells.len() - 1] + axis);
+            }
+            if cells.len() as i32 >= LIT_CORRIDOR {
+                runs.push(Corridor { axis, cells });
+            }
+        }
+    }
+    runs.sort_by_key(|r| {
+        (
+            std::cmp::Reverse(r.cells.len()),
+            r.cells[0].y,
+            r.cells[0].x,
+            r.axis as u8,
+        )
+    });
+    runs
 }
 
 /// How many of a rig's fixtures play each role.
@@ -1308,7 +1473,9 @@ mod tests {
                 "{at}: a key outside every room"
             );
             let census = census(&rig);
-            assert!(census.focal <= MAX_FOCAL, "{at}: {census:?}");
+            let motif = motif(floor.stage.unwrap().theme);
+            assert!(census.focal <= motif.max_focal, "{at}: {census:?}");
+            assert!(census.fill <= motif.max_fill, "{at}: {census:?}");
             assert!(census.accents <= MAX_ACCENT, "{at}: {census:?}");
         }
         // A floor holds a handful of lights, not one or two.
@@ -1549,6 +1716,80 @@ mod tests {
         }
         println!("{lit} of {seen} ways down are lit");
         assert!(lit * 10 >= seen * 9, "only {lit} of {seen} ways down lit");
+    }
+
+    #[test]
+    fn long_corridors_hold_a_light() {
+        // Of every stage's straight corridors of `LIT_CORRIDOR` cells or
+        // more, most hold a light of their own (the corridors of a floor
+        // take `CORRIDOR_LIGHTS` at most, and leak control and spacing
+        // turn some spots down), and of the longer ones nearly all.
+        use std::collections::HashMap;
+        let mut by_theme: HashMap<Theme, (usize, usize)> = HashMap::new();
+        let mut long = (0, 0);
+        for (_, _, floor, rig) in floors() {
+            let theme = floor.stage.unwrap().theme;
+            let entry = by_theme.entry(theme).or_default();
+            let rooms = rooms(&floor.map);
+            let in_corridor =
+                |p: GridPos| floor.map.is_walkable(p) && !rooms.iter().any(|r| r.contains(&p));
+            for run in corridors(&floor.map, floor.stairs, in_corridor) {
+                assert!(run.cells.len() as i32 >= LIT_CORRIDOR);
+                let lit = run.cells.iter().any(|c| rig.iter().any(|f| f.cell == *c));
+                entry.0 += 1;
+                entry.1 += usize::from(lit);
+                if run.cells.len() as i32 >= LONG_CORRIDOR {
+                    long.0 += 1;
+                    long.1 += usize::from(lit);
+                }
+            }
+        }
+        assert_eq!(by_theme.len(), Theme::ALL.len());
+        for (theme, (runs, lit)) in by_theme {
+            let share = lit as f32 / runs as f32;
+            println!("{theme:?}: {lit} of {runs} corridors lit ({share:.2})");
+            assert!(share >= 0.85, "{theme:?}: only {share:.2} of corridors lit");
+        }
+        let (runs, lit) = long;
+        println!("{lit} of {runs} corridors of {LONG_CORRIDOR} cells or more lit");
+        assert!(
+            lit * 10 >= runs * 9,
+            "only {lit} of {runs} long corridors lit"
+        );
+    }
+
+    #[test]
+    fn the_haunted_halls_windows_and_the_ember_deeps_torches() {
+        let (mut ember_torches, mut ember_floors) = (0, 0);
+        for (run, depth, floor, rig) in floors() {
+            let map = &floor.map;
+            let rooms = rooms(map);
+            let in_room = |p: GridPos| rooms.iter().any(|r| r.contains(&p));
+            match floor.stage.unwrap().theme {
+                // The haunted halls' fill is dim windows, in corridors only.
+                Theme::Haunted => {
+                    for f in rig.iter().filter(|f| f.role == Role::Fill) {
+                        assert_eq!(f.kind, Kind::ColdWindow);
+                        assert!(!in_room(f.cell), "run {run} depth {depth}: {f:?}");
+                        let focal = motif(Theme::Haunted).focal;
+                        assert!(f.light.lumens < focal.lumens * 0.5);
+                    }
+                }
+                // The ember deep's long lines end on torches: more than
+                // the way down's alone.
+                Theme::EmberDeep => {
+                    ember_floors += 1;
+                    ember_torches += rig.iter().filter(|f| f.kind == Kind::WallTorch).count();
+                }
+                _ => {}
+            }
+        }
+        let mean = ember_torches as f32 / ember_floors as f32;
+        println!("{mean:.2} torches a floor in the ember deep");
+        assert!(
+            mean >= 3.0,
+            "only {mean:.2} torches a floor in the ember deep"
+        );
     }
 
     #[test]
