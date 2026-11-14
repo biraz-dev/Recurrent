@@ -24,7 +24,9 @@
 //! where the blow is raised highest); in the stages also the tall kinds four
 //! cells off, under the ribs between, three kinds as a blow lands on them
 //! and as one staggers them, and a resident under a ceiling lantern, where
-//! the stage hangs them.
+//! the stage hangs them. Last of all, where a stage hangs lanterns, one of
+//! them from three cells off: how it sits in its coffer, seen from down a
+//! corridor.
 //!
 //! `--only a,b` visits just the views whose names contain one of those
 //! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
@@ -405,7 +407,33 @@ fn views(seed: u64) -> Vec<View> {
     }
     out.extend(fit("ruins", &zrpg_core::ruins::floor(), false));
     out.extend(fit("dream01", &zrpg_core::dream::floor(1), false));
+    for (name, _, floor) in &stages {
+        let view = out.len();
+        out.extend(lantern_from_afar(name, seed, view, floor));
+    }
     out
+}
+
+/// A ceiling lantern of `floor`'s rig (as the game will plan it when the
+/// floor is shown as view `view`) from three cells off down a straight
+/// line, or two where three will not do.
+fn lantern_from_afar(name: &str, seed: u64, view: usize, floor: &Floor) -> Option<View> {
+    let theme = floor.stage?.theme;
+    let plan = rig::plan(floor, rig::floor_seed(seed, depth_of(view)), theme);
+    let map = &floor.map;
+    [3, 2].into_iter().find_map(|back| {
+        plan.iter()
+            .filter(|f| f.kind == Kind::CeilingLantern)
+            .find_map(|f| {
+                Facing::ALL.into_iter().find_map(|dir| {
+                    let at = (0..back).fold(f.cell, |p, _| p + dir.back());
+                    (map.is_walkable(at)
+                        && reach(map, at, dir) >= back
+                        && map.get(at) != Tile::StairsDown)
+                        .then(|| View::new(format!("{name}-lantern-far"), floor.clone(), at, dir))
+                })
+            })
+    })
 }
 
 /// Where `floor`'s light rig hangs a lantern from the ceiling (as the game
