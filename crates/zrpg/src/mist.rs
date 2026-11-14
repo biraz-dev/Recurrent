@@ -12,7 +12,13 @@
 //! it lies ahead of you and never round your feet. Nothing of it is higher
 //! than a creature's ankles.
 //!
-//! One mesh and one material a floor: one draw call.
+//! One mesh and one material a floor: one draw call. It is blended, and
+//! so are the moonbeams, the halos, the dust and the pools of shade under
+//! creatures (`contact.rs`); Bevy draws blended things in the order of
+//! one point each, which for the mist is the middle of the whole floor.
+//! So the mist is always drawn first of them ([`MIST_FIRST`]), after the
+//! pools of shade it lies over: a beam then reaches its pool of light
+//! through the mist beyond it, wherever on the floor you stand.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::light::NotShadowCaster;
@@ -32,6 +38,13 @@ const CLOUD_PX: u32 = 64;
 const CLOUD_SHADES: f32 = 5.0;
 /// Nothing of the mist lies higher than this: a creature's ankles.
 pub const MIST_TOP: f32 = 0.13;
+/// The mist's place among blended things (a material's `depth_bias`, which
+/// is added to how near the eye a thing counts as being when they are put
+/// in order, the farthest first): far enough back to be drawn before every
+/// beam, halo and speck on any floor, and after the pools of shade
+/// (`contact::POOLS_FIRST`). As a depth offset it is a few millionths of
+/// the depth range: nothing moves.
+pub const MIST_FIRST: f32 = -100.0;
 
 /// One stage's low air.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -254,6 +267,7 @@ fn lay(
         reflectance: 0.0,
         metallic: 0.0,
         alpha_mode: AlphaMode::Blend,
+        depth_bias: MIST_FIRST,
         ..default()
     });
     material.extension.set_near_fade(air.near.0, air.near.1);
@@ -328,6 +342,22 @@ mod tests {
                 assert_eq!(air.glow > 0.0, theme == Theme::EmberDeep);
             }
         }
+    }
+
+    #[test]
+    fn the_mist_is_drawn_before_every_other_blended_thing() {
+        // Blended things are drawn farthest first, by one point each plus
+        // their material's bias; a floor is at most a few dozen cells
+        // across, so a bias of a hundred puts the mist behind them all, and
+        // the pools of shade behind the mist.
+        let params = GenParams::default();
+        let across = (0..10)
+            .map(|run| Floor::for_depth(run, 18, &params))
+            .map(|f| f.map.width().max(f.map.height()))
+            .max()
+            .unwrap() as f32;
+        assert!(MIST_FIRST < -across * 1.5, "{MIST_FIRST} against {across}");
+        assert!(crate::contact::POOLS_FIRST < MIST_FIRST - across * 1.5);
     }
 
     #[test]

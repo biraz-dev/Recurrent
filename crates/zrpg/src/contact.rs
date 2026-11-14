@@ -3,7 +3,9 @@
 //! over it. No light here casts shadows (WebGL2 has no room for shadow
 //! maps), so this is painted: a small round picture made in code, darkest
 //! at its heart and falling away in a few soft bands, laid flat on the
-//! ground and blended over it.
+//! ground and blended over it. Pools are drawn before every other blended
+//! thing ([`POOLS_FIRST`]): the mist lies over them, never they over the
+//! mist.
 //!
 //! ## For props
 //!
@@ -41,6 +43,9 @@ const BANDS: [(f32, f32); 5] = [
     (0.84, 0.28),
     (1.0, 0.1),
 ];
+/// A pool's place among blended things (a material's `depth_bias`: see
+/// `mist::MIST_FIRST`): before the mist, which lies over it.
+pub const POOLS_FIRST: f32 = -200.0;
 /// A pool lies this far above the ground, clear of panels set into it.
 const LIFT: f32 = 0.009;
 /// Something this high off the ground throws a pool half as dark, and
@@ -137,6 +142,7 @@ fn load(
             base_color_texture: Some(image.clone()),
             alpha_mode: AlphaMode::Blend,
             unlit: true,
+            depth_bias: POOLS_FIRST,
             ..default()
         })
     });
