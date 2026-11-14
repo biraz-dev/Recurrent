@@ -2142,6 +2142,48 @@ impl<'a> Shade<'a> {
     }
 }
 
+/// For whatever walks the lanes (`enemies.rs` fits the creatures under it):
+/// the lowest underside, `off` from the middle of a lane, of `theme`'s ribs
+/// of every weight (a corridor's, a doorway's frame, and beams across rooms
+/// one to four cells wide) as `seed` shapes them.
+pub fn lowest_rib(theme: Theme, seed: u64, off: f32) -> f32 {
+    let style = style(theme);
+    let weights = [
+        (Weight::Corridor, 1),
+        (Weight::Doorway, 1),
+        (Weight::Room, 1),
+        (Weight::Room, 2),
+        (Weight::Room, 3),
+        (Weight::Room, 4),
+    ];
+    let mut low = WALL_HEIGHT;
+    for (weight, span) in weights {
+        let rib = Rib {
+            from: Vec3::ZERO,
+            across: Facing::East,
+            span,
+            weight,
+        };
+        let profile = rib.profile(&style, seed);
+        for lane in 0..span {
+            for x in [lane as f32 + 0.5 - off, lane as f32 + 0.5 + off] {
+                for pair in profile.windows(2) {
+                    let (p, q) = (pair[0], pair[1]);
+                    if p.x <= x && x <= q.x {
+                        let k = if q.x > p.x {
+                            (x - p.x) / (q.x - p.x)
+                        } else {
+                            0.0
+                        };
+                        low = low.min(p.y + (q.y - p.y) * k);
+                    }
+                }
+            }
+        }
+    }
+    low
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -10,6 +10,12 @@ pub const UNDEAD: Sheet = Sheet {
     png: include_bytes!("../assets/creatures/undead.png"),
     height: 0.95,
     body_px: 123.0,
+    feet_px: 2.0,
+    top_px: 135.0,
+    tops_px: [
+        133, 133, 133, 135, 135, 134, 131, 130, 130, 129, 127, 124, 122, 120, 115, 103, 96, 95, 94,
+        94, 95, 97, 97, 97, 96, 96, 96, 93, 82, 0, 0, 0,
+    ],
     locomotion: Clip {
         name: "walk",
         fps: 8.0,
@@ -39,6 +45,12 @@ pub const SKELETON_WARRIOR: Sheet = Sheet {
     png: include_bytes!("../assets/creatures/skeleton_warrior.png"),
     height: 0.92,
     body_px: 108.0,
+    feet_px: 2.0,
+    top_px: 121.0,
+    tops_px: [
+        115, 114, 114, 116, 118, 120, 121, 121, 113, 111, 110, 108, 106, 107, 110, 113, 115, 115,
+        75, 67, 67, 67, 67, 67, 67, 66, 66, 61, 60, 0, 0, 0,
+    ],
     locomotion: Clip {
         name: "walk",
         fps: 8.0,
@@ -68,6 +80,12 @@ pub const MUMMY: Sheet = Sheet {
     png: include_bytes!("../assets/creatures/mummy.png"),
     height: 0.95,
     body_px: 136.0,
+    feet_px: 3.0,
+    top_px: 136.0,
+    tops_px: [
+        136, 136, 134, 134, 134, 134, 134, 132, 132, 130, 127, 122, 119, 113, 113, 111, 111, 111,
+        111, 111, 110, 109, 111, 111, 111, 109, 105, 88, 82, 0, 0, 0,
+    ],
     locomotion: Clip {
         name: "walk",
         fps: 8.0,
@@ -97,6 +115,12 @@ pub const ROYAL_MUMMY: Sheet = Sheet {
     png: include_bytes!("../assets/creatures/royal_mummy.png"),
     height: 1.0,
     body_px: 140.0,
+    feet_px: 2.0,
+    top_px: 151.0,
+    tops_px: [
+        150, 151, 151, 149, 146, 143, 140, 136, 138, 141, 142, 142, 140, 137, 129, 126, 113, 115,
+        118, 121, 122, 122, 120, 109, 110, 110, 109, 105, 0, 0, 0, 0,
+    ],
     locomotion: Clip {
         name: "walk",
         fps: 8.0,
@@ -126,6 +150,12 @@ pub const EMBER_SKELETON: Sheet = Sheet {
     png: include_bytes!("../assets/creatures/ember_skeleton.png"),
     height: 0.92,
     body_px: 127.0,
+    feet_px: 2.0,
+    top_px: 135.0,
+    tops_px: [
+        119, 131, 134, 135, 135, 134, 132, 133, 133, 132, 124, 111, 108, 98, 97, 89, 94, 98, 99,
+        100, 100, 97, 88, 86, 88, 89, 88, 85, 0, 0, 0, 0,
+    ],
     locomotion: Clip {
         name: "walk",
         fps: 8.0,
@@ -155,6 +185,12 @@ pub const WRAITH: Sheet = Sheet {
     png: include_bytes!("../assets/creatures/wraith.png"),
     height: 1.05,
     body_px: 149.0,
+    feet_px: 3.0,
+    top_px: 149.0,
+    tops_px: [
+        147, 147, 147, 146, 145, 144, 145, 144, 144, 147, 147, 147, 149, 148, 147, 144, 142, 142,
+        140, 129, 127, 126, 123, 121, 119, 117, 116, 107, 0, 0, 0, 0,
+    ],
     locomotion: Clip {
         name: "hover",
         fps: 8.0,
@@ -184,6 +220,12 @@ pub const SKELETON_KNIGHT: Sheet = Sheet {
     png: include_bytes!("../assets/creatures/skeleton_knight.png"),
     height: 0.98,
     body_px: 114.0,
+    feet_px: 2.0,
+    top_px: 121.0,
+    tops_px: [
+        120, 121, 121, 116, 117, 118, 118, 119, 120, 121, 121, 121, 121, 95, 98, 100, 103, 106,
+        108, 111, 114, 116, 118, 118, 72, 72, 72, 72, 0, 0, 0, 0,
+    ],
     locomotion: Clip {
         name: "walk",
         fps: 8.0,
@@ -213,6 +255,12 @@ pub const INNER_DEMON: Sheet = Sheet {
     png: include_bytes!("../assets/creatures/inner_demon.png"),
     height: 0.95,
     body_px: 113.0,
+    feet_px: 2.0,
+    top_px: 120.0,
+    tops_px: [
+        117, 117, 119, 119, 118, 120, 119, 117, 113, 109, 107, 99, 100, 100, 100, 98, 95, 82, 80,
+        80, 79, 75, 70, 72, 73, 73, 73, 71, 68, 0, 0, 0,
+    ],
     locomotion: Clip {
         name: "walk",
         fps: 8.0,
@@ -242,6 +290,12 @@ pub const DEMON_KNIGHT: Sheet = Sheet {
     png: include_bytes!("../assets/creatures/demon_knight.png"),
     height: 1.12,
     body_px: 124.0,
+    feet_px: 2.0,
+    top_px: 136.0,
+    tops_px: [
+        136, 136, 130, 127, 124, 123, 125, 126, 122, 123, 124, 124, 124, 123, 121, 122, 122, 90,
+        91, 91, 82, 83, 84, 84, 84, 84, 76, 74, 0, 0, 0, 0,
+    ],
     locomotion: Clip {
         name: "walk",
         fps: 8.0,

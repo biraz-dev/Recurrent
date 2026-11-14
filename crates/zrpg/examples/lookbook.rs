@@ -17,7 +17,14 @@
 //! step, all on one dressing of the floor) and its most open spot again with
 //! two of its residents standing awake in view; and after all of those,
 //! for each stage, one of its recesses (a glowing one, if it has any) seen
-//! face on from two cells off.
+//! face on from two cells off. Then, for checking how creatures sit in a
+//! place (`fit` in each name): in each stage's longest corridor, in the
+//! classic dungeon, the ruins and a dream, every kind one cell ahead of you,
+//! standing and held in its wind-up (each of its three blows, at the frame
+//! where the blow is raised highest); in the stages also the tall kinds four
+//! cells off, under the ribs between, three kinds as a blow lands on them
+//! and as one staggers them, and a resident under a ceiling lantern, where
+//! the stage hangs them.
 //!
 //! `--only a,b` visits just the views whose names contain one of those
 //! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
@@ -29,16 +36,35 @@
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use zrpg::rig::{self, Kind, Mount};
-use zrpg::{Frame, Run};
+use zrpg::{Frame, GameEvent, Run};
 use zrpg_core::dungeon::{GenParams, Slot, slot};
 use zrpg_core::rng::mix64;
-use zrpg_core::{Enemy, EnemyKind, EnemyState, Facing, Floor, GridPos, Map, Theme, Tile};
+use zrpg_core::{
+    Enemy, EnemyKind, EnemyState, Event, Facing, Floor, GridPos, Map, Place, Theme, Tile,
+};
 
 /// Seconds per view, and when in it to take the picture (after the fade in).
 const STAY: f32 = 3.0;
 const SHOT_AT: f32 = 2.4;
+/// When a view's residents begin a wind-up, how far through it they are
+/// held (the third of an attack's frames, where every kind's raised blow
+/// stands tallest), and how long before the picture a blow lands on them.
+const WIND_AT: f32 = 1.0;
+const WIND_HELD: f32 = 0.7;
+const HURT_BEFORE: f32 = 0.05;
 /// The patchwork dreams to visit (0 is the sanctum).
 const DREAMS: [u8; 4] = [1, 4, 8, 11];
+
+/// What a view's residents are doing when its picture is taken.
+#[derive(Clone, Copy, PartialEq)]
+enum Pose {
+    /// Standing awake.
+    Still,
+    /// Held in the wind-up of this one of their three blows.
+    Winding(usize),
+    /// A blow has just landed on them; `true`: one that staggers.
+    Hurt(bool),
+}
 
 struct View {
     name: String,
@@ -50,6 +76,7 @@ struct View {
     dress_as: Option<usize>,
     /// Who stands in view, awake but still (no one, in most views).
     residents: Vec<(EnemyKind, GridPos)>,
+    pose: Pose,
 }
 
 impl View {
@@ -61,6 +88,7 @@ impl View {
             facing,
             dress_as: None,
             residents: Vec::new(),
+            pose: Pose::Still,
         }
     }
 }
@@ -362,6 +390,98 @@ fn views(seed: u64) -> Vec<View> {
         let view = out.len();
         out.extend(facing_a_recess(name, seed, view, floor));
     }
+    // How creatures sit in each place: under the stages' ribs, under the
+    // classic dungeon's bare ceiling (a stage's floor, undressed), in the
+    // open ruins and in a dream.
+    for (name, _, floor) in &stages {
+        out.extend(fit(name, floor, true));
+        let view = out.len();
+        out.extend(under_a_lantern(name, seed, view, floor));
+    }
+    if let Some((_, _, floor)) = stages.first() {
+        let mut classic = floor.clone();
+        classic.stage = None;
+        out.extend(fit("classic", &classic, false));
+    }
+    out.extend(fit("ruins", &zrpg_core::ruins::floor(), false));
+    out.extend(fit("dream01", &zrpg_core::dream::floor(1), false));
+    out
+}
+
+/// Where `floor`'s light rig hangs a lantern from the ceiling (as the game
+/// will plan it when the floor is shown as view `view`): the stage's first
+/// resident standing in the lantern's cell, seen from the cell before it.
+fn under_a_lantern(name: &str, seed: u64, view: usize, floor: &Floor) -> Option<View> {
+    let theme = floor.stage?.theme;
+    let plan = rig::plan(floor, rig::floor_seed(seed, depth_of(view)), theme);
+    let map = &floor.map;
+    let kind = *theme.kinds().first()?;
+    plan.iter()
+        .filter(|f| f.kind == Kind::CeilingLantern)
+        .find_map(|f| {
+            Facing::ALL.into_iter().find_map(|dir| {
+                let at = f.cell + dir.back();
+                (map.is_walkable(at) && map.in_sight(at, f.cell) && map.get(at) != Tile::StairsDown)
+                    .then(|| View {
+                        residents: vec![(kind, f.cell)],
+                        ..View::new(format!("{name}-fit-under-lantern"), floor.clone(), at, dir)
+                    })
+            })
+        })
+}
+
+/// Every kind one cell ahead of you in `floor`'s longest corridor (in the
+/// dungeon; elsewhere, down the longest line from the start), standing and
+/// held in each wind-up; with `more`, the tall kinds four cells off and
+/// three kinds being hit.
+fn fit(name: &str, floor: &Floor, more: bool) -> Vec<View> {
+    // In a corridor, from its walk's third cell on: the creature a cell
+    // ahead stands under the corridor's ribs, with more of it beyond.
+    let (at, facing) = match (floor.place, walk(name, floor).get(2)) {
+        (Place::Dungeon, Some(v)) => (v.at, v.facing),
+        _ => (floor.start, longest(&floor.map, floor.start)),
+    };
+    let ahead = |n: i32| (0..n).fold(at, |p, _| p + facing);
+    let view = |what: String, kind: EnemyKind, cells: i32, pose: Pose| View {
+        residents: vec![(kind, ahead(cells))],
+        pose,
+        ..View::new(format!("{name}-fit-{what}"), floor.clone(), at, facing)
+    };
+    let label = |kind: EnemyKind| format!("{kind:?}").to_lowercase();
+    let mut out = Vec::new();
+    for kind in EnemyKind::ALL {
+        out.push(view(format!("{}-rest", label(kind)), kind, 1, Pose::Still));
+        for clip in 0..3 {
+            out.push(view(
+                format!("{}-wind{}", label(kind), clip + 1),
+                kind,
+                1,
+                Pose::Winding(clip),
+            ));
+        }
+    }
+    if more {
+        use EnemyKind::*;
+        for kind in [Wraith, DemonKnight, RoyalMummy, SkeletonKnight] {
+            if floor.map.in_sight(at, ahead(4)) {
+                out.push(view(format!("{}-far", label(kind)), kind, 4, Pose::Still));
+            }
+        }
+        for kind in [Wraith, DemonKnight, SkeletonWarrior] {
+            out.push(view(
+                format!("{}-hurt", label(kind)),
+                kind,
+                1,
+                Pose::Hurt(false),
+            ));
+            out.push(view(
+                format!("{}-stagger", label(kind)),
+                kind,
+                1,
+                Pose::Hurt(true),
+            ));
+        }
+    }
     out
 }
 
@@ -464,6 +584,7 @@ fn lived_in(name: &str, open_view: usize, floor: &Floor) -> View {
     View {
         dress_as: Some(open_view),
         residents,
+        pose: Pose::Still,
         ..View::new(format!("{name}-lived-in"), floor.clone(), at, facing)
     }
 }
@@ -473,6 +594,7 @@ fn show(
     time: Res<Time>,
     mut book: ResMut<Book>,
     mut run: ResMut<Run>,
+    mut events: MessageWriter<GameEvent>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some((number, name)) = book.views.get(book.next).map(|(i, v)| (*i, v.name.clone())) else {
@@ -503,18 +625,49 @@ fn show(
         run.player.facing = view.facing;
         info!("lookbook: {name} at {:?} facing {:?}", view.at, view.facing);
     }
-    // Residents stand awake but never act.
+    // Residents stand awake but never act; a winding one is held part way
+    // through its wind-up, and never strikes. Which blow a creature winds up
+    // follows from its number (`enemies.rs`), so that picks the blow.
+    let pose = book.views[book.next].1.pose;
+    let number_for = |i: usize| match pose {
+        Pose::Winding(clip) => (0..64u32)
+            .filter(|&id| mix64(id as u64) % 3 == clip as u64)
+            .nth(i)
+            .unwrap_or(i as u32),
+        _ => i as u32,
+    };
     run.enemies = book.views[book.next]
         .1
         .residents
         .iter()
         .enumerate()
-        .map(|(id, &(kind, at))| {
-            let mut enemy = Enemy::of_kind(id as u32, at, kind);
-            enemy.state = EnemyState::Recover { left: 1.0e9 };
+        .map(|(i, &(kind, at))| {
+            let mut enemy = Enemy::of_kind(number_for(i), at, kind);
+            enemy.state = match pose {
+                Pose::Winding(_) if clock >= WIND_AT => EnemyState::WindUp {
+                    left: enemy.stats().wind_up * (1.0 - WIND_HELD),
+                },
+                _ => EnemyState::Recover { left: 1.0e9 },
+            };
             enemy
         })
         .collect();
+    let crossed = |t: f32| before < t && clock >= t;
+    for id in run.enemies.iter().map(|e| e.id).collect::<Vec<_>>() {
+        match pose {
+            Pose::Winding(_) if crossed(WIND_AT) => {
+                events.write(GameEvent(Event::EnemyWindUp { id }));
+            }
+            Pose::Hurt(staggered) if crossed(SHOT_AT - HURT_BEFORE) => {
+                events.write(GameEvent(Event::EnemyHurt {
+                    id,
+                    damage: 8,
+                    staggered,
+                }));
+            }
+            _ => {}
+        }
+    }
     run.drops.clear();
     run.flights.clear();
     run.player.hp = run.player.max_hp;

@@ -38,7 +38,9 @@
 //! then fog (an exponential-squared haze the colour of the sky) and
 //! tonemapping. Torch flames skip all of it, so they burn through. Low mist
 //! (`mist.rs`) is drawn with the same shader, lit like any surface, and
-//! fades out toward the eye.
+//! fades out toward the eye. Creatures are too (`enemies.rs`): the glow of
+//! their tells can follow their own picture, with a hot rim round their
+//! outline ([`DepthGrade::set_tell`]).
 //!
 //! Each [`Place`] has its own [`Look`].
 
@@ -151,6 +153,7 @@ impl Look {
             shade: NO_TINT,
             key: NO_TINT,
             air: Vec4::ZERO,
+            light: Vec4::ZERO,
         },
         ambient_color: crate::lighting::AMBIENT_COLOR,
         ambient_brightness: 30.0,
@@ -182,6 +185,7 @@ impl Look {
             shade: NO_TINT,
             key: NO_TINT,
             air: Vec4::ZERO,
+            light: Vec4::ZERO,
         },
         // Daylight bounced from the sunlit court fills the roofed corridor:
         // there is no torch here, so the fill carries the shade.
@@ -223,6 +227,7 @@ impl Look {
             shade: NO_TINT,
             key: NO_TINT,
             air: Vec4::ZERO,
+            light: Vec4::ZERO,
         },
         ambient_color: Color::srgb(0.72, 0.62, 0.98),
         ambient_brightness: 30.0,
@@ -443,7 +448,8 @@ impl Look {
                 tint: Vec3::from_array(air.drain).extend(air.frame),
                 shade: Vec4::from_array(air.shade),
                 key: Vec4::from_array(air.key),
-                air: Vec4::new(0.0, 0.0, air.steps.0, air.steps.1),
+                air: Vec4::ZERO,
+                light: Vec4::new(air.steps.0, air.steps.1, 0.0, 0.0),
                 ..d.grade
             },
             ambient_color: srgb(air.ambient),
@@ -510,9 +516,8 @@ impl Look {
         }
     }
 
-    /// For creatures and loot: the split tone at about a third of its
-    /// strength and colours as painted, so warm sprites stay warm against
-    /// cooled walls.
+    /// For creatures: the split tone at about a third of its strength and
+    /// colours as painted, so warm sprites stay warm against cooled walls.
     pub fn graded_actor(&self, base: StandardMaterial) -> GradedMaterial {
         let mut look = self.clone();
         look.grade.shade.w *= 0.35;
@@ -610,8 +615,15 @@ pub struct DepthGradeUniform {
     /// rows, as WebGL2 needs.
     key: Vec4,
     /// For low mist (`mist.rs`): it is gone nearer the eye than x and whole
-    /// from y on (y of 0: not mist, nothing fades). z and w are spare.
+    /// from y on (y of 0: not mist, nothing fades). For a creature's tells
+    /// (`enemies.rs`): z is how bright a hot rim runs round its outline
+    /// (0: none), w how far its emission follows its own picture (0: a flat
+    /// glow, as everywhere else; 1: its darks stay dark).
     air: Vec4,
+    /// The light laid in steps: x how many it falls through as it halves
+    /// (0: smooth, as everywhere but the crypt), y the share of each step
+    /// that is dithered into the next. z, w: spare.
+    light: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -641,6 +653,18 @@ impl DepthGrade {
 
     pub fn impact(&self) -> (f32, f32) {
         (self.grade.dream.z, self.grade.dream.w)
+    }
+
+    /// A creature's tells: a hot rim round its outline, `rim` bright (0:
+    /// none), and its emission following its own picture by `own` (0: a
+    /// flat glow; 1: lit parts flare, darks stay dark).
+    pub fn set_tell(&mut self, rim: f32, own: f32) {
+        self.grade.air.z = rim;
+        self.grade.air.w = own;
+    }
+
+    pub fn tell(&self) -> (f32, f32) {
+        (self.grade.air.z, self.grade.air.w)
     }
 
     /// Fade the surface out toward the eye: gone nearer than `from`, whole
@@ -679,7 +703,7 @@ mod tests {
 
     #[test]
     fn the_uniform_keeps_whole_rows() {
-        assert_eq!(DepthGradeUniform::min_size().get(), 112);
+        assert_eq!(DepthGradeUniform::min_size().get(), 128);
     }
 
     #[test]
@@ -688,9 +712,13 @@ mod tests {
         // the crypt's: every other look leaves both alone (no steps, all
         // of its light kept), so it draws as it always did.
         let crypt = Look::stage(Theme::Crypt).grade;
-        assert!((2.0..=4.0).contains(&crypt.air.z), "{} steps", crypt.air.z);
+        assert!(
+            (2.0..=4.0).contains(&crypt.light.x),
+            "{} steps",
+            crypt.light.x
+        );
         // The dither spans part of a step: flat bands between.
-        assert!(crypt.air.w > 0.0 && crypt.air.w < 1.0);
+        assert!(crypt.light.y > 0.0 && crypt.light.y < 1.0);
         assert!(
             (0.15..0.6).contains(&crypt.tint.w),
             "frame {}",
@@ -707,7 +735,7 @@ mod tests {
         );
         others.extend((0..crate::dream_pool::THEMES.len()).map(crate::dreamscape::theme_look));
         for look in others {
-            assert_eq!(look.grade.air.z, 0.0, "{:?} steps its light", look.sky);
+            assert_eq!(look.grade.light.x, 0.0, "{:?} steps its light", look.sky);
             assert_eq!(look.grade.tint.w, 1.0, "{:?} frames its view", look.sky);
         }
         // Creatures and loot are never framed dark: what comes right up
