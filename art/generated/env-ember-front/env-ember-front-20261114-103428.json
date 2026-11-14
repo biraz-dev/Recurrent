@@ -1,0 +1,72 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T10:35:03+00:00",
+ "api_created": 1794652468,
+ "request_id": "req_e53d29dd61234e70a93d6d1ae30ea792",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "mainline_instructions": "Call the image tool once. Its prompt is the user's text, passed on as written: do not summarise, reorder or reword it, and add nothing to it, above all no genre, game, studio, artist or franchise names or labels.",
+ "response_id": "resp_0b7305d2d1c03fd8006af83934e51c87d1b30d17a08d185634",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1536x1024",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A sheet of 5 separate props for a volcanic cavern of black basalt and glowing lava, each seen from the front at eye level, on a transparent background.\n\nThe objects:\n1. (standing) a cluster of hexagonal basalt columns of different heights, flat stepped tops, dark grey-black;\n2. (standing) an obsidian shard: a tall jagged crystal of glossy black volcanic glass with sharp pale edge highlights, rising from small broken pieces;\n3. (standing) charred remains: a low heap of burnt black timbers and scorched bones in grey ash;\n4. (hanging) a dark basalt stalactite, rough and pointed, with a flat broken top where it joined the ceiling. It is a dark near silhouette: a strong readable outline, values mostly in the dark half, only a thin lit edge on the upper left;\n5. (standing) a blackened iron kettle hanging by a short chain from a tripod of three iron rods, over a low cone of dark cooled rock;\n\nLayout: the stalactite hangs down from the top; the four others stand on their bases.\n\nColours: black and charcoal basalt with dull warm grey lit planes, rust-brown half tones, grey ash.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward warm brown-black; deepest darks low in colour. One small accent: a few thin ember-orange cracks low on the basalt columns and in the charred heap (flat bright colour, no halo). About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery.",
+ "references": [
+  {
+   "path": "crates/zrpg/assets/stages/volcanic-wildlands/wall.png",
+   "sha256": "bc4271ea928a558c2690b8c01b0a063c1d28b5fe50cabd74a86e780781478ffa",
+   "size": [
+    128,
+    128
+   ]
+  },
+  {
+   "path": "/home/user/Recurant/art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Essentials/themes/volcanic-wildlands/concept/reference_native_320x240.png",
+   "sha256": "2324b8f6dcb88db17123b16641e3390cc814d066a3684470a97d92763852cb46",
+   "size": [
+    320,
+    240
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/env-ember-front/env-ember-front-20261114-103428-1.png",
+   "sha256": "d80f4dd4c3d354ef4278320bad582d6ceb8230fa6bc5e47633d0aa478e5968d3",
+   "size": [
+    1536,
+    1024
+   ],
+   "revised_prompt": "Low-resolution hand-painted pixel art. A sheet of 5 separate props for a volcanic cavern of black basalt and glowing lava, each seen from the front at eye level, on a transparent background.\n\nThe objects:\n1. (standing) a cluster of hexagonal basalt columns of different heights, flat stepped tops, dark grey-black;\n2. (standing) an obsidian shard: a tall jagged crystal of glossy black volcanic glass with sharp pale edge highlights, rising from small broken pieces;\n3. (standing) charred remains: a low heap of burnt black timbers and scorched bones in grey ash;\n4. (hanging) a dark basalt stalactite, rough and pointed, with a flat broken top where it joined the ceiling. It is a dark near silhouette: a strong readable outline, values mostly in the dark half, only a thin lit edge on the upper left;\n5. (standing) a blackened iron kettle hanging by a short chain from a tripod of three iron rods, over a low cone of dark cooled rock;\n\nLayout: the stalactite hangs down from the top; the four others stand on their bases.\n\nColours: black and charcoal basalt with dull warm grey lit planes, rust-brown half tones, grey ash.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward warm brown-black; deepest darks low in colour. One small accent: a few thin ember-orange cracks low on the basalt columns and in the charred heap (flat bright colour, no halo). About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 3387,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cache_write_tokens_details": {
+    "ttl_12h_tokens": 0,
+    "ttl_30m_tokens": 0
+   },
+   "cached_tokens": 0
+  },
+  "output_tokens": 524,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 3911
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 34.4
+}

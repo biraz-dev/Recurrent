@@ -1,0 +1,72 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T10:35:39+00:00",
+ "api_created": 1794652506,
+ "request_id": "req_008f0f16e45d4117a28e58544ee35eb4",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "mainline_instructions": "Call the image tool once. Its prompt is the user's text, passed on as written: do not summarise, reorder or reword it, and add nothing to it, above all no genre, game, studio, artist or franchise names or labels.",
+ "response_id": "resp_0752317a42f70ac3006af8395aa21087d18e03911bb4b15e16",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1536x1024",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A sheet of 3 separate props for the ceiling of a deep cavern of dark teal rock, each seen from the front at eye level, on a transparent background.\n\nThe objects:\n1. a long pointed stalactite of dark teal rock, with a flat broken top where it joined the ceiling;\n2. a short cluster of three small stalactites of different lengths, with a flat top;\n3. a bunch of tangled roots hanging down from a flat top, thick at the top and thinning into fine ends, in dark grey-brown;\n\nLayout: side by side, each hanging down from a flat top edge. Each is a dark near silhouette, to be seen against light: a strong readable outline, values mostly in the dark half, only a thin lit edge on the upper left.\n\nColours: dark teal and blue-black rock with a few sea-green lit planes; dark grey-brown roots with a few paler strands.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward deep blue-black teal; deepest darks low in colour. One small accent: one small pale drip of mineral at the tip of the long stalactite. About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery.",
+ "references": [
+  {
+   "path": "crates/zrpg/assets/stages/bone-cavern/wall.png",
+   "sha256": "d502bdba3b2d5087305b432c5c6358481613d86d7670ac64e2fdfb98acee2fa6",
+   "size": [
+    128,
+    128
+   ]
+  },
+  {
+   "path": "/home/user/Recurant/art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Essentials/themes/bone-cavern/concept/reference_native_320x240.png",
+   "sha256": "27ca4d7b118f2d94beaad4de223d1f777d8ea5e0879087643d360bd0502a8cc9",
+   "size": [
+    320,
+    240
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/env-catacombs-hang/env-catacombs-hang-20261114-103506-1.png",
+   "sha256": "b5be383166aee4a146900975f95a3a531d0775e404f1acfdfd6f458f91d66674",
+   "size": [
+    1536,
+    1024
+   ],
+   "revised_prompt": "Low-resolution hand-painted pixel art. A sheet of 3 separate props for the ceiling of a deep cavern of dark teal rock, each seen from the front at eye level, on a transparent background.\n\nThe objects:\n1. a long pointed stalactite of dark teal rock, with a flat broken top where it joined the ceiling;\n2. a short cluster of three small stalactites of different lengths, with a flat top;\n3. a bunch of tangled roots hanging down from a flat top, thick at the top and thinning into fine ends, in dark grey-brown;\n\nLayout: side by side, each hanging down from a flat top edge. Each is a dark near silhouette, to be seen against light: a strong readable outline, values mostly in the dark half, only a thin lit edge on the upper left.\n\nColours: dark teal and blue-black rock with a few sea-green lit planes; dark grey-brown roots with a few paler strands.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward deep blue-black teal; deepest darks low in colour. One small accent: one small pale drip of mineral at the tip of the long stalactite. About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 3251,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cache_write_tokens_details": {
+    "ttl_12h_tokens": 0,
+    "ttl_30m_tokens": 0
+   },
+   "cached_tokens": 0
+  },
+  "output_tokens": 455,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 3706
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 33.1
+}

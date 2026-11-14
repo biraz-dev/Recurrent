@@ -1,0 +1,72 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T10:55:03+00:00",
+ "api_created": 1794653668,
+ "request_id": "req_0ec391f1837d424eb91b0021904cc5d1",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "mainline_instructions": "Call the image tool once. Its prompt is the user's text, passed on as written: do not summarise, reorder or reword it, and add nothing to it, above all no genre, game, studio, artist or franchise names or labels.",
+ "response_id": "resp_0e1f1a2d0733019a006af83de4274087d1862533ef218b7580",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1536x1024",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A sheet of 5 separate props for a dream sanctum of violet marble and gold, each seen from the front at eye level, on a transparent background.\n\nThe objects:\n1. (hanging) a long veil of thin violet cloth drifting down from a flat top edge in slow folds, its lower end frayed into threads, edged with a thin line of pale gold;\n2. (hanging) a small cluster of nine star specks: tiny four-pointed pale gold stars of three sizes, loosely grouped, hanging from the top on threads too fine to see;\n3. (standing) a floating upright ring of pale gold, thin, with a smaller ring turning inside it at an angle, no base;\n4. (standing) a floating fragment of violet marble with gold veins, a broken block with one polished face, hovering with two small chips below it;\n5. (standing) a small empty birdcage of thin gold wire with its door open, standing on the floor, a single white feather lying beside it;\n\nLayout: the veil and the stars in a top row; the ring, the marble fragment and the birdcage in a bottom row.\n\nColours: deep violet and purple, magenta and rose in the crystal, pale gold and cream-white in the metal and light.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward deep indigo-violet; deepest darks low in colour. One small accent: pale gold against the violet (painted as flat bright colour, no halo of glow around anything). About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery.",
+ "references": [
+  {
+   "path": "crates/zrpg/assets/dream/mindglass-sanctum/wall.png",
+   "sha256": "98d7cfd0c58d3cb96a410abd717061b46d2eb12fdd9b9146dd2bd560c8208c65",
+   "size": [
+    256,
+    256
+   ]
+  },
+  {
+   "path": "/home/user/Recurant/art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Essentials/themes/mindglass-sanctum/concept/reference_native_320x240.png",
+   "sha256": "970251b5a079dcea43838ef2fa8ff96200be11d3bede72bdf19ac38270d7fc88",
+   "size": [
+    320,
+    240
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/env-dream-extra/env-dream-extra-20261114-105427-1.png",
+   "sha256": "65995ee4beb2cce447919fc5197bbe7385c8da7915c2c965535b46f3755eac2a",
+   "size": [
+    1536,
+    1024
+   ],
+   "revised_prompt": "Low-resolution hand-painted pixel art. A sheet of 5 separate props for a dream sanctum of violet marble and gold, each seen from the front at eye level, on a transparent background.\n\nThe objects:\n1. (hanging) a long veil of thin violet cloth drifting down from a flat top edge in slow folds, its lower end frayed into threads, edged with a thin line of pale gold;\n2. (hanging) a small cluster of nine star specks: tiny four-pointed pale gold stars of three sizes, loosely grouped, hanging from the top on threads too fine to see;\n3. (standing) a floating upright ring of pale gold, thin, with a smaller ring turning inside it at an angle, no base;\n4. (standing) a floating fragment of violet marble with gold veins, a broken block with one polished face, hovering with two small chips below it;\n5. (standing) a small empty birdcage of thin gold wire with its door open, standing on the floor, a single white feather lying beside it;\n\nLayout: the veil and the stars in a top row; the ring, the marble fragment and the birdcage in a bottom row.\n\nColours: deep violet and purple, magenta and rose in the crystal, pale gold and cream-white in the metal and light.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward deep indigo-violet; deepest darks low in colour. One small accent: pale gold against the violet (painted as flat bright colour, no halo of glow around anything). About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 3470,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cache_write_tokens_details": {
+    "ttl_12h_tokens": 0,
+    "ttl_30m_tokens": 0
+   },
+   "cached_tokens": 0
+  },
+  "output_tokens": 537,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 4007
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 35.9
+}

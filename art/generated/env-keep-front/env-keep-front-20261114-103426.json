@@ -1,0 +1,72 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T10:35:01+00:00",
+ "api_created": 1794652467,
+ "request_id": "req_fbbfba24f6b74aa484d5d08e1b919f54",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "mainline_instructions": "Call the image tool once. Its prompt is the user's text, passed on as written: do not summarise, reorder or reword it, and add nothing to it, above all no genre, game, studio, artist or franchise names or labels.",
+ "response_id": "resp_06db45d4e7afed0e006af8393359f087d1a855538ab5981f43",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1536x1024",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A sheet of 7 separate props for a fallen castle keep of grey stone and dark timber, each seen from the front at eye level, on a transparent background.\n\nThe objects:\n1. a wooden barrel standing upright, with two dark iron hoops;\n2. a stack of two wooden crates, the upper one smaller and set slightly askew;\n3. a spear rack: a low timber frame holding four upright spears with plain steel heads;\n4. a round-topped kite shield standing on its point and leaning back as if against a wall: plain wood and iron rim, a flat blue painted face with no emblem;\n5. a plain banner hanging from a short wooden rod: flat blue cloth with no emblem and no pattern, a swallow-tail lower edge, slightly faded;\n6. an iron hook hanging on a length of heavy chain that starts at the top of the image. It is a dark near silhouette: a strong readable outline, values mostly in the dark half, only a thin lit edge on the upper left;\n7. a second wooden barrel standing upright, a little shorter, with a pewter tankard and a heel of bread left on its top;\n\nColours: warm brown and dark timber, cold grey stone-coloured iron and steel, flat muted blue cloth.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward cool blue-grey; deepest darks low in colour. One small accent: the muted blue of the banner and shield. About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery.",
+ "references": [
+  {
+   "path": "crates/zrpg/assets/stages/armory/wall.png",
+   "sha256": "4f1b346ad3788e3ccb32a0347fa4896170b0ef5850291a3f6cd5ffe99f3c6acd",
+   "size": [
+    128,
+    128
+   ]
+  },
+  {
+   "path": "/home/user/Recurant/art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Essentials/themes/armory/concept/reference_native_320x240.png",
+   "sha256": "63d5fe70162f39c6050226197b501fbbaca2c983d56d26609d1d584438c36f4b",
+   "size": [
+    320,
+    240
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/env-keep-front/env-keep-front-20261114-103426-1.png",
+   "sha256": "57687858f5c8a20615f3e7676b30ddf45ccc3c11f066e2200ffe2d51723c4783",
+   "size": [
+    1536,
+    1024
+   ],
+   "revised_prompt": "Low-resolution hand-painted pixel art. A sheet of 7 separate props for a fallen castle keep of grey stone and dark timber, each seen from the front at eye level, on a transparent background.\n\nThe objects:\n1. a wooden barrel standing upright, with two dark iron hoops;\n2. a stack of two wooden crates, the upper one smaller and set slightly askew;\n3. a spear rack: a low timber frame holding four upright spears with plain steel heads;\n4. a round-topped kite shield standing on its point and leaning back as if against a wall: plain wood and iron rim, a flat blue painted face with no emblem;\n5. a plain banner hanging from a short wooden rod: flat blue cloth with no emblem and no pattern, a swallow-tail lower edge, slightly faded;\n6. an iron hook hanging on a length of heavy chain that starts at the top of the image. It is a dark near silhouette: a strong readable outline, values mostly in the dark half, only a thin lit edge on the upper left;\n7. a second wooden barrel standing upright, a little shorter, with a pewter tankard and a heel of bread left on its top;\n\nColours: warm brown and dark timber, cold grey stone-coloured iron and steel, flat muted blue cloth.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward cool blue-grey; deepest darks low in colour. One small accent: the muted blue of the banner and shield. About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 3375,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cache_write_tokens_details": {
+    "ttl_12h_tokens": 0,
+    "ttl_30m_tokens": 0
+   },
+   "cached_tokens": 0
+  },
+  "output_tokens": 518,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 3893
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 34.5
+}

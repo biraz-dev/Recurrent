@@ -1,0 +1,72 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T10:35:41+00:00",
+ "api_created": 1794652508,
+ "request_id": "req_aa123024e2e9471aae2a7abf1c6ccfcb",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "mainline_instructions": "Call the image tool once. Its prompt is the user's text, passed on as written: do not summarise, reorder or reword it, and add nothing to it, above all no genre, game, studio, artist or franchise names or labels.",
+ "response_id": "resp_08d9a76927190eaa006af8395ca09c87d18a85d79985e315af",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1536x1024",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A sheet of 4 separate props for a dungeon, each seen from the front at eye level, on a transparent background.\n\nThe objects:\n1. column 1, a brown-grey rat seen from the side, facing left: pose A sitting up on its haunches with front paws raised; pose B running low on all fours, tail out behind;\n2. column 2, a small dark bat hanging upside down from its feet at the top of its cell: pose A with wings folded tight around its body; pose B the same bat in the same place with its wings half open;\n3. column 3, a black crow perched upright, seen from the side, facing left: pose A looking ahead; pose B the same crow in the same place with its head turned back over its shoulder;\n4. column 4, a pale cream moth seen from the front: pose A with wings spread open; pose B the same moth with wings folded together upright;\n\nLayout: a grid of four columns and two rows. Each column is one creature in two poses, pose A in the top row and pose B directly below it in the bottom row, drawn at exactly the same size and in the same position within its cell, so the two can be flipped between as a two-frame animation. Each creature is tiny and very simple: a bold shape of a few flat colours with one or two highlights, readable when shrunk to 24 pixels.\n\nColours: warm brown-grey fur with a pink tail and paws; charcoal and dusky violet for the bat; blue-black feathers with a grey beak for the crow; cream and pale ochre for the moth.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward cool blue-violet; deepest darks low in colour. One small accent: one tiny bright eye glint on the rat and on the crow. About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery.",
+ "references": [
+  {
+   "path": "crates/zrpg/assets/stages/armory/wall.png",
+   "sha256": "4f1b346ad3788e3ccb32a0347fa4896170b0ef5850291a3f6cd5ffe99f3c6acd",
+   "size": [
+    128,
+    128
+   ]
+  },
+  {
+   "path": "crates/zrpg/assets/dream/themes/crypt-catacombs/wall.png",
+   "sha256": "e41b85a378bed0156d21c4dd482c0476d11f860a0527385b10f1a3abeb708acd",
+   "size": [
+    128,
+    128
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/env-critters/env-critters-20261114-103508-1.png",
+   "sha256": "f6f0f73796c0c5cf585f4c833602e8b4e0d92b523fa450b3236f2db373533673",
+   "size": [
+    1536,
+    1024
+   ],
+   "revised_prompt": "Low-resolution hand-painted pixel art. A sheet of 4 separate props for a dungeon, each seen from the front at eye level, on a transparent background.\n\nThe objects:\n1. column 1, a brown-grey rat seen from the side, facing left: pose A sitting up on its haunches with front paws raised; pose B running low on all fours, tail out behind;\n2. column 2, a small dark bat hanging upside down from its feet at the top of its cell: pose A with wings folded tight around its body; pose B the same bat in the same place with its wings half open;\n3. column 3, a black crow perched upright, seen from the side, facing left: pose A looking ahead; pose B the same crow in the same place with its head turned back over its shoulder;\n4. column 4, a pale cream moth seen from the front: pose A with wings spread open; pose B the same moth with wings folded together upright;\n\nLayout: a grid of four columns and two rows. Each column is one creature in two poses, pose A in the top row and pose B directly below it in the bottom row, drawn at exactly the same size and in the same position within its cell, so the two can be flipped between as a two-frame animation. Each creature is tiny and very simple: a bold shape of a few flat colours with one or two highlights, readable when shrunk to 24 pixels.\n\nColours: warm brown-grey fur with a pink tail and paws; charcoal and dusky violet for the bat; blue-black feathers with a grey beak for the crow; cream and pale ochre for the moth.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward cool blue-violet; deepest darks low in colour. One small accent: one tiny bright eye glint on the rat and on the crow. About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 3465,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cache_write_tokens_details": {
+    "ttl_12h_tokens": 0,
+    "ttl_30m_tokens": 0
+   },
+   "cached_tokens": 0
+  },
+  "output_tokens": 601,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 4066
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 32.9
+}

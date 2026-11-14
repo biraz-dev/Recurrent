@@ -1,0 +1,72 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T10:33:55+00:00",
+ "api_created": 1794652403,
+ "request_id": "req_0d94d270e11e45e4becac54a97285cc2",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "mainline_instructions": "Call the image tool once. Its prompt is the user's text, passed on as written: do not summarise, reorder or reword it, and add nothing to it, above all no genre, game, studio, artist or franchise names or labels.",
+ "response_id": "resp_0ceb6d75b0a1f717006af838f3099887d19fe9706a2aaa8e92",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1536x1024",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A sheet of 5 separate props for a deep cavern of dark teal rock and giant pale bones, each seen from the front at eye level, on a transparent background.\n\nThe objects:\n1. (standing) a tall pointed stalagmite of dark teal rock rising from a wide base;\n2. (standing) a short blunt stalagmite with two smaller ones beside it;\n3. (standing) a half-buried ribcage: a row of big curved ivory ribs rising out of a low mound of teal rubble;\n4. (standing) a cluster of cave mushrooms and shelf fungus on a small rock, the caps glowing bright teal-green;\n5. (standing) a tiny cairn: five flat stones stacked by hand into a small leaning tower, with one small glowing teal-green mushroom growing from it;\n\nColours: dark teal and blue-green rock with lighter sea-green lit planes; warm ivory and sand-coloured bone.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward deep blue-black teal; deepest darks low in colour. One small accent: the bright glowing teal-green of the fungus caps (painted as flat bright colour, no halo). About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery.",
+ "references": [
+  {
+   "path": "crates/zrpg/assets/stages/bone-cavern/wall.png",
+   "sha256": "d502bdba3b2d5087305b432c5c6358481613d86d7670ac64e2fdfb98acee2fa6",
+   "size": [
+    128,
+    128
+   ]
+  },
+  {
+   "path": "/home/user/Recurant/art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Essentials/themes/bone-cavern/concept/reference_native_320x240.png",
+   "sha256": "27ca4d7b118f2d94beaad4de223d1f777d8ea5e0879087643d360bd0502a8cc9",
+   "size": [
+    320,
+    240
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/env-catacombs-front/env-catacombs-front-20261114-103322-1.png",
+   "sha256": "0f96c858e37b6a3fa046fe116d05db518f1e95d11a8c16e8b6b312bfb65ed569",
+   "size": [
+    1536,
+    1024
+   ],
+   "revised_prompt": "Low-resolution hand-painted pixel art. A sheet of 5 separate props for a deep cavern of dark teal rock and giant pale bones, each seen from the front at eye level, on a transparent background.\n\nThe objects:\n1. (standing) a tall pointed stalagmite of dark teal rock rising from a wide base;\n2. (standing) a short blunt stalagmite with two smaller ones beside it;\n3. (standing) a half-buried ribcage: a row of big curved ivory ribs rising out of a low mound of teal rubble;\n4. (standing) a cluster of cave mushrooms and shelf fungus on a small rock, the caps glowing bright teal-green;\n5. (standing) a tiny cairn: five flat stones stacked by hand into a small leaning tower, with one small glowing teal-green mushroom growing from it;\n\nColours: dark teal and blue-green rock with lighter sea-green lit planes; warm ivory and sand-coloured bone.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward deep blue-black teal; deepest darks low in colour. One small accent: the bright glowing teal-green of the fungus caps (painted as flat bright colour, no halo). About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 3259,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cache_write_tokens_details": {
+    "ttl_12h_tokens": 0,
+    "ttl_30m_tokens": 0
+   },
+   "cached_tokens": 0
+  },
+  "output_tokens": 459,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 3718
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 32.6
+}

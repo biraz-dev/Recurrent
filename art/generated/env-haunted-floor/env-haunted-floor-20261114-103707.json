@@ -1,0 +1,72 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T10:37:42+00:00",
+ "api_created": 1794652627,
+ "request_id": "req_6718f6948a0446d7956d8e061235b06b",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "mainline_instructions": "Call the image tool once. Its prompt is the user's text, passed on as written: do not summarise, reorder or reword it, and add nothing to it, above all no genre, game, studio, artist or franchise names or labels.",
+ "response_id": "resp_0df2d241ceca2121006af839d3df8487d1b8b8196f74dbbc6e",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1536x1024",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A sheet of 3 separate floor patches for a haunted castle hall of blue-grey stone lit by moonlight, each painted from straight above, looking directly down at the ground (a flat top-down plan view, no perspective, no horizon), on a transparent background. Each patch lies flat and thin on the ground; its outer edge is soft and irregular, breaking up into loose bits and fading to transparent, so it can be laid onto a stone floor and sit into it.\n\nThe objects:\n1. a fallen candle lying on its side in a spread pool of hardened pale wax, the wick dark, no flame;\n2. two broken candle stubs and a snapped candle in a larger, irregular pool of hardened wax with drips running outward;\n3. a drift of grey dust with a few dry dead petals and one torn scrap of crimson cloth;\n\nColours: bone-pale and cream wax, cold blue-grey dust, a little deep crimson.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward deep indigo; deepest darks low in colour. One small accent: the scrap of crimson. About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery.",
+ "references": [
+  {
+   "path": "crates/zrpg/assets/stages/gothic-night-castle/wall.png",
+   "sha256": "49db8f932e769023a179aaee71c0dcbc65c4252677c1c9db84e2ab656ee6d655",
+   "size": [
+    128,
+    128
+   ]
+  },
+  {
+   "path": "/home/user/Recurant/art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Essentials/themes/gothic-night-castle/concept/reference_native_320x240.png",
+   "sha256": "1bc0f3ee4e6a5694adcef83e2a6506efc755afd848a027d8cbb4937cd0b2bb0f",
+   "size": [
+    320,
+    240
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/env-haunted-floor/env-haunted-floor-20261114-103707-1.png",
+   "sha256": "cff4861c3807d7553ce06571151e6af12fb92d7b6396ed235e0db11bf4a461e8",
+   "size": [
+    1536,
+    1024
+   ],
+   "revised_prompt": "Low-resolution hand-painted pixel art. A sheet of 3 separate floor patches for a haunted castle hall of blue-grey stone lit by moonlight, each painted from straight above, looking directly down at the ground (a flat top-down plan view, no perspective, no horizon), on a transparent background. Each patch lies flat and thin on the ground; its outer edge is soft and irregular, breaking up into loose bits and fading to transparent, so it can be laid onto a stone floor and sit into it.\n\nThe objects:\n1. a fallen candle lying on its side in a spread pool of hardened pale wax, the wick dark, no flame;\n2. two broken candle stubs and a snapped candle in a larger, irregular pool of hardened wax with drips running outward;\n3. a drift of grey dust with a few dry dead petals and one torn scrap of crimson cloth;\n\nColours: bone-pale and cream wax, cold blue-grey dust, a little deep crimson.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward deep indigo; deepest darks low in colour. One small accent: the scrap of crimson. About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 3227,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cache_write_tokens_details": {
+    "ttl_12h_tokens": 0,
+    "ttl_30m_tokens": 0
+   },
+   "cached_tokens": 0
+  },
+  "output_tokens": 442,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 3669
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 35.0
+}

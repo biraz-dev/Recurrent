@@ -1,0 +1,72 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T10:33:54+00:00",
+ "api_created": 1794652401,
+ "request_id": "req_f1cec069b89947b99e716e75de060d45",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "mainline_instructions": "Call the image tool once. Its prompt is the user's text, passed on as written: do not summarise, reorder or reword it, and add nothing to it, above all no genre, game, studio, artist or franchise names or labels.",
+ "response_id": "resp_001c302b87e6edf3006af838f16ec087d191c794f33b5e9c17",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1536x1024",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A sheet of 7 separate props for a burial crypt of pale lavender-grey limestone, each seen from the front at eye level, on a transparent background.\n\nThe objects:\n1. a stone coffin seen exactly end-on: wide and low, a plain heavy lid with a shallow gabled top, chipped corners;\n2. a pile of human skulls and a few long bones heaped on the floor, wide and low;\n3. a cluster of seven wax candles of different heights standing on the floor in a spread pool of melted wax, unlit, bare dark wicks, no flames;\n4. a wall niche seen square on: a small arched recess in a plain limestone block surround, dark inside, holding one skull;\n5. an iron ring fixed to a small iron wall plate, with a short length of heavy chain hanging straight down from it;\n6. a cobweb shaped to fill the upper left corner of a room: a quarter fan of dense opaque dusty strands in dark violet-grey, widest at the top left, with ragged hanging tatters. It is a dark near silhouette: a strong readable outline, values mostly in the dark half, only a thin lit edge on the upper left;\n7. a single skull sitting on the floor with a short stub of candle melted onto its crown, wax run down over the brow, the wick dark, no flame;\n\nColours: pale lavender-grey limestone, bone ivory, cream wax, dark blue-grey iron.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward deep violet; deepest darks low in colour. One small accent: warm cream-yellow wax on the candles. About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery.",
+ "references": [
+  {
+   "path": "crates/zrpg/assets/dream/themes/crypt-catacombs/wall.png",
+   "sha256": "e41b85a378bed0156d21c4dd482c0476d11f860a0527385b10f1a3abeb708acd",
+   "size": [
+    128,
+    128
+   ]
+  },
+  {
+   "path": "/home/user/Recurant/art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Essentials/themes/crypt-catacombs/concept/reference_native_320x240.png",
+   "sha256": "2bdb11a8e221bdca6f965112f8c7bc007ba4dfb8d0560a81c21e042a05e17526",
+   "size": [
+    320,
+    240
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/env-crypt-front/env-crypt-front-20261114-103320-1.png",
+   "sha256": "eedd85bd0ff20a9c3908ecf55583828c363b4220d3d689bd022b6f81adc14215",
+   "size": [
+    1536,
+    1024
+   ],
+   "revised_prompt": "Low-resolution hand-painted pixel art. A sheet of 7 separate props for a burial crypt of pale lavender-grey limestone, each seen from the front at eye level, on a transparent background.\n\nThe objects:\n1. a stone coffin seen exactly end-on: wide and low, a plain heavy lid with a shallow gabled top, chipped corners;\n2. a pile of human skulls and a few long bones heaped on the floor, wide and low;\n3. a cluster of seven wax candles of different heights standing on the floor in a spread pool of melted wax, unlit, bare dark wicks, no flames;\n4. a wall niche seen square on: a small arched recess in a plain limestone block surround, dark inside, holding one skull;\n5. an iron ring fixed to a small iron wall plate, with a short length of heavy chain hanging straight down from it;\n6. a cobweb shaped to fill the upper left corner of a room: a quarter fan of dense opaque dusty strands in dark violet-grey, widest at the top left, with ragged hanging tatters. It is a dark near silhouette: a strong readable outline, values mostly in the dark half, only a thin lit edge on the upper left;\n7. a single skull sitting on the floor with a short stub of candle melted onto its crown, wax run down over the brow, the wick dark, no flame;\n\nColours: pale lavender-grey limestone, bone ivory, cream wax, dark blue-grey iron.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward deep violet; deepest darks low in colour. One small accent: warm cream-yellow wax on the candles. About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 3449,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cache_write_tokens_details": {
+    "ttl_12h_tokens": 0,
+    "ttl_30m_tokens": 0
+   },
+   "cached_tokens": 0
+  },
+  "output_tokens": 555,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 4004
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 34.0
+}

@@ -1,0 +1,72 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T10:54:25+00:00",
+ "api_created": 1794653629,
+ "request_id": "req_23756ce247a944e79a98620eed59b2a3",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "mainline_instructions": "Call the image tool once. Its prompt is the user's text, passed on as written: do not summarise, reorder or reword it, and add nothing to it, above all no genre, game, studio, artist or franchise names or labels.",
+ "response_id": "resp_005d9e695da7644d006af83dbd9b3487d18e9f68266c65aa43",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1536x1024",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A sheet of 6 separate props for a fallen castle keep of grey stone and dark timber, each seen from the front at eye level, on a transparent background.\n\nThe objects:\n1. (hanging) an iron lantern with a cage of bars hanging on a short chain from the top, unlit, no flame. It is a dark near silhouette, to be seen against light: a strong readable outline, values mostly in the dark half, only a thin lit edge on the upper left;\n2. (on a wall, seen square on) a coil of rope hung on a wooden peg, with a small leather pouch hanging beside it;\n3. (standing) a wooden pallet of rough slats leaning back as if against a wall;\n4. (standing) three full grain sacks slumped together, one split open with a little grain spilled at its foot;\n5. (standing) a plain steel helmet left on top of a wooden post, with a folded blue cloak over the post's peg;\n6. (standing) a three-legged stool with a wooden bowl and spoon left on it;\n\nLayout: the hanging lantern and the rope on its peg in the top row; the four standing things below.\n\nColours: warm brown and dark timber, cold grey stone-coloured iron and steel, flat muted blue cloth.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward cool blue-grey; deepest darks low in colour. One small accent: the muted blue of the banner and shield. About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery.",
+ "references": [
+  {
+   "path": "crates/zrpg/assets/stages/armory/wall.png",
+   "sha256": "4f1b346ad3788e3ccb32a0347fa4896170b0ef5850291a3f6cd5ffe99f3c6acd",
+   "size": [
+    128,
+    128
+   ]
+  },
+  {
+   "path": "/home/user/Recurant/art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Essentials/themes/armory/concept/reference_native_320x240.png",
+   "sha256": "63d5fe70162f39c6050226197b501fbbaca2c983d56d26609d1d584438c36f4b",
+   "size": [
+    320,
+    240
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/env-keep-extra/env-keep-extra-20261114-105348-1.png",
+   "sha256": "87006cc49922e151bd5832af2c2601d5fcc69323bf87673d1c6c1780bcebbd9e",
+   "size": [
+    1536,
+    1024
+   ],
+   "revised_prompt": "Low-resolution hand-painted pixel art. A sheet of 6 separate props for a fallen castle keep of grey stone and dark timber, each seen from the front at eye level, on a transparent background.\n\nThe objects:\n1. (hanging) an iron lantern with a cage of bars hanging on a short chain from the top, unlit, no flame. It is a dark near silhouette, to be seen against light: a strong readable outline, values mostly in the dark half, only a thin lit edge on the upper left;\n2. (on a wall, seen square on) a coil of rope hung on a wooden peg, with a small leather pouch hanging beside it;\n3. (standing) a wooden pallet of rough slats leaning back as if against a wall;\n4. (standing) three full grain sacks slumped together, one split open with a little grain spilled at its foot;\n5. (standing) a plain steel helmet left on top of a wooden post, with a folded blue cloak over the post's peg;\n6. (standing) a three-legged stool with a wooden bowl and spoon left on it;\n\nLayout: the hanging lantern and the rope on its peg in the top row; the four standing things below.\n\nColours: warm brown and dark timber, cold grey stone-coloured iron and steel, flat muted blue cloth.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward cool blue-grey; deepest darks low in colour. One small accent: the muted blue of the banner and shield. About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 3394,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cache_write_tokens_details": {
+    "ttl_12h_tokens": 0,
+    "ttl_30m_tokens": 0
+   },
+   "cached_tokens": 0
+  },
+  "output_tokens": 528,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 3922
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 36.8
+}

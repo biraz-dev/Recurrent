@@ -1,0 +1,72 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T10:35:04+00:00",
+ "api_created": 1794652470,
+ "request_id": "req_928bff3bc6da461dad9f0b7a1000bafe",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "mainline_instructions": "Call the image tool once. Its prompt is the user's text, passed on as written: do not summarise, reorder or reword it, and add nothing to it, above all no genre, game, studio, artist or franchise names or labels.",
+ "response_id": "resp_01aa6eea04a9b170006af83936e03c87d19f0ab30a8b44d5a3",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1536x1024",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A sheet of 7 separate props for sunlit sandstone ruins under an open sky, overgrown, each seen from the front at eye level, on a transparent background.\n\nThe objects:\n1. a column drum: one short thick cylinder cut from a fluted sandstone column, standing on its flat end, weathered, a little moss at its foot;\n2. a round-bellied clay pot with a wide mouth, whole;\n3. a fallen column capital lying tilted on its side: a carved sandstone block with simple scrolled corners, one corner broken;\n4. a clump of wild flowers: a tuft of green stems and leaves with a dozen small bright flowers;\n5. a tuft of long grass, blades fanning upward and outward;\n6. a cluster of three weathered sandstone rocks of different sizes with a little grass between them;\n7. a broken clay pot lying on its side, its mouth toward the viewer, with a small bird's nest of twigs and three pale blue-white eggs inside it;\n\nColours: warm pale sandstone, ochre and honey in the light; fresh and olive greens; terracotta clay.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward cool violet-blue, as under open sky; deepest darks low in colour. One small accent: the flowers, in clear magenta-pink with a few yellow centres. About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery.",
+ "references": [
+  {
+   "path": "crates/zrpg/assets/ruins/sandstone.png",
+   "sha256": "29b24eabff4e49dad75be39f588f18dc455f0924210cdca6f3c6640c9ee2f72f",
+   "size": [
+    256,
+    256
+   ]
+  },
+  {
+   "path": "crates/zrpg/assets/ruins/floor.png",
+   "sha256": "6fbefe52e62604688eccaed601e3f2fa433649ceb0709491337189b30aa55764",
+   "size": [
+    256,
+    256
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/env-ruins-front/env-ruins-front-20261114-103430-1.png",
+   "sha256": "075e2956519a3aec1918b06adc0e6f1e919e60a766cc8dc483e329936e8725c7",
+   "size": [
+    1536,
+    1024
+   ],
+   "revised_prompt": "Low-resolution hand-painted pixel art. A sheet of 7 separate props for sunlit sandstone ruins under an open sky, overgrown, each seen from the front at eye level, on a transparent background.\n\nThe objects:\n1. a column drum: one short thick cylinder cut from a fluted sandstone column, standing on its flat end, weathered, a little moss at its foot;\n2. a round-bellied clay pot with a wide mouth, whole;\n3. a fallen column capital lying tilted on its side: a carved sandstone block with simple scrolled corners, one corner broken;\n4. a clump of wild flowers: a tuft of green stems and leaves with a dozen small bright flowers;\n5. a tuft of long grass, blades fanning upward and outward;\n6. a cluster of three weathered sandstone rocks of different sizes with a little grass between them;\n7. a broken clay pot lying on its side, its mouth toward the viewer, with a small bird's nest of twigs and three pale blue-white eggs inside it;\n\nColours: warm pale sandstone, ochre and honey in the light; fresh and olive greens; terracotta clay.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward cool violet-blue, as under open sky; deepest darks low in colour. One small accent: the flowers, in clear magenta-pink with a few yellow centres. About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 3378,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cache_write_tokens_details": {
+    "ttl_12h_tokens": 0,
+    "ttl_30m_tokens": 0
+   },
+   "cached_tokens": 0
+  },
+  "output_tokens": 501,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 3879
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 33.6
+}

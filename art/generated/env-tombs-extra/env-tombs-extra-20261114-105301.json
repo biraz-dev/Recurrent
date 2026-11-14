@@ -1,0 +1,72 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T10:53:36+00:00",
+ "api_created": 1794653582,
+ "request_id": "req_678d2b83957849c1a153bf431d4318b5",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "mainline_instructions": "Call the image tool once. Its prompt is the user's text, passed on as written: do not summarise, reorder or reword it, and add nothing to it, above all no genre, game, studio, artist or franchise names or labels.",
+ "response_id": "resp_0cc00f9ff2b7614a006af83d8e2f4087d183cb8eba8e95769c",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1536x1024",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A sheet of 5 separate props for a sandstone desert tomb lit by amber light, each seen from the front at eye level, on a transparent background.\n\nThe objects:\n1. (hanging) a bronze oil lamp hanging on three thin chains that meet at a ring at the top: a shallow dish lamp, unlit, no flame. It is a dark near silhouette, to be seen against light: a strong readable outline, values mostly in the dark half, only a thin lit edge on the upper left;\n2. (hanging) a bunch of dry roots that have broken through the ceiling, hanging down from a flat top with a few crumbs of sandstone, thinning into fine ends. It is a dark near silhouette, to be seen against light: a strong readable outline, values mostly in the dark half, only a thin lit edge on the upper left;\n3. (standing) a clay urn that leans a little to one side, its rim chipped, plain with one painted band, a small heap of sand against its foot;\n4. (standing) a low stone offering table: a plain sandstone slab on two blocks, with two small sealed jars and a folded strip of linen left on it;\n5. (standing) a lidded basket woven of reeds, slightly crushed on one side, with a coil of rope beside it;\n\nLayout: the two hanging things in a top row, hanging down from their tops; the three standing things in a bottom row.\n\nColours: warm sandstone and terracotta: ochre, amber and burnt orange on the lit sides, dusty brown-red in the half tones.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward deep red-violet umber; deepest darks low in colour. One small accent: a narrow band of faded turquoise glaze on the jars. About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery.",
+ "references": [
+  {
+   "path": "crates/zrpg/assets/stages/desert-life-sanctuary/wall.png",
+   "sha256": "ba1d9a34403996f967fca68b911766032071cc5aeee704c387dc6450302a1f76",
+   "size": [
+    128,
+    128
+   ]
+  },
+  {
+   "path": "/home/user/Recurant/art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Essentials/themes/desert-life-sanctuary/concept/reference_native_320x240.png",
+   "sha256": "a5c0dc057fa53260d9d3243d8710d5fd765598c16ba58ab58ab19eac6a583f02",
+   "size": [
+    320,
+    240
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/env-tombs-extra/env-tombs-extra-20261114-105301-1.png",
+   "sha256": "0891c9f6a5e8affa22e350747b021cacb838ca6068d3bd4adad12e68b02ceaeb",
+   "size": [
+    1536,
+    1024
+   ],
+   "revised_prompt": "Low-resolution hand-painted pixel art. A sheet of 5 separate props for a sandstone desert tomb lit by amber light, each seen from the front at eye level, on a transparent background.\n\nThe objects:\n1. (hanging) a bronze oil lamp hanging on three thin chains that meet at a ring at the top: a shallow dish lamp, unlit, no flame. It is a dark near silhouette, to be seen against light: a strong readable outline, values mostly in the dark half, only a thin lit edge on the upper left;\n2. (hanging) a bunch of dry roots that have broken through the ceiling, hanging down from a flat top with a few crumbs of sandstone, thinning into fine ends. It is a dark near silhouette, to be seen against light: a strong readable outline, values mostly in the dark half, only a thin lit edge on the upper left;\n3. (standing) a clay urn that leans a little to one side, its rim chipped, plain with one painted band, a small heap of sand against its foot;\n4. (standing) a low stone offering table: a plain sandstone slab on two blocks, with two small sealed jars and a folded strip of linen left on it;\n5. (standing) a lidded basket woven of reeds, slightly crushed on one side, with a coil of rope beside it;\n\nLayout: the two hanging things in a top row, hanging down from their tops; the three standing things in a bottom row.\n\nColours: warm sandstone and terracotta: ochre, amber and burnt orange on the lit sides, dusty brown-red in the half tones.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward deep red-violet umber; deepest darks low in colour. One small accent: a narrow band of faded turquoise glaze on the jars. About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 3525,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cache_write_tokens_details": {
+    "ttl_12h_tokens": 0,
+    "ttl_30m_tokens": 0
+   },
+   "cached_tokens": 0
+  },
+  "output_tokens": 593,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 4118
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 35.4
+}

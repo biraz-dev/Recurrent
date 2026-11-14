@@ -1,0 +1,72 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T10:36:39+00:00",
+ "api_created": 1794652565,
+ "request_id": "req_53b1284c751e4add9f4f3eededfeb568",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "mainline_instructions": "Call the image tool once. Its prompt is the user's text, passed on as written: do not summarise, reorder or reword it, and add nothing to it, above all no genre, game, studio, artist or franchise names or labels.",
+ "response_id": "resp_01405d77f7dc403f006af8399515f087d19b0066ba60aa3457",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1536x1024",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A sheet of 3 separate floor patches for a burial crypt of pale lavender-grey limestone, each painted from straight above, looking directly down at the ground (a flat top-down plan view, no perspective, no horizon), on a transparent background. Each patch lies flat and thin on the ground; its outer edge is soft and irregular, breaking up into loose bits and fading to transparent, so it can be laid onto a stone floor and sit into it.\n\nThe objects:\n1. a scatter of old bones: a few long bones, ribs, a jawbone and small fragments, loosely strewn;\n2. a patch of cracked floor: a web of dark cracks spreading from one point, with a few chipped and sunken fragments of lavender-grey flagstone and pale dust at the edges;\n3. a smaller scatter: one skull seen from above and a handful of finger bones and chips;\n\nColours: bone ivory and cream, lavender-grey stone, dark violet cracks.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward deep violet; deepest darks low in colour. One small accent: the warm ivory of the bones against the cool stone. About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery.",
+ "references": [
+  {
+   "path": "crates/zrpg/assets/dream/themes/crypt-catacombs/wall.png",
+   "sha256": "e41b85a378bed0156d21c4dd482c0476d11f860a0527385b10f1a3abeb708acd",
+   "size": [
+    128,
+    128
+   ]
+  },
+  {
+   "path": "/home/user/Recurant/art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Essentials/themes/crypt-catacombs/concept/reference_native_320x240.png",
+   "sha256": "2bdb11a8e221bdca6f965112f8c7bc007ba4dfb8d0560a81c21e042a05e17526",
+   "size": [
+    320,
+    240
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/env-crypt-floor/env-crypt-floor-20261114-103604-1.png",
+   "sha256": "eeda353cb40d245fa032349e8bca712a5ac5e505aa131264090a3d2694ff29d9",
+   "size": [
+    1536,
+    1024
+   ],
+   "revised_prompt": "Low-resolution hand-painted pixel art. A sheet of 3 separate floor patches for a burial crypt of pale lavender-grey limestone, each painted from straight above, looking directly down at the ground (a flat top-down plan view, no perspective, no horizon), on a transparent background. Each patch lies flat and thin on the ground; its outer edge is soft and irregular, breaking up into loose bits and fading to transparent, so it can be laid onto a stone floor and sit into it.\n\nThe objects:\n1. a scatter of old bones: a few long bones, ribs, a jawbone and small fragments, loosely strewn;\n2. a patch of cracked floor: a web of dark cracks spreading from one point, with a few chipped and sunken fragments of lavender-grey flagstone and pale dust at the edges;\n3. a smaller scatter: one skull seen from above and a handful of finger bones and chips;\n\nColours: bone ivory and cream, lavender-grey stone, dark violet cracks.\n\nStyle: as if painted at a small size and enlarged: chunky visible pixels, flat painterly planes of colour, no smooth gradients, no pure black outlines. Each object has a bold simple silhouette, three or four values, a lit edge and a dark side, so it still reads when shrunk to 64 pixels. One light from the upper left. Shadows turn toward deep violet; deepest darks low in colour. One small accent: the warm ivory of the bones against the cool stone. About 32 colours in the whole image. No text, no letters, no numerals, no glyphs, no emblems, no symbols. Crisp pixel edges, no blur, no glow halo, no cast shadow on the ground, no floor line, no background: everything around the objects is fully transparent. The objects are separate: wide clear gaps between them, none touching or overlapping another, each complete and well inside the image edges. The reference images show the place these props belong in: take their colours and paint handling only; do not copy what they depict and do not paint any of their scenery."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 3245,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cache_write_tokens_details": {
+    "ttl_12h_tokens": 0,
+    "ttl_30m_tokens": 0
+   },
+   "cached_tokens": 0
+  },
+  "output_tokens": 451,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 3696
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 34.9
+}
