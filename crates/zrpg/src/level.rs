@@ -42,13 +42,15 @@ pub const WALL_HEIGHT: f32 = 1.0;
 /// a quarter of a cell deep each: this many in the cell, a pit as wide as
 /// it, then this many more on under its far side, in a tunnel that fades
 /// into the dark. Through a doorway each is this much lower, a gentle
-/// flight, so that from the cell before them the steps beyond the doorway
-/// show in it (a steeper one would drop out of sight under its sill); into
-/// the rock under a floor, this much, so the tunnel's mouth is a doorway's
-/// height below the floor and not a slot.
+/// flight: seen from the cells before them, each step hides most of the
+/// next, and at 0.05 the pit's showed as one lit sill from two cells off,
+/// the tunnel's as a dark hole from one (a steeper flight drops out of
+/// sight under the doorway's sill). Into the rock under a floor, this
+/// much, so the tunnel's mouth is a doorway's height below the floor and
+/// not a slot.
 const STAIR_STEPS: usize = 4;
 const TUNNEL_STEPS: usize = 4;
-const STAIR_DROP: f32 = 0.05;
+const STAIR_DROP: f32 = 0.035;
 const STEEP_DROP: f32 = 0.1;
 /// The lowest step of a flight under a floor: the ruins' seam fill lies
 /// below it (`ruins::FILL_DEPTH`).
@@ -62,18 +64,21 @@ const ROOF_FALL: f32 = 1.5;
 /// wide as the doorway.
 const DOORWAY_HALF: f32 = 20.0 / 64.0;
 const DOORWAY_SPRING: f32 = 30.0 / 64.0;
-/// Light on the stairs, per vertex: full where they start, this much at the
-/// doorway, and this much by the end of the tunnel, whose walls and
-/// ceiling start at the second value; the tunnel's end is darker still,
-/// and the fog takes it from there. Each tread is darker at its near edge,
-/// in the shadow of the step above, and its edge, the nosing, catches the
-/// light.
-const STAIRS_LIGHT: [f32; 3] = [1.0, 0.5, 0.1];
+/// Light on the steps, per vertex: full where they start, this much at the
+/// doorway, and this much by the end of the tunnel. Each tread is darker at
+/// its near edge, in the shadow of the step above, and its edge, the
+/// nosing, catches the light: the flight shows as lit edges going down
+/// into the dark, from a cell or two off and in the darkest halls (where
+/// the steps were half as bright, they vanished into the doorway's dark).
+/// The tunnel's walls and ceiling fade from the next value to the last,
+/// its end's: lit to the end, they framed it as a dark door. (The tunnel
+/// cannot go on past its cell of rock, where the next cell may be open.)
+const STAIRS_LIGHT: [f32; 3] = [1.0, 0.9, 0.45];
 const TUNNEL_LIGHT: f32 = 0.6;
 const TUNNEL_END_LIGHT: f32 = 0.03;
 const TREAD_SHADOW: f32 = 0.6;
 const NOSING: f32 = 0.035;
-const NOSING_LIGHT: f32 = 1.3;
+const NOSING_LIGHT: f32 = 2.0;
 
 /// Wall variants, in the order of `env::WALLS`: plain, mossy, cracked, carved.
 const WALL_KINDS: usize = 4;
@@ -1742,7 +1747,8 @@ impl LevelGeometry {
                 door + (bottom - door) * deep(along)
             }
         };
-        let tunnel_light = |along: f32| TUNNEL_LIGHT + (bottom - TUNNEL_LIGHT) * deep(along);
+        let tunnel_light =
+            |along: f32| TUNNEL_LIGHT + (TUNNEL_END_LIGHT - TUNNEL_LIGHT) * deep(along);
         // The tunnel's ceiling: from the top of the doorway (or the floor
         // above, underground) down, closing in.
         let (roof, drop) = match mouth {
