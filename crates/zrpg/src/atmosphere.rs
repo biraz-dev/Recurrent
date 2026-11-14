@@ -36,7 +36,9 @@
 //!   resist, so a lit room seen down a corridor keeps its colour;
 //!
 //! then fog (an exponential-squared haze the colour of the sky) and
-//! tonemapping. Torch flames skip all of it, so they burn through.
+//! tonemapping. Torch flames skip all of it, so they burn through. Low mist
+//! (`mist.rs`) is drawn with the same shader, lit like any surface, and
+//! fades out toward the eye.
 //!
 //! Each [`Place`] has its own [`Look`].
 
@@ -131,6 +133,7 @@ impl Look {
             surface: SURFACE,
             shade: NO_TINT,
             key: NO_TINT,
+            air: Vec4::ZERO,
         },
         ambient_color: crate::lighting::AMBIENT_COLOR,
         ambient_brightness: 30.0,
@@ -159,6 +162,7 @@ impl Look {
             surface: Vec4::new(1.0, 0.3, 1.5, 0.0),
             shade: NO_TINT,
             key: NO_TINT,
+            air: Vec4::ZERO,
         },
         // Daylight bounced from the sunlit court fills the roofed corridor:
         // there is no torch here, so the fill carries the shade.
@@ -197,6 +201,7 @@ impl Look {
             surface: SURFACE,
             shade: NO_TINT,
             key: NO_TINT,
+            air: Vec4::ZERO,
         },
         ambient_color: Color::srgb(0.72, 0.62, 0.98),
         ambient_brightness: 30.0,
@@ -499,6 +504,9 @@ pub struct DepthGradeUniform {
     /// ...and of what it lights. Whole vec4s keep the uniform in 16-byte
     /// rows, as WebGL2 needs.
     key: Vec4,
+    /// For low mist (`mist.rs`): it is gone nearer the eye than x and whole
+    /// from y on (y of 0: not mist, nothing fades). z and w are spare.
+    air: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -529,6 +537,14 @@ impl DepthGrade {
     pub fn impact(&self) -> (f32, f32) {
         (self.grade.dream.z, self.grade.dream.w)
     }
+
+    /// Fade the surface out toward the eye: gone nearer than `from`, whole
+    /// from `to` on (world units). For mist, which lies ahead of you and
+    /// never around you.
+    pub fn set_near_fade(&mut self, from: f32, to: f32) {
+        self.grade.air.x = from;
+        self.grade.air.y = to;
+    }
 }
 
 impl MaterialExtension for DepthGrade {
@@ -558,7 +574,7 @@ mod tests {
 
     #[test]
     fn the_uniform_keeps_whole_rows() {
-        assert_eq!(DepthGradeUniform::min_size().get(), 96);
+        assert_eq!(DepthGradeUniform::min_size().get(), 112);
     }
 
     #[test]

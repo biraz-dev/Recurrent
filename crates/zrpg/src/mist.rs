@@ -1,0 +1,366 @@
+//! Low air: mist lying on the floors of the damp stages (the haunted
+//! halls, the catacombs, the crypt) and a faint veil of heat low in the
+//! ember deep.
+//!
+//! It is two thin sheets just above the floor, over every cell you can
+//! walk, wearing one small cloud picture made in code that drifts across
+//! them (the upper sheet a quarter turn round, so the two never move
+//! together). The sheets are lit like any surface, so the mist glows where
+//! a lantern, a torch or the moon reaches it and lies dark elsewhere; the
+//! haze takes it with distance, where it becomes the pale far plane a long
+//! view ends in; and it fades out toward the eye (`depth_grade.wgsl`), so
+//! it lies ahead of you and never round your feet. Nothing of it is higher
+//! than a creature's ankles.
+//!
+//! One mesh and one material a floor: one draw call.
+
+use bevy::asset::RenderAssetUsages;
+use bevy::light::NotShadowCaster;
+use bevy::math::Affine2;
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use zrpg_core::rng::mix64;
+use zrpg_core::{Floor, GridPos, Place, Theme};
+
+use crate::atmosphere::{GradedMaterial, Look};
+use crate::level::{QuadBuilder, smoothstep};
+use crate::{Frame, Run, textures};
+
+/// The cloud picture, in pixels across (a power of two: it has mips).
+const CLOUD_PX: u32 = 64;
+/// How many shades of thickness it is painted in.
+const CLOUD_SHADES: f32 = 5.0;
+/// Nothing of the mist lies higher than this: a creature's ankles.
+pub const MIST_TOP: f32 = 0.13;
+
+/// One stage's low air.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Air {
+    /// Its colour as lit (linear), and how thick it is at its thickest.
+    color: [f32; 3],
+    opacity: f32,
+    /// How much it glows by itself (the ember deep's heat).
+    glow: f32,
+    /// The heights of its two sheets.
+    heights: [f32; 2],
+    /// How many cells one cloud picture covers.
+    cells: f32,
+    /// How fast it drifts, in pictures a second.
+    drift: Vec2,
+    /// Gone nearer the eye than the first distance, whole from the second.
+    near: (f32, f32),
+}
+
+impl Air {
+    fn of(theme: Theme) -> Option<Air> {
+        let mist = Air {
+            color: [0.5, 0.5, 0.5],
+            opacity: 0.4,
+            glow: 0.0,
+            heights: [0.045, 0.11],
+            cells: 2.5,
+            drift: Vec2::new(0.012, 0.007),
+            near: (0.9, 2.6),
+        };
+        match theme {
+            // Cold and pale, the thickest: the moon lies on it.
+            Theme::Haunted => Some(Air {
+                color: [0.5, 0.6, 0.85],
+                opacity: 0.5,
+                ..mist
+            }),
+            // Thin, teal-grey, creeping.
+            Theme::Catacombs => Some(Air {
+                color: [0.4, 0.62, 0.6],
+                opacity: 0.42,
+                heights: [0.04, 0.1],
+                drift: Vec2::new(0.008, 0.005),
+                ..mist
+            }),
+            // A little grey damp over the flags.
+            Theme::Crypt => Some(Air {
+                color: [0.6, 0.58, 0.66],
+                opacity: 0.32,
+                heights: [0.04, 0.09],
+                ..mist
+            }),
+            // Heat, not mist: a faint red veil that glows a little by
+            // itself and moves faster.
+            Theme::EmberDeep => Some(Air {
+                color: [1.0, 0.4, 0.14],
+                opacity: 0.2,
+                glow: 0.35,
+                heights: [0.035, 0.085],
+                cells: 2.0,
+                drift: Vec2::new(0.03, 0.02),
+                near: (0.7, 2.2),
+            }),
+            // Dry places: gilded dust and ash are the air there.
+            Theme::Tombs | Theme::FallenKeep => None,
+        }
+    }
+}
+
+pub struct MistPlugin;
+
+impl Plugin for MistPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, load)
+            .add_systems(Update, (lay, drift).chain().in_set(Frame::Present));
+    }
+}
+
+#[derive(Resource)]
+struct MistAssets {
+    cloud: Handle<Image>,
+}
+
+/// The mist of the floor shown.
+#[derive(Component)]
+struct Mist {
+    material: Handle<GradedMaterial>,
+    drift: Vec2,
+}
+
+/// Smooth noise that repeats every `period` cells, 0 to 1.
+fn value_noise(x: f32, y: f32, period: i32, salt: u64) -> f32 {
+    let (x0, y0) = (x.floor(), y.floor());
+    let (fx, fy) = (x - x0, y - y0);
+    let at = |ix: i32, iy: i32| {
+        let (ix, iy) = (ix.rem_euclid(period) as u64, iy.rem_euclid(period) as u64);
+        (mix64(ix ^ (iy << 20) ^ (salt << 40)) >> 40) as f32 / (1u64 << 24) as f32
+    };
+    let (x0, y0) = (x0 as i32, y0 as i32);
+    let (sx, sy) = (smoothstep(0.0, 1.0, fx), smoothstep(0.0, 1.0, fy));
+    let near = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * sx;
+    let far = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * sx;
+    near + (far - near) * sy
+}
+
+/// How thick the cloud is at each pixel (0 to 1): banks and gaps, in a few
+/// shades, repeating at the picture's edges.
+fn cloud(x: u32, y: u32) -> f32 {
+    let (u, v) = (x as f32 / CLOUD_PX as f32, y as f32 / CLOUD_PX as f32);
+    let n = 0.55 * value_noise(u * 4.0, v * 4.0, 4, 1)
+        + 0.3 * value_noise(u * 8.0, v * 8.0, 8, 2)
+        + 0.15 * value_noise(u * 16.0, v * 16.0, 16, 3);
+    let thick = smoothstep(0.32, 0.72, n);
+    (thick * CLOUD_SHADES).round() / CLOUD_SHADES
+}
+
+fn cloud_image() -> Image {
+    let n = CLOUD_PX;
+    let data: Vec<u8> = (0..n * n)
+        .flat_map(|i| [255, 255, 255, (cloud(i % n, i / n) * 255.0).round() as u8])
+        .collect();
+    let image = Image::new(
+        Extent3d {
+            width: n,
+            height: n,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    // Mips, so far mist is an even veil and never shimmers; it repeats.
+    textures::kit_image_of(image, true)
+}
+
+fn load(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    commands.insert_resource(MistAssets {
+        cloud: images.add(cloud_image()),
+    });
+}
+
+/// The two sheets over every walkable cell of `floor` but the stairs'
+/// (where the floor falls away, the mist thins out to nothing at the
+/// cell's edge).
+fn sheets(floor: &Floor, air: &Air) -> QuadBuilder {
+    debug_assert!(air.heights.iter().all(|&y| y <= MIST_TOP));
+    let map = &floor.map;
+    let mut b = QuadBuilder::default();
+    let open = |p: GridPos| map.is_walkable(p) && p != floor.stairs;
+    // Whole where every cell round a grid point holds mist or is rock;
+    // nothing at the stairs' edge.
+    let thick = |x: i32, z: i32| {
+        let by_stairs = [(x - 1, z - 1), (x, z - 1), (x - 1, z), (x, z)]
+            .into_iter()
+            .any(|(cx, cz)| GridPos::new(cx, cz) == floor.stairs);
+        if by_stairs { 0.0 } else { 1.0 }
+    };
+    for p in map.positions().filter(|&p| open(p)) {
+        for (layer, &y) in air.heights.iter().enumerate() {
+            let corners = [(0, 1), (1, 1), (1, 0), (0, 0)].map(|(dx, dz)| (p.x + dx, p.y + dz));
+            let uv = |(x, z): (i32, i32)| {
+                let (x, z) = (x as f32 / air.cells, z as f32 / air.cells);
+                // The upper sheet a quarter turn round, and a little
+                // larger: the drift carries the two different ways.
+                if layer == 0 {
+                    [x, z]
+                } else {
+                    [z * 0.8 + 0.37, -x * 0.8 + 0.61]
+                }
+            };
+            b.quad_rgba(
+                corners.map(|(x, z)| Vec3::new(x as f32, y, z as f32)),
+                corners.map(uv),
+                corners.map(|(x, z)| [1.0, 1.0, 1.0, thick(x, z)]),
+            );
+        }
+    }
+    b
+}
+
+/// Lay the mist of the floor shown, when the floor changes.
+#[allow(clippy::too_many_arguments)]
+fn lay(
+    mut commands: Commands,
+    run: Res<Run>,
+    assets: Res<MistAssets>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<GradedMaterial>>,
+    old: Query<(Entity, &Mist)>,
+    mut shown: Local<Option<(u64, u32)>>,
+) {
+    let id = Some((run.run_seed, run.depth));
+    if *shown == id {
+        return;
+    }
+    *shown = id;
+    for (entity, mist) in &old {
+        materials.remove(&mist.material);
+        commands.entity(entity).despawn();
+    }
+    let floor = &run.floor;
+    let (Place::Dungeon, Some(stage)) = (floor.place, floor.stage) else {
+        return;
+    };
+    let Some(air) = Air::of(stage.theme) else {
+        return;
+    };
+    let sheets = sheets(floor, &air);
+    if sheets.is_empty() {
+        return;
+    }
+    let [r, g, b] = air.color;
+    let mut material = Look::stage(stage.theme).graded(StandardMaterial {
+        base_color: Color::linear_rgba(r, g, b, air.opacity),
+        base_color_texture: Some(assets.cloud.clone()),
+        emissive: LinearRgba::rgb(r, g, b) * air.glow,
+        // Matte: mist takes the light and mirrors nothing.
+        perceptual_roughness: 1.0,
+        reflectance: 0.0,
+        metallic: 0.0,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
+    material.extension.set_near_fade(air.near.0, air.near.1);
+    let material = materials.add(material);
+    commands.spawn((
+        Mist {
+            material: material.clone(),
+            drift: air.drift,
+        },
+        Mesh3d(meshes.add(sheets.into_mesh())),
+        MeshMaterial3d(material),
+        Transform::default(),
+        NotShadowCaster,
+    ));
+}
+
+/// The cloud drifts across the sheets.
+fn drift(time: Res<Time>, mists: Query<&Mist>, mut materials: ResMut<Assets<GradedMaterial>>) {
+    let t = time.elapsed_secs();
+    for mist in &mists {
+        if let Some(mut m) = materials.get_mut(&mist.material) {
+            let at = (mist.drift * t).fract_gl();
+            m.base.uv_transform = Affine2::from_translation(at);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zrpg_core::dungeon::GenParams;
+
+    #[test]
+    fn the_cloud_repeats_and_has_banks_and_gaps() {
+        // Smooth across its edges: the noise repeats at the picture's size.
+        for i in 0..CLOUD_PX {
+            let x = i as f32 / CLOUD_PX as f32 * 4.0;
+            let a = value_noise(x, 0.0, 4, 1);
+            let b = value_noise(x, 4.0, 4, 1);
+            assert!((a - b).abs() < 1e-5, "{a} {b}");
+            let (a, b) = (value_noise(0.0, x, 4, 1), value_noise(4.0, x, 4, 1));
+            assert!((a - b).abs() < 1e-5);
+        }
+        let all: Vec<f32> = (0..CLOUD_PX * CLOUD_PX)
+            .map(|i| cloud(i % CLOUD_PX, i / CLOUD_PX))
+            .collect();
+        let clear = all.iter().filter(|a| **a == 0.0).count() as f32 / all.len() as f32;
+        let thick = all.iter().filter(|a| **a >= 0.8).count() as f32 / all.len() as f32;
+        assert!((0.1..0.6).contains(&clear), "{clear} of it is clear");
+        assert!((0.08..0.6).contains(&thick), "{thick} of it is thick");
+        // A few shades, as painted.
+        let mut shades: Vec<u32> = all.iter().map(|a| (a * 100.0).round() as u32).collect();
+        shades.sort_unstable();
+        shades.dedup();
+        assert_eq!(shades.len(), CLOUD_SHADES as usize + 1);
+    }
+
+    #[test]
+    fn mist_lies_low_where_the_stage_is_damp() {
+        for theme in Theme::ALL {
+            let damp = matches!(
+                theme,
+                Theme::Haunted | Theme::Catacombs | Theme::Crypt | Theme::EmberDeep
+            );
+            let air = Air::of(theme);
+            assert_eq!(air.is_some(), damp, "{theme:?}");
+            if let Some(air) = air {
+                assert!(air.heights.iter().all(|&y| y > 0.02 && y <= MIST_TOP));
+                assert!(air.near.0 < air.near.1 && air.near.0 >= 0.5);
+                assert!(air.opacity <= 0.5);
+                // Only the ember deep's glows.
+                assert_eq!(air.glow > 0.0, theme == Theme::EmberDeep);
+            }
+        }
+    }
+
+    #[test]
+    fn the_sheets_cover_the_floor_but_not_the_stairs() {
+        let params = GenParams::default();
+        for run in 0..20 {
+            let floor = Floor::for_depth(run, 18, &params);
+            let air = Air::of(Theme::Haunted).unwrap();
+            let b = sheets(&floor, &air);
+            let map = &floor.map;
+            let cells = map
+                .positions()
+                .filter(|&p| map.is_walkable(p) && p != floor.stairs)
+                .count();
+            assert_eq!(b.positions.len(), cells * 2 * 4);
+            let stairs = Vec3::new(
+                floor.stairs.x as f32 + 0.5,
+                0.0,
+                floor.stairs.y as f32 + 0.5,
+            );
+            for ((p, n), c) in b.positions.iter().zip(&b.normals).zip(&b.colors) {
+                assert!(n[1] > 0.99, "a sheet faces up");
+                assert!(p[1] > 0.0 && p[1] <= MIST_TOP);
+                let q = Vec3::new(p[0], 0.0, p[2]);
+                // Over floor, never past the stairs' edge; gone at it.
+                let off = (q - stairs).abs();
+                assert!(
+                    off.x >= 0.5 - 1e-5 || off.z >= 0.5 - 1e-5,
+                    "mist over the stairs"
+                );
+                let at_edge = off.x <= 0.5 + 1e-5 && off.z <= 0.5 + 1e-5;
+                assert_eq!(c[3] == 0.0, at_edge, "{p:?}");
+            }
+        }
+    }
+}
