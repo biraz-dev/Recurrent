@@ -207,22 +207,23 @@ impl Headroom {
     /// than `depth::CLEAR_MIDDLE` over its middle and `depth::CLEAR_LANE`
     /// over its edge. Every form is heavy at the walls and has risen to a
     /// shallow band by the lane's edge, three hundredths under the ceiling,
-    /// so a creature loses little to it: the built forms (round and pointed
-    /// ribs, corbelled slabs, joists) cross the whole lane at the same
-    /// height; rough rock and basalt teeth, never the same twice, hang a
-    /// hair higher at their lowest (but in the catacombs the lanterns'
-    /// feet hang where the built ribs do: `rig::at::LANTERN_BOTTOM`). These
-    /// are the undersides of the lowest rib of each stage, as `depth.rs`
-    /// shapes them now
-    /// (`depth::lowest_rib` is the check, in this file's tests: should a
-    /// stage's ribs change, it says by how much these must).
+    /// so a creature loses little to it. Corbelled slabs and joists cross
+    /// the whole lane at one height; the crypt's round ribs have a little
+    /// crown left to rise over the lane's middle, the haunted halls'
+    /// pointed ones a little more; rough rock and basalt teeth, never the
+    /// same twice, hang a hair higher at their lowest (but in the catacombs
+    /// the lanterns' feet hang where the built ribs do:
+    /// `rig::at::LANTERN_BOTTOM`). These are the undersides of the lowest
+    /// rib of each stage, as `depth.rs` shapes them now (`depth::lowest_rib`
+    /// is the check, in this file's tests: should a stage's ribs change, it
+    /// says by how much these must).
     pub fn stage(theme: Theme) -> Headroom {
         let (middle, edge) = match theme {
-            Theme::Crypt => (0.97, 0.97),
+            Theme::Crypt => (0.972, 0.97),
             Theme::Catacombs => (0.97, 0.97),
             Theme::Tombs => (0.97, 0.97),
             Theme::EmberDeep => (0.972, 0.972),
-            Theme::Haunted => (0.97, 0.97),
+            Theme::Haunted => (0.977, 0.97),
             Theme::FallenKeep => (0.97, 0.97),
         };
         Headroom {
