@@ -2,9 +2,10 @@
 //! `cargo run -p zrpg --example lookbook -- --shots DIR`. It visits the
 //! ruins, the first floor of each of the six stages, the sanctum and a few
 //! patchwork dreams; on each it stands at the start looking down the longest
-//! open line, then in its most open spot. Last come each stage's stairs, seen
-//! from the cell before them. Residents are cleared, so nothing moves but the
-//! air and the light. With `--shots DIR`, one picture per view is saved there
+//! open line, then in its most open spot. Then come each stage's stairs, seen
+//! from the cell before them, and a lava vent in the ember deep, seen from
+//! two cells off. Residents are cleared, so nothing moves but the air and
+//! the light. With `--shots DIR`, one picture per view is saved there
 //! as `NN-name.png` and it ends after the last. `--seed N` (default 5) picks
 //! the run: which floors the stages generate and how they are dressed, so the
 //! same seed always gives the same pictures. New views go at the end, which
@@ -12,9 +13,10 @@
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use zrpg::rig::{self, Kind};
 use zrpg::{Frame, Run};
 use zrpg_core::dungeon::{GenParams, Slot, slot};
-use zrpg_core::{Facing, Floor, GridPos, Map};
+use zrpg_core::{Facing, Floor, GridPos, Map, Theme};
 
 /// Seconds per view, and when in it to take the picture (after the fade in).
 const STAY: f32 = 3.0;
@@ -100,6 +102,33 @@ fn most_open(map: &Map) -> GridPos {
         .unwrap_or(GridPos::new(1, 1))
 }
 
+/// The floor number a view is shown as: each view is a fresh floor to the
+/// game, so it rebuilds the level (and dresses and lights it by this).
+fn depth_of(view: usize) -> u32 {
+    1000 + view as u32
+}
+
+/// Facing the first lava vent of `floor`'s light rig (as the game will
+/// plan it when the floor is shown as view `view`), from two cells off, or
+/// one where two will not do.
+fn facing_a_vent(name: &str, seed: u64, view: usize, floor: &Floor) -> Option<View> {
+    let theme = floor.stage?.theme;
+    let plan = rig::plan(floor, rig::floor_seed(seed, depth_of(view)), theme);
+    let vent = plan.iter().find(|f| f.kind == Kind::LavaVent)?;
+    let map = &floor.map;
+    [2, 1].into_iter().find_map(|back| {
+        Facing::ALL.into_iter().find_map(|dir| {
+            let at = (0..back).fold(vent.cell, |p, _| p + dir.back());
+            (map.is_walkable(at) && map.in_sight(at, vent.cell)).then(|| View {
+                name: format!("{name}-vent"),
+                floor: floor.clone(),
+                at,
+                facing: dir,
+            })
+        })
+    })
+}
+
 /// Both views of a floor: from its start, and from its most open spot.
 fn both(name: &str, floor: Floor) -> [View; 2] {
     let open = most_open(&floor.map);
@@ -123,6 +152,7 @@ fn views(seed: u64) -> Vec<View> {
     let params = GenParams::default();
     let mut out: Vec<View> = Vec::new();
     let mut stairs: Vec<View> = Vec::new();
+    let mut ember: Option<(String, Floor)> = None;
     out.extend(both("ruins", zrpg_core::ruins::floor()));
     // The first floor of each stage: generated floors 2, 6, 10, 14, 18, 22.
     for stage in 0..6u32 {
@@ -136,6 +166,9 @@ fn views(seed: u64) -> Vec<View> {
             .map(|s| format!("{:?}", s.theme))
             .unwrap_or_default();
         let name = format!("stage{}-{}", stage + 1, theme.to_lowercase());
+        if floor.stage.is_some_and(|s| s.theme == Theme::EmberDeep) {
+            ember = Some((name.clone(), floor.clone()));
+        }
         stairs.push(View {
             name: format!("{name}-stairs"),
             at: floor.stairs + floor.stairs_dir.back(),
@@ -162,6 +195,9 @@ fn views(seed: u64) -> Vec<View> {
         out.extend(both(&format!("dream{id:02}"), zrpg_core::dream::floor(id)));
     }
     out.extend(stairs);
+    if let Some((name, floor)) = ember {
+        out.extend(facing_a_vent(&name, seed, out.len(), &floor));
+    }
     out
 }
 
@@ -186,7 +222,7 @@ fn show(
         // A fresh floor number makes the game rebuild the level and snap the
         // camera to the player.
         let view = &book.views[book.next];
-        run.depth = 1000 + book.next as u32;
+        run.depth = depth_of(book.next);
         run.floor = view.floor.clone();
         run.player.pos = view.at;
         run.player.facing = view.facing;

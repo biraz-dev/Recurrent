@@ -3,20 +3,20 @@
 //!
 //! Each stage lights its floors with its own motif ([`motif`]): a *key*
 //! fixture in each room (candles, a brazier, a hanging lantern, a lava vent,
-//! moonlight through a grate), a few *focal* fixtures on the walls that end
-//! long straight sightlines, so a look down a corridor ends on a lit point,
-//! and the stage's *fill* on some of the walls the dressing has always picked
-//! for torches. The focal slot carries each stage's accent: a second light
-//! colour, kept rare. The way down is lit too, by the stage's own fill.
+//! moonlight through a grate), *focal* fixtures in the key's temperature on
+//! the walls that end long straight sightlines, so a look down a corridor
+//! ends on a lit point, one rare *accent* in the other temperature (a ghost
+//! light, a shrine crystal, candles, a window) tucked away on a shrine or a
+//! dead end, and the stage's *fill* on some of the walls the dressing has
+//! always picked for torches. The way down is lit too.
 //!
-//! [`plan`] is pure: the same map, stairs, start, seed and stage always
-//! give the same rig, so a floor comes back lit the way it was left. Its
-//! rolls use salts from 60 up, clear of the dressing's. It knows the start
-//! because of the first view, which looks down the longest line from there
-//! (`dungeon.rs`): that line ends on a light, the room you arrive in puts
-//! its key ahead of you, the fill runs down the line first, and nothing
-//! hangs right beside you, where its light would make the nearest walls
-//! the brightest thing in view.
+//! [`plan`] is pure: the same floor, seed and stage always give the same
+//! rig, so a floor comes back lit the way it was left. Its rolls use salts
+//! from 60 up, clear of the dressing's. It looks where the game turns you on
+//! arrival (`Floor::start_facing`): that line ends on a light, the room you
+//! arrive in puts its key ahead of you, the fill runs down the line, and
+//! nothing hangs right beside you, where its light would make the nearest
+//! walls the brightest thing in view.
 //!
 //! No light casts shadows (WebGL2 has no room for shadow maps), so nothing
 //! would stop one shining through rock into the next room: rooms are only
@@ -30,7 +30,8 @@
 use std::cmp::Ordering;
 
 use bevy::prelude::*;
-use zrpg_core::{Facing, GridPos, Map, Theme};
+use zrpg_core::rng::mix64;
+use zrpg_core::{Facing, Floor, GridPos, Map, Theme};
 
 use crate::atmosphere::Look;
 use crate::level::{
@@ -46,49 +47,62 @@ pub const SPACING: i32 = 3;
 pub const MIN_RANGE: f32 = 1.2;
 /// A focal face ends a straight run of at least this many walkable cells...
 const FOCAL_RUN: i32 = 3;
-/// ...and a floor has at most this many focal fixtures.
+/// ...and a floor has at most this many focal fixtures...
 const MAX_FOCAL: usize = 3;
+/// ...and at most this many accents: the second light colour stays rare.
+const MAX_ACCENT: usize = 1;
 /// A whole stretch of wall counts as this many cells of sightline when
 /// choosing where a wall fixture goes: fixtures sit better mid-wall than
 /// tucked into a corner.
 const MID_WALL_BONUS: i32 = 2;
-/// No fixture within this many cells (manhattan) of the start, so you arrive
-/// between pools, not beside a lamp lighting the walls next to you...
+/// No fixture within this many cells (manhattan) of the start but the one
+/// that ends your first view: you arrive between pools, not beside a lamp
+/// lighting the walls next to you.
 const START_CLEARANCE: i32 = 2;
-/// ...unless it stands straight ahead, where you look: then it need only
-/// keep clear of your own cell and those beside it.
-const AHEAD_CLEARANCE: i32 = 1;
 /// Salts for the rig's rolls (the dressing's stop below 60).
 const SALT_FACE: u64 = 60;
 const SALT_CELL: u64 = 70;
 const SALT_CORNER: u64 = 80;
 
 /// The motif table's lumens are as planned against the light model, at the
-/// source. Every rig light burns this much brighter: the stages' haze takes
-/// 30 to 60% of a pool seen three to five cells away (measured on the
-/// lookbook), and the pools are what the eye should find.
+/// source. Lights hanging clear of the walls (lanterns, moonlight, lava
+/// vents) burn this much brighter: the stages' haze takes 30 to 60% of a
+/// pool seen three to five cells away (measured on the lookbook), and the
+/// pools are what the eye should find. Lights on a wall or in a corner burn
+/// as the table has them: a third of a cell from stone, any more would
+/// burn the stone beside them white.
 pub const HAZE_GAIN: f32 = 1.5;
 
 /// The light of a torch in a sconce, as the original dungeon burns it.
 const CLASSIC_TORCH_LUMENS: f32 = 6_000.0;
 const CLASSIC_TORCH_RANGE: f32 = 4.5;
 
+/// The dressing's seed for floor `depth` of the run `run_seed`: it picks the
+/// walls, the panels and the torch candidates, and the rig's rolls.
+pub fn floor_seed(run_seed: u64, depth: u32) -> u64 {
+    mix64(run_seed ^ mix64(depth as u64))
+}
+
 /// Where the parts of each fixture sit, in world units (a cell is 1.0; the
 /// floor is at 0 and the ceiling at 1). `level.rs` builds them from these.
 pub mod at {
+    /// A sconce's flame burns this far out from its wall: further than half
+    /// its card is wide, so a look along the wall never slices it.
+    pub const FLAME_OUT: f32 = 0.085;
     /// A wall torch's light stands this far in front of its flame, so its
-    /// own wall is lit at a grazing angle, which shows the stonework best.
-    pub const TORCH_STANDOFF: f32 = 0.15;
+    /// own wall is lit at a slant: the stonework shows, and the hot spot
+    /// spreads instead of burning white behind the flame.
+    pub const TORCH_STANDOFF: f32 = 0.25;
     /// A brazier stands this far from its cell's centre along both axes, in
     /// the corner: outside the 0.6-wide lane you walk down. Its fire box is
-    /// this wide and tall; its light burns just above it, over the box's
-    /// inner edge, far enough from the walls that one cell of rock keeps it
-    /// in (a light 0.12 from a wall would reach through to the next room).
+    /// this wide and tall; its light burns above it, toward the room, far
+    /// enough from both walls that one cell of rock keeps it in and the
+    /// stone beside it is not burnt white.
     pub const BRAZIER_INSET: f32 = 0.38;
     pub const BRAZIER_WIDTH: f32 = 0.16;
     pub const BRAZIER_HEIGHT: f32 = 0.28;
-    pub const BRAZIER_LIGHT: f32 = 0.35;
-    pub const BRAZIER_LIGHT_INSET: f32 = 0.28;
+    pub const BRAZIER_LIGHT: f32 = 0.5;
+    pub const BRAZIER_LIGHT_INSET: f32 = 0.12;
     /// A lava vent: a square of glowing rock set into the floor, its light
     /// just above it.
     pub const VENT_SIZE: f32 = 0.5;
@@ -102,21 +116,29 @@ pub mod at {
     /// down from just below it.
     pub const GRATE_SIZE: f32 = 0.5;
     pub const GRATE_LIGHT: f32 = 0.98;
-    /// A window: a slit this wide and tall, centred at this height; its
-    /// light stands off it.
+    /// A window: a slit this wide and tall, centred at this height. Its
+    /// light stands this far into the room and shines down into it, this
+    /// far below the level (radians), as the sky through a window does: on
+    /// the floor before it, not on its own wall or the ceiling.
     pub const WINDOW_WIDTH: f32 = 0.3;
     pub const WINDOW_HEIGHT: f32 = 0.6;
     pub const WINDOW_MIDDLE: f32 = 0.55;
-    pub const WINDOW_STANDOFF: f32 = 0.15;
-    /// A ghost light hovers this far out from its wall, at this height.
-    pub const WISP_OUT: f32 = 0.3;
+    pub const WINDOW_LIGHT_OUT: f32 = 0.25;
+    pub const WINDOW_DIP: f32 = 0.7;
+    /// A ghost light hovers this far out from its wall, at this height,
+    /// close to the stone (never in the lane you walk down); its light
+    /// stands this far out.
+    pub const WISP_OUT: f32 = 0.1;
     pub const WISP_HEIGHT: f32 = 0.55;
+    pub const WISP_LIGHT_OUT: f32 = 0.2;
     /// A crystal stands on a shelf this wide and deep whose top is at this
-    /// height; the crystal is this tall.
+    /// height; the crystal is this tall. Its light stands this far out from
+    /// the wall, so its colour stays near it.
     pub const SHELF_WIDTH: f32 = 0.2;
     pub const SHELF_DEPTH: f32 = 0.09;
     pub const SHELF_TOP: f32 = 0.42;
     pub const CRYSTAL_HEIGHT: f32 = 0.2;
+    pub const CRYSTAL_LIGHT_OUT: f32 = 0.2;
 }
 
 /// What a fixture is.
@@ -142,7 +164,8 @@ pub enum Kind {
     Crystal,
 }
 
-/// How a kind of fixture is fixed in its cell.
+/// How a kind of fixture is fixed in its cell: what a [`Mount`] is, without
+/// the way it faces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mounting {
     Wall,
@@ -152,6 +175,19 @@ enum Mounting {
 }
 
 impl Kind {
+    #[cfg(test)]
+    pub const ALL: [Kind; 9] = [
+        Kind::WallTorch,
+        Kind::Candles,
+        Kind::Brazier,
+        Kind::LavaVent,
+        Kind::CeilingLantern,
+        Kind::MoonGrate,
+        Kind::ColdWindow,
+        Kind::GhostLight,
+        Kind::Crystal,
+    ];
+
     fn mounting(self) -> Mounting {
         match self {
             Kind::WallTorch
@@ -163,6 +199,11 @@ impl Kind {
             Kind::LavaVent => Mounting::Floor,
             Kind::CeilingLantern | Kind::MoonGrate => Mounting::Ceiling,
         }
+    }
+
+    /// Whether it can be fixed this way.
+    pub fn fits(self, mount: Mount) -> bool {
+        self.mounting() == mount.mounting()
     }
 
     /// Whether it stands up from the floor, and so must keep out of the
@@ -179,6 +220,16 @@ impl Kind {
             }
             Kind::LavaVent | Kind::GhostLight | Kind::Crystal => Motion::Breath,
             Kind::MoonGrate | Kind::ColdWindow => Motion::Steady,
+        }
+    }
+
+    /// How much brighter than the motif table it burns: lights clear of the
+    /// walls make up for the haze (`HAZE_GAIN`); lights on a wall or in a
+    /// corner do not.
+    fn gain(self) -> f32 {
+        match self.mounting() {
+            Mounting::Wall | Mounting::Corner => 1.0,
+            Mounting::Floor | Mounting::Ceiling => HAZE_GAIN,
         }
     }
 }
@@ -199,8 +250,10 @@ pub enum Motion {
 pub enum Role {
     /// A room's own light: one per room at most.
     Key,
-    /// A light where a long straight sightline ends.
+    /// A light where a long straight sightline ends, or by the way down.
     Focal,
+    /// The stage's second light colour: one a floor, off the first view.
+    Accent,
     /// The stage's even base, on walls the dressing picks for torches.
     Fill,
 }
@@ -219,8 +272,27 @@ pub enum Mount {
     Ceiling,
 }
 
-/// A spot light's cone: it shines straight down, at full strength inside
-/// `inner` and fading out to `outer` (half-angles, in radians).
+impl Mount {
+    fn mounting(self) -> Mounting {
+        match self {
+            Mount::Wall(_) => Mounting::Wall,
+            Mount::Corner(_) => Mounting::Corner,
+            Mount::Floor => Mounting::Floor,
+            Mount::Ceiling => Mounting::Ceiling,
+        }
+    }
+
+    /// The way its wall lies (a corner's first wall), if it has one.
+    fn facing(self) -> Option<Facing> {
+        match self {
+            Mount::Wall(dir) | Mount::Corner(dir) => Some(dir),
+            Mount::Floor | Mount::Ceiling => None,
+        }
+    }
+}
+
+/// A spot light's cone: full strength inside `inner`, fading out to `outer`
+/// (half-angles, in radians). It points the way [`Fixture::light_dir`] says.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cone {
     pub outer: f32,
@@ -235,7 +307,7 @@ pub struct Light {
     pub lumens: f32,
     /// How far it reaches, already cut short of what it cannot see.
     pub range: f32,
-    /// A spot shining down; `None` is a point light.
+    /// A spot light's cone; `None` is a point light.
     pub cone: Option<Cone>,
     /// Burns in the place's torch colour, which `lighting.rs` keeps in step
     /// with the place: only plain wall torches (and the torch in your hand).
@@ -271,58 +343,80 @@ impl Fixture {
         }
     }
 
+    /// Which way the wall it is fixed to lies (for a corner, its first
+    /// wall). Only wall and corner fixtures have one.
+    fn wall(&self) -> Facing {
+        debug_assert!(self.kind.fits(self.mount), "{self:?} is mis-mounted");
+        self.mount
+            .facing()
+            .unwrap_or_else(|| panic!("{:?} needs a wall, not {:?}", self.kind, self.mount))
+    }
+
     /// The fixture's heart, in world units: where its flame burns, its
     /// crystal stands or its glow is brightest.
     pub fn anchor(&self) -> Vec3 {
         let c = cell_center(self.cell);
-        match self.mount {
-            Mount::Wall(dir) => {
-                let f = grid_dir(dir);
-                match self.kind {
-                    Kind::ColdWindow => c + f * (0.5 - DECAL_OFFSET) + Vec3::Y * at::WINDOW_MIDDLE,
-                    Kind::GhostLight => c + f * (0.5 - at::WISP_OUT) + Vec3::Y * at::WISP_HEIGHT,
-                    Kind::Crystal => {
-                        c + f * (0.5 - at::SHELF_DEPTH * 0.5)
-                            + Vec3::Y * (at::SHELF_TOP + at::CRYSTAL_HEIGHT * 0.5)
-                    }
-                    // A sconce: just above its cup, a little off the wall.
-                    _ => sconce_foot(c, f) + Vec3::Y * SCONCE_SIZE.y * 0.88 - f * 0.05,
-                }
+        let f = || grid_dir(self.wall());
+        let up = |y: f32| Vec3::Y * y;
+        match self.kind {
+            // A sconce: just above its cup, out from the wall.
+            Kind::WallTorch | Kind::Candles => {
+                sconce_foot(c, f()) + up(SCONCE_SIZE.y * 0.88)
+                    - f() * (at::FLAME_OUT - DECAL_OFFSET * 2.0)
             }
-            Mount::Corner(dir) => corner_spot(c, dir) + Vec3::Y * (at::BRAZIER_HEIGHT + 0.07),
-            Mount::Floor => c + Vec3::Y * DECAL_OFFSET,
-            Mount::Ceiling => match self.kind {
-                Kind::MoonGrate => c + Vec3::Y * (level::WALL_HEIGHT - DECAL_OFFSET),
-                _ => c + Vec3::Y * (at::LANTERN_BOTTOM + at::LANTERN_TOP) * 0.5,
-            },
+            Kind::ColdWindow => c + f() * (0.5 - DECAL_OFFSET) + up(at::WINDOW_MIDDLE),
+            Kind::GhostLight => c + f() * (0.5 - at::WISP_OUT) + up(at::WISP_HEIGHT),
+            Kind::Crystal => {
+                c + f() * (0.5 - at::SHELF_DEPTH * 0.5)
+                    + up(at::SHELF_TOP + at::CRYSTAL_HEIGHT * 0.5)
+            }
+            Kind::Brazier => corner_spot(c, self.wall()) + up(at::BRAZIER_HEIGHT + 0.07),
+            Kind::LavaVent => c + up(DECAL_OFFSET),
+            Kind::CeilingLantern => c + up((at::LANTERN_BOTTOM + at::LANTERN_TOP) * 0.5),
+            Kind::MoonGrate => c + up(level::WALL_HEIGHT - DECAL_OFFSET),
         }
     }
 
     /// Where its light is, in world units.
     pub fn light_at(&self) -> Vec3 {
         let c = cell_center(self.cell);
-        match self.mount {
-            Mount::Wall(dir) => {
-                let f = grid_dir(dir);
-                let out = match self.kind {
-                    Kind::ColdWindow => at::WINDOW_STANDOFF,
-                    Kind::GhostLight => 0.05,
-                    // A crystal sits back on its shelf; its light stands
-                    // as far off the wall as a torch's.
-                    Kind::Crystal => at::TORCH_STANDOFF + at::SHELF_DEPTH * 0.5 + 0.01,
-                    _ => at::TORCH_STANDOFF,
-                };
-                self.anchor() - f * out
-            }
-            Mount::Corner(dir) => {
+        // So far out from its wall.
+        let out = |d: f32| {
+            let f = grid_dir(self.wall());
+            c + f * (0.5 - d) + Vec3::Y * self.anchor().y
+        };
+        match self.kind {
+            Kind::WallTorch | Kind::Candles => out(at::FLAME_OUT + at::TORCH_STANDOFF),
+            Kind::ColdWindow => out(at::WINDOW_LIGHT_OUT),
+            Kind::GhostLight => out(at::WISP_LIGHT_OUT),
+            Kind::Crystal => out(at::CRYSTAL_LIGHT_OUT),
+            Kind::Brazier => {
+                let dir = self.wall();
                 c + (grid_dir(dir) + grid_dir(dir.right())) * at::BRAZIER_LIGHT_INSET
                     + Vec3::Y * at::BRAZIER_LIGHT
             }
-            Mount::Floor => c + Vec3::Y * at::VENT_LIGHT,
-            Mount::Ceiling => match self.kind {
-                Kind::MoonGrate => c + Vec3::Y * at::GRATE_LIGHT,
-                _ => c + Vec3::Y * at::LANTERN_TOP,
-            },
+            Kind::LavaVent => c + Vec3::Y * at::VENT_LIGHT,
+            Kind::CeilingLantern => c + Vec3::Y * at::LANTERN_TOP,
+            Kind::MoonGrate => c + Vec3::Y * at::GRATE_LIGHT,
+        }
+    }
+
+    /// Which way a spot light shines: straight down from the ceiling, or
+    /// from a window down into the room.
+    pub fn light_dir(&self) -> Vec3 {
+        match self.kind {
+            Kind::ColdWindow => {
+                let into = -grid_dir(self.wall());
+                (into * at::WINDOW_DIP.cos() - Vec3::Y * at::WINDOW_DIP.sin()).normalize()
+            }
+            Kind::WallTorch
+            | Kind::Candles
+            | Kind::Brazier
+            | Kind::LavaVent
+            | Kind::CeilingLantern
+            | Kind::MoonGrate
+            | Kind::GhostLight
+            | Kind::Crystal => Vec3::NEG_Y,
         }
     }
 }
@@ -349,12 +443,13 @@ pub struct Spec {
     pub cone: Option<Cone>,
 }
 
-/// A stage's lights: its key, its focal light, and its fill (if any, and
-/// how many at most).
+/// A stage's lights: its key, its focal light (in the key's temperature),
+/// its one accent, and its fill (if any, and how many at most).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Motif {
     pub key: Spec,
     pub focal: Spec,
+    pub accent: Spec,
     pub fill: Option<Spec>,
     pub max_fill: usize,
 }
@@ -366,24 +461,41 @@ pub const CANDLE: Color = Color::srgb(1.0, 0.72, 0.42);
 pub const WINDOW_SKY: Color = Color::srgb(0.6, 0.75, 1.0);
 /// ...and the moon over the haunted halls.
 pub const MOON: Color = Color::srgb(0.72, 0.84, 1.0);
+/// The accents: a teal ghost light in the crypt, a green shrine crystal in
+/// the catacombs, a cold crystal among the tombs' gold, ice among the
+/// ember deep's fires. The cold ones are deeply saturated: against warm
+/// stone a paler light only greys it.
+const GHOST: Color = Color::srgb(0.31, 0.82, 0.69);
+const SHRINE: Color = Color::srgb(0.55, 1.0, 0.5);
+const COLD_CRYSTAL: Color = Color::srgb(0.3, 0.55, 1.0);
+const ICE: Color = Color::srgb(0.15, 0.8, 1.0);
+/// An accent reaches no further than this, so its colour stays a small
+/// pool near its source.
+const ACCENT_RANGE: f32 = MIN_RANGE;
 /// A lantern's cone: a wide pool on the floor below it.
 const LANTERN_CONE: Cone = Cone {
     outer: 0.95,
     inner: 0.45,
 };
-/// Moonlight falls in a narrower shaft.
+/// Moonlight falls in a narrower shaft...
 const MOON_CONE: Cone = Cone {
     outer: 0.5,
     inner: 0.2,
 };
+/// ...and through a window, in a wedge down into the room.
+const WINDOW_CONE: Cone = Cone {
+    outer: 0.6,
+    inner: 0.3,
+};
 
 /// Each stage's lights. A key in warm firelight (cold moonlight in the
-/// haunted halls), with one rare accent of the other temperature: a teal
-/// ghost light in the crypt, a green shrine crystal in the catacombs, a cold
-/// crystal among the tombs' gold, ice-cyan crystals in the ember deep, warm
-/// candles in the haunted halls, a cold window in the fallen keep. The fill
-/// burns in the place's torch colour, or not at all. Lumens are at the
-/// source; every light burns `HAZE_GAIN` times brighter.
+/// haunted halls), focal lights of the same temperature where the long
+/// lines end, and one rare accent of the other: a teal ghost light in the
+/// crypt, a green shrine crystal in the catacombs, a cold crystal among the
+/// tombs' gold, an ice-cyan crystal in the ember deep, warm candles in the
+/// haunted halls, a cold window in the fallen keep. Accents burn at half
+/// the plan's lumens and reach `ACCENT_RANGE`. The fill burns in the place's
+/// torch colour, or not at all. Lumens are at the source (see `HAZE_GAIN`).
 pub fn motif(theme: Theme) -> Motif {
     let spec = |kind, color, lumens, range, cone| Spec {
         kind,
@@ -399,12 +511,15 @@ pub fn motif(theme: Theme) -> Motif {
         range,
         cone: None,
     };
+    let accent = |kind, color, lumens, cone| spec(kind, color, lumens, ACCENT_RANGE, cone);
     use Kind::*;
     match theme {
         Theme::Crypt => Motif {
             key: spec(Candles, CANDLE, 3000.0, 2.4, None),
-            focal: spec(GhostLight, Color::srgb(0.31, 0.82, 0.69), 2000.0, 2.2, None),
-            fill: Some(torch(4500.0, 3.0)),
+            // The crypt's torches burn the candles' colour.
+            focal: torch(5500.0, 3.0),
+            accent: accent(GhostLight, GHOST, 1000.0, None),
+            fill: Some(torch(3500.0, 3.0)),
             max_fill: MAX_LIGHTS,
         },
         Theme::Catacombs => Motif {
@@ -415,25 +530,31 @@ pub fn motif(theme: Theme) -> Motif {
                 2.0,
                 Some(LANTERN_CONE),
             ),
-            focal: spec(Crystal, Color::srgb(0.55, 1.0, 0.5), 3000.0, 2.4, None),
-            fill: Some(torch(5000.0, 3.0)),
+            focal: torch(6500.0, 3.2),
+            accent: accent(Crystal, SHRINE, 1500.0, None),
+            fill: Some(torch(3500.0, 3.0)),
             max_fill: MAX_LIGHTS,
         },
         Theme::Tombs => Motif {
-            key: spec(Brazier, Color::srgb(1.0, 0.62, 0.25), 7000.0, 2.6, None),
-            focal: spec(Crystal, Color::srgb(0.62, 0.8, 1.0), 3000.0, 2.4, None),
-            fill: Some(torch(5000.0, 3.0)),
+            key: spec(Brazier, Color::srgb(1.0, 0.62, 0.25), 5000.0, 2.6, None),
+            // Gold torches: the tombs' torch colour.
+            focal: torch(6500.0, 3.0),
+            accent: accent(Crystal, COLD_CRYSTAL, 1500.0, None),
+            fill: Some(torch(3500.0, 3.0)),
             max_fill: MAX_LIGHTS,
         },
         Theme::EmberDeep => Motif {
             key: spec(LavaVent, Color::srgb(1.0, 0.35, 0.08), 6000.0, 2.2, None),
-            focal: spec(Crystal, Color::srgb(0.55, 0.95, 1.0), 3000.0, 2.2, None),
-            fill: Some(torch(5000.0, 3.0)),
+            focal: torch(6000.0, 3.0),
+            accent: accent(Crystal, ICE, 1500.0, None),
+            fill: Some(torch(3500.0, 3.0)),
             max_fill: 2,
         },
         Theme::Haunted => Motif {
             key: spec(MoonGrate, MOON, 7000.0, 2.0, Some(MOON_CONE)),
-            focal: spec(Candles, CANDLE, 3000.0, 2.4, None),
+            // Tall windows full of moon end the halls.
+            focal: spec(ColdWindow, MOON, 4000.0, 2.4, Some(WINDOW_CONE)),
+            accent: accent(Candles, CANDLE, 1500.0, None),
             fill: None,
             max_fill: 0,
         },
@@ -441,7 +562,9 @@ pub fn motif(theme: Theme) -> Motif {
             let lantern = spec(CeilingLantern, CANDLE, 8000.0, 2.0, Some(LANTERN_CONE));
             Motif {
                 key: lantern,
-                focal: spec(ColdWindow, WINDOW_SKY, 4000.0, 2.4, None),
+                focal: torch(6500.0, 3.0),
+                // The keep's one cold light: moonlight through a window.
+                accent: accent(ColdWindow, WINDOW_SKY, 2000.0, Some(WINDOW_CONE)),
                 // Lanterns down the corridors, at least SPACING apart: bands
                 // of light and dark.
                 fill: Some(lantern),
@@ -525,6 +648,17 @@ pub fn distance_to_cell(at: Vec3, c: GridPos) -> f32 {
     Vec2::new(gap(at.x, c.x as f32), gap(at.z, c.y as f32)).length()
 }
 
+/// The straight line from `from` toward `dir`: the last walkable cell on it
+/// and how many steps away that is (0 when the next cell is rock).
+fn line(map: &Map, from: GridPos, dir: Facing) -> (GridPos, i32) {
+    let (mut p, mut n) = (from, 0);
+    while map.is_walkable(p + dir) && n < map.width().max(map.height()) {
+        p = p + dir;
+        n += 1;
+    }
+    (p, n)
+}
+
 /// A wall face a fixture could hang on: the wall of `cell` toward `dir`.
 #[derive(Clone, Copy, Debug)]
 struct WallFace {
@@ -563,17 +697,6 @@ fn by_prominence(a: &WallFace, b: &WallFace) -> Ordering {
         .then(a.order().cmp(&b.order()))
 }
 
-/// How many walkable cells line up straight back from `cell`, away from its
-/// wall toward `dir`, `cell` included.
-fn run(map: &Map, cell: GridPos, dir: Facing) -> i32 {
-    let (mut p, mut n) = (cell, 0);
-    while map.is_walkable(p) && n < map.width().max(map.height()) {
-        n += 1;
-        p = p + dir.back();
-    }
-    n
-}
-
 /// Every wall face a fixture may hang on: not the arch the stairs lead
 /// under, and never a carved panel.
 fn wall_faces(map: &Map, stairs: (GridPos, Facing), seed: u64, d: &Dressing) -> Vec<WallFace> {
@@ -590,7 +713,7 @@ fn wall_faces(map: &Map, stairs: (GridPos, Facing), seed: u64, d: &Dressing) -> 
             faces.push(WallFace {
                 cell: p,
                 dir,
-                run: run(map, p, dir),
+                run: line(map, p, dir.back()).1 + 1,
                 mid_wall: level::mid_wall(map, p, dir),
                 torch_roll: level::torch_roll(seed, p, dir),
                 torch: face.torch,
@@ -601,21 +724,63 @@ fn wall_faces(map: &Map, stairs: (GridPos, Facing), seed: u64, d: &Dressing) -> 
     faces
 }
 
-/// Where you arrive on a floor, and the ways your first view may look (the
-/// longest lines from there; more than one when they tie).
+/// The ways a `kind` of fixture could be fixed in `cell`: on its wall
+/// toward each of `sides`, in the corner from each of them to the next wall
+/// on its right, or (whatever the sides) in its floor or ceiling.
+fn mounts(map: &Map, cell: GridPos, kind: Kind, sides: &[Facing]) -> Vec<Mount> {
+    let rock = |d: Facing| !map.is_walkable(cell + d);
+    match kind.mounting() {
+        Mounting::Wall => sides
+            .iter()
+            .copied()
+            .filter(|&d| rock(d))
+            .map(Mount::Wall)
+            .collect(),
+        Mounting::Corner => sides
+            .iter()
+            .copied()
+            .filter(|&d| rock(d) && rock(d.right()))
+            .map(Mount::Corner)
+            .collect(),
+        Mounting::Floor => vec![Mount::Floor],
+        Mounting::Ceiling => vec![Mount::Ceiling],
+    }
+}
+
+/// The spots for a `kind` of fixture on wall `face`: on it, in its corner,
+/// or in its cell's floor or ceiling.
+fn on_face(map: &Map, kind: Kind, face: &WallFace) -> Vec<(GridPos, Mount)> {
+    mounts(map, face.cell, kind, &[face.dir])
+        .into_iter()
+        .map(|m| (face.cell, m))
+        .collect()
+}
+
+/// Where you arrive on a floor, the way the game turns you (`start_facing`),
+/// and the line your first view looks down.
 struct Arrival {
     start: GridPos,
-    looks: Vec<Facing>,
+    facing: Facing,
+    /// The cells of that line, nearest first (the start left out).
+    line: Vec<GridPos>,
+    /// Where it ends, when it is long enough to be a sightline.
+    end: Option<GridPos>,
 }
 
 impl Arrival {
-    fn new(map: &Map, start: GridPos) -> Arrival {
+    fn new(map: &Map, start: GridPos, facing: Facing) -> Arrival {
+        let (end, steps) = line(map, start, facing);
+        let mut cells = Vec::new();
+        let mut p = start;
+        for _ in 0..steps {
+            p = p + facing;
+            cells.push(p);
+        }
         Arrival {
             start,
-            looks: first_view_ends(map, start)
-                .into_iter()
-                .map(|(_, d)| d)
-                .collect(),
+            facing,
+            line: cells,
+            end: (steps + 1 >= FOCAL_RUN).then_some(end),
         }
     }
 
@@ -623,55 +788,69 @@ impl Arrival {
     /// ahead, or off to the side by no more than half as far (the view is
     /// 75 degrees wide).
     fn ahead(&self, c: GridPos) -> Option<i32> {
-        self.looks
-            .iter()
-            .filter_map(|&look| {
-                let ((fx, fy), (rx, ry)) = (look.delta(), look.right().delta());
-                let (vx, vy) = (c.x - self.start.x, c.y - self.start.y);
-                let along = vx * fx + vy * fy;
-                let side = (vx * rx + vy * ry).abs();
-                (along >= 1 && side <= (along + 1) / 2).then_some(along)
-            })
-            .min()
+        let ((fx, fy), (rx, ry)) = (self.facing.delta(), self.facing.right().delta());
+        let (vx, vy) = (c.x - self.start.x, c.y - self.start.y);
+        let along = vx * fx + vy * fy;
+        let side = (vx * rx + vy * ry).abs();
+        (along >= 1 && side <= (along + 1) / 2).then_some(along)
     }
 
-    /// Whether `c` is too close to the start for a fixture: beside you, or
-    /// near you anywhere but straight ahead.
-    fn too_close(&self, c: GridPos) -> bool {
-        let (vx, vy) = (c.x - self.start.x, c.y - self.start.y);
-        let straight_ahead = self.looks.iter().any(|&look| {
-            let (fx, fy) = look.delta();
-            // Along the look (ahead of you), and not off to either side.
-            vx * fx + vy * fy > 0 && vx * fy == vy * fx
-        });
-        let clearance = if straight_ahead {
-            AHEAD_CLEARANCE
-        } else {
-            START_CLEARANCE
-        };
-        c.manhattan(self.start) <= clearance
+    /// Whether a fixture in `role` at `c` would be too close to the start:
+    /// within `START_CLEARANCE`, unless it is the focal light where your
+    /// first view ends.
+    fn too_close(&self, role: Role, c: GridPos) -> bool {
+        c.manhattan(self.start) <= START_CLEARANCE && !(role == Role::Focal && Some(c) == self.end)
     }
 }
 
 /// The fixtures placed so far, and the rules every new one must meet.
 struct Rig<'a> {
     map: &'a Map,
-    stairs: GridPos,
+    /// The stairs' cell, and the way down (its arch takes no fixture).
+    stairs: (GridPos, Facing),
     arrival: &'a Arrival,
+    /// The motif's most fill fixtures.
+    max_fill: usize,
     placed: Vec<Fixture>,
 }
 
 impl Rig<'_> {
-    /// Place `spec` at `cell` and `mount` if there is room for another
-    /// light, nothing stands within `SPACING`, it keeps out of the stairs
-    /// (unless on a wall) and away from the start, and leak control leaves
-    /// it enough reach. Returns whether it was placed.
+    fn count(&self, role: Role) -> usize {
+        self.placed.iter().filter(|f| f.role == role).count()
+    }
+
+    /// Whether the floor holds all the fixtures `role` may have: keys are
+    /// limited by rooms (one each, as `plan` places them), focal fixtures to
+    /// `MAX_FOCAL`, accents to `MAX_ACCENT`, the fill as the motif says; and
+    /// all of them to `MAX_LIGHTS`.
+    fn full(&self, role: Role) -> bool {
+        let cap = match role {
+            Role::Key => MAX_LIGHTS,
+            Role::Focal => MAX_FOCAL,
+            Role::Accent => MAX_ACCENT,
+            Role::Fill => self.max_fill,
+        };
+        self.placed.len() >= MAX_LIGHTS || self.count(role) >= cap
+    }
+
+    /// Place `spec` at `cell` and `mount` if `role` has room for another,
+    /// the kind fits the mount, nothing stands within `SPACING`, it keeps
+    /// to the stairs' side walls if in their cell (nothing over the pit,
+    /// nothing on the arch), it keeps away from the start, and leak control
+    /// leaves it enough reach. Returns whether it was placed.
     fn place(&mut self, role: Role, spec: &Spec, cell: GridPos, mount: Mount) -> bool {
-        if !self.map.is_walkable(cell)
-            || self.placed.len() >= MAX_LIGHTS
+        debug_assert!(
+            spec.kind.fits(mount),
+            "{:?} cannot be fixed {mount:?}",
+            spec.kind
+        );
+        let (stairs, stairs_dir) = self.stairs;
+        if self.full(role)
+            || !spec.kind.fits(mount)
+            || !self.map.is_walkable(cell)
             || self.placed.iter().any(|f| f.cell.manhattan(cell) < SPACING)
-            || (cell == self.stairs && !over_stairs(spec.kind, mount))
-            || self.arrival.too_close(cell)
+            || (cell == stairs && !matches!(mount, Mount::Wall(d) if d != stairs_dir))
+            || self.arrival.too_close(role, cell)
         {
             return false;
         }
@@ -682,7 +861,7 @@ impl Rig<'_> {
             mount,
             light: Light {
                 color: spec.color,
-                lumens: spec.lumens * HAZE_GAIN,
+                lumens: spec.lumens * spec.kind.gain(),
                 range: spec.range,
                 cone: spec.cone,
                 recolour: spec.kind == Kind::WallTorch,
@@ -696,13 +875,34 @@ impl Rig<'_> {
         self.placed.push(fixture);
         true
     }
-}
 
-/// Whether a fixture may stand in the stairs' cell, whose floor is a pit of
-/// steps: on its walls, or a lantern hanging over it, but nothing on the
-/// floor and no moonbeam (it would end in mid-air above the steps).
-fn over_stairs(kind: Kind, mount: Mount) -> bool {
-    matches!(mount, Mount::Wall(_)) || kind == Kind::CeilingLantern
+    /// Place `spec` at the first of `spots` that takes it.
+    fn place_first(
+        &mut self,
+        role: Role,
+        spec: &Spec,
+        spots: impl IntoIterator<Item = (GridPos, Mount)>,
+    ) -> bool {
+        spots
+            .into_iter()
+            .any(|(cell, mount)| self.place(role, spec, cell, mount))
+    }
+
+    /// Place `spec` at every one of `spots` that takes it, in order, until
+    /// `role` is full.
+    fn place_each(
+        &mut self,
+        role: Role,
+        spec: &Spec,
+        spots: impl IntoIterator<Item = (GridPos, Mount)>,
+    ) {
+        for (cell, mount) in spots {
+            if self.full(role) {
+                break;
+            }
+            self.place(role, spec, cell, mount);
+        }
+    }
 }
 
 /// Where a room's key could go, best first.
@@ -776,44 +976,15 @@ fn key_spots(
     }
 }
 
-/// The ends of the longest straight lines from `start` (more than one when
-/// they tie): the cell each stops in, and the way it runs. The first view
-/// of a floor looks down one of them. Lines too short to be a sightline are
-/// left out.
-pub fn first_view_ends(map: &Map, start: GridPos) -> Vec<(GridPos, Facing)> {
-    let reach = |dir: Facing| {
-        let (mut p, mut n) = (start, 0);
-        while map.is_walkable(p + dir) && n < map.width().max(map.height()) {
-            p = p + dir;
-            n += 1;
-        }
-        (n, p)
-    };
-    let lines = Facing::ALL.map(|dir| (reach(dir), dir));
-    let longest = lines.iter().map(|((n, _), _)| *n).max().unwrap_or(0);
-    lines
-        .into_iter()
-        .filter(|((n, _), _)| *n == longest && n + 1 >= FOCAL_RUN)
-        .map(|((_, end), dir)| (end, dir))
-        .collect()
-}
-
-/// Plan the rig of a stage floor: its map, its stairs (the cell and the way
-/// down, whose arch takes no fixture), its start, the floor's dressing seed
-/// and its stage. In order: the stage's focal fixture where the first view
-/// ends and another beside the way down, at most one key per room, more
-/// focal fixtures (`MAX_FOCAL` in all) on the walls that end the longest
-/// sightlines, then the fill (down the first view first), until
-/// `MAX_LIGHTS`.
-pub fn plan(
-    map: &Map,
-    stairs: GridPos,
-    stairs_dir: Facing,
-    start: GridPos,
-    seed: u64,
-    theme: Theme,
-) -> Vec<Fixture> {
-    let dressing = Dressing::for_theme(theme);
+/// Plan the rig of a stage floor, from its map, stairs (whose arch takes no
+/// fixture), start and first view, the floor's dressing seed and its stage.
+/// In order: the way down, the stage's focal fixture where the first view
+/// ends, at most one key per room, the accent on a shrine or a dead end
+/// out of the first view, more focal fixtures (`MAX_FOCAL` in all) on the
+/// walls that end the longest sightlines, then the fill (down the first
+/// view first), until `MAX_LIGHTS`.
+pub fn plan(floor: &Floor, seed: u64, theme: Theme) -> Vec<Fixture> {
+    let map = &floor.map;
     let motif = motif(theme);
     let rooms = rooms(map);
     let mut room_of = vec![None; (map.width() * map.height()) as usize];
@@ -823,178 +994,214 @@ pub fn plan(
         }
     }
     let room_at = |p: GridPos| map.in_bounds(p).then(|| room_of[map.index(p)]).flatten();
-    let faces = wall_faces(map, (stairs, stairs_dir), seed, &dressing);
-    let arrival = Arrival::new(map, start);
+    let stairs = (floor.stairs, floor.stairs_dir);
+    let faces = wall_faces(map, stairs, seed, &Dressing::for_theme(theme));
+    let arrival = Arrival::new(map, floor.start, floor.start_facing);
     let mut rig = Rig {
         map,
         stairs,
         arrival: &arrival,
+        max_fill: motif.max_fill,
         placed: Vec::new(),
     };
 
-    // The first view ends on a light: on the wall that stops the line, or
-    // failing that (the arch, or rock too thin to keep the light in) on a
-    // wall beside it. Should that wall carry a carved panel, the panel
-    // gives way (`level.rs`).
-    let mut focal = 0;
-    for (end, dir) in first_view_ends(map, start) {
-        for side in [dir, dir.left(), dir.right()] {
-            if focal < MAX_FOCAL
-                && !map.is_walkable(end + side)
-                && (end, side) != (stairs, stairs_dir)
-                && rig.place(Role::Focal, &motif.focal, end, Mount::Wall(side))
-            {
-                focal += 1;
-                break;
-            }
-        }
-    }
-
-    // The way down is lit too, so it reads as a door at the end of its
-    // approach: by the stage's own fill (warm, so the accent stays rare) on
-    // the stairs' side walls or those of the cell before them, or hanging
-    // over that cell; where a stage has no fill, by its focal light.
-    let mut fill_placed = 0;
+    // The way down is lit first, so it reads as a door at the end of its
+    // approach: on the stairs' side walls or those of the cell before them,
+    // where the light falls on the arch, by the stage's fill if that hangs
+    // on a wall, or else by its focal light (a lantern overhead would light
+    // the floor, not the arch; a moonbeam over the steps would end in mid
+    // air).
     let (way_down, role) = match motif.fill {
-        Some(fill) => (fill, Role::Fill),
-        None => (motif.focal, Role::Focal),
+        Some(fill) if fill.kind.mounting() == Mounting::Wall => (fill, Role::Fill),
+        _ => (motif.focal, Role::Focal),
     };
-    let before = stairs + stairs_dir.back();
-    let beside = [stairs_dir.left(), stairs_dir.right()];
-    let spots: Vec<(GridPos, Mount)> = match way_down.kind.mounting() {
-        Mounting::Wall => [stairs, before]
+    let (cell, dir) = stairs;
+    let beside = [dir.left(), dir.right()];
+    let spots = [cell, cell + dir.back()].into_iter().flat_map(|cell| {
+        mounts(map, cell, way_down.kind, &beside)
             .into_iter()
-            .flat_map(|cell| beside.map(|side| (cell, side)))
-            .filter(|&(cell, side)| !map.is_walkable(cell + side))
-            .map(|(cell, side)| (cell, Mount::Wall(side)))
-            .collect(),
-        _ => vec![(stairs, Mount::Ceiling), (before, Mount::Ceiling)],
-    };
-    let room_left = match role {
-        Role::Fill => fill_placed < motif.max_fill,
-        _ => focal < MAX_FOCAL,
-    };
-    if room_left {
-        for (cell, mount) in spots {
-            if rig.place(role, &way_down, cell, mount) {
-                match role {
-                    Role::Fill => fill_placed += 1,
-                    _ => focal += 1,
-                }
-                break;
-            }
-        }
+            .map(move |m| (cell, m))
+    });
+    rig.place_first(role, &way_down, spots);
+
+    // The first view ends on a light: on the wall that stops the line, or
+    // failing that (the arch, rock too thin to keep the light in, or the
+    // way down lit close by) on a wall beside it, or on a side wall of the
+    // cell before. Should that wall carry a carved panel, the panel gives
+    // way (`level.rs`).
+    if let Some(end) = arrival.end {
+        let (dir, kind) = (arrival.facing, motif.focal.kind);
+        let before = end + dir.back();
+        let spots = mounts(map, end, kind, &[dir, dir.left(), dir.right()])
+            .into_iter()
+            .map(|m| (end, m))
+            .chain(
+                mounts(map, before, kind, &[dir.left(), dir.right()])
+                    .into_iter()
+                    .map(|m| (before, m)),
+            );
+        rig.place_first(Role::Focal, &motif.focal, spots);
     }
 
     for (i, room) in rooms.iter().enumerate() {
         let in_room = |p: GridPos| room_at(p) == Some(i);
-        let mut spots = key_spots(map, room, in_room, &faces, stairs, seed, motif.key.kind);
+        let mut spots = key_spots(
+            map,
+            room,
+            in_room,
+            &faces,
+            floor.stairs,
+            seed,
+            motif.key.kind,
+        );
         // The room you arrive in lights the view ahead of you: its key goes
         // in front of you if it can, nearest first, so the floor ahead holds
         // a pool.
-        if in_room(start) {
+        if in_room(floor.start) {
             spots.sort_by_key(|&(cell, _)| arrival.ahead(cell).unwrap_or(i32::MAX));
         }
-        for (cell, mount) in spots {
-            if rig.place(Role::Key, &motif.key, cell, mount) {
-                break;
-            }
-        }
+        rig.place_first(Role::Key, &motif.key, spots);
     }
+
+    // The accent is found, not shown: never in the first view, at the end
+    // of a dead end first, then on a whole stretch of a room's wall (a
+    // shrine), then anywhere.
+    let dead_end = |f: &WallFace| {
+        map.is_walkable(f.cell + f.dir.back())
+            && [f.dir.left(), f.dir.right()]
+                .iter()
+                .all(|&d| !map.is_walkable(f.cell + d))
+    };
+    let shrine = |f: &WallFace| f.mid_wall && room_at(f.cell).is_some();
+    let rank = |f: &WallFace| {
+        if dead_end(f) {
+            0
+        } else if shrine(f) {
+            1
+        } else {
+            2
+        }
+    };
+    let mut quiet: Vec<&WallFace> = faces
+        .iter()
+        .filter(|f| arrival.ahead(f.cell).is_none())
+        .collect();
+    quiet.sort_by(|a, b| {
+        rank(a)
+            .cmp(&rank(b))
+            .then(a.tie.total_cmp(&b.tie))
+            .then(a.order().cmp(&b.order()))
+    });
+    let spots = quiet
+        .into_iter()
+        .flat_map(|f| on_face(map, motif.accent.kind, f));
+    rig.place_first(Role::Accent, &motif.accent, spots);
 
     let mut ranked: Vec<&WallFace> = faces.iter().filter(|f| f.run >= FOCAL_RUN).collect();
     ranked.sort_by(|a, b| by_prominence(a, b));
-    for face in ranked {
-        if focal == MAX_FOCAL {
-            break;
-        }
-        if rig.place(Role::Focal, &motif.focal, face.cell, Mount::Wall(face.dir)) {
-            focal += 1;
-        }
-    }
+    let spots = ranked
+        .into_iter()
+        .flat_map(|f| on_face(map, motif.focal.kind, f));
+    rig.place_each(Role::Focal, &motif.focal, spots);
 
     if let Some(fill) = motif.fill {
         // Where the fill could go, luckiest first: on a wall, the dressing's
-        // own torch candidates; hanging, every corridor cell by the luck of
-        // its luckiest wall, so lanterns band the corridors evenly (no closer
-        // than SPACING) rather than only where a torch might have hung.
-        let mut spots: Vec<(f32, GridPos, Mount)> = match fill.kind.mounting() {
-            Mounting::Wall => faces
-                .iter()
-                .filter_map(|f| f.torch.map(|t| (t, f.cell, Mount::Wall(f.dir))))
-                .collect(),
-            _ => map
-                .positions()
-                .filter(|&p| map.is_walkable(p) && room_at(p).is_none())
+        // own torch candidates; hanging or underfoot, every corridor cell by
+        // the luck of its luckiest wall, so lanterns band the corridors
+        // evenly (no closer than SPACING) rather than only where a torch
+        // might have hung.
+        let in_corridor = |p: GridPos| map.is_walkable(p) && room_at(p).is_none();
+        let off_walls = match fill.kind.mounting() {
+            Mounting::Wall | Mounting::Corner => false,
+            Mounting::Floor | Mounting::Ceiling => true,
+        };
+        let mut spots: Vec<(f32, GridPos, Mount)> = if off_walls {
+            map.positions()
+                .filter(|&p| in_corridor(p))
                 .filter_map(|p| {
                     Facing::ALL
                         .into_iter()
                         .filter(|&d| !map.is_walkable(p + d))
                         .map(|d| level::torch_roll(seed, p, d))
                         .min_by(f32::total_cmp)
-                        .map(|luck| (luck, p, Mount::Ceiling))
+                        .map(|luck| (luck, p))
                 })
-                .collect(),
+                .flat_map(|(luck, p)| {
+                    mounts(map, p, fill.kind, &[])
+                        .into_iter()
+                        .map(move |m| (luck, p, m))
+                })
+                .collect()
+        } else {
+            faces
+                .iter()
+                .filter_map(|f| f.torch.map(|t| (t, f)))
+                .flat_map(|(t, f)| {
+                    on_face(map, fill.kind, f)
+                        .into_iter()
+                        .map(move |(p, m)| (t, p, m))
+                })
+                .collect()
         };
         let order = |m: Mount| match m {
-            Mount::Wall(d) => d as u8,
-            _ => 4,
+            Mount::Wall(d) | Mount::Corner(d) => d as u8,
+            Mount::Floor | Mount::Ceiling => 4,
         };
         spots.sort_by(|a, b| {
             a.0.total_cmp(&b.0)
                 .then((a.1.y, a.1.x, order(a.2)).cmp(&(b.1.y, b.1.x, order(b.2))))
         });
-        // But first down the first view, nearest first, so the line you see
-        // as you arrive runs through pools and dark to the light at its end:
-        // on its side walls (the luckier first), or hanging over it.
+        // But first down the first view, so the line you see as you arrive
+        // runs through pools and dark to the light at its end: on its side
+        // walls (the luckier first), or hanging over it, from the nearest
+        // spot clear of the start (`START_CLEARANCE`) on.
+        let dir = arrival.facing;
         let mut first: Vec<(GridPos, Mount)> = Vec::new();
-        for (end, dir) in first_view_ends(map, start) {
-            let mut p = start;
-            while p != end {
-                p = p + dir;
-                match fill.kind.mounting() {
-                    Mounting::Wall => {
-                        let mut sides: Vec<&WallFace> = faces
-                            .iter()
-                            .filter(|f| {
-                                f.cell == p && (f.dir == dir.left() || f.dir == dir.right())
-                            })
-                            .collect();
-                        sides.sort_by(|a, b| a.torch_roll.total_cmp(&b.torch_roll));
-                        first.extend(sides.iter().map(|f| (p, Mount::Wall(f.dir))));
-                    }
-                    _ if room_at(p).is_none() => first.push((p, Mount::Ceiling)),
-                    _ => {}
+        for &p in &arrival.line {
+            if off_walls {
+                if in_corridor(p) {
+                    first.extend(mounts(map, p, fill.kind, &[]).into_iter().map(|m| (p, m)));
                 }
+            } else {
+                let mut sides: Vec<&WallFace> = faces
+                    .iter()
+                    .filter(|f| f.cell == p && (f.dir == dir.left() || f.dir == dir.right()))
+                    .collect();
+                sides.sort_by(|a, b| a.torch_roll.total_cmp(&b.torch_roll));
+                first.extend(sides.into_iter().flat_map(|f| on_face(map, fill.kind, f)));
             }
         }
         let spots = first
             .into_iter()
             .chain(spots.into_iter().map(|(_, cell, mount)| (cell, mount)));
-        let mut placed = fill_placed;
-        for (cell, mount) in spots {
-            if placed == motif.max_fill {
-                break;
-            }
-            if rig.place(Role::Fill, &fill, cell, mount) {
-                placed += 1;
-            }
-        }
+        rig.place_each(Role::Fill, &fill, spots);
     }
     rig.placed
 }
 
-/// How many of a rig's fixtures play each role: (keys, focal, fill).
-pub fn census(rig: &[Fixture]) -> (usize, usize, usize) {
+/// How many of a rig's fixtures play each role.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Census {
+    pub keys: usize,
+    pub focal: usize,
+    pub accents: usize,
+    pub fill: usize,
+}
+
+pub fn census(rig: &[Fixture]) -> Census {
     let count = |role| rig.iter().filter(|f| f.role == role).count();
-    (count(Role::Key), count(Role::Focal), count(Role::Fill))
+    Census {
+        keys: count(Role::Key),
+        focal: count(Role::Focal),
+        accents: count(Role::Accent),
+        fill: count(Role::Fill),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use zrpg_core::dungeon::GenParams;
-    use zrpg_core::rng::mix64;
     use zrpg_core::{Floor, Tile};
 
     /// Run seeds, and depths whose floors are the first of the six stages
@@ -1005,15 +1212,7 @@ mod tests {
     /// The rig the game plans for a floor.
     fn rig_of(run: u64, depth: u32, floor: &Floor) -> Vec<Fixture> {
         let theme = floor.stage.expect("a generated floor has a stage").theme;
-        let seed = mix64(run ^ mix64(depth as u64));
-        plan(
-            &floor.map,
-            floor.stairs,
-            floor.stairs_dir,
-            floor.start,
-            seed,
-            theme,
-        )
+        plan(floor, floor_seed(run, depth), theme)
     }
 
     /// Every stage floor the tests look at, with its rig as the game plans it.
@@ -1026,6 +1225,11 @@ mod tests {
                 (run, depth, floor, rig)
             })
         })
+    }
+
+    /// Where the game's first view of `floor` ends, if it is a sightline.
+    fn first_view_end(floor: &Floor) -> Option<GridPos> {
+        Arrival::new(&floor.map, floor.start, floor.start_facing).end
     }
 
     #[test]
@@ -1076,7 +1280,9 @@ mod tests {
                     .all(|f| rooms.iter().any(|r| r.contains(&f.cell))),
                 "{at}: a key outside every room"
             );
-            assert!(rig.iter().filter(|f| f.role == Role::Focal).count() <= MAX_FOCAL);
+            let census = census(&rig);
+            assert!(census.focal <= MAX_FOCAL, "{at}: {census:?}");
+            assert!(census.accents <= MAX_ACCENT, "{at}: {census:?}");
         }
         // A floor holds a handful of lights, not one or two.
         let mean = lights as f32 / floors_seen as f32;
@@ -1125,6 +1331,7 @@ mod tests {
             let map = &floor.map;
             let at = format!("run {run} depth {depth}");
             for f in &rig {
+                assert!(f.kind.fits(f.mount), "{at}: {f:?} is mis-mounted");
                 // Every light is inside its own cell.
                 let p = f.light_at();
                 assert_eq!(
@@ -1146,10 +1353,12 @@ mod tests {
                     ),
                     Mount::Floor | Mount::Ceiling => {}
                 }
-                // Over the stairs' pit of steps: only a hanging lantern.
+                // Over the stairs' pit of steps: nothing but on its walls.
                 if map.get(f.cell) == Tile::StairsDown {
-                    assert!(over_stairs(f.kind, f.mount), "{at}: {f:?} over the stairs");
-                    assert!(matches!(f.mount, Mount::Wall(_)) || f.kind == Kind::CeilingLantern);
+                    assert!(
+                        matches!(f.mount, Mount::Wall(_)),
+                        "{at}: {f:?} over the stairs"
+                    );
                 }
             }
         }
@@ -1222,23 +1431,23 @@ mod tests {
         assert_eq!(open, 1.4);
     }
 
-    /// The first view of a floor looks down its longest straight line (the
-    /// game turns you that way at the start): a light waits at the end of
-    /// it, on the far wall or in the last cell.
+    /// The first view of a floor looks down the line the game turns you to
+    /// at the start (`start_facing`): a light waits at the end of it, on the
+    /// far wall or in the last cell, or right beside it where the way down
+    /// is lit there.
     #[test]
     fn first_views_end_on_a_light() {
         let (mut lit, mut views) = (0, 0);
         for (_, _, floor, rig) in floors() {
-            let (map, dir) = (&floor.map, floor.start_facing);
-            let mut end = floor.start;
-            while map.is_walkable(end + dir) {
-                end = end + dir;
-            }
-            if end.manhattan(floor.start) + 1 < FOCAL_RUN {
+            let Some(end) = first_view_end(&floor) else {
                 continue;
-            }
+            };
             views += 1;
-            if rig.iter().any(|f| f.cell == end) {
+            let on_end = |f: &Fixture| {
+                f.cell == end
+                    || (f.cell.manhattan(end) == 1 && floor.map.in_sight(floor.start, f.cell))
+            };
+            if rig.iter().any(on_end) {
                 lit += 1;
             }
         }
@@ -1253,19 +1462,86 @@ mod tests {
     #[test]
     fn nothing_hangs_beside_you_as_you_arrive() {
         for (run, depth, floor, rig) in floors() {
-            let looks: Vec<Facing> = first_view_ends(&floor.map, floor.start)
-                .into_iter()
-                .map(|(_, d)| d)
-                .collect();
+            let end = first_view_end(&floor);
             for f in &rig {
+                // Never in your cell or beside it, nor two cells off but for
+                // the light that ends a short first view.
                 let m = f.cell.manhattan(floor.start);
-                // Never in your cell or beside it; two cells off only when
-                // straight ahead.
-                let ahead = looks.iter().any(|&d| floor.start + d + d == f.cell);
                 assert!(
-                    m > START_CLEARANCE || (m > AHEAD_CLEARANCE && ahead),
+                    m > START_CLEARANCE || (f.role == Role::Focal && Some(f.cell) == end),
                     "run {run} depth {depth}: {f:?} beside the start"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn accents_are_rare_and_out_of_the_first_view() {
+        let (mut floors_with, mut floors_seen) = (0, 0);
+        for (run, depth, floor, rig) in floors() {
+            floors_seen += 1;
+            let arrival = Arrival::new(&floor.map, floor.start, floor.start_facing);
+            let theme = floor.stage.unwrap().theme;
+            let accent = motif(theme).accent;
+            let accents: Vec<&Fixture> = rig.iter().filter(|f| f.role == Role::Accent).collect();
+            assert!(accents.len() <= MAX_ACCENT);
+            floors_with += accents.len();
+            for f in accents {
+                assert_eq!(f.kind, accent.kind);
+                assert!(f.light.range <= ACCENT_RANGE);
+                assert!(
+                    arrival.ahead(f.cell).is_none(),
+                    "run {run} depth {depth}: {f:?} in the first view"
+                );
+            }
+            // Every other light is in the stage's key temperature: no other
+            // fixture burns the accent's colour.
+            for f in rig.iter().filter(|f| f.role != Role::Accent) {
+                assert_ne!(f.light.color, accent.color, "run {run} depth {depth}");
+            }
+        }
+        // Most floors find a place for their accent.
+        assert!(
+            floors_with * 10 >= floors_seen * 8,
+            "only {floors_with} accents on {floors_seen} floors"
+        );
+    }
+
+    #[test]
+    fn the_way_down_is_lit() {
+        let (mut lit, mut seen) = (0, 0);
+        for (_, _, floor, rig) in floors() {
+            seen += 1;
+            let before = floor.stairs + floor.stairs_dir.back();
+            if rig
+                .iter()
+                .any(|f| f.cell == floor.stairs || f.cell == before)
+            {
+                lit += 1;
+            }
+        }
+        println!("{lit} of {seen} ways down are lit");
+        assert!(lit * 10 >= seen * 9, "only {lit} of {seen} ways down lit");
+    }
+
+    #[test]
+    fn spot_lights_shine_away_from_their_mounts() {
+        for kind in Kind::ALL {
+            let mount = match kind.mounting() {
+                Mounting::Wall => Mount::Wall(Facing::East),
+                Mounting::Corner => Mount::Corner(Facing::East),
+                Mounting::Floor => Mount::Floor,
+                Mounting::Ceiling => Mount::Ceiling,
+            };
+            let mut f = Fixture::classic_torch(GridPos::new(2, 2), Facing::East);
+            (f.kind, f.mount) = (kind, mount);
+            let d = f.light_dir();
+            assert!((d.length() - 1.0).abs() < 1e-5);
+            // Always downward; a window's into the room (away from its
+            // wall, which lies east).
+            assert!(d.y < 0.0, "{kind:?}");
+            if kind == Kind::ColdWindow {
+                assert!(d.x < -0.5 && d.y < -0.5, "{d:?}");
             }
         }
     }

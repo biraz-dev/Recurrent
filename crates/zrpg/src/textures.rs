@@ -75,7 +75,38 @@ fn decode(png: &[u8], srgb: bool) -> Image {
 /// crisp pixels up close, mip levels blended far off so tiles don't shimmer.
 /// `repeat` for tiling surfaces (walls, grounds); panels clamp at the edge.
 pub fn kit_image(png: &[u8], repeat: bool) -> Image {
-    let mut image = with_mipmaps(embedded(png));
+    kit_sampler(with_mipmaps(embedded(png)), repeat)
+}
+
+/// A picture worked out from a painted kit texture pixel by pixel, with the
+/// kits' mips and sampler (see [`kit_image`]): `f` takes each pixel's
+/// colour as painted (sRGB, 0 to 1) and gives the new one in linear light
+/// (0 to 1). For glow masks and the like, drawn from a kit's own paint.
+pub fn kit_image_mapped(png: &[u8], repeat: bool, f: impl Fn(Vec3) -> Vec3) -> Image {
+    let mut image = embedded(png);
+    let data = image.data.take().expect("decoded image has data");
+    let to_srgb = |l: f32| {
+        let l = l.clamp(0.0, 1.0);
+        let s = if l <= 0.003_130_8 {
+            l * 12.92
+        } else {
+            1.055 * l.powf(1.0 / 2.4) - 0.055
+        };
+        (s * 255.0).round() as u8
+    };
+    image.data = Some(
+        data.chunks_exact(4)
+            .flat_map(|p| {
+                let c = f(Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) / 255.0);
+                [to_srgb(c.x), to_srgb(c.y), to_srgb(c.z), p[3]]
+            })
+            .collect(),
+    );
+    kit_sampler(with_mipmaps(image), repeat)
+}
+
+/// The kits' sampler: crisp pixels up close, mips blended far off.
+fn kit_sampler(mut image: Image, repeat: bool) -> Image {
     let address = if repeat {
         ImageAddressMode::Repeat
     } else {

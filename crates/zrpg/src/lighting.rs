@@ -18,11 +18,12 @@
 //! the haze with distance.
 
 use bevy::light::NotShadowCaster;
+use bevy::light::cluster::GlobalClusterSettings;
 use bevy::pbr::FogFalloff;
 use bevy::prelude::*;
 
 use crate::atmosphere::Look;
-use crate::level::grid_dir;
+use crate::level::{self, cell_center, grid_dir, smoothstep};
 use crate::rig::{self, Fixture, Kind, Mount};
 use crate::textures::{self, env};
 use crate::view::PlayerCamera;
@@ -42,12 +43,20 @@ const CRYSTAL_HDR: f32 = 3.0;
 /// Window glass: the night sky, bright and cold.
 const WINDOW_HDR: f32 = 3.5;
 /// A moonbeam's strength where it leaves its grate (it fades to nothing at
-/// the floor).
+/// the floor)...
 const SHAFT_STRENGTH: f32 = 0.3;
+/// ...and how near you come before it fades out (from the first distance
+/// to the second, across the ground from its axis): standing under a beam,
+/// or beside it, it would veil the whole view.
+const SHAFT_FADE: (f32, f32) = (0.75, 1.75);
 /// A wall torch's halo: its radius, and how strongly halos glow in their
 /// light's colour.
 const TORCH_HALO_RADIUS: f32 = 0.16;
 const HALO_STRENGTH: f32 = 0.5;
+/// A window's halo hugs its glass; a ghost light's stays small, close to
+/// its wall.
+const WINDOW_HALO_RADIUS: f32 = 0.25;
+const GHOST_HALO_RADIUS: f32 = 0.18;
 /// The halo texture's size, in pixels.
 const HALO_PX: u32 = 32;
 
@@ -55,12 +64,24 @@ pub struct LightingPlugin;
 
 impl Plugin for LightingPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, load_assets)
+        app.add_systems(Startup, (load_assets, cluster_on_the_cpu))
             .add_systems(PostStartup, light_hand_torch)
             .add_systems(
                 Update,
-                (flicker, breathe, animate_flames).in_set(Frame::Present),
+                (flicker, breathe, animate_flames, fade_shafts).in_set(Frame::Present),
             );
+    }
+}
+
+/// Lights are sorted into the view's clusters on the CPU everywhere, as the
+/// web and Android builds always do. Bevy's GPU clustering (desktop only)
+/// drops a light whose reach ends just short of the camera: two cells from
+/// a lamp its pool was gone, three cells off it was back (seen on llvmpipe;
+/// the same views clustered on the CPU are lit). A dozen lights a floor
+/// cost the CPU nothing.
+fn cluster_on_the_cpu(settings: Option<ResMut<GlobalClusterSettings>>) {
+    if let Some(mut settings) = settings {
+        settings.gpu_clustering = None;
     }
 }
 
@@ -78,6 +99,10 @@ pub struct TorchAssets {
     halo_image: Handle<Image>,
     /// Plain torches' halo, in the place's torch colour.
     torch_halo: Handle<StandardMaterial>,
+    /// A moonbeam's crossed cards (`level::shaft_mesh`) and the picture
+    /// across them.
+    shaft_mesh: Handle<Mesh>,
+    beam_image: Handle<Image>,
 }
 
 /// The torch in your hand (a child of the camera).
@@ -125,15 +150,15 @@ impl Flicker {
     }
 }
 
-/// A slow swell and fade, like the dream lights' (`dreamscape::breathe`):
-/// lava, ghost lights and crystals.
+/// A slow swell and fade: lava, ghost lights, crystals and the dreams'
+/// lights.
 #[derive(Component, Clone, Copy)]
-struct Breath {
-    lumens: f32,
-    phase: f32,
+pub(crate) struct Breath {
+    pub lumens: f32,
+    pub phase: f32,
     /// Breaths a second, and how far the light swells either way.
-    hz: f32,
-    depth: f32,
+    pub hz: f32,
+    pub depth: f32,
 }
 
 impl Breath {
@@ -144,7 +169,7 @@ impl Breath {
 
 /// How a halo moves: with its fire, with a slow breath, or not at all.
 #[derive(Clone, Copy)]
-enum Motion {
+pub(crate) enum Motion {
     Flicker,
     Breath(Breath),
     Steady,
@@ -182,6 +207,10 @@ impl Flame {
 #[derive(Component)]
 struct Card;
 
+/// A moonbeam under a grate, fading out as you come near (`SHAFT_FADE`).
+#[derive(Component)]
+struct Shaft;
+
 fn load_assets(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -201,6 +230,8 @@ fn load_assets(
         flame_material,
         crystal_mesh: meshes.add(Rectangle::new(CRYSTAL_SIZE.x, CRYSTAL_SIZE.y)),
         crystal_image: images.add(crystal_image()),
+        shaft_mesh: meshes.add(level::shaft_mesh()),
+        beam_image: images.add(beam_image()),
     });
 }
 
@@ -328,17 +359,22 @@ pub fn window_material() -> StandardMaterial {
 
 /// A moonbeam: additive, soft at both sides (its picture) and fading
 /// toward the floor (its mesh's alpha). It stays in the fog, whose dark
-/// haze takes far beams away.
-pub fn shaft_material(images: &mut Assets<Image>) -> StandardMaterial {
-    let c = rig::MOON.to_linear() * SHAFT_STRENGTH;
+/// haze takes far beams away. Each has its own, faded as you near it.
+fn shaft_material(image: &Handle<Image>) -> StandardMaterial {
     StandardMaterial {
-        base_color: Color::LinearRgba(c.with_alpha(1.0)),
-        base_color_texture: Some(images.add(beam_image())),
+        base_color: shaft_color(1.0),
+        base_color_texture: Some(image.clone()),
         unlit: true,
         alpha_mode: AlphaMode::Add,
         cull_mode: None,
         ..default()
     }
+}
+
+/// A moonbeam's colour, `k` of the way to its full strength.
+fn shaft_color(k: f32) -> Color {
+    let c = rig::MOON.to_linear() * (SHAFT_STRENGTH * k);
+    Color::LinearRgba(c.with_alpha(1.0))
 }
 
 /// Across a beam of light: nothing at either side, full in the middle.
@@ -355,8 +391,10 @@ fn beam_image() -> Image {
     rgba_image(n, 2, row.repeat(2))
 }
 
-/// A halo of `radius` around `at`, in `color`: for lights other than wall
-/// torches (whose halo follows the place's torch colour).
+/// A halo of `radius` around `at`, in `color`, moving as its light does:
+/// for lights other than wall torches (whose halo follows the place's torch
+/// colour).
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_halo(
     parent: &mut ChildSpawnerCommands,
     assets: &TorchAssets,
@@ -365,9 +403,10 @@ pub fn spawn_halo(
     radius: f32,
     color: Color,
     phase: f32,
+    motion: Motion,
 ) {
     let material = materials.add(halo_material(&assets.halo_image, color));
-    halo(parent, assets, material, at, radius, phase, Motion::Flicker);
+    halo(parent, assets, material, at, radius, phase, motion);
 }
 
 fn halo(
@@ -417,6 +456,63 @@ fn light_hand_torch(mut commands: Commands, cams: Query<Entity, With<PlayerCamer
     }
 }
 
+/// One of the cards a fixture draws besides its solid parts and its light.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Part {
+    /// A flame this size against a torch's, dancing at this pace against
+    /// fire's; only fire crackles (and only one flame of a pair).
+    Flame {
+        at: Vec3,
+        size: f32,
+        pace: f32,
+        crackles: bool,
+    },
+    /// A crystal.
+    Crystal { at: Vec3 },
+    /// A soft glow this wide.
+    Halo { at: Vec3, radius: f32 },
+    /// A moonbeam falling from the ceiling to the floor at `at`.
+    Shaft { at: Vec3 },
+}
+
+/// What a fixture draws, by kind: its flames, crystal, halo or moonbeam.
+fn parts(fixture: &Fixture) -> Vec<Part> {
+    let at = fixture.anchor();
+    let flame = |at, size, pace, crackles| Part::Flame {
+        at,
+        size,
+        pace,
+        crackles,
+    };
+    let halo = |at, radius| Part::Halo { at, radius };
+    match fixture.kind {
+        Kind::WallTorch => vec![flame(at, 1.0, 1.0, true), halo(at, TORCH_HALO_RADIUS)],
+        Kind::Candles => {
+            // Two small flames side by side, one a little lower.
+            let along = match fixture.mount {
+                Mount::Wall(dir) | Mount::Corner(dir) => grid_dir(dir.right()),
+                Mount::Floor | Mount::Ceiling => Vec3::X,
+            };
+            vec![
+                flame(at - along * 0.045 - Vec3::Y * 0.03, 0.5, 1.2, true),
+                flame(at + along * 0.045 - Vec3::Y * 0.045, 0.5, 1.2, false),
+                halo(at - Vec3::Y * 0.04, 0.16),
+            ]
+        }
+        Kind::Brazier => vec![flame(at, 1.5, 0.9, true), halo(at + Vec3::Y * 0.04, 0.28)],
+        // A small flame inside the cage: the lantern's hot core.
+        Kind::CeilingLantern => vec![flame(at, 0.5, 1.0, false), halo(at, 0.16)],
+        Kind::GhostLight => vec![flame(at, 0.9, 0.3, false), halo(at, GHOST_HALO_RADIUS)],
+        Kind::Crystal => vec![Part::Crystal { at }, halo(at, 0.3)],
+        Kind::ColdWindow => vec![halo(at, WINDOW_HALO_RADIUS)],
+        // The vent's rock glows by itself.
+        Kind::LavaVent => Vec::new(),
+        Kind::MoonGrate => vec![Part::Shaft {
+            at: cell_center(fixture.cell),
+        }],
+    }
+}
+
 /// A fixture's flames, crystal, glow and light, as children of the level
 /// (its solid parts are the level's own geometry). `phase` sets it out of
 /// step with its neighbours.
@@ -428,7 +524,6 @@ pub fn spawn_fixture(
     phase: f32,
 ) {
     let light = &fixture.light;
-    let at = fixture.anchor();
     // A plain torch burns the place's colour, in the shared materials; a
     // motif light keeps its own.
     let (flame_material, halo_material) = if light.recolour {
@@ -452,103 +547,86 @@ pub fn spawn_fixture(
             })
         }
     };
-    let flame = |parent: &mut ChildSpawnerCommands, at: Vec3, size: f32, pace: f32, crackles| {
-        parent.spawn((
-            Flame {
-                phase,
+    for part in parts(fixture) {
+        match part {
+            Part::Flame {
+                at,
                 size,
                 pace,
                 crackles,
-            },
-            Mesh3d(assets.flame_mesh.clone()),
-            MeshMaterial3d(flame_material.clone()),
-            Transform::from_translation(at).with_scale(Vec3::splat(size)),
-        ));
-    };
-    let glow = |parent: &mut ChildSpawnerCommands, at: Vec3, radius: f32| {
-        halo(
-            parent,
-            assets,
-            halo_material.clone(),
-            at,
-            radius,
-            phase,
-            motion,
-        );
-    };
-    match fixture.kind {
-        Kind::WallTorch => {
-            flame(parent, at, 1.0, 1.0, true);
-            glow(parent, at, TORCH_HALO_RADIUS);
+            } => {
+                parent.spawn((
+                    Flame {
+                        phase,
+                        size,
+                        pace,
+                        crackles,
+                    },
+                    Mesh3d(assets.flame_mesh.clone()),
+                    MeshMaterial3d(flame_material.clone()),
+                    Transform::from_translation(at).with_scale(Vec3::splat(size)),
+                ));
+            }
+            Part::Crystal { at } => {
+                let color = light.color.to_linear() * CRYSTAL_HDR;
+                parent.spawn((
+                    Card,
+                    Mesh3d(assets.crystal_mesh.clone()),
+                    MeshMaterial3d(materials.add(StandardMaterial {
+                        base_color: Color::LinearRgba(color.with_alpha(1.0)),
+                        base_color_texture: Some(assets.crystal_image.clone()),
+                        unlit: true,
+                        fog_enabled: false,
+                        alpha_mode: AlphaMode::Mask(0.5),
+                        cull_mode: None,
+                        ..default()
+                    })),
+                    Transform::from_translation(at),
+                ));
+            }
+            Part::Halo { at, radius } => {
+                halo(
+                    parent,
+                    assets,
+                    halo_material.clone(),
+                    at,
+                    radius,
+                    phase,
+                    motion,
+                );
+            }
+            Part::Shaft { at } => {
+                parent.spawn((
+                    Shaft,
+                    Mesh3d(assets.shaft_mesh.clone()),
+                    MeshMaterial3d(materials.add(shaft_material(&assets.beam_image))),
+                    Transform::from_translation(at),
+                    NotShadowCaster,
+                ));
+            }
         }
-        Kind::Candles => {
-            // Two small flames side by side, one a little lower.
-            let along = match fixture.mount {
-                Mount::Wall(dir) => grid_dir(dir.right()),
-                _ => Vec3::X,
-            };
-            flame(parent, at - along * 0.045 - Vec3::Y * 0.03, 0.5, 1.2, true);
-            flame(
-                parent,
-                at + along * 0.045 - Vec3::Y * 0.045,
-                0.5,
-                1.2,
-                false,
-            );
-            glow(parent, at - Vec3::Y * 0.04, 0.16);
-        }
-        Kind::Brazier => {
-            flame(parent, at, 1.5, 0.9, true);
-            glow(parent, at + Vec3::Y * 0.04, 0.28);
-        }
-        Kind::CeilingLantern => {
-            // A small flame inside the cage: the lantern's hot core.
-            flame(parent, at, 0.5, 1.0, false);
-            glow(parent, at, 0.16);
-        }
-        Kind::GhostLight => {
-            flame(parent, at, 1.1, 0.3, false);
-            glow(parent, at, 0.32);
-        }
-        Kind::Crystal => {
-            let color = light.color.to_linear() * CRYSTAL_HDR;
-            parent.spawn((
-                Card,
-                Mesh3d(assets.crystal_mesh.clone()),
-                MeshMaterial3d(materials.add(StandardMaterial {
-                    base_color: Color::LinearRgba(color.with_alpha(1.0)),
-                    base_color_texture: Some(assets.crystal_image.clone()),
-                    unlit: true,
-                    fog_enabled: false,
-                    alpha_mode: AlphaMode::Mask(0.5),
-                    cull_mode: None,
-                    ..default()
-                })),
-                Transform::from_translation(at),
-            ));
-            glow(parent, at, 0.3);
-        }
-        Kind::ColdWindow => glow(parent, at, 0.42),
-        // The vent's rock glows by itself, and the grate's beam is its
-        // halo.
-        Kind::LavaVent | Kind::MoonGrate => {}
     }
     let place = Transform::from_translation(fixture.light_at());
     let mut lamp = match light.cone {
-        // Spots shine straight down.
-        Some(cone) => parent.spawn((
-            SpotLight {
-                color: light.color,
-                intensity: light.lumens,
-                range: light.range,
-                radius: 0.05,
-                shadow_maps_enabled: false,
-                outer_angle: cone.outer,
-                inner_angle: cone.inner,
-                ..default()
-            },
-            place.looking_to(Vec3::NEG_Y, Vec3::Z),
-        )),
+        // Spots shine down: from the ceiling straight down, from a window
+        // down into the room.
+        Some(cone) => {
+            let dir = fixture.light_dir();
+            let up = if dir.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
+            parent.spawn((
+                SpotLight {
+                    color: light.color,
+                    intensity: light.lumens,
+                    range: light.range,
+                    radius: 0.05,
+                    shadow_maps_enabled: false,
+                    outer_angle: cone.outer,
+                    inner_angle: cone.inner,
+                    ..default()
+                },
+                place.looking_to(dir, up),
+            ))
+        }
         None => parent.spawn((
             PointLight {
                 color: light.color,
@@ -645,6 +723,31 @@ fn breathe(
     }
 }
 
+/// Moonbeams fade out as you near them (`SHAFT_FADE`), in steps, so a
+/// beam's material changes only now and then as you walk.
+fn fade_shafts(
+    cams: Query<&GlobalTransform, With<PlayerCamera>>,
+    shafts: Query<(&GlobalTransform, &MeshMaterial3d<StandardMaterial>), With<Shaft>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let Ok(cam) = cams.single() else {
+        return;
+    };
+    let eye = cam.translation().xz();
+    for (at, material) in &shafts {
+        let d = at.translation().xz().distance(eye);
+        let k = (smoothstep(SHAFT_FADE.0, SHAFT_FADE.1, d) * 16.0).round() / 16.0;
+        let color = shaft_color(k);
+        if materials
+            .get(&material.0)
+            .is_some_and(|m| m.base_color != color)
+            && let Some(mut m) = materials.get_mut(&material.0)
+        {
+            m.base_color = color;
+        }
+    }
+}
+
 /// Flames face the camera (like the enemies) and dance; crystals face it
 /// and hold still; halos face it too, move with their light and fade into
 /// the haze as they recede.
@@ -728,6 +831,45 @@ mod tests {
                 shown >= 0.72,
                 "{fire:?}: a flame's core shows at {shown:.2}"
             );
+        }
+    }
+
+    #[test]
+    fn no_card_floats_before_your_eyes() {
+        // Standing in a fixture's cell, wherever the eye swings as you
+        // turn, nothing it draws hangs in the view right in front of you:
+        // every flame, crystal and halo keeps 0.3 from the cell's centre
+        // (against its wall, or out in its corner), unless it hangs
+        // overhead, above the top of the view. (A moonbeam fades out
+        // instead, `SHAFT_FADE`.)
+        use crate::view::{EYE_BACK, EYE_HEIGHT, FOV_DEGREES};
+        let top = (FOV_DEGREES.to_radians() * 0.5).tan();
+        for kind in Kind::ALL {
+            let mount = [
+                Mount::Wall(zrpg_core::Facing::East),
+                Mount::Corner(zrpg_core::Facing::East),
+                Mount::Floor,
+                Mount::Ceiling,
+            ]
+            .into_iter()
+            .find(|&m| kind.fits(m))
+            .expect("every kind fits one way");
+            let mut fixture =
+                Fixture::classic_torch(zrpg_core::GridPos::new(3, 4), Default::default());
+            (fixture.kind, fixture.mount) = (kind, mount);
+            let centre = cell_center(fixture.cell);
+            for part in parts(&fixture) {
+                let at = match part {
+                    Part::Flame { at, .. } | Part::Crystal { at } | Part::Halo { at, .. } => at,
+                    Part::Shaft { .. } => continue,
+                };
+                let off = (at - centre).xz().length();
+                let overhead = (at.y - EYE_HEIGHT) / (EYE_BACK + off) > top;
+                assert!(
+                    off >= 0.3 || overhead,
+                    "{kind:?}: {part:?} before your eyes"
+                );
+            }
         }
     }
 

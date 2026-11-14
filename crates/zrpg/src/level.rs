@@ -332,7 +332,6 @@ impl Plugin for LevelPlugin {
                     (
                         ruins::animate_water,
                         ruins::follow_sky,
-                        dreamscape::breathe,
                         dreamscape::thresholds.after(crate::atmosphere::apply_look),
                     )
                         .in_set(crate::Frame::Present),
@@ -373,8 +372,6 @@ struct LevelMaterials {
     stages: [Skin; 6],
     /// Window slits: night sky, unlit, cold and bright.
     window: Handle<StandardMaterial>,
-    /// Moonbeams under the grates: additive, fading downward.
-    shaft: Handle<StandardMaterial>,
 }
 
 impl LevelMaterials {
@@ -524,7 +521,7 @@ fn load_materials(
         .map(|look| classic_skin(&classic_images, &sconce, &look, &mut materials));
     let foliage =
         [stage_kits::VINES, stage_kits::FERN].map(|png| images.add(textures::embedded(png)));
-    let vent = images.add(textures::kit_image(stage_kits::VENT, false));
+    let vent = images.add(vent_image(stage_kits::VENT));
     let stages = core::array::from_fn(|i| {
         kit_skin(
             Theme::ALL[i],
@@ -543,7 +540,6 @@ fn load_materials(
         classic_dream,
         stages,
         window: plain.add(lighting::window_material()),
-        shaft: plain.add(lighting::shaft_material(&mut images)),
     });
 }
 
@@ -575,13 +571,57 @@ fn classic_skin(
     }
 }
 
-/// How a lava vent's rock glows by its own paint (linear, per channel): hot
-/// and warm, so its cracks burn past orange, the rock between them glows
-/// like embers, and the whole outshines the floor its light falls on, even
-/// from across a room where the thin cracks blend into the rock...
-const VENT_GLOW: [f32; 3] = [16.0, 5.0, 1.5];
-/// ...and a moon grate's tracery by the moon's.
-const GRATE_GLOW: f32 = 0.9;
+/// How hot a lava vent's cracks burn at their cores (linear, per channel,
+/// over the paint): far past white, so after tonemapping they show
+/// yellow-white, cooling to orange and red toward their edges...
+const VENT_HOT: [f32; 3] = [10.0, 7.0, 3.5];
+/// ...while the crust between them keeps this much of its paint: dark rock.
+const VENT_CRUST: f32 = 0.5;
+/// A moon grate's gaps glow this many times the moon's colour: the
+/// brightest thing in a haunted hall. Its bars are stone, lit as stone.
+const GRATE_GLOW: f32 = 5.0;
+/// A tracery's gaps are its darkest, deepest-cut parts: below this linear
+/// luminance a pixel is all gap, above the next all bar.
+const GAP_DARK: f32 = 0.06;
+const GAP_LIGHT: f32 = 0.16;
+
+pub(crate) fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The sRGB transfer function, undone (`c` from 0 to 1).
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.040_45 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Where the moon shows through a tracery: white in its gaps, black on its
+/// bars, for the grate's glow.
+fn gap_mask(png: &[u8]) -> Image {
+    textures::kit_image_mapped(png, false, |c| {
+        let luma = c.map(srgb_to_linear).dot(Vec3::new(0.2126, 0.7152, 0.0722));
+        Vec3::splat(smoothstep(GAP_LIGHT, GAP_DARK, luma))
+    })
+}
+
+/// A lava vent's rock (volcanic-wildlands' ground), worked out for its
+/// unlit material, which draws it `VENT_HOT` times over: the cracks (red
+/// paint with little blue in it) burn from deep red at their edges through
+/// orange to white at their cores; the crust between them stays dark rock.
+fn vent_image(png: &[u8]) -> Image {
+    let hot = Vec3::from(VENT_HOT);
+    textures::kit_image_mapped(png, false, move |c| {
+        let crack = ((c.x - 1.5 * c.z) / 0.5).clamp(0.0, 1.0);
+        let crust = c.map(srgb_to_linear) * VENT_CRUST;
+        // Red first, then green, then blue: red, orange, yellow, white.
+        let fire = Vec3::new(crack.powf(1.5), crack.powi(4), crack.powi(6));
+        (crust * (1.0 - crack) + fire * hot) / hot
+    })
+}
 
 /// A stage's skin from its painted kit, graded by the stage's own look.
 /// Kit surfaces carry base colour only (no normal, ORM or occlusion maps:
@@ -660,18 +700,29 @@ fn kit_skin(
         plain,
     );
     let arch = surface(&arch_image, Role::Wall, g.wall, dark, plain);
-    // Tracery lit from behind by the moon: the structure surface, glowing.
-    let grate = surface(
-        &tex[Role::Structure as usize],
-        Role::Structure,
-        g.structure,
-        rig::MOON.to_linear() * GRATE_GLOW,
-        plain,
-    );
+    // Tracery with the moon behind it: the structure surface, its bars lit
+    // as stone (its own light shines down, away from it) and its gaps
+    // glowing.
+    let grate = {
+        let structure = Role::Structure as usize;
+        let mut look = look.clone();
+        look.set_saturation(style.saturation[structure]);
+        materials.add(look.graded(StandardMaterial {
+            base_color: Color::linear_rgb(g.structure, g.structure, g.structure),
+            base_color_texture: Some(tex[structure].clone()),
+            emissive: rig::MOON.to_linear() * GRATE_GLOW,
+            emissive_texture: Some(images.add(gap_mask(kit.textures[structure]))),
+            perceptual_roughness: style.roughness[structure],
+            metallic: 0.0,
+            reflectance: 0.25,
+            ..default()
+        }))
+    };
     // The vent's rock shows by its own glow alone (unlit): its light burns
-    // a hand's breadth above it, and would wash its paint out to a flat
-    // orange. The floor around it takes the light.
-    let [hot_r, hot_g, hot_b] = VENT_GLOW;
+    // a hand's breadth above it and would burn lit rock white. Its cracks
+    // glow and its crust stays dark (`vent_image`); the floor around it
+    // takes the light.
+    let [hot_r, hot_g, hot_b] = VENT_HOT;
     let vent = materials.add(look.graded(StandardMaterial {
         base_color: Color::linear_rgb(hot_r, hot_g, hot_b),
         base_color_texture: Some(vent.clone()),
@@ -731,7 +782,7 @@ fn rebuild_level(
         commands.entity(entity).despawn();
     }
 
-    let seed = mix64(run.run_seed ^ mix64(run.depth as u64));
+    let seed = rig::floor_seed(run.run_seed, run.depth);
     let place = run.floor.place;
     let skin = mats.skin(&run.floor);
     let geo = match place {
@@ -741,16 +792,14 @@ fn rebuild_level(
             match floor.stage {
                 // A stage floor is lit by its rig.
                 Some(stage) => {
-                    let rig = rig::plan(
-                        &floor.map,
-                        floor.stairs,
-                        floor.stairs_dir,
-                        floor.start,
-                        seed,
-                        stage.theme,
-                    );
-                    let (keys, focal, fill) = rig::census(&rig);
-                    info!("rig: {keys} keys, {focal} focal, {fill} fill");
+                    let rig = rig::plan(floor, seed, stage.theme);
+                    let rig::Census {
+                        keys,
+                        focal,
+                        accents,
+                        fill,
+                    } = rig::census(&rig);
+                    info!("rig: {keys} keys, {focal} focal, {fill} fill, {accents} accent");
                     let dressing = Dressing::for_theme(stage.theme);
                     LevelGeometry::dress(&floor.map, floor.stairs_dir, seed, &dressing, Some(&rig))
                 }
@@ -830,14 +879,12 @@ fn rebuild_level(
                     ));
                 }
             }
-            // Sky and moonbeams make their own light: unlit.
-            for (builder, material) in [(geo.windows, &mats.window), (geo.shafts, &mats.shaft)] {
-                if !builder.is_empty() {
-                    parent.spawn((
-                        Mesh3d(meshes.add(builder.into_mesh())),
-                        MeshMaterial3d(material.clone()),
-                    ));
-                }
+            // Window glass makes its own light: unlit.
+            if !geo.windows.is_empty() {
+                parent.spawn((
+                    Mesh3d(meshes.add(geo.windows.into_mesh())),
+                    MeshMaterial3d(mats.window.clone()),
+                ));
             }
             // WebGL2 shades a dozen lights at most, the hand torch aside.
             debug_assert!(
@@ -983,13 +1030,12 @@ struct LevelGeometry {
     ferns: QuadBuilder,
     sconces: QuadBuilder,
     /// The light rig's own surfaces: lava vents in the floor, moon grates in
-    /// the ceiling, window slits and the moonbeams under the grates. (Its
-    /// fire boxes, lantern cages and shelves are built in the stage's
-    /// structure surface, `walls[2]`.)
+    /// the ceiling and window slits. (Its fire boxes, lantern cages and
+    /// shelves are built in the stage's structure surface, `walls[2]`; the
+    /// moonbeams under the grates are `lighting.rs`'s.)
     vents: QuadBuilder,
     grates: QuadBuilder,
     windows: QuadBuilder,
-    shafts: QuadBuilder,
     /// Every light on the floor, for `lighting.rs` to kindle.
     fixtures: Vec<Fixture>,
 }
@@ -1199,7 +1245,7 @@ impl LevelGeometry {
         match rig {
             Some(rig) => {
                 for fixture in rig {
-                    geo.add_fixture(map, fixture);
+                    geo.add_fixture(fixture);
                 }
             }
             // Torches: the luckiest candidates, kept well apart.
@@ -1211,7 +1257,7 @@ impl LevelGeometry {
                         && placed.iter().all(|q| q.manhattan(p) >= TORCH_SPACING)
                     {
                         placed.push(p);
-                        geo.add_fixture(map, &Fixture::classic_torch(p, dir));
+                        geo.add_fixture(&Fixture::classic_torch(p, dir));
                     }
                 }
             }
@@ -1279,42 +1325,44 @@ impl LevelGeometry {
     }
 
     /// A light rig fixture's own geometry, from the stage's own surfaces
-    /// (its flames, halos and light are `lighting.rs`'s): a sconce, a
-    /// crystal's shelf, a window, a brazier's fire box, a lava vent, a
-    /// lantern's cage and chain, or a moon grate and its beam. A ghost light
-    /// is nothing but light.
-    fn add_fixture(&mut self, map: &Map, f: &Fixture) {
-        let c = cell_center(f.cell);
-        match f.mount {
-            Mount::Wall(dir) => match f.kind {
-                Kind::GhostLight => {}
-                Kind::Crystal => self.add_shelf(f.cell, dir),
-                Kind::ColdWindow => self.add_window(f.cell, dir),
-                _ => self.add_sconce(f.cell, dir),
-            },
-            Mount::Corner(dir) => {
-                let half = Vec2::splat(at::BRAZIER_WIDTH * 0.5);
-                let foot = rig::corner_spot(c, dir);
-                // The fire box: brick or stone sides, a dark bed of coals.
-                add_box(
-                    &mut self.walls[2],
-                    foot,
-                    half,
-                    [0.0, at::BRAZIER_HEIGHT],
-                    BoxShade {
-                        sides: [0.55, 0.85],
-                        lid: Some(0.2),
-                        base: None,
-                    },
-                );
-            }
-            Mount::Floor => self.add_vent(map, f.cell),
-            Mount::Ceiling => match f.kind {
-                Kind::MoonGrate => self.add_grate(f.cell),
-                _ => self.add_lantern(f.cell),
-            },
+    /// (its flames, halos, moonbeam and light are `lighting.rs`'s): a
+    /// sconce, a crystal's shelf, a window, a brazier's fire box, a lava
+    /// vent, a lantern's cage and chain, or a moon grate. A ghost light is
+    /// nothing but light.
+    fn add_fixture(&mut self, f: &Fixture) {
+        // Each kind fits one way (`Kind::fits`); the rig never plans another.
+        debug_assert!(f.kind.fits(f.mount), "{f:?} is mis-mounted");
+        let wall = || match f.mount {
+            Mount::Wall(dir) | Mount::Corner(dir) => dir,
+            Mount::Floor | Mount::Ceiling => panic!("{f:?} needs a wall"),
+        };
+        match f.kind {
+            Kind::WallTorch | Kind::Candles => self.add_sconce(f.cell, wall()),
+            Kind::Crystal => self.add_shelf(f.cell, wall()),
+            Kind::ColdWindow => self.add_window(f.cell, wall()),
+            Kind::GhostLight => {}
+            Kind::Brazier => self.add_brazier(f.cell, wall()),
+            Kind::LavaVent => self.add_vent(f.cell),
+            Kind::CeilingLantern => self.add_lantern(f.cell),
+            Kind::MoonGrate => self.add_grate(f.cell),
         }
         self.fixtures.push(*f);
+    }
+
+    /// A brazier's fire box in the corner of `p` between its walls toward
+    /// `dir` and its right: brick or stone sides, a dark bed of coals.
+    fn add_brazier(&mut self, p: GridPos, dir: Facing) {
+        add_box(
+            &mut self.walls[2],
+            rig::corner_spot(cell_center(p), dir),
+            Vec2::splat(at::BRAZIER_WIDTH * 0.5),
+            [0.0, at::BRAZIER_HEIGHT],
+            BoxShade {
+                sides: [0.55, 0.85],
+                lid: Some(0.2),
+                base: None,
+            },
+        );
     }
 
     /// A sconce (bracket and torch) on the wall of cell `p` toward `dir`.
@@ -1416,14 +1464,11 @@ impl LevelGeometry {
         );
     }
 
-    /// Lava rock set into the floor of `p`, shaded like the floor around it.
-    fn add_vent(&mut self, map: &Map, p: GridPos) {
+    /// Lava rock set into the floor of `p`. It glows by itself, so no baked
+    /// shade dims it: its crust is painted dark (`vent_image`).
+    fn add_vent(&mut self, p: GridPos) {
         let c = cell_center(p) + Vec3::Y * DECAL_OFFSET;
         let h = at::VENT_SIZE * 0.5;
-        let ao = |x: i32, z: i32| corner_shade(map, x, z);
-        let light = (ao(p.x, p.y) + ao(p.x + 1, p.y) + ao(p.x + 1, p.y + 1) + ao(p.x, p.y + 1))
-            * 0.25
-            * FLOOR_BRIGHTNESS;
         self.vents.quad(
             [
                 c + Vec3::new(-h, 0.0, h),
@@ -1431,7 +1476,7 @@ impl LevelGeometry {
                 c + Vec3::new(h, 0.0, -h),
                 c + Vec3::new(-h, 0.0, -h),
             ],
-            light,
+            1.0,
         );
     }
 
@@ -1487,9 +1532,8 @@ impl LevelGeometry {
         }
     }
 
-    /// Tracery set into the ceiling of `p`, glowing with the moon behind it,
-    /// and the beam that falls from it: two crossed cards, widening and
-    /// fading out toward the floor.
+    /// Tracery set into the ceiling of `p`, glowing with the moon behind it
+    /// (its beam is `lighting.rs`'s, built by [`shaft_mesh`]).
     fn add_grate(&mut self, p: GridPos) {
         let c = cell_center(p);
         let h = at::GRATE_SIZE * 0.5;
@@ -1503,24 +1547,6 @@ impl LevelGeometry {
             ],
             1.0,
         );
-        let (top, foot) = (WALL_HEIGHT - DECAL_OFFSET * 2.0, SHAFT_FOOT * 0.5);
-        for across in [Vec3::X, Vec3::Z] {
-            self.shafts.quad_rgba(
-                [
-                    c - across * foot,
-                    c + across * foot,
-                    c + across * h + Vec3::Y * top,
-                    c - across * h + Vec3::Y * top,
-                ],
-                UV,
-                [
-                    [1.0, 1.0, 1.0, 0.0],
-                    [1.0, 1.0, 1.0, 0.0],
-                    [1.0, 1.0, 1.0, 1.0],
-                    [1.0, 1.0, 1.0, 1.0],
-                ],
-            );
-        }
     }
 
     /// A fern tucked against one of the cell's walls: two quads crossed at
@@ -1718,6 +1744,40 @@ fn crown_shade(y: f32) -> f32 {
 }
 
 /// Unit world vector for a grid direction (north is -Z).
+/// The beam that falls from a moon grate, around a cell's centre on the
+/// floor: two crossed cards, as wide as the grate at the top, widening and
+/// fading out (vertex alpha) toward the floor.
+pub(crate) fn shaft_mesh() -> Mesh {
+    shaft().into_mesh()
+}
+
+fn shaft() -> QuadBuilder {
+    let mut b = QuadBuilder::default();
+    let (top, h, foot) = (
+        WALL_HEIGHT - DECAL_OFFSET * 2.0,
+        at::GRATE_SIZE * 0.5,
+        SHAFT_FOOT * 0.5,
+    );
+    for across in [Vec3::X, Vec3::Z] {
+        b.quad_rgba(
+            [
+                -across * foot,
+                across * foot,
+                across * h + Vec3::Y * top,
+                -across * h + Vec3::Y * top,
+            ],
+            UV,
+            [
+                [1.0, 1.0, 1.0, 0.0],
+                [1.0, 1.0, 1.0, 0.0],
+                [1.0, 1.0, 1.0, 1.0],
+                [1.0, 1.0, 1.0, 1.0],
+            ],
+        );
+    }
+    b
+}
+
 pub fn grid_dir(dir: Facing) -> Vec3 {
     let (dx, dy) = dir.delta();
     Vec3::new(dx as f32, 0.0, dy as f32)
@@ -1833,6 +1893,31 @@ mod tests {
     /// Where a light rig's floor starts, in [`room`].
     const START: GridPos = GridPos::new(5, 5);
 
+    /// [`room`] as a floor for a light rig: starting at `START` looking
+    /// north, with no stairs.
+    fn room_floor() -> Floor {
+        Floor {
+            map: room(),
+            start: START,
+            start_facing: Facing::North,
+            stairs: NO_STAIRS,
+            stairs_dir: Facing::North,
+            enemy_spawns: Vec::new(),
+            place: Place::Dungeon,
+            stage: None,
+        }
+    }
+
+    /// The rig of [`room_floor`] in `theme`, dressed by `seed`, and the
+    /// floor dressed with it.
+    fn rigged(theme: Theme, seed: u64) -> (Vec<Fixture>, LevelGeometry) {
+        let floor = room_floor();
+        let rig = rig::plan(&floor, seed, theme);
+        let d = Dressing::for_theme(theme);
+        let geo = LevelGeometry::dress(&floor.map, Facing::North, seed, &d, Some(&rig));
+        (rig, geo)
+    }
+
     #[test]
     fn torches_are_few_and_spread_out() {
         let map = room();
@@ -1866,9 +1951,7 @@ mod tests {
         for theme in Theme::ALL {
             let mut lights = 0;
             for seed in 0..40 {
-                let rig = rig::plan(&map, NO_STAIRS, Facing::North, START, seed, theme);
-                let d = Dressing::for_theme(theme);
-                let geo = LevelGeometry::dress(&map, Facing::North, seed, &d, Some(&rig));
+                let (rig, geo) = rigged(theme, seed);
                 assert_eq!(geo.fixtures, rig, "{theme:?}: the rig as planned");
                 assert!(rig.len() <= rig::MAX_LIGHTS);
                 for (i, a) in rig.iter().enumerate() {
@@ -1890,23 +1973,19 @@ mod tests {
 
     #[test]
     fn fixtures_are_built_in_their_cells() {
-        let map = room();
         let inside = |p: &[f32; 3]| {
             (1.0..=11.0).contains(&p[0])
                 && (1.0..=11.0).contains(&p[2])
                 && (0.0..=WALL_HEIGHT).contains(&p[1])
         };
         for theme in Theme::ALL {
-            let d = Dressing::for_theme(theme);
             let mut built = [0; 4];
             for seed in 0..12 {
-                let rig = rig::plan(&map, NO_STAIRS, Facing::North, START, seed, theme);
-                let geo = LevelGeometry::dress(&map, Facing::North, seed, &d, Some(&rig));
+                let (_, geo) = rigged(theme, seed);
                 for b in [
                     &geo.vents,
                     &geo.grates,
                     &geo.windows,
-                    &geo.shafts,
                     &geo.sconces,
                     &geo.walls[2],
                 ] {
@@ -1914,16 +1993,12 @@ mod tests {
                         assert!(inside(p), "{theme:?}: {p:?} outside the room");
                     }
                 }
-                // Vents lie on the floor and grates in the ceiling; beams
-                // fade out toward the floor.
+                // Vents lie on the floor and grates in the ceiling.
                 for p in &geo.vents.positions {
                     assert!((p[1] - DECAL_OFFSET).abs() < 1e-6);
                 }
                 for p in &geo.grates.positions {
                     assert!((p[1] - (WALL_HEIGHT - DECAL_OFFSET)).abs() < 1e-6);
-                }
-                for (p, c) in geo.shafts.positions.iter().zip(&geo.shafts.colors) {
-                    assert_eq!(c[3], if p[1] < 0.5 { 0.0 } else { 1.0 });
                 }
                 // Grates face down, vents up, windows into the room.
                 assert!(geo.grates.normals.iter().all(|n| n[1] < -0.99));
@@ -1948,13 +2023,60 @@ mod tests {
                     built[i] += usize::from(!b.is_empty());
                 }
             }
-            // Each stage builds its own fixtures, and only those.
+            // Each stage builds its own fixtures, and only those: windows
+            // end the haunted halls and are the fallen keep's accent; every
+            // stage holds sconces (torches, or the haunted halls' candles).
             let [vents, grates, windows, sconces] = built.map(|n| n > 0);
             assert_eq!(vents, theme == Theme::EmberDeep, "{theme:?}: vents");
             assert_eq!(grates, theme == Theme::Haunted, "{theme:?}: grates");
-            assert_eq!(windows, theme == Theme::FallenKeep, "{theme:?}: windows");
-            assert_eq!(sconces, theme != Theme::FallenKeep, "{theme:?}: sconces");
+            assert_eq!(
+                windows,
+                matches!(theme, Theme::Haunted | Theme::FallenKeep),
+                "{theme:?}: windows"
+            );
+            assert!(sconces, "{theme:?}: sconces");
         }
+    }
+
+    #[test]
+    fn moonbeams_fall_from_the_grate_and_fade_to_the_floor() {
+        let shaft = shaft();
+        let h = at::GRATE_SIZE * 0.5;
+        for (p, c) in shaft.positions.iter().zip(&shaft.colors) {
+            let (across, y) = (p[0].abs().max(p[2].abs()), p[1]);
+            if y > 0.5 {
+                // As wide as the grate at the top, and full there...
+                assert!((across - h).abs() < 1e-6 && c[3] == 1.0);
+            } else {
+                // ...wider and gone at the floor.
+                assert!((across - SHAFT_FOOT * 0.5).abs() < 1e-6 && c[3] == 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn glow_maps_light_only_what_should_glow() {
+        // The moon shows through a tracery's gaps, not its bars; most of a
+        // vent's rock is dark crust, its cracks burn far past white.
+        let mask = gap_mask(KITS[Theme::Haunted as usize].textures[Role::Structure as usize]);
+        let data = mask.data.as_ref().unwrap();
+        let first = &data[..128 * 128 * 4];
+        let glowing = first.chunks_exact(4).filter(|p| p[0] > 128).count();
+        let share = glowing as f32 / (128.0 * 128.0);
+        assert!((0.25..0.6).contains(&share), "{share} of the tracery glows");
+        let vent = vent_image(stage_kits::VENT);
+        let data = vent.data.as_ref().unwrap();
+        let hot = Vec3::from(VENT_HOT);
+        let shown: Vec<Vec3> = data[..128 * 128 * 4]
+            .chunks_exact(4)
+            .map(|p| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) / 255.0)
+            .map(|c| c.map(srgb_to_linear) * hot)
+            .collect();
+        let luma = |c: &Vec3| c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+        let dark = shown.iter().filter(|c| luma(c) < 0.1).count();
+        let white_hot = shown.iter().filter(|c| luma(c) > 3.0).count();
+        assert!(dark * 2 > shown.len(), "the crust is dark");
+        assert!(white_hot > 0 && white_hot * 10 < shown.len(), "{white_hot}");
     }
 
     #[test]
@@ -2058,8 +2180,7 @@ mod tests {
             let d = Dressing::for_theme(theme);
             let (mut panels, mut insets) = (0, 0);
             for seed in 0..12 {
-                let rig = rig::plan(&map, NO_STAIRS, Facing::North, START, seed, theme);
-                let geo = LevelGeometry::dress(&map, Facing::North, seed, &d, Some(&rig));
+                let (rig, geo) = rigged(theme, seed);
                 assert!(
                     geo.walls[1].is_empty() && geo.floors[1].is_empty(),
                     "{theme:?}: no moss"

@@ -25,7 +25,7 @@ mod palettes;
 mod persist;
 mod picker;
 mod platform;
-mod rig;
+pub mod rig;
 mod ruins;
 mod screen;
 mod script;

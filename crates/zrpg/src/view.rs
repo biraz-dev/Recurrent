@@ -31,8 +31,8 @@ const ARRIVE_SECS: f32 = 0.4;
 pub const EYE_HEIGHT: f32 = WALL_HEIGHT * 0.5;
 /// Stand a little behind the cell centre so the side walls of the current
 /// cell stay in view, as in the classics.
-const EYE_BACK: f32 = 0.25;
-const FOV_DEGREES: f32 = 60.0;
+pub(crate) const EYE_BACK: f32 = 0.25;
+pub(crate) const FOV_DEGREES: f32 = 60.0;
 
 pub struct ViewPlugin;
 

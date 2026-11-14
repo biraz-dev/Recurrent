@@ -77,13 +77,6 @@ pub struct DreamAssets {
     theme_materials: Vec<Handle<GradedMaterial>>,
 }
 
-/// A breathing light.
-#[derive(Component)]
-pub struct Glow {
-    lumens: f32,
-    phase: f32,
-}
-
 /// Which pool theme each cell of the current patchwork is in (255 for
 /// rock), for [`thresholds`].
 #[derive(Resource)]
@@ -286,6 +279,14 @@ pub fn spawn(
         parent.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
     }
     for (i, &(at, color, lumens)) in built.glows.iter().enumerate() {
+        // The lights swell and fade, slowly and out of step, and their
+        // halos with them.
+        let breath = lighting::Breath {
+            lumens,
+            phase: i as f32 * 1.7,
+            hz: BREATH_HZ,
+            depth: BREATH_DEPTH,
+        };
         lighting::spawn_halo(
             parent,
             torch,
@@ -293,13 +294,11 @@ pub fn spawn(
             at,
             GLOW_HALO_RADIUS,
             color,
-            i as f32 * 1.7,
+            breath.phase,
+            lighting::Motion::Breath(breath),
         );
         parent.spawn((
-            Glow {
-                lumens,
-                phase: i as f32 * 1.7,
-            },
+            breath,
             PointLight {
                 color,
                 intensity: lumens,
@@ -310,15 +309,6 @@ pub fn spawn(
             },
             Transform::from_translation(at),
         ));
-    }
-}
-
-/// The lights swell and fade, slowly and out of step.
-pub fn breathe(time: Res<Time>, mut lights: Query<(&Glow, &mut PointLight)>) {
-    let t = time.elapsed_secs();
-    for (glow, mut light) in &mut lights {
-        let breath = (t * BREATH_HZ * std::f32::consts::TAU + glow.phase).sin();
-        light.intensity = glow.lumens * (1.0 + BREATH_DEPTH * breath);
     }
 }
 
