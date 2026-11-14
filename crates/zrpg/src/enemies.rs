@@ -27,9 +27,10 @@ use bevy::light::NotShadowCaster;
 use bevy::math::Affine2;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use zrpg_core::{Enemy, EnemyId, EnemyKind, EnemyState, Event};
+use zrpg_core::{Enemy, EnemyId, EnemyKind, EnemyState, Event, Place};
 
 use crate::atmosphere::{GradedMaterial, Look};
+use crate::contact::ContactShadow;
 use crate::level::{GroundHeights, cell_center};
 use crate::view::PlayerCamera;
 use crate::weapon_view::Shown;
@@ -82,6 +83,9 @@ const PIVOT_PX: Vec2 = Vec2::new(128.0, 160.0);
 const VIEW_HYSTERESIS: f32 = 0.15;
 /// Hovering creatures float this far up, bobbing gently.
 const HOVER_HEIGHT: f32 = 0.06;
+/// The pool of shade under a creature (`contact.rs`) reaches this far from
+/// under its feet, as a share of its height.
+const SHADOW_REACH: f32 = 0.3;
 
 /// One action on a sheet: a row of six frames.
 pub struct Clip {
@@ -294,6 +298,9 @@ fn sync_roster(
     }
     let look = Look::of(&run.floor);
     let player = cell_center(run.player.pos);
+    // In the stages a creature stands in a pool of shade; the original
+    // dungeon, the ruins and the dreams are as they were.
+    let grounded = run.floor.place == Place::Dungeon && run.floor.stage.is_some();
     for enemy in &run.enemies {
         let art = assets.art(enemy.kind, &mut meshes, &mut images);
         // One material each so a blow bends only the enemy that was hit.
@@ -310,7 +317,8 @@ fn sync_roster(
             ..default()
         }));
         let at = cell_center(enemy.pos);
-        commands.spawn((
+        let height = art.sheet.map_or(SPRITE_HEIGHT, |s| s.height);
+        let mut sprite = commands.spawn((
             EnemySprite {
                 id: enemy.id,
                 sheet: art.sheet,
@@ -338,6 +346,9 @@ fn sync_roster(
             // A billboard's shadow would swing with the camera.
             NotShadowCaster,
         ));
+        if grounded {
+            sprite.insert(ContactShadow::new(height * SHADOW_REACH));
+        }
     }
     // Keep only this floor's sheets decoded: each is a few megabytes of
     // texture, which matters on phones and in the browser.
@@ -463,7 +474,12 @@ fn animate(
     run: Res<Run>,
     ground_heights: Res<GroundHeights>,
     cams: Query<&Transform, (With<PlayerCamera>, Without<EnemySprite>)>,
-    mut sprites: Query<(Entity, &mut EnemySprite, &mut Transform)>,
+    mut sprites: Query<(
+        Entity,
+        &mut EnemySprite,
+        &mut Transform,
+        Option<&mut ContactShadow>,
+    )>,
     mut materials: ResMut<Assets<GradedMaterial>>,
 ) {
     let Ok(cam) = cams.single() else {
@@ -477,7 +493,7 @@ fn animate(
     let cam_right = facing * Vec3::X;
     let player = cell_center(run.player.pos);
 
-    for (entity, mut s, mut t) in &mut sprites {
+    for (entity, mut s, mut t, shadow) in &mut sprites {
         s.move_t += dt;
         if let Some((_, age)) = s.impact.as_mut() {
             *age += dt;
@@ -571,6 +587,13 @@ fn animate(
             sx = 1.0 - 0.5 * DISSOLVE_STRETCH * ease;
             rotation = facing;
             dissolve = k.powf(0.8);
+        }
+        // Its shade goes as it does.
+        if let Some(mut shadow) = shadow {
+            let left = 1.0 - dissolve;
+            if shadow.strength != left {
+                shadow.strength = left;
+            }
         }
         // Pivot at the feet so swaying never lifts them off the floor.
         *t = Transform::from_translation(feet)

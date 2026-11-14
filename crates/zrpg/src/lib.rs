@@ -10,6 +10,7 @@ mod atmosphere;
 mod audio;
 mod auto;
 mod automap;
+pub mod contact;
 mod controls;
 pub mod depth;
 mod dream_pool;
@@ -208,6 +209,7 @@ fn build(saves: bool) -> App {
         spells::SpellsPlugin,
         equipment::EquipmentPlugin,
         motes::MotesPlugin,
+        contact::ContactPlugin,
         archery::ArcheryPlugin,
         weapon_view::WeaponViewPlugin,
         controls::ControlsPlugin,
