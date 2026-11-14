@@ -446,6 +446,18 @@ impl Look {
         }
     }
 
+    /// For props: the split tone at 0.7 of its strength and colours as
+    /// painted. A prop belongs to its room, so it takes most of the tone
+    /// the stone round it takes, but its own paint (an ochre jar, a red
+    /// banner) is not drained with the walls'.
+    pub fn graded_prop(&self, base: StandardMaterial) -> GradedMaterial {
+        let mut look = self.clone();
+        look.grade.shade.w *= 0.7;
+        look.grade.key.w *= 0.7;
+        look.grade.surface.x = 1.0;
+        look.graded(base)
+    }
+
     /// For creatures and loot: the split tone at about a third of its
     /// strength and colours as painted, so warm sprites stay warm against
     /// cooled walls.

@@ -219,6 +219,12 @@ struct SkinStyle {
     foliage: Color,
 }
 
+/// How much a stage brightens its kit's wall paint: what stands against
+/// its walls (`prop_view.rs`) starts from the same.
+pub(crate) fn wall_gain(theme: Theme) -> f32 {
+    STYLES[theme as usize].gain.wall
+}
+
 /// The stages' styles, in `Theme::ALL` order.
 const STYLES: [SkinStyle; 6] = [
     // Crypt: grey-lavender limestone, lavender slate, a leaf frieze.
@@ -409,6 +415,11 @@ enum TrimEnd {
 
 pub struct LevelPlugin;
 
+/// The system that rebuilds the level when the floor changes: what
+/// furnishes a level (`prop_view.rs`) runs after it.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Rebuild;
+
 impl Plugin for LevelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GroundHeights>()
@@ -418,7 +429,7 @@ impl Plugin for LevelPlugin {
             .add_systems(
                 Update,
                 (
-                    rebuild_level,
+                    rebuild_level.in_set(Rebuild),
                     (
                         ruins::animate_water,
                         ruins::follow_sky,
@@ -520,8 +531,8 @@ impl GroundHeights {
 }
 
 /// Parent of all geometry for the current floor.
-#[derive(Component)]
-struct LevelRoot {
+#[derive(Component, Default)]
+pub(crate) struct LevelRoot {
     run_seed: u64,
     depth: u32,
 }

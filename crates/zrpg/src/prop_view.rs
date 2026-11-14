@@ -1,0 +1,1442 @@
+//! Props: the painted things that stand, hang and lie about a place (a
+//! coffin, a chain, a scatter of bones), drawn from the prop sheets
+//! (`prop_sheets.rs`, made by `tools/make_props.py`).
+//!
+//! This is only the drawing. Whoever furnishes a place writes what it
+//! wants into [`Orders`]; the kit then builds it under the level
+//! ([`PropSet::Furnish`]), and lists what it built in [`Placed`]. One
+//! writer per place: when a floor is rebuilt its writer replaces the
+//! orders in that same frame, before [`PropSet::Furnish`].
+//!
+//! A prop is drawn in one of three forms ([`Form`]):
+//!
+//! - a **card** stands upright (or hangs) and turns toward you, by no more
+//!   than its swing either way from the way it faces at home, so a piece
+//!   in the open always shows its painted front and one against a wall
+//!   never swings into the stone;
+//! - a **flat** stands upright and stays as it was put: a slab along its
+//!   wall;
+//! - a **decal** lies on a surface: floor art on the floor, soft-edged and
+//!   blended over it (under the pools of shade and the mist, which are
+//!   drawn after it); anything else flat on a wall.
+//!
+//! All of a place's props share one picture with four mip levels
+//! (`textures::prop_mipmaps`) and a handful of materials: cut-out and lit
+//! like the stone around them, in three strengths ([`Class`]): as bright
+//! as the walls, a dark one for pieces meant to stand as shapes before a
+//! light, and one for flats; a blended one for floor art; and a plain dark
+//! one for far silhouettes. Fixed flats and wall decals are merged into
+//! one mesh per material, floor decals into one; cards, whatever hangs and
+//! whatever moves by itself (`life::motion_of`) are entities of their own,
+//! each with a [`PropPiece`] and a [`Sway`] that small life may write to.
+//! No prop is a light: one that should seem to shine wears a halo, and the
+//! paint of one that glows can be lit by its sheet's glow mask.
+
+use std::f32::consts::{FRAC_PI_4, PI, TAU};
+
+use bevy::asset::RenderAssetUsages;
+use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use zrpg_core::{Floor, Place};
+
+use crate::atmosphere::{GradedMaterial, Look};
+use crate::contact::{self, ContactShadow};
+use crate::level::{self, LevelRoot};
+use crate::lighting::{self, TorchAssets};
+pub use crate::prop_sheets::{Kind, PropArt};
+use crate::prop_sheets::{PropSheet, SHEETS};
+use crate::view::PlayerCamera;
+use crate::{Frame, Run, life, mist, textures};
+
+/// A floor decal lies this far above the ground: over panels set into the
+/// floor, under the pools of shade.
+pub const FLOOR_LIFT: f32 = 0.006;
+/// Floor decals' place among blended things (a material's `depth_bias`:
+/// see `mist::MIST_FIRST`): drawn first of all, so the pools of shade and
+/// the mist lie over them, and every halo and beam shows in front.
+pub const DECALS_FIRST: f32 = -300.0;
+/// The dark class is drawn at this share of the lit one's brightness.
+pub const FRAME_GAIN: f32 = 0.4;
+/// A standing flat's foot is baked this dark: it stands in its own shade.
+const FLAT_FOOT_SHADE: f32 = 0.75;
+/// A card's pool of shade reaches this share of its width from its foot,
+/// at this strength.
+const POOL_REACH: f32 = 0.45;
+const POOL_STRENGTH: f32 = 0.8;
+/// A halo sits this far up a standing prop (where its flames or its caps
+/// are) or down a hanging one (where its bowl is), and this far in front
+/// of the prop, so the prop never cuts it.
+const HALO_UP: f32 = 0.85;
+const HALO_DOWN: f32 = 0.8;
+const HALO_OUT: f32 = 0.03;
+/// A silhouette is this share of its paint over a dark violet, whatever
+/// the light: a shape far off in the dream rooms' void.
+const SILHOUETTE_PAINT: f32 = 0.22;
+const SILHOUETTE_DARK: Vec3 = Vec3::new(0.05, 0.035, 0.09);
+
+pub struct PropViewPlugin;
+
+/// When the kit does its work each frame, for systems that must come
+/// before it.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PropSet {
+    /// The props are built from [`Orders`], after the level is rebuilt
+    /// and before anything is presented: write [`Orders`] before this.
+    Furnish,
+    /// Every prop with an entity of its own is turned and swayed (while
+    /// the frame is presented): write [`Sway`] before this.
+    Turn,
+}
+
+impl Plugin for PropViewPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Orders>()
+            .init_resource::<Placed>()
+            .init_resource::<PropPictures>()
+            .configure_sets(
+                Update,
+                (
+                    PropSet::Furnish
+                        .after(level::Rebuild)
+                        .before(Frame::Present),
+                    PropSet::Turn.in_set(Frame::Present),
+                ),
+            )
+            .add_systems(
+                Update,
+                (
+                    furnish.in_set(PropSet::Furnish),
+                    turn_props.in_set(PropSet::Turn),
+                ),
+            );
+    }
+}
+
+/// How a prop is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Form {
+    /// Upright, turning toward you by up to `swing` (radians) either way
+    /// from its home yaw.
+    Card { swing: f32 },
+    /// Upright and fixed at its home yaw.
+    Flat,
+    /// Lying on a surface: floor art flat on the floor, anything else flat
+    /// on a wall (its home yaw is the way out of the wall).
+    Decal,
+}
+
+/// How an upright prop takes the light. Its normals are not its card's:
+/// a flat card lit face on would be one even brightness.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Normals {
+    /// Rounded: turned 45 degrees outward at its sides and 30 degrees up
+    /// toward its top, so a light beside it lights one flank and one above
+    /// it lights its crown.
+    Fan,
+    /// Tilted up to the sky, (0, 0.8, 0.6) in the card's own frame: under
+    /// the sun the whole of it is lit, whichever way it stands.
+    Sun,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style {
+    /// Lit, and graded as its place is (`Look::graded_prop`).
+    Graded,
+    /// A dark shape that no light or haze touches.
+    Silhouette,
+}
+
+/// How bright a cut prop is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Class {
+    /// As the walls are.
+    Lit,
+    /// Dark ([`FRAME_GAIN`]): a shape before a light, framing the view.
+    Frame,
+    /// For fixed flats.
+    Flat,
+}
+
+/// One prop to draw.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Order {
+    /// Whose sheet its art is on, and its name there. Art is always looked
+    /// up by place and name ([`art`]): a repack moves every rect.
+    pub place: &'static str,
+    pub name: &'static str,
+    pub form: Form,
+    /// It hangs: `at` is the middle of its top edge, and it sways about
+    /// that. Hanging props throw no pool of shade.
+    pub hang: bool,
+    /// Where: the middle of its foot on the ground (upright); the middle
+    /// of its top (hanging); its own middle, on the wall's face or on the
+    /// ground (decals; a floor decal is lifted [`FLOOR_LIFT`] by itself).
+    pub at: Vec3,
+    /// The yaw at which its painted front faces at home: the yaw of a
+    /// camera looking straight at it (`yaw_toward` the way it faces).
+    pub home: f32,
+    /// Drawn left to right.
+    pub mirror: bool,
+    /// 1 everywhere inside a room; only far silhouettes are scaled.
+    pub scale: f32,
+    /// A turn in its own plane: a floor decal's about the vertical, an
+    /// upright prop's lean.
+    pub turn: f32,
+    pub normals: Normals,
+    pub style: Style,
+    pub class: Class,
+    /// How strongly its glowing paint shines by itself (0: not at all).
+    /// Only art marked as glowing has any.
+    pub glow: f32,
+    /// A halo of this radius and colour about it.
+    pub halo: Option<(f32, Color)>,
+    /// The light that throws its shadow, for a piece that is to throw one.
+    pub shadow_from: Option<Vec3>,
+    /// It stands on the ground: a card that does gets a pool of shade.
+    pub ground: bool,
+    /// Which arrangement it belongs to, for whoever counts them.
+    pub group: u8,
+}
+
+impl Order {
+    /// `name` of `place`'s sheet at `at`, facing yaw 0, as painted: lit,
+    /// rounded, unscaled, with no glow, halo or shade.
+    pub fn new(place: &'static str, name: &'static str, form: Form, at: Vec3) -> Order {
+        Order {
+            place,
+            name,
+            form,
+            hang: false,
+            at,
+            home: 0.0,
+            mirror: false,
+            scale: 1.0,
+            turn: 0.0,
+            normals: Normals::Fan,
+            style: Style::Graded,
+            class: Class::Lit,
+            glow: 0.0,
+            halo: None,
+            shadow_from: None,
+            ground: false,
+            group: 0,
+        }
+    }
+}
+
+/// The yaw at which a prop faces along `dir` (across the ground): its
+/// [`Order::home`].
+pub fn yaw_toward(dir: Vec3) -> f32 {
+    dir.x.atan2(dir.z)
+}
+
+/// What to draw on the floor shown. Replace it and the props are rebuilt
+/// ([`PropSet::Furnish`]).
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct Orders(pub Vec<Order>);
+
+/// What stands on the floor shown, in the order it was asked for.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct Placed(pub Vec<PlacedProp>);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlacedProp {
+    pub place: &'static str,
+    pub name: &'static str,
+    pub at: Vec3,
+    pub form: Form,
+    /// Its own entity, if it has one (a card, a hanger, a piece that
+    /// moves): fixed pieces are merged into shared meshes.
+    pub entity: Option<Entity>,
+}
+
+/// A prop with an entity of its own.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PropPiece {
+    pub place: &'static str,
+    pub name: &'static str,
+}
+
+/// How a prop is moved from where it stands, for whatever stirs it (a
+/// draught, a passing creature): a roll about its pivot (the top of a
+/// hanging prop, the foot of a standing one) in its own plane, and a lift
+/// off its place. Written by small life, before [`PropSet::Turn`], which
+/// applies it. A prop's `Transform` is this module's alone.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct Sway {
+    pub roll: f32,
+    pub lift: f32,
+}
+
+/// Where a prop with its own entity stands and how far it may turn.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+struct Stance {
+    at: Vec3,
+    home: f32,
+    swing: f32,
+    turn: f32,
+    scale: f32,
+}
+
+impl Stance {
+    /// Its yaw for a camera looking along `cam_yaw`: square to the view,
+    /// as far as its swing lets it turn from home.
+    fn yaw(&self, cam_yaw: f32) -> f32 {
+        self.home + wrap(cam_yaw - self.home).clamp(-self.swing, self.swing)
+    }
+
+    /// Where it is drawn: turned about the vertical first, then swayed in
+    /// its own plane about its pivot, which stays where it stands (but for
+    /// the sway's lift).
+    fn pose(&self, cam_yaw: f32, sway: &Sway) -> Transform {
+        Transform {
+            translation: self.at + Vec3::Y * sway.lift,
+            rotation: Quat::from_rotation_y(self.yaw(cam_yaw))
+                * Quat::from_rotation_z(self.turn + sway.roll),
+            scale: Vec3::splat(self.scale),
+        }
+    }
+}
+
+/// An angle brought into -PI..=PI.
+fn wrap(angle: f32) -> f32 {
+    let a = (angle + PI).rem_euclid(TAU) - PI;
+    if a == -PI { PI } else { a }
+}
+
+/// The art called `name` on `place`'s sheet.
+pub fn art(place: &str, name: &str) -> Option<&'static PropArt> {
+    sheet(place)?.props.iter().find(|a| a.name == name)
+}
+
+fn sheet(place: &str) -> Option<&'static PropSheet> {
+    SHEETS.iter().find(|s| s.place == place)
+}
+
+/// A sheet's size in pixels, from its PNG header.
+fn sheet_size(sheet: &PropSheet) -> UVec2 {
+    let be = |at: usize| u32::from_be_bytes(sheet.png[at..at + 4].try_into().expect("four bytes"));
+    UVec2::new(be(16), be(20))
+}
+
+/// How bright each class of prop is drawn on a floor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gains {
+    pub lit: f32,
+    pub frame: f32,
+    pub flat: f32,
+}
+
+/// A floor's gains: in a stage, what its walls are brightened by; the
+/// dark class at [`FRAME_GAIN`] of that.
+pub fn gains(floor: &Floor) -> Gains {
+    let wall = match (floor.place, floor.stage) {
+        (Place::Dungeon, Some(stage)) => level::wall_gain(stage.theme),
+        _ => 1.0,
+    };
+    Gains {
+        lit: wall,
+        frame: wall * FRAME_GAIN,
+        flat: wall,
+    }
+}
+
+/// Which material a prop wears.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Paint {
+    /// Cut out at half alpha, lit.
+    Cut(Class),
+    /// Blended over the floor, lit.
+    Soft,
+    /// Cut out, dark, unlit and out of the haze.
+    Silhouette,
+}
+
+/// A material: a place's sheet, a paint, and how strongly it glows (the
+/// bits of an `f32`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct PaintKey {
+    place: &'static str,
+    paint: Paint,
+    glow: u32,
+}
+
+/// One prop's quad about its pivot, in its own frame (x across it, y up,
+/// z out of its painted front; a floor decal lies in x and z, its top
+/// toward -z): corners counter-clockwise from the bottom left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Quad {
+    corners: [Vec3; 4],
+    normals: [Vec3; 4],
+    uvs: [[f32; 2]; 4],
+    shade: [f32; 4],
+}
+
+/// Whether an order lies on the floor: a decal of floor art.
+fn on_floor(order: &Order, art: &PropArt) -> bool {
+    order.form == Form::Decal && art.kind == Kind::Floor
+}
+
+/// Whether an order gets an entity of its own: a card, whatever hangs,
+/// and whatever moves by itself.
+fn stands_alone(order: &Order) -> bool {
+    matches!(order.form, Form::Card { .. })
+        || order.hang
+        || life::motion_of(order.place, order.name).is_some()
+}
+
+fn quad_of(order: &Order, art: &PropArt, sheet: UVec2) -> Quad {
+    let [x, y, w, h] = art.rect.map(|v| v as f32);
+    let (sw, sh) = (sheet.x as f32, sheet.y as f32);
+    let (mut u0, mut u1) = (x / sw, (x + w) / sw);
+    if order.mirror {
+        (u0, u1) = (u1, u0);
+    }
+    let (v0, v1) = (y / sh, (y + h) / sh);
+    let uvs = [[u0, v1], [u1, v1], [u1, v0], [u0, v0]];
+    let [w, h] = art.size;
+    let half = w * 0.5;
+    if on_floor(order, art) {
+        let deep = h * 0.5;
+        return Quad {
+            corners: [
+                Vec3::new(-half, 0.0, deep),
+                Vec3::new(half, 0.0, deep),
+                Vec3::new(half, 0.0, -deep),
+                Vec3::new(-half, 0.0, -deep),
+            ],
+            normals: [Vec3::Y; 4],
+            uvs,
+            shade: [1.0; 4],
+        };
+    }
+    let decal = order.form == Form::Decal;
+    let (y0, y1) = match (order.hang, decal) {
+        (true, _) => (-h, 0.0),
+        (false, true) => (-h * 0.5, h * 0.5),
+        (false, false) => (0.0, h),
+    };
+    let normals = match (decal, order.normals) {
+        // Flat on its wall, it takes the light as the wall does.
+        (true, _) => [Vec3::Z; 4],
+        (false, Normals::Sun) => [Vec3::new(0.0, 0.8, 0.6); 4],
+        (false, Normals::Fan) => {
+            let (side, out) = FRAC_PI_4.sin_cos();
+            let (rise, flat) = (PI / 6.0).sin_cos();
+            let up = |n: Vec3| Vec3::new(n.x * flat, rise, n.z * flat);
+            let (left, right) = (Vec3::new(-side, 0.0, out), Vec3::new(side, 0.0, out));
+            [left, right, up(right), up(left)]
+        }
+    };
+    let foot = if order.form == Form::Flat && !order.hang {
+        FLAT_FOOT_SHADE
+    } else {
+        1.0
+    };
+    Quad {
+        corners: [
+            Vec3::new(-half, y0, 0.0),
+            Vec3::new(half, y0, 0.0),
+            Vec3::new(half, y1, 0.0),
+            Vec3::new(-half, y1, 0.0),
+        ],
+        normals,
+        uvs,
+        shade: [foot, foot, 1.0, 1.0],
+    }
+}
+
+fn stance_of(order: &Order, art: &PropArt) -> Stance {
+    if on_floor(order, art) {
+        return Stance {
+            at: order.at + Vec3::Y * FLOOR_LIFT,
+            home: order.home + order.turn,
+            swing: 0.0,
+            turn: 0.0,
+            scale: order.scale,
+        };
+    }
+    Stance {
+        at: order.at,
+        home: order.home,
+        swing: match order.form {
+            Form::Card { swing } => swing.max(0.0),
+            Form::Flat | Form::Decal => 0.0,
+        },
+        turn: order.turn,
+        scale: order.scale,
+    }
+}
+
+fn paint_of(order: &Order, art: &PropArt) -> PaintKey {
+    let paint = if order.style == Style::Silhouette {
+        Paint::Silhouette
+    } else if on_floor(order, art) {
+        Paint::Soft
+    } else {
+        Paint::Cut(order.class)
+    };
+    // Only glowing art has anything in its sheet's glow mask, and a
+    // silhouette is dark whatever it is.
+    let glow = if art.glows && paint != Paint::Silhouette {
+        order.glow.max(0.0)
+    } else {
+        0.0
+    };
+    PaintKey {
+        place: order.place,
+        paint,
+        glow: glow.to_bits(),
+    }
+}
+
+/// Where an order's halo is centred.
+fn halo_at(order: &Order, art: &PropArt) -> Vec3 {
+    let h = art.size[1] * order.scale;
+    let front = Quat::from_rotation_y(order.home) * Vec3::Z * HALO_OUT;
+    if on_floor(order, art) {
+        order.at + Vec3::Y * (FLOOR_LIFT + HALO_OUT)
+    } else if order.hang {
+        order.at - Vec3::Y * h * HALO_DOWN + front
+    } else if order.form == Form::Decal {
+        order.at + front
+    } else {
+        order.at + Vec3::Y * h * HALO_UP + front
+    }
+}
+
+/// Quads gathered into one mesh.
+#[derive(Default)]
+struct Quads {
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    uvs: Vec<[f32; 2]>,
+    colors: Vec<[f32; 4]>,
+    indices: Vec<u32>,
+}
+
+impl Quads {
+    /// Add `quad`, set where `place` puts it.
+    fn push(&mut self, quad: &Quad, place: &Transform) {
+        let base = self.positions.len() as u32;
+        for i in 0..4 {
+            self.positions
+                .push(place.transform_point(quad.corners[i]).to_array());
+            self.normals
+                .push((place.rotation * quad.normals[i]).normalize().to_array());
+            self.uvs.push(quad.uvs[i]);
+            let s = quad.shade[i];
+            self.colors.push([s, s, s, 1.0]);
+        }
+        self.indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+
+    fn into_mesh(self) -> Mesh {
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
+        .with_inserted_indices(Indices::U32(self.indices))
+    }
+}
+
+/// A prop that gets an entity of its own.
+struct Piece {
+    /// Which of the placed props it is.
+    index: usize,
+    quad: Quad,
+    paint: PaintKey,
+    stance: Stance,
+    shade: Option<ContactShadow>,
+}
+
+/// A halo to hang about a prop.
+struct Glow {
+    at: Vec3,
+    radius: f32,
+    color: Color,
+    /// Fire flickers; glowing paint holds steady.
+    flickers: bool,
+}
+
+/// What a list of orders comes to: every prop that can be drawn, the
+/// merged meshes of the fixed ones by material (in the order first asked
+/// for), the pieces with entities of their own, and the halos.
+#[derive(Default)]
+struct Layout {
+    placed: Vec<PlacedProp>,
+    merged: Vec<(PaintKey, Quads)>,
+    pieces: Vec<Piece>,
+    halos: Vec<Glow>,
+}
+
+/// Lay the orders out. An order whose art is on no sheet is left out
+/// (and said so).
+fn lay_out(orders: &[Order]) -> Layout {
+    let mut layout = Layout::default();
+    for order in orders {
+        let (Some(sheet), Some(art)) = (sheet(order.place), art(order.place, order.name)) else {
+            warn!("no prop {}/{} to draw", order.place, order.name);
+            continue;
+        };
+        let quad = quad_of(order, art, sheet_size(sheet));
+        let stance = stance_of(order, art);
+        let paint = paint_of(order, art);
+        let index = layout.placed.len();
+        layout.placed.push(PlacedProp {
+            place: order.place,
+            name: order.name,
+            at: order.at,
+            form: order.form,
+            entity: None,
+        });
+        if let Some((radius, color)) = order.halo {
+            layout.halos.push(Glow {
+                at: halo_at(order, art),
+                radius,
+                color,
+                flickers: f32::from_bits(paint.glow) == 0.0,
+            });
+        }
+        if stands_alone(order) {
+            let card = matches!(order.form, Form::Card { .. });
+            let shade = (card && order.ground && !order.hang).then(|| ContactShadow {
+                radius: art.size[0] * order.scale * POOL_REACH,
+                strength: POOL_STRENGTH,
+            });
+            layout.pieces.push(Piece {
+                index,
+                quad,
+                paint,
+                stance,
+                shade,
+            });
+            continue;
+        }
+        let fixed = stance.pose(0.0, &Sway::default());
+        match layout.merged.iter_mut().find(|(key, _)| *key == paint) {
+            Some((_, quads)) => quads.push(&quad, &fixed),
+            None => {
+                let mut quads = Quads::default();
+                quads.push(&quad, &fixed);
+                layout.merged.push((paint, quads));
+            }
+        }
+    }
+    layout
+}
+
+/// A cut-out prop's material: its sheet at `gain`, masked at half alpha,
+/// rough and dull, seen from both sides.
+fn cut_material(sheet: Handle<Image>, gain: f32) -> StandardMaterial {
+    StandardMaterial {
+        base_color: Color::linear_rgb(gain, gain, gain),
+        base_color_texture: Some(sheet),
+        perceptual_roughness: 0.95,
+        metallic: 0.0,
+        reflectance: 0.1,
+        alpha_mode: AlphaMode::Mask(0.5),
+        cull_mode: None,
+        double_sided: true,
+        ..default()
+    }
+}
+
+/// A floor decal's material: its sheet blended over the floor, lit as the
+/// floor is, and drawn before every other blended thing.
+fn soft_material(sheet: Handle<Image>, gain: f32) -> StandardMaterial {
+    StandardMaterial {
+        alpha_mode: AlphaMode::Blend,
+        depth_bias: DECALS_FIRST,
+        cull_mode: Some(bevy::render::render_resource::Face::Back),
+        double_sided: false,
+        ..cut_material(sheet, gain)
+    }
+}
+
+/// A silhouette's material: its own dark picture ([`silhouette_image`]),
+/// unlit, cut out, and outside the haze.
+fn silhouette_material(picture: Handle<Image>) -> StandardMaterial {
+    StandardMaterial {
+        base_color: Color::WHITE,
+        unlit: true,
+        fog_enabled: false,
+        ..cut_material(picture, 1.0)
+    }
+}
+
+/// A sheet's props as `textures::prop_mipmaps` takes them: each rect, and
+/// whether it is drawn cut (all but floor art).
+fn rects(sheet: &PropSheet) -> Vec<(URect, bool)> {
+    sheet
+        .props
+        .iter()
+        .map(|a| {
+            let [x, y, w, h] = a.rect;
+            (URect::new(x, y, x + w, y + h), a.kind != Kind::Floor)
+        })
+        .collect()
+}
+
+/// A sheet's picture, with its mips.
+fn sheet_image(sheet: &PropSheet) -> Image {
+    textures::prop_mipmaps(textures::embedded(sheet.png), &rects(sheet))
+}
+
+/// What glows of a sheet (`textures::glow_mask`), if any of its props do.
+fn sheet_glow(sheet: &PropSheet) -> Option<Image> {
+    let glowing: Vec<URect> = rects(sheet)
+        .into_iter()
+        .zip(sheet.props)
+        .filter(|(_, a)| a.glows)
+        .map(|((rect, _), _)| rect)
+        .collect();
+    (!glowing.is_empty()).then(|| textures::glow_mask(&textures::embedded(sheet.png), &glowing))
+}
+
+/// A sheet repainted for silhouettes: [`SILHOUETTE_PAINT`] of its paint
+/// (in linear light) over [`SILHOUETTE_DARK`], its cut-outs as they were.
+fn silhouette_image(sheet: &PropSheet) -> Image {
+    let mut image = textures::embedded(sheet.png);
+    let to_linear = |c: u8| (c as f32 / 255.0).powf(2.2);
+    let to_srgb = |l: f32| (l.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
+    for p in image
+        .data
+        .as_mut()
+        .expect("decoded image has data")
+        .chunks_exact_mut(4)
+    {
+        if p[3] == 0 {
+            continue;
+        }
+        let paint = Vec3::new(to_linear(p[0]), to_linear(p[1]), to_linear(p[2]));
+        let dark = paint * SILHOUETTE_PAINT + SILHOUETTE_DARK;
+        p[..3].copy_from_slice(&[to_srgb(dark.x), to_srgb(dark.y), to_srgb(dark.z)]);
+    }
+    textures::prop_mipmaps(image, &rects(sheet))
+}
+
+/// One place's pictures and the materials made from them so far.
+struct PlacePictures {
+    sheet: Handle<Image>,
+    glow: Option<Handle<Image>>,
+    graded: HashMap<PaintKey, Handle<GradedMaterial>>,
+    silhouette: Option<Handle<StandardMaterial>>,
+}
+
+/// The pictures and materials of the props on the floor shown, by place.
+/// Emptied when the floor changes, so a place's pictures are held only
+/// while it is on screen.
+#[derive(Resource, Default)]
+pub struct PropPictures {
+    places: HashMap<&'static str, PlacePictures>,
+}
+
+/// A material handle of either kind.
+enum Wear {
+    Graded(Handle<GradedMaterial>),
+    Plain(Handle<StandardMaterial>),
+}
+
+impl PropPictures {
+    /// The material for `key`, made on first use: `None` if its place has
+    /// no sheet.
+    fn wear(
+        &mut self,
+        key: PaintKey,
+        look: &Look,
+        gains: Gains,
+        images: &mut Assets<Image>,
+        graded: &mut Assets<GradedMaterial>,
+        plain: &mut Assets<StandardMaterial>,
+    ) -> Option<Wear> {
+        let sheet = sheet(key.place)?;
+        let place = self
+            .places
+            .entry(key.place)
+            .or_insert_with(|| PlacePictures {
+                sheet: images.add(sheet_image(sheet)),
+                glow: sheet_glow(sheet).map(|mask| images.add(mask)),
+                graded: HashMap::default(),
+                silhouette: None,
+            });
+        let gain = match key.paint {
+            Paint::Silhouette => {
+                let material = place.silhouette.get_or_insert_with(|| {
+                    plain.add(silhouette_material(images.add(silhouette_image(sheet))))
+                });
+                return Some(Wear::Plain(material.clone()));
+            }
+            Paint::Cut(Class::Lit) | Paint::Soft => gains.lit,
+            Paint::Cut(Class::Frame) => gains.frame,
+            Paint::Cut(Class::Flat) => gains.flat,
+        };
+        if let Some(material) = place.graded.get(&key) {
+            return Some(Wear::Graded(material.clone()));
+        }
+        let mut base = match key.paint {
+            Paint::Soft => soft_material(place.sheet.clone(), gain),
+            _ => cut_material(place.sheet.clone(), gain),
+        };
+        let glow = f32::from_bits(key.glow);
+        if let (true, Some(mask)) = (glow > 0.0, &place.glow) {
+            base.emissive = LinearRgba::rgb(glow, glow, glow);
+            base.emissive_texture = Some(mask.clone());
+        }
+        let material = graded.add(look.graded_prop(base));
+        place.graded.insert(key, material.clone());
+        Some(Wear::Graded(material))
+    }
+}
+
+/// Everything built from the orders, under the level: replaced as a
+/// whole.
+#[derive(Component)]
+struct Furniture;
+
+/// Build what [`Orders`] asks for, as children of the level, when the
+/// orders change or the level is rebuilt; and say what was built in
+/// [`Placed`].
+#[allow(clippy::too_many_arguments)]
+fn furnish(
+    mut commands: Commands,
+    run: Res<Run>,
+    orders: Res<Orders>,
+    torch: Option<Res<TorchAssets>>,
+    roots: Query<Entity, With<LevelRoot>>,
+    old: Query<Entity, With<Furniture>>,
+    mut placed: ResMut<Placed>,
+    mut pictures: ResMut<PropPictures>,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut graded: ResMut<Assets<GradedMaterial>>,
+    mut plain: ResMut<Assets<StandardMaterial>>,
+    mut furnished: Local<Option<Entity>>,
+) {
+    let Some(root) = roots.iter().next() else {
+        return;
+    };
+    let rebuilt = *furnished != Some(root);
+    if !rebuilt && !orders.is_changed() {
+        return;
+    }
+    *furnished = Some(root);
+    for entity in &old {
+        commands.entity(entity).try_despawn();
+    }
+    if rebuilt {
+        // Another floor: let go of the last one's pictures.
+        *pictures = PropPictures::default();
+    }
+    let Layout {
+        placed: mut list,
+        merged,
+        pieces,
+        halos,
+    } = lay_out(&orders.0);
+    if list.is_empty() {
+        if !placed.0.is_empty() {
+            placed.0.clear();
+        }
+        return;
+    }
+    let look = Look::of(&run.floor);
+    let gains = gains(&run.floor);
+    let mut wear =
+        |key: PaintKey| pictures.wear(key, &look, gains, &mut images, &mut graded, &mut plain);
+    let merged: Vec<(Option<Wear>, Mesh)> = merged
+        .into_iter()
+        .map(|(key, quads)| (wear(key), quads.into_mesh()))
+        .collect();
+    let pieces: Vec<(Option<Wear>, Piece)> = pieces
+        .into_iter()
+        .map(|piece| (wear(piece.paint), piece))
+        .collect();
+    commands.entity(root).with_children(|level| {
+        level
+            .spawn((Furniture, Transform::default(), Visibility::default()))
+            .with_children(|parent| {
+                for (wear, mesh) in merged {
+                    let mut entity = parent.spawn(Mesh3d(meshes.add(mesh)));
+                    match wear {
+                        Some(Wear::Graded(m)) => entity.insert(MeshMaterial3d(m)),
+                        Some(Wear::Plain(m)) => entity.insert(MeshMaterial3d(m)),
+                        None => &mut entity,
+                    };
+                }
+                for (wear, piece) in pieces {
+                    let mut quads = Quads::default();
+                    quads.push(&piece.quad, &Transform::IDENTITY);
+                    let prop = &list[piece.index];
+                    let mut entity = parent.spawn((
+                        PropPiece {
+                            place: prop.place,
+                            name: prop.name,
+                        },
+                        piece.stance,
+                        Sway::default(),
+                        Mesh3d(meshes.add(quads.into_mesh())),
+                        // Where it stands until it is first turned.
+                        piece.stance.pose(piece.stance.home, &Sway::default()),
+                    ));
+                    match wear {
+                        Some(Wear::Graded(m)) => entity.insert(MeshMaterial3d(m)),
+                        Some(Wear::Plain(m)) => entity.insert(MeshMaterial3d(m)),
+                        None => &mut entity,
+                    };
+                    if let Some(shade) = piece.shade {
+                        entity.insert(shade);
+                    }
+                    list[piece.index].entity = Some(entity.id());
+                }
+                let Some(torch) = &torch else {
+                    return;
+                };
+                for (i, halo) in halos.iter().enumerate() {
+                    lighting::spawn_halo(
+                        parent,
+                        torch,
+                        &mut plain,
+                        halo.at,
+                        halo.radius,
+                        halo.color,
+                        i as f32 * 1.7,
+                        if halo.flickers {
+                            lighting::Motion::Flicker
+                        } else {
+                            lighting::Motion::Steady
+                        },
+                    );
+                }
+            });
+    });
+    placed.0 = list;
+}
+
+/// Turn every card toward the camera, as far as its swing lets it, then
+/// sway it as its [`Sway`] says.
+fn turn_props(
+    cams: Query<&GlobalTransform, With<PlayerCamera>>,
+    mut pieces: Query<(&Stance, &Sway, &mut Transform)>,
+) {
+    let Ok(cam) = cams.single() else {
+        return;
+    };
+    let (_, rotation, _) = cam.to_scale_rotation_translation();
+    let (yaw, _, _) = rotation.to_euler(EulerRot::YXZ);
+    for (stance, sway, mut transform) in &mut pieces {
+        let pose = stance.pose(yaw, sway);
+        if *transform != pose {
+            *transform = pose;
+        }
+    }
+}
+
+// The order blended things are drawn in: floor decals, then the pools of
+// shade, then the mist, then everything else by distance.
+const _: () =
+    assert!(DECALS_FIRST < contact::POOLS_FIRST && contact::POOLS_FIRST < mist::MIST_FIRST);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zrpg_core::Game;
+
+    /// Every (place, name) in the manifest the sheets are made from.
+    fn manifest() -> Vec<(String, String)> {
+        let text = include_str!("../../../tools/props.json");
+        let field = |entry: &str, key: &str| {
+            let at = entry.find(key)? + key.len();
+            let rest = &entry[at..];
+            Some(rest[..rest.find('"')?].to_owned())
+        };
+        text.lines()
+            .filter(|line| line.trim_start().starts_with("{\"place\": \""))
+            .map(|line| {
+                (
+                    field(line, "\"place\": \"").expect("a place"),
+                    field(line, "\"name\": \"").expect("a name"),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_name_in_the_manifest_resolves_and_the_removed_ones_do_not() {
+        let names = manifest();
+        assert!(names.len() > 100, "{} props in the manifest", names.len());
+        assert_eq!(
+            names.len(),
+            SHEETS.iter().map(|s| s.props.len()).sum::<usize>(),
+            "the sheets hold what the manifest lists"
+        );
+        for (place, name) in &names {
+            assert!(art(place, name).is_some(), "{place}/{name}");
+        }
+        for (place, name) in [
+            ("tombs", "offering_niche"),
+            ("tombs", "offering_niche_flower"),
+            ("crypt", "skull_niche"),
+            ("haunted", "old_stain"),
+        ] {
+            assert!(art(place, name).is_none(), "{place}/{name} is gone");
+        }
+        assert!(art("nowhere", "coffin").is_none());
+        // The bowl and its flower, cut from the niche it stood in.
+        let bowl = art("tombs", "offering_bowl_flower").expect("the bowl");
+        assert_eq!((bowl.kind, bowl.size), (Kind::Standing, [0.22, 0.13]));
+    }
+
+    #[test]
+    fn every_prop_has_eight_clear_pixels_round_it() {
+        for sheet in &SHEETS {
+            let image = textures::embedded(sheet.png);
+            let (w, h) = (image.width(), image.height());
+            assert_eq!(UVec2::new(w, h), sheet_size(sheet), "{}", sheet.place);
+            assert!(w % 8 == 0 && h % 8 == 0, "{}: {w} x {h}", sheet.place);
+            assert!(w <= 512 && h <= 512, "{}: {w} x {h}", sheet.place);
+            let data = image.data.as_ref().expect("decoded");
+            // Which prop holds each pixel, if any.
+            let mut owner = vec![usize::MAX; (w * h) as usize];
+            for (i, a) in sheet.props.iter().enumerate() {
+                let [x, y, pw, ph] = a.rect;
+                assert!(
+                    x >= 8 && y >= 8 && x + pw + 8 <= w && y + ph + 8 <= h,
+                    "{}/{}: {:?} is too near the edge",
+                    sheet.place,
+                    a.name,
+                    a.rect
+                );
+                for py in y..y + ph {
+                    for px in x..x + pw {
+                        owner[(py * w + px) as usize] = i;
+                    }
+                }
+            }
+            // Nothing is painted outside the rects...
+            for (i, p) in data.chunks_exact(4).enumerate() {
+                assert!(
+                    owner[i] != usize::MAX || p[3] == 0,
+                    "{}: paint outside every prop at {}, {}",
+                    sheet.place,
+                    i as u32 % w,
+                    i as u32 / w
+                );
+            }
+            // ...and no rect comes within eight pixels of another.
+            for (i, a) in sheet.props.iter().enumerate() {
+                let [x, y, pw, ph] = a.rect;
+                for py in y - 8..y + ph + 8 {
+                    for px in x - 8..x + pw + 8 {
+                        let o = owner[(py * w + px) as usize];
+                        assert!(
+                            o == usize::MAX || o == i,
+                            "{}: {} is within 8 px of {}",
+                            sheet.place,
+                            sheet.props[o.min(sheet.props.len() - 1)].name,
+                            a.name
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_place_on_screen_stays_inside_its_texture_budget() {
+        // A sheet with its four levels, its glow mask where it has one,
+        // and (the dream rooms' only) its silhouettes: at most 0.8 MB, or
+        // 1.6 MB where there is a glow mask.
+        for sheet in &SHEETS {
+            let bytes = |image: &Image| image.data.as_ref().expect("data").len();
+            let picture = sheet_image(sheet);
+            assert_eq!(
+                picture.texture_descriptor.mip_level_count,
+                textures::PROP_MIPS
+            );
+            let glow = sheet_glow(sheet);
+            assert_eq!(
+                glow.is_some(),
+                matches!(sheet.place, "catacombs" | "ember" | "dream"),
+                "{}",
+                sheet.place
+            );
+            let mut total = bytes(&picture) + glow.as_ref().map_or(0, bytes);
+            if sheet.place == "dream" {
+                total += bytes(&silhouette_image(sheet));
+            }
+            let budget = if glow.is_some() { 1_600_000 } else { 800_000 };
+            assert!(total <= budget, "{}: {total} bytes", sheet.place);
+        }
+    }
+
+    #[test]
+    fn a_glow_mask_holds_only_what_glows() {
+        let sheet = sheet("ember").expect("the ember deep's sheet");
+        let mask = sheet_glow(sheet).expect("it has lava");
+        let (w, data) = (mask.width(), mask.data.as_ref().expect("data"));
+        let lit = |a: &PropArt| {
+            let [x, y, pw, ph] = a.rect;
+            let mut n = 0;
+            for py in y..y + ph {
+                for px in x..x + pw {
+                    let i = ((py * w + px) * 4) as usize;
+                    n += usize::from(data[i..i + 3].iter().any(|&c| c > 40));
+                }
+            }
+            n as f32 / (pw * ph) as f32
+        };
+        // A lava seam's cracks glow, a few parts in a hundred of it; its
+        // crust and every prop that does not glow stay black.
+        let seam = lit(art("ember", "crust_seam").expect("the seam"));
+        assert!((0.02..0.3).contains(&seam), "{seam}");
+        for a in sheet.props.iter().filter(|a| !a.glows) {
+            assert_eq!(lit(a), 0.0, "{}", a.name);
+        }
+    }
+
+    #[test]
+    fn a_card_never_turns_past_its_swing_and_sways_after_it_turns() {
+        let stance = Stance {
+            at: Vec3::new(3.0, 0.0, 4.0),
+            home: 0.7,
+            swing: 0.2,
+            turn: 0.0,
+            scale: 1.0,
+        };
+        for i in -72..=72 {
+            let cam = i as f32 * (TAU / 72.0);
+            let yaw = stance.yaw(cam);
+            assert!(wrap(yaw - 0.7).abs() <= 0.2 + 1e-5, "{cam}: {yaw}");
+            // Within its swing it faces the view squarely.
+            if wrap(cam - 0.7).abs() <= 0.2 {
+                assert!(wrap(yaw - cam).abs() < 1e-5, "{cam}: {yaw}");
+            }
+        }
+        // A camera behind it turns it no further than one beside it.
+        assert!((stance.yaw(0.7 + 3.0) - 0.9).abs() < 1e-5);
+        assert!((stance.yaw(0.7 - 3.0) - 0.5).abs() < 1e-5);
+        // A flat does not turn at all; a free card turns all the way.
+        let flat = Stance {
+            swing: 0.0,
+            ..stance
+        };
+        let free = Stance {
+            swing: PI,
+            ..stance
+        };
+        for cam in [-3.0, -1.0, 0.0, 2.0, 3.1] {
+            assert_eq!(flat.yaw(cam), 0.7);
+            assert!(wrap(free.yaw(cam) - cam).abs() < 1e-5);
+        }
+        // The sway comes after the yaw: a roll in the card's own plane,
+        // about its pivot. Its front still faces where the yaw put it, its
+        // pivot is only lifted, and its top has swung to one side.
+        let sway = Sway {
+            roll: 0.3,
+            lift: 0.05,
+        };
+        let (still, swayed) = (stance.pose(0.8, &Sway::default()), stance.pose(0.8, &sway));
+        assert!((still.rotation * Vec3::Z).distance(swayed.rotation * Vec3::Z) < 1e-6);
+        assert_eq!(swayed.translation, stance.at + Vec3::Y * 0.05);
+        let top = swayed.rotation * Vec3::Y;
+        assert!((top.y - 0.3_f32.cos()).abs() < 1e-6, "{top}");
+        assert!((top.dot(still.rotation * Vec3::X) + 0.3_f32.sin()).abs() < 1e-6);
+    }
+
+    /// A bier as the crypt might set one out, and one of everything else.
+    fn orders() -> Vec<Order> {
+        let at = Vec3::new(4.5, 0.0, 2.1);
+        let candle = Color::srgb(1.0, 0.72, 0.42);
+        vec![
+            Order {
+                class: Class::Flat,
+                ..Order::new("crypt", "coffin", Form::Flat, at)
+            },
+            Order::new(
+                "crypt",
+                "plaque_wreath",
+                Form::Decal,
+                at + Vec3::new(1.0, 0.6, -0.09),
+            ),
+            Order {
+                halo: Some((0.17, candle)),
+                ground: true,
+                ..Order::new(
+                    "crypt",
+                    "candles",
+                    Form::Card { swing: PI },
+                    at + Vec3::X * 0.7,
+                )
+            },
+            Order {
+                hang: true,
+                class: Class::Frame,
+                ..Order::new(
+                    "crypt",
+                    "chain_shackle",
+                    Form::Card { swing: PI },
+                    Vec3::new(4.0, 1.0, 3.0),
+                )
+            },
+            Order::new("crypt", "bone_scatter", Form::Decal, at + Vec3::Z),
+            Order::new("crypt", "skull_scatter", Form::Decal, at + Vec3::Z * 2.0),
+            Order {
+                class: Class::Flat,
+                ..Order::new("crypt", "grave_slab", Form::Flat, at - Vec3::X)
+            },
+        ]
+    }
+
+    #[test]
+    fn fixed_pieces_merge_and_the_rest_stand_alone() {
+        let orders = orders();
+        let layout = lay_out(&orders);
+        assert_eq!(layout.placed.len(), orders.len());
+        // The two cards, one of them hanging, are their own entities...
+        let alone: Vec<&str> = layout
+            .pieces
+            .iter()
+            .map(|p| layout.placed[p.index].name)
+            .collect();
+        assert_eq!(alone, ["candles", "chain_shackle"]);
+        // ...the candles with a pool of shade, the chain with none.
+        assert_eq!(
+            layout.pieces[0].shade,
+            Some(ContactShadow {
+                radius: 0.35 * POOL_REACH,
+                strength: POOL_STRENGTH
+            })
+        );
+        assert_eq!(layout.pieces[1].shade, None);
+        // The flats in one mesh, the wall decal in another (its class
+        // differs), both floor decals in a third: a quad each.
+        let quads: Vec<(Paint, usize)> = layout
+            .merged
+            .iter()
+            .map(|(key, q)| (key.paint, q.indices.len() / 6))
+            .collect();
+        assert_eq!(
+            quads,
+            [
+                (Paint::Cut(Class::Flat), 2),
+                (Paint::Cut(Class::Lit), 1),
+                (Paint::Soft, 2)
+            ]
+        );
+        assert_eq!(layout.halos.len(), 1);
+        // A name on no sheet is left out, and the rest still stand.
+        let mut with_a_stranger = orders.clone();
+        with_a_stranger.insert(
+            1,
+            Order::new("crypt", "skull_niche", Form::Decal, Vec3::ZERO),
+        );
+        assert_eq!(lay_out(&with_a_stranger).placed, layout.placed);
+    }
+
+    #[test]
+    fn each_form_is_built_where_it_belongs() {
+        let orders = orders();
+        let layout = lay_out(&orders);
+        let mesh = |paint: Paint| {
+            &layout
+                .merged
+                .iter()
+                .find(|(key, _)| key.paint == paint)
+                .expect("a mesh")
+                .1
+        };
+        // The coffin: 0.8 wide and 0.52 high from the floor at its place,
+        // its foot baked dark, its top as painted.
+        let flats = mesh(Paint::Cut(Class::Flat));
+        let coffin: Vec<Vec3> = flats.positions[..4].iter().map(|&p| p.into()).collect();
+        let at = orders[0].at;
+        assert!(coffin[0].distance(at - Vec3::X * 0.4) < 1e-6);
+        assert!(coffin[2].distance(at + Vec3::new(0.4, 0.52, 0.0)) < 1e-6);
+        assert_eq!(flats.colors[0][0], FLAT_FOOT_SHADE);
+        assert_eq!(flats.colors[2][0], 1.0);
+        // Its normals fan out: the left corner's lean left, the right
+        // one's right, the top ones' up, and all toward its front.
+        let n: Vec<Vec3> = flats.normals[..4].iter().map(|&p| p.into()).collect();
+        assert!(n[0].x < -0.5 && n[1].x > 0.5 && n[0].y == 0.0);
+        assert!((n[2].y - 0.5).abs() < 1e-6 && (n[3].y - 0.5).abs() < 1e-6);
+        assert!(
+            n.iter()
+                .all(|n| n.z > 0.5 && (n.length() - 1.0).abs() < 1e-5)
+        );
+        // The plaque: centred on its place, flat on the wall.
+        let wall = mesh(Paint::Cut(Class::Lit));
+        let middle = wall.positions[..4]
+            .iter()
+            .map(|&p| Vec3::from(p))
+            .sum::<Vec3>()
+            / 4.0;
+        assert!(middle.distance(orders[1].at) < 1e-6);
+        assert!(wall.normals[..4].iter().all(|&n| n == [0.0, 0.0, 1.0]));
+        // The bones: on the floor, lifted clear of it, facing up.
+        let floor = mesh(Paint::Soft);
+        assert!(floor.positions.iter().all(|p| p[1] == FLOOR_LIFT));
+        assert!(floor.normals.iter().all(|&n| n == [0.0, 1.0, 0.0]));
+        // The chain hangs from its place: its top edge there, the rest
+        // below; the candles stand on theirs.
+        let chain = &layout.pieces[1];
+        assert_eq!(chain.stance.at, orders[3].at);
+        assert_eq!(chain.quad.corners[2].y, 0.0);
+        assert_eq!(chain.quad.corners[0].y, -0.5);
+        let candles = &layout.pieces[0];
+        assert_eq!(candles.quad.corners[0].y, 0.0);
+        assert_eq!(candles.quad.corners[2].y, 0.34);
+        // Mirrored, a prop is drawn right to left.
+        let coffin_art = art("crypt", "coffin").expect("the coffin");
+        let size = sheet_size(sheet("crypt").expect("the crypt's sheet"));
+        let as_painted = quad_of(&orders[0], coffin_art, size);
+        let mirrored = quad_of(
+            &Order {
+                mirror: true,
+                ..orders[0].clone()
+            },
+            coffin_art,
+            size,
+        );
+        assert_eq!(as_painted.uvs[0], mirrored.uvs[1]);
+        assert_eq!(as_painted.uvs[3], mirrored.uvs[2]);
+        assert!(as_painted.uvs[0][0] < as_painted.uvs[1][0]);
+        // Its UVs are its rect on the sheet.
+        let [x, y, w, h] = coffin_art.rect.map(|v| v as f32);
+        assert_eq!(as_painted.uvs[3], [x / size.x as f32, y / size.y as f32]);
+        assert_eq!(
+            as_painted.uvs[1],
+            [(x + w) / size.x as f32, (y + h) / size.y as f32]
+        );
+    }
+
+    #[test]
+    fn the_materials_are_what_webgl2_can_draw() {
+        let sheet = Handle::<Image>::default();
+        let cut = cut_material(sheet.clone(), 0.9);
+        assert_eq!(cut.alpha_mode, AlphaMode::Mask(0.5));
+        assert!(cut.double_sided && cut.cull_mode.is_none());
+        assert_eq!((cut.perceptual_roughness, cut.reflectance), (0.95, 0.1));
+        // Only floor decals blend, and they are drawn before the pools of
+        // shade and the mist.
+        let soft = soft_material(sheet.clone(), 0.9);
+        assert_eq!(soft.alpha_mode, AlphaMode::Blend);
+        assert_eq!(soft.depth_bias, DECALS_FIRST);
+        let dark = silhouette_material(sheet);
+        assert!(dark.unlit && !dark.fog_enabled);
+        assert_eq!(dark.alpha_mode, AlphaMode::Mask(0.5));
+        // The dark class is 0.4 of the lit one, on every stage.
+        for theme in zrpg_core::Theme::ALL {
+            let mut floor = Game::new(5).floor;
+            floor.place = Place::Dungeon;
+            floor.stage = Some(zrpg_core::Stage {
+                theme,
+                number: 1,
+                first_floor: true,
+            });
+            let g = gains(&floor);
+            assert_eq!(g.lit, level::wall_gain(theme));
+            assert_eq!(g.frame, g.lit * FRAME_GAIN);
+            assert_eq!(g.flat, g.lit);
+        }
+    }
+
+    #[test]
+    fn orders_in_placed_out() {
+        let mut app = App::new();
+        app.insert_resource(Run(Game::new(5)))
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<GradedMaterial>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Orders>()
+            .init_resource::<Placed>()
+            .init_resource::<PropPictures>()
+            .add_systems(Update, (furnish, turn_props).chain());
+        crate::view::spawn_test_camera(app.world_mut());
+        // Nothing is built before there is a level.
+        app.world_mut().resource_mut::<Orders>().0 = orders();
+        app.update();
+        assert!(app.world().resource::<Placed>().0.is_empty());
+        let root = app
+            .world_mut()
+            .spawn((
+                LevelRoot::default(),
+                Transform::default(),
+                Visibility::default(),
+            ))
+            .id();
+        app.update();
+        let asked = orders();
+        let placed = app.world().resource::<Placed>().0.clone();
+        assert_eq!(placed.len(), asked.len());
+        for (order, prop) in asked.iter().zip(&placed) {
+            assert_eq!(
+                (order.place, order.name, order.at, order.form),
+                (prop.place, prop.name, prop.at, prop.form)
+            );
+        }
+        // The cards have entities, each with its piece; the rest none.
+        let pieces: Vec<(Entity, PropPiece)> = app
+            .world_mut()
+            .query::<(Entity, &PropPiece)>()
+            .iter(app.world())
+            .map(|(e, p)| (e, *p))
+            .collect();
+        assert_eq!(pieces.len(), 2);
+        for prop in &placed {
+            let own = matches!(prop.form, Form::Card { .. });
+            assert_eq!(prop.entity.is_some(), own, "{}", prop.name);
+            if let Some(entity) = prop.entity {
+                assert!(
+                    pieces
+                        .iter()
+                        .any(|&(e, p)| e == entity && p.name == prop.name)
+                );
+            }
+        }
+        // Everything hangs under the level, in one piece of furniture.
+        let furniture: Vec<Entity> = app
+            .world_mut()
+            .query_filtered::<Entity, With<Furniture>>()
+            .iter(app.world())
+            .collect();
+        assert_eq!(furniture.len(), 1);
+        assert_eq!(
+            app.world().get::<ChildOf>(furniture[0]).map(|c| c.parent()),
+            Some(root)
+        );
+        // 3 merged meshes and 2 pieces.
+        let children = app.world().get::<Children>(furniture[0]).expect("children");
+        assert_eq!(children.len(), 5);
+        // One sheet, three graded materials (flat, lit, soft) and the
+        // lit one again for the candles, the dark one for the chain.
+        assert_eq!(app.world().resource::<Assets<Image>>().len(), 1);
+        assert_eq!(app.world().resource::<Assets<GradedMaterial>>().len(), 4);
+        // New orders replace the old furniture; none clear it.
+        app.world_mut().resource_mut::<Orders>().0.truncate(3);
+        app.update();
+        assert_eq!(app.world().resource::<Placed>().0.len(), 3);
+        let count = app
+            .world_mut()
+            .query_filtered::<Entity, With<Furniture>>()
+            .iter(app.world())
+            .count();
+        assert_eq!(count, 1);
+        app.world_mut().resource_mut::<Orders>().0.clear();
+        app.update();
+        assert!(app.world().resource::<Placed>().0.is_empty());
+        let count = app
+            .world_mut()
+            .query_filtered::<Entity, With<PropPiece>>()
+            .iter(app.world())
+            .count();
+        assert_eq!(count, 0);
+    }
+}

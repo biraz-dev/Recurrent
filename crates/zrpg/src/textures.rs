@@ -256,49 +256,154 @@ pub fn cutout_mipmaps(image: Image) -> Image {
     let mut image = sprite_mipmaps(image, UVec2::new(w as u32, h as u32));
     let levels = image.texture_descriptor.mip_level_count as usize;
     let data = image.data.as_mut().expect("mipmapped image has data");
-    let passes = |a: u8| a >= 128;
-    let share =
-        |alphas: &[u8]| alphas.iter().filter(|&&a| passes(a)).count() as f32 / alphas.len() as f32;
-    let full: Vec<u8> = data[..w * h * 4].chunks_exact(4).map(|p| p[3]).collect();
-    let target = share(&full);
+    let passing = data[..w * h * 4]
+        .chunks_exact(4)
+        .filter(|p| passes(p[3]))
+        .count();
+    let target = passing as f32 / (w * h) as f32;
     let (mut at, mut lw, mut lh) = (w * h * 4, w / 2, h / 2);
     for _ in 1..levels {
         let len = lw * lh * 4;
-        let level = &mut data[at..at + len];
-        let mut alphas: Vec<u8> = level.chunks_exact(4).map(|p| p[3]).collect();
-        alphas.sort_unstable_by(|a, b| b.cmp(a));
-        // How many texels should pass, and the faintest of them: scaled to
-        // just pass, it takes every stronger one with it. Of the texels as
-        // faint as it, only as many pass as the share needs, picked in the
-        // order of a 4 x 4 ordered dither so they spread evenly.
-        let keep = (target * alphas.len() as f32).round() as usize;
-        let faintest = if keep > 0 { alphas[keep - 1] } else { u8::MAX };
-        let scale = match keep {
-            0 => 0.0,
-            _ if faintest == 0 => 4.0,
-            // Exactly 128 (127.5 can round either way), and any fainter below.
-            _ => (128.0 / faintest as f32).clamp(0.25, 4.0),
-        };
-        let stronger = alphas.iter().filter(|&&a| a > faintest).count();
-        let mut ties: Vec<usize> = (0..lw * lh)
-            .filter(|&i| level[i * 4 + 3] == faintest)
-            .collect();
-        ties.sort_by_key(|&i| BAYER[i / lw % 4][i % lw % 4]);
-        let mut held_back = vec![false; lw * lh];
-        for &i in &ties[keep.saturating_sub(stronger).min(ties.len())..] {
-            held_back[i] = true;
-        }
-        for (i, p) in level.chunks_exact_mut(4).enumerate() {
-            let mut a = p[3] as f32 * scale;
-            if held_back[i] {
-                a = a.min(127.0);
-            }
-            p[3] = a.round().min(255.0) as u8;
-        }
+        let keep = (target * (lw * lh) as f32).round() as usize;
+        keep_passing(&mut data[at..at + len], lw, [0, 0, lw, lh], keep);
         at += len;
         (lw, lh) = (lw / 2, lh / 2);
     }
     image
+}
+
+/// Whether a 0.5 mask passes a texel of this alpha.
+fn passes(alpha: u8) -> bool {
+    alpha >= 128
+}
+
+/// Scale the alpha of one box (x0, y0, x1, y1) of a mip level `lw` texels
+/// wide so that the mask passes `keep` of its texels, the strongest ones:
+/// the faintest of them is scaled to just pass, and takes every stronger
+/// one with it. Of the texels as faint as it, only as many pass as are
+/// needed, picked in the order of a 4 x 4 ordered dither so they spread
+/// evenly.
+fn keep_passing(level: &mut [u8], lw: usize, [x0, y0, x1, y1]: [usize; 4], keep: usize) {
+    let texels: Vec<usize> = (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| y * lw + x))
+        .collect();
+    let mut alphas: Vec<u8> = texels.iter().map(|&i| level[i * 4 + 3]).collect();
+    alphas.sort_unstable_by(|a, b| b.cmp(a));
+    let keep = keep.min(alphas.len());
+    let faintest = if keep > 0 { alphas[keep - 1] } else { u8::MAX };
+    let scale = match keep {
+        0 => 0.0,
+        _ if faintest == 0 => 4.0,
+        // Exactly 128 (127.5 can round either way), and any fainter below.
+        _ => (128.0 / faintest as f32).clamp(0.25, 4.0),
+    };
+    let stronger = alphas.iter().filter(|&&a| a > faintest).count();
+    let mut ties: Vec<usize> = texels
+        .iter()
+        .copied()
+        .filter(|&i| level[i * 4 + 3] == faintest)
+        .collect();
+    ties.sort_by_key(|&i| BAYER[i / lw % 4][i % lw % 4]);
+    let held_back = &ties[keep.saturating_sub(stronger).min(ties.len())..];
+    for &i in &texels {
+        let mut a = level[i * 4 + 3] as f32 * scale;
+        if held_back.contains(&i) {
+            a = a.min(127.0);
+        }
+        level[i * 4 + 3] = a.round().min(255.0) as u8;
+    }
+}
+
+/// How many mip levels a sheet of props has: its props stand eight clear
+/// pixels apart (`tools/make_props.py`), so down to an eighth of its size
+/// no prop's texels hold a neighbour's paint.
+pub const PROP_MIPS: u32 = 4;
+
+/// One sheet of props (`tools/make_props.py`: a place's props packed
+/// eight clear pixels apart, its sides multiples of eight) with its
+/// [`PROP_MIPS`] levels and the kits' sampler, clamped at its edges.
+/// `rects` are its props, each with whether it is drawn cut (alpha-masked
+/// at 0.5, as standing, wall and hanging props are) or soft (blended, as
+/// floor props are). Colours are averaged in linear light and weighted by
+/// coverage, as [`sprite_mipmaps`] does. A cut prop then keeps its
+/// coverage: at every level the mask passes as much of it as it does at
+/// full size, as [`cutout_mipmaps`] does for a whole picture, so a chain
+/// far off is still a chain. A soft prop keeps its plain averages, and
+/// with them the few steps its edge fades in.
+pub fn prop_mipmaps(image: Image, rects: &[(URect, bool)]) -> Image {
+    let (w, h) = (image.width() as usize, image.height() as usize);
+    let step = 1u32 << (PROP_MIPS - 1);
+    let mut image = sprite_mipmaps(image, UVec2::splat(step));
+    assert_eq!(image.texture_descriptor.mip_level_count, PROP_MIPS);
+    let data = image.data.as_mut().expect("mipmapped image has data");
+    for &(rect, cut) in rects {
+        if !cut {
+            continue;
+        }
+        let [x0, y0, x1, y1] = [rect.min.x, rect.min.y, rect.max.x, rect.max.y].map(|v| v as usize);
+        let passing = (y0..y1)
+            .flat_map(|y| (x0..x1).map(move |x| (y * w + x) * 4 + 3))
+            .filter(|&i| passes(data[i]))
+            .count();
+        let (mut at, mut lw, mut lh) = (w * h * 4, w / 2, h / 2);
+        for level in 1..PROP_MIPS {
+            // The texels its pixels fall in: with eight clear pixels
+            // round it, no other prop's.
+            let k = 1usize << level;
+            let within = [x0 / k, y0 / k, x1.div_ceil(k), y1.div_ceil(k)];
+            let keep = (passing as f32 / (k * k) as f32).round() as usize;
+            let len = lw * lh * 4;
+            keep_passing(&mut data[at..at + len], lw, within, keep);
+            at += len;
+            (lw, lh) = (lw / 2, lh / 2);
+        }
+    }
+    kit_sampler(image, false)
+}
+
+/// What glows of a sheet of props, for its material's emissive map, from
+/// the sheet as decoded ([`embedded`]): inside `rects` (its props that
+/// glow) the paint that is both bright and strongly coloured (a lava
+/// seam's cracks, a fungus's caps, gilt) in its own colour, and black
+/// everywhere else. With the sheet's mips and sampler.
+pub fn glow_mask(image: &Image, rects: &[URect]) -> Image {
+    let (w, h) = (image.width() as usize, image.height() as usize);
+    let paint = image.data.as_ref().expect("decoded image has data");
+    let to_linear = |c: f32| c.powf(2.2);
+    let to_srgb = |l: f32| (l.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
+    let mut data = [0, 0, 0, 255].repeat(w * h);
+    for rect in rects {
+        for y in rect.min.y as usize..rect.max.y as usize {
+            for x in rect.min.x as usize..rect.max.x as usize {
+                let i = (y * w + x) * 4;
+                let c =
+                    Vec3::new(paint[i] as f32, paint[i + 1] as f32, paint[i + 2] as f32) / 255.0;
+                let k = glows(c) * paint[i + 3] as f32 / 255.0;
+                let glow = c.map(to_linear) * k;
+                data[i..i + 3].copy_from_slice(&[glow.x, glow.y, glow.z].map(to_srgb));
+            }
+        }
+    }
+    let mut mask = image.clone();
+    mask.data = Some(data);
+    let step = 1u32 << (PROP_MIPS - 1);
+    kit_sampler(sprite_mipmaps(mask, UVec2::splat(step)), false)
+}
+
+/// How much of a painted colour (sRGB, 0 to 1) glows: nothing of what is
+/// dull or grey, all of what is bright and saturated.
+fn glows(c: Vec3) -> f32 {
+    let (value, least) = (c.max_element(), c.min_element());
+    let saturation = if value > 0.0 {
+        (value - least) / value
+    } else {
+        0.0
+    };
+    let step = |a: f32, b: f32, x: f32| {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    step(0.5, 0.9, value) * step(0.3, 0.55, saturation)
 }
 
 /// A 4 x 4 ordered dither: the order in which the texels of each 4 x 4
@@ -394,6 +499,139 @@ mod tests {
             (plain[3].0 - plain[0].0).abs() > 0.05,
             "plainly averaged levels drift: {plain:?}"
         );
+    }
+
+    /// The alpha of level `level` of a mipmapped picture `w` x `h` at full
+    /// size, and that level's width.
+    fn level_alpha(image: &Image, level: u32) -> (Vec<u8>, usize) {
+        let (w, h) = (image.width() as usize, image.height() as usize);
+        let data = image.data.as_ref().unwrap();
+        let at: usize = (0..level).map(|l| (w >> l) * (h >> l) * 4).sum();
+        let (lw, lh) = (w >> level, h >> level);
+        let alpha = data[at..at + lw * lh * 4]
+            .chunks_exact(4)
+            .map(|p| p[3])
+            .collect();
+        (alpha, lw)
+    }
+
+    #[test]
+    fn prop_mips_keep_cut_props_whole_and_soft_ones_soft() {
+        use crate::prop_sheets::{Kind, SHEETS};
+        let (mut cut_props, mut soft_props) = (0, 0);
+        for sheet in &SHEETS {
+            let rects: Vec<(URect, bool)> = sheet
+                .props
+                .iter()
+                .map(|a| {
+                    let [x, y, w, h] = a.rect;
+                    (URect::new(x, y, x + w, y + h), a.kind != Kind::Floor)
+                })
+                .collect();
+            let plain = sprite_mipmaps(embedded(sheet.png), UVec2::splat(8));
+            let image = prop_mipmaps(embedded(sheet.png), &rects);
+            // Four levels: the last an eighth of the sheet.
+            assert_eq!(
+                image.texture_descriptor.mip_level_count, 4,
+                "{}",
+                sheet.place
+            );
+            let (w, h) = (image.width() as usize, image.height() as usize);
+            let all: usize = (0..4).map(|l| (w >> l) * (h >> l) * 4).sum();
+            assert_eq!(image.data.as_ref().unwrap().len(), all, "{}", sheet.place);
+            let (full, _) = level_alpha(&image, 0);
+            for (art, &(rect, cut)) in sheet.props.iter().zip(&rects) {
+                let name = format!("{}/{}", sheet.place, art.name);
+                let [x0, y0, x1, y1] =
+                    [rect.min.x, rect.min.y, rect.max.x, rect.max.y].map(|v| v as usize);
+                let area = ((x1 - x0) * (y1 - y0)) as f32;
+                let covered = (y0..y1)
+                    .flat_map(|y| (x0..x1).map(move |x| y * w + x))
+                    .filter(|&i| full[i] >= 128)
+                    .count() as f32;
+                for level in 1..4u32 {
+                    let k = 1usize << level;
+                    let (alpha, lw) = level_alpha(&image, level);
+                    let (plain_alpha, _) = level_alpha(&plain, level);
+                    let texels: Vec<usize> = (y0 / k..y1.div_ceil(k))
+                        .flat_map(|y| (x0 / k..x1.div_ceil(k)).map(move |x| y * lw + x))
+                        .collect();
+                    if cut {
+                        // The mask passes as much of it as at full size:
+                        // within 2% of its area at the third level, as
+                        // near as whole texels allow.
+                        let passing = texels.iter().filter(|&&i| alpha[i] >= 128).count() * k * k;
+                        let off = (passing as f32 - covered).abs() / area;
+                        let whole_texels = 0.5 * (k * k) as f32 / area;
+                        assert!(
+                            off <= 0.02 + whole_texels,
+                            "{name}, level {level}: {passing} px pass, {covered} at full size"
+                        );
+                    } else {
+                        // Plain averages: its soft edge is still there.
+                        for &i in &texels {
+                            assert_eq!(alpha[i], plain_alpha[i], "{name}, level {level}");
+                        }
+                    }
+                }
+                if cut {
+                    cut_props += 1;
+                } else {
+                    soft_props += 1;
+                    // Its level-2 alpha is the plain average of the
+                    // sixteen pixels under each texel.
+                    let (alpha, lw) = level_alpha(&image, 2);
+                    for ty in y0 / 4..y1.div_ceil(4) {
+                        for tx in x0 / 4..x1.div_ceil(4) {
+                            let sum: u32 = (0..16)
+                                .map(|i| full[(ty * 4 + i / 4) * w + tx * 4 + i % 4] as u32)
+                                .sum();
+                            let mean = sum as f32 / 16.0;
+                            let got = alpha[ty * lw + tx] as f32;
+                            assert!((got - mean).abs() <= 1.5, "{name}: {got} for {mean}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            cut_props > 80 && soft_props > 20,
+            "{cut_props} cut, {soft_props} soft"
+        );
+        // Plainly averaged, a thin cut prop thins away: the haunted halls'
+        // candelabra loses over half of itself by the last level.
+        let sheet = SHEETS.iter().find(|s| s.place == "haunted").unwrap();
+        let candelabra = sheet.props.iter().find(|a| a.name == "candelabra").unwrap();
+        let [x, y, pw, ph] = candelabra.rect.map(|v| v as usize);
+        let plain = sprite_mipmaps(embedded(sheet.png), UVec2::splat(8));
+        let passing = |level: u32| {
+            let (alpha, lw) = level_alpha(&plain, level);
+            let k = 1usize << level;
+            (y / k..(y + ph).div_ceil(k))
+                .flat_map(|ty| (x / k..(x + pw).div_ceil(k)).map(move |tx| ty * lw + tx))
+                .filter(|&i| alpha[i] >= 128)
+                .count()
+                * k
+                * k
+        };
+        assert!(
+            (passing(3) as f32) < passing(0) as f32 * 0.5,
+            "plain: {} px of {} left",
+            passing(3),
+            passing(0)
+        );
+    }
+
+    #[test]
+    fn only_bright_saturated_paint_glows() {
+        // Lava orange and a fungus's teal glow; grey stone, dark crust and
+        // pale bone do not.
+        assert!(glows(Vec3::new(1.0, 0.45, 0.1)) > 0.9);
+        assert!(glows(Vec3::new(0.3, 0.9, 0.75)) > 0.9);
+        assert_eq!(glows(Vec3::new(0.5, 0.5, 0.52)), 0.0);
+        assert_eq!(glows(Vec3::new(0.25, 0.1, 0.05)), 0.0);
+        assert_eq!(glows(Vec3::new(0.9, 0.85, 0.7)), 0.0);
+        assert_eq!(glows(Vec3::ZERO), 0.0);
     }
 
     /// The creature sheets are most of the download, so they ship as
