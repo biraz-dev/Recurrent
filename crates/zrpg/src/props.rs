@@ -2343,9 +2343,7 @@ impl Planner<'_> {
                 // near on the right that your blade covers it.
                 let stands = upright && !c.order.hang;
                 if stands && let Some((cell, facing)) = view {
-                    let Some((far, bearing)) = me.shows(cell, facing, c.at()) else {
-                        return None;
-                    };
+                    let (far, bearing) = me.shows(cell, facing, c.at())?;
                     let half = (c.size.x * 0.5 / far).atan();
                     if me.behind_hero(cell, facing, c)
                         || bearing.abs() + half > HALF_FRAME - COMPANY_EDGE
