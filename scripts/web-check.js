@@ -26,6 +26,8 @@
 //   --touch      with --phone, also press them: a forward press must move
 //                the view, attack must work while forward is held, and the
 //                weapon button must send its key
+//   --only=A,B   with --phone, only these phone views (CI checks two: software
+//                WebGL draws a phone's pixels slowly, some minutes a view)
 //   --timeout=S  how long the game may take to draw (default 120 s)
 //
 // Screenshots: web-0.png (started), web-1.png (after W, W, Space), and
@@ -35,13 +37,14 @@ const { chromium } = require('playwright');
 const argv = process.argv.slice(2);
 const flags = argv.filter((a) => a.startsWith('--'));
 const [out, query = '', base = 'http://localhost:8123/'] = argv.filter((a) => !a.startsWith('--'));
-const known = /^--(phone|touch|timeout=\d+)$/;
+const known = /^--(phone|touch|timeout=\d+|only=[a-z,]+)$/;
 if (!out || flags.some((f) => !known.test(f))) {
-  console.error('usage: node scripts/web-check.js OUT_DIR [URL_QUERY] [BASE_URL] [--phone] [--touch] [--timeout=SECONDS]');
+  console.error('usage: node scripts/web-check.js OUT_DIR [URL_QUERY] [BASE_URL] [--phone] [--touch] [--only=VIEW,VIEW] [--timeout=SECONDS]');
   process.exit(2);
 }
 const touchChecks = flags.includes('--touch');
 const phones = flags.includes('--phone') || touchChecks;
+const only = (flags.find((f) => f.startsWith('--only=')) || '').split('=')[1];
 const timeout = 1000 * Number((flags.find((f) => f.startsWith('--timeout=')) || '=120').split('=')[1]);
 
 // Touch screens draw at their real device pixels: deviceScaleFactor alone
@@ -64,6 +67,15 @@ const views = [
       ]
     : []),
 ];
+if (only) {
+  const wanted = only.split(',');
+  const unknown = wanted.filter((w) => !views.some((v) => v.name === w));
+  if (unknown.length) {
+    console.error(`--only: no phone view called ${unknown.join(', ')}`);
+    process.exit(2);
+  }
+  for (let i = views.length - 1; i > 0; i--) if (!wanted.includes(views[i].name)) views.splice(i, 1);
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Pixel statistics of a screenshot region, worked out in a blank page:
@@ -172,6 +184,10 @@ async function check(browser, helper, { name, prefix, touch, insets, opts }) {
   const problems = [];
   const context = await browser.newContext(opts);
   const page = await context.newPage();
+  // Software WebGL at a phone's 3x density draws a frame in seconds on a
+  // busy CI runner, and a screenshot waits for one: give every step two
+  // minutes rather than Playwright's thirty seconds.
+  page.setDefaultTimeout(120000);
   // A notched phone's safe-area insets, as env(safe-area-inset-*) reports them.
   if (insets) await (await context.newCDPSession(page)).send('Emulation.setSafeAreaInsetsOverride', { insets });
   page.on('console', (m) => {

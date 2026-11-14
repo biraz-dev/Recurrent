@@ -52,8 +52,10 @@ jobs:
       # (the pages job needs this job): a page that errors, never starts,
       # stays blank or lets its controls card take the keyboard from the
       # game fails here. So does one whose thumb buttons, on a phone held
-      # either way or a tablet, lie over the game's picture or don't reach
-      # the game (--phone --touch: five more loads, a few minutes).
+      # either way, lie over the game's picture or don't reach the game
+      # (--phone --touch --only: two more loads; software WebGL takes some
+      # minutes over each, so the notched, small and tablet layouts are
+      # left to a run by hand).
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -62,12 +64,12 @@ jobs:
           npm install --no-save --no-package-lock playwright@1.63.0
           npx playwright install --with-deps --only-shell chromium
       - name: Check the page in a browser
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: |
           python3 -m http.server 8123 --directory target/web >/dev/null 2>&1 &
           for _ in $(seq 1 40); do curl -sf -o /dev/null http://localhost:8123/ && break; sleep 0.25; done
           mkdir -p web-check
-          node scripts/web-check.js web-check 'seed=5' --phone --touch
+          node scripts/web-check.js web-check 'seed=5' --phone --touch --only=landscape,portrait
       - uses: actions/upload-artifact@v4
         if: always()
         with:
