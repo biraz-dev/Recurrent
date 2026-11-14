@@ -1525,6 +1525,7 @@ impl LevelGeometry {
                 let clear = !face.panel && !on_wall(p, dir) && recess(p, dir).is_none();
                 if clear && roll(seed, p, salt + 10) < d.vines {
                     geo.taken.dressed.push((p, dir));
+                    geo.taken.vines.push((p, dir));
                     let lift = -forward * DECAL_OFFSET;
                     let (l, r) = (l + lift, r + lift);
                     let bottom = Vec3::Y * VINES_BOTTOM;

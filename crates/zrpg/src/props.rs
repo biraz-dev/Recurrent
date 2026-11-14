@@ -9,18 +9,39 @@
 //! (the shortest way from the start to the stairs), not scattered:
 //!
 //! - one **signature** arrangement a floor, at one of its lights (each
-//!   stage its own: an offering by a brazier, a bier by candles, a far
+//!   stage its own: an offering by a brazier, a bier under candles, a far
 //!   glow of fungus, a parlour under the moon, a store under a lantern,
 //!   teeth of basalt round a lava vent), where a cell of your way, facing
-//!   the way you walk, has its chief piece in frame, left of the middle
-//!   (a wide piece along a wall: face on), and out of the first view if
-//!   another light will do;
-//! - one lived-in **vignette** half way along your way, in the light;
-//! - **rows**: dark shapes either side of a straight line that ends on a
-//!   light (the line you arrive facing, and the longest your way runs
-//!   down), a cell before the light, so they stand against it;
+//!   the way you walk, has its chief piece in frame from a cell and a
+//!   half to two and a half off, left of the middle (a wide piece along a
+//!   wall: face on), and out of the first view if another light will do.
+//!   It is whole or it goes to the next light: its chief piece where the
+//!   light falls on the floor (under a cone of light, inside the cone),
+//!   nothing green within a cell of it, and its small lit piece by it
+//!   (candles with their halo, a jar by the table, a candelabra by the
+//!   shaft, a seam of lava at the columns' foot). The chief piece is drawn
+//!   a step brighter than the stone;
+//! - one lived-in **vignette** by the middle of your way: at a wall's
+//!   foot or in a corner, in the light and as near it as there is a place
+//!   for, looked at left of the middle of its view (where neither your
+//!   blade nor the interface covers it) and face on if it can be; in the
+//!   tombs, a bowl with a flower in a real niche where one is lit and
+//!   shows;
+//! - **rows**: dark shapes near you, either side of a straight line that
+//!   ends on a light (the line you arrive facing, and the longest your
+//!   way runs down): one a cell and a half along (on your left if it will
+//!   go there), one on the other side a cell further, never a pair side
+//!   by side, each at least a cell and a half before the light, so they
+//!   stand against it;
 //! - one dark hanger near the **start**, between you and the first light,
 //!   where no row frames that view already;
+//! - a **find** by the floor's accent light (a grave slab by the crypt's
+//!   ghost light, a shield and a helmet by the keep's cold window, fungus
+//!   and a cairn at the catacombs' crystal), well away from the
+//!   signature;
+//! - what the stretches between them **wear**: one thing on the wall of
+//!   each long corridor, a cobweb in a lit dead end, a jar in a niche of
+//!   the tombs, one glowing seam in the ember deep's floor;
 //! - a few **loose** things on the floors and walls, away from all of
 //!   those.
 //!
@@ -28,16 +49,19 @@
 //! lane you walk down, out of your face and clear of a creature ahead of
 //! you ([`upright_clear`]), off whatever the rig, the bays and the
 //! dressing took ([`Taken`]), and each floor and each view holds only so
-//! many: a typical floor has about ten pieces. A two by two room holds
-//! the signature or nothing, and of the rooms the arrangements leave bare
-//! one in three takes no loose thing either. What is dark is drawn in the
-//! kit's dark class and stands against a light: the rows and the start's
-//! hanger always have one beyond them, and the dark pieces of a signature
-//! stand in its own light's pool.
+//! many: a typical floor has about nine pieces, and no view more than
+//! five standing and three hanging, of two arrangements. A two by two
+//! room holds the signature or nothing, and of the rooms the arrangements
+//! leave bare one in three takes no loose thing either. What is dark is
+//! drawn in the kit's dark class and stands against a light: the rows and
+//! the start's hanger always have one well beyond them; within a cell of
+//! a light nothing is dark. What stands in an arrangement or a row throws
+//! one shadow away from its light (`prop_view::thrown`).
 //!
 //! `ZRPG_PROPS=0` leaves every floor bare, for a picture of the place
 //! before its props.
 
+use std::cell::Cell;
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 use bevy::prelude::*;
@@ -88,18 +112,63 @@ pub const CORNER_SWING: f32 = FRAC_PI_4;
 /// A wall decal keeps between these heights.
 pub const DECAL_LOW: f32 = 0.12;
 pub const DECAL_HIGH: f32 = 0.88;
-/// A standing piece no taller than this may stand under a sconce.
+/// A standing piece no taller than this may stand under a sconce; a
+/// signature's chief piece no taller than [`UNDER_HOST`] under the one it
+/// is set at.
 pub const UNDER_SCONCE: f32 = 0.37;
+pub const UNDER_HOST: f32 = 0.55;
 /// No point of a floor decal lies this near a cell's middle.
 pub const FLOOR_CLEAR: f32 = 0.13;
 /// A view reaches this far, and half this wide (the frame's half-angle).
 pub const SEES_FAR: f32 = 5.0;
 pub const HALF_FRAME: f32 = 37.6 * PI / 180.0;
 /// The signature's chief piece is seen within this many cells, between
-/// these bearings (left of the middle, or in it).
-pub const HERO_FAR: f32 = 3.0;
+/// these bearings (left of the middle, or in it), its edge this far
+/// inside the frame's; best from between [`HERO_BEST`] cells off, between
+/// [`HERO_BEST_LEFT`] and [`HERO_RIGHT`].
+pub const HERO_FAR: f32 = 2.5;
 pub const HERO_LEFT: f32 = -30.0 * PI / 180.0;
 pub const HERO_RIGHT: f32 = 8.0 * PI / 180.0;
+pub const HERO_EDGE: f32 = 6.0 * PI / 180.0;
+pub const HERO_BEST: (f32, f32) = (1.5, 2.0);
+pub const HERO_BEST_LEFT: f32 = -15.0 * PI / 180.0;
+/// The chief piece, at a wall's foot, shows at least this much of its
+/// face (the angle between the line to it and its wall, plus its turn):
+/// no sliver.
+pub const HERO_TURNED: f32 = 28.0 * PI / 180.0;
+/// What stands with it keeps left of this bearing within
+/// [`HERO_FAR`] cells, where your blade does not cover it.
+pub const BLADE_CLEAR: f32 = 16.0 * PI / 180.0;
+/// And all of it this far inside the frame's edge.
+pub const COMPANY_EDGE: f32 = 3.0 * PI / 180.0;
+/// A brazier fills its corner from this far along each of its two walls
+/// (it stands 0.38 in, 0.16 wide): nothing at a wall's foot reaches it.
+pub const BRAZIER_CLEAR: f32 = 0.28;
+/// A dark piece hangs or stands at least this many cells nearer you than
+/// the light it is seen against, and no further than [`DARK_NEAR`] from
+/// where its line is looked down from; within [`LIT_NEAR`] of any light
+/// a piece is drawn lit, whatever it is.
+pub const DARK_BEFORE: f32 = 1.5;
+pub const DARK_NEAR: f32 = 2.5;
+pub const LIT_NEAR: f32 = 1.0;
+/// What frames a view keeps within this bearing: clear of the interface
+/// down both sides of the screen.
+pub const FRAME_SIDE: f32 = 24.0 * PI / 180.0;
+/// The vignette stands within this of a light, in the light; by the
+/// middle of your way (40 to 70% along it), or failing that between
+/// these shares of it.
+pub const VIGNETTE_NEAR: f32 = 1.3;
+pub const VIGNETTE_SPAN: (f32, f32) = (0.25, 0.85);
+/// A dark hanging lantern hangs no nearer than this to a flame or a lit
+/// lantern: beside one it would look gone out.
+pub const LANTERN_APART: f32 = 2.0;
+/// A thrown shadow is no longer than this.
+pub const SHADOW_MOST: f32 = prop_view::SHADOW_MOST;
+/// A find keeps this far from the signature.
+pub const FIND_APART: f32 = 3.0;
+/// A dark standing piece taller than the first of these and narrower
+/// than the second reads as someone standing there.
+pub const FIGURE: (f32, f32) = (0.5, 0.4);
 /// A view chosen to show a piece has all of it within this bearing: well
 /// inside the frame.
 pub const VIEW_WITHIN: f32 = 32.0 * PI / 180.0;
@@ -124,10 +193,13 @@ pub const MAX_LOOSE: usize = 3;
 pub const MAX_RED: usize = 3;
 /// One arrangement stands at least this far from the next, in cells.
 pub const GROUPS_APART: f32 = 3.0;
-/// The most any one view holds: standing and hanging pieces, from so many
-/// arrangements.
-pub const VIEW_MOST: usize = 7;
-pub const VIEW_GROUPS: usize = 3;
+/// The most any one view holds: standing pieces, hanging pieces, and the
+/// arrangements they come from.
+pub const VIEW_STANDING: usize = 5;
+pub const VIEW_HANGING: usize = 3;
+pub const VIEW_GROUPS: usize = 2;
+/// The most things a floor's corridors and dead ends wear on their walls.
+pub const MAX_ACCENTS: usize = 3;
 /// A room is left empty with this chance.
 const EMPTY_ROOM: f32 = 1.0 / 3.0;
 /// A light lights what is within this share of its reach.
@@ -146,6 +218,8 @@ pub const GROUP_START: u8 = 2;
 pub const GROUP_ROW: u8 = 3;
 pub const GROUP_VIGNETTE: u8 = 5;
 pub const GROUP_LOOSE: u8 = 6;
+pub const GROUP_FIND: u8 = 9;
+pub const GROUP_ACCENT: u8 = 10;
 
 pub struct PropsPlugin;
 
@@ -168,6 +242,8 @@ pub struct Taken {
     /// Wall faces that are not plain wall: a carved panel or the stage's
     /// structure surface, vines, the arch over the way down.
     pub dressed: Vec<(GridPos, Facing)>,
+    /// Those of them that vines hang down.
+    pub vines: Vec<(GridPos, Facing)>,
     /// Wall faces that hold a light: a sconce, a window, a shelf, a ghost
     /// light.
     pub lights: Vec<(GridPos, Facing)>,
@@ -205,6 +281,10 @@ pub enum Spot {
     Hang,
     /// Flat on the floor: at a wall's foot or about a vertex.
     Floor,
+    /// Hanging art flat on a wall, from its top (roots down the rock).
+    Drape,
+    /// On the sill of a niche the bays cut into a wall.
+    Niche,
 }
 
 /// What a prop is part of.
@@ -215,6 +295,11 @@ pub enum Role {
     Row,
     Vignette,
     Loose,
+    /// By the floor's accent light: something left there, to be found.
+    Find,
+    /// On a corridor's wall, in a dead end's corner, in the floor of your
+    /// way: what the stretches between the arrangements wear.
+    Accent,
 }
 
 /// The ground a prop covers, for keeping props apart.
@@ -236,6 +321,7 @@ enum Key {
     Web(GridPos, Facing, bool),
     Hang(Vec2),
     Floor(Vec2),
+    Niche(GridPos, Facing),
 }
 
 /// One planned prop.
@@ -277,6 +363,12 @@ impl Piece {
         self.upright() && self.order.hang
     }
 
+    /// Whether it is on or in a wall: a decal, a cobweb, roots, a piece in
+    /// a niche.
+    pub fn on_wall(&self) -> bool {
+        on_wall(self.spot)
+    }
+
     /// How far it may turn either way from home.
     pub fn swing(&self) -> f32 {
         match self.order.form {
@@ -310,11 +402,16 @@ pub struct Fullest {
 pub struct Props {
     pub pieces: Vec<Piece>,
     /// The signature seen from your way (`"signature"`), a row from its
-    /// line's start (`"row"`), the vignette from your way (`"vignette"`):
-    /// each only where the floor has one.
+    /// line's start (`"row"`), the vignette from your way (`"vignette"`),
+    /// a wide piece seen along its wall (`"wide"`): each only where the
+    /// floor has one.
     pub views: Vec<Shot>,
     /// Whether the signature's chief piece is seen from your way.
     pub signature_seen: bool,
+    /// How far the vignette's rules were loosened to place it: 0 right by
+    /// a light and looked at face on; 1 anywhere in a light's pool; 2
+    /// seen from along its wall; 3 from a cell further off.
+    pub vignette_loosened: u8,
     /// The lines the rows stand along: where each starts, the way it
     /// runs, and its arrangement's number.
     pub rows: Vec<(GridPos, Facing, u8)>,
@@ -343,18 +440,20 @@ impl Props {
         let role = |r: Role| count(&|p| p.role == r);
         format!(
             "{} pieces ({} standing, {} hanging, {} on walls, {} on the floor): signature {}{}, \
-             start {}, rows {}, vignette {}, loose {}; fullest view {} standing and {} hanging \
-             of {} groups from {:?} facing {:?}",
+             start {}, rows {}, vignette {}, finds {}, accents {}, loose {}; fullest view {} \
+             standing and {} hanging of {} groups from {:?} facing {:?}",
             self.pieces.len(),
             count(&|p| p.upright() && !p.hangs()),
             count(&|p| p.hangs()),
-            count(&|p| matches!(p.spot, Spot::Face | Spot::Web)),
+            count(&|p| p.on_wall()),
             count(&|p| p.spot == Spot::Floor),
             role(Role::Signature),
             if self.signature_seen { " (seen)" } else { "" },
             role(Role::Start),
             role(Role::Row),
             role(Role::Vignette),
+            role(Role::Find),
+            role(Role::Accent),
             role(Role::Loose),
             self.fullest.standing,
             self.fullest.hanging,
@@ -387,11 +486,13 @@ struct Part {
     near: Near,
     /// Its names are tried as listed: the first wherever it fits.
     listed: bool,
-    /// Dark, as a shape before the light.
+    /// Dark, as a shape before the light (where no light is right by it).
     frame: bool,
     /// It hangs aside: on no corner of a cell of your way, nor of a cell
     /// straight in from a way into its room.
     aside: bool,
+    /// The arrangement is not whole without it: its small lit piece.
+    needed: bool,
     halo: Option<(f32, Color)>,
     glow: f32,
 }
@@ -404,6 +505,7 @@ const fn part(names: &'static [&'static str], spots: &'static [Spot]) -> Part {
         listed: false,
         frame: false,
         aside: false,
+        needed: false,
         halo: None,
         glow: 0.0,
     }
@@ -438,6 +540,13 @@ impl Part {
         }
     }
 
+    const fn needed(self) -> Part {
+        Part {
+            needed: true,
+            ..self
+        }
+    }
+
     const fn halo(self, radius: f32, color: Color) -> Part {
         Part {
             halo: Some((radius, color)),
@@ -450,27 +559,40 @@ impl Part {
     }
 }
 
+/// What was left by a floor's accent light, to be found: the kind of
+/// light it is, what stands at the foot of its wall (each with how far
+/// along the wall from the light), and what lies on the floor before it.
+struct Find {
+    by: rig::Kind,
+    stands: &'static [(Part, f32)],
+    lies: Option<&'static str>,
+}
+
 /// A stage's props: its sheet, the light its signature is set at and the
 /// signature's parts (the chief piece first), what its rows are made of
-/// (on vertices, left then right; hanging by a wall; and, where neither
-/// will do, on the walls), what hangs near the start, its vignette (the
-/// chief piece first) and its loose things.
+/// (on vertices, left then right, and hanging by a wall), what hangs near
+/// the start, its vignette (the chief piece first), its loose things,
+/// what the walls of its long corridors wear, what spins in the corners
+/// of its dead ends, what glows in the floor of your way, and its find.
 struct Cast {
     place: &'static str,
     host: (rig::Kind, rig::Role),
     signature: &'static [Part],
     row_vertex: &'static [&'static str],
     row_side: &'static [&'static str],
-    row_face: Option<&'static str>,
     start: Part,
     vignette: &'static [Part],
     loose: &'static [Part],
+    wall: Option<Part>,
+    web: Option<Part>,
+    seam: Option<Part>,
+    find: Option<Find>,
 }
 
 /// A row's piece: dark, whatever it is.
 const DARK: Part = part(&[], &[]).frame();
 
-use Spot::{Corner, Face, Foot, Hang, Vertex, Web};
+use Spot::{Corner, Drape, Face, Foot, Hang, Vertex, Web};
 const FLOOR: Spot = Spot::Floor;
 
 /// The fungus glows the green of the catacombs' shrine crystal; this
@@ -481,30 +603,35 @@ const FUNGUS_GLOW: f32 = 2.5;
 /// the kettle, at about a third of it.
 const SEAM_GLOW: f32 = 6.0;
 const KETTLE_GLOW: f32 = 1.8;
+/// A lamp left burning low.
+const LAMP: Color = Color::srgb(1.0, 0.79, 0.47);
 
 const TOMBS: Cast = Cast {
     place: "tombs",
     host: (rig::Kind::Brazier, rig::Role::Key),
     signature: &[
         part(&["offering_table", "column_drum"], &[Foot, Corner]).listed(),
-        part(&["canopic_jar"], &[Foot, Corner]),
+        part(&["canopic_jar"], &[Foot, Corner]).needed(),
         part(&["urn", "leaning_urn"], &[Corner, Foot]),
         part(&["pottery_shards"], &[FLOOR]),
         part(&["sand_drift_edge"], &[FLOOR]),
     ],
     row_vertex: &["hanging_lamp"],
     row_side: &[],
-    row_face: None,
     start: part(&["hanging_lamp"], &[Vertex]).frame(),
     vignette: &[
-        part(&["reed_basket"], &[Corner, Foot]),
+        part(&["reed_basket", "broken_urn"], &[Corner, Foot]).listed(),
         part(&["leaning_urn"], &[Foot, Corner]),
     ],
     loose: &[
         part(&["sand_drift_edge"], &[FLOOR]),
-        part(&["hanging_roots"], &[Corner]).frame(),
+        part(&["hanging_roots"], &[Corner]),
         part(&["sand_drift"], &[FLOOR]),
     ],
+    wall: None,
+    web: None,
+    seam: None,
+    find: None,
 };
 
 const CRYPT: Cast = Cast {
@@ -512,14 +639,15 @@ const CRYPT: Cast = Cast {
     host: (rig::Kind::Candles, rig::Role::Key),
     signature: &[
         part(&["coffin", "skull_pile"], &[Foot, Corner]).listed(),
+        part(&["candles"], &[Foot, Corner, Vertex])
+            .halo(0.1, rig::CANDLE)
+            .needed(),
         part(&["plaque_wreath"], &[Face]),
-        part(&["candles"], &[Foot, Corner]).halo(0.17, rig::CANDLE),
         part(&["urn_plinth"], &[Corner, Foot]),
         part(&["cobweb"], &[Web]),
     ],
     row_vertex: &["chain_shackle"],
     row_side: &["chain_shackle"],
-    row_face: Some("wall_ring"),
     start: part(&["chain_shackle"], &[Hang, Vertex]).frame(),
     vignette: &[
         part(&["skull_candle"], &[Corner, Foot]).halo(0.12, rig::CANDLE),
@@ -530,6 +658,14 @@ const CRYPT: Cast = Cast {
         part(&["cobweb"], &[Web]),
         part(&["cracked_slab"], &[FLOOR]),
     ],
+    wall: Some(part(&["wall_ring"], &[Face])),
+    web: Some(part(&["cobweb"], &[Web])),
+    seam: None,
+    find: Some(Find {
+        by: rig::Kind::GhostLight,
+        stands: &[(part(&["grave_slab"], &[Foot]), 0.3)],
+        lies: Some("skull_scatter"),
+    }),
 };
 
 const CATACOMBS: Cast = Cast {
@@ -547,35 +683,51 @@ const CATACOMBS: Cast = Cast {
     ],
     row_vertex: &["stalagmite_tall", "stalagmite_short"],
     row_side: &["stalactite_long"],
-    row_face: None,
     start: part(&["stalactite_long"], &[Hang, Vertex]).frame(),
     vignette: &[
-        part(&["cairn"], &[Corner, Foot, Vertex]),
-        part(&["lantern_rope"], &[Foot, Corner, Vertex]),
+        part(&["cairn"], &[Corner, Foot]),
+        part(&["lantern_rope"], &[Foot, Corner])
+            .halo(0.08, LAMP)
+            .needed(),
     ],
     loose: &[
         part(&["bone_scatter"], &[FLOOR]),
         part(&["pool_small"], &[FLOOR]),
     ],
+    wall: Some(part(&["roots"], &[Drape])),
+    web: None,
+    seam: None,
+    find: Some(Find {
+        by: rig::Kind::Crystal,
+        stands: &[
+            (
+                part(&["fungus"], &[Foot])
+                    .glow(FUNGUS_GLOW)
+                    .halo(0.14, FUNGUS),
+                0.28,
+            ),
+            (part(&["cairn"], &[Foot]), -0.33),
+        ],
+        lies: None,
+    }),
 };
 
 const HAUNTED: Cast = Cast {
     place: "haunted",
     host: (rig::Kind::MoonGrate, rig::Role::Key),
     signature: &[
-        part(&["dust_sheet", "torn_chair"], &[Foot, Corner]).listed(),
+        part(&["dust_sheet", "torn_chair"], &[Foot, Corner, Vertex]).listed(),
+        part(&["candelabra"], &[Vertex]).by_host().needed(),
         part(&["picture_frame", "cracked_mirror"], &[Face]),
         part(&["torn_chair"], &[Corner, Foot]),
-        part(&["candelabra"], &[Vertex]).by_host().frame(),
         part(&["dust_petals"], &[FLOOR]),
         part(&["chandelier"], &[Vertex]).by_host().frame().aside(),
     ],
     row_vertex: &["candelabra"],
     row_side: &["censer"],
-    row_face: None,
     start: part(&["censer"], &[Hang, Vertex]).frame(),
     vignette: &[
-        part(&["side_table_teacup"], &[Corner, Foot, Vertex]),
+        part(&["side_table_teacup"], &[Corner, Foot]),
         part(&["footprints"], &[FLOOR]),
     ],
     loose: &[
@@ -583,6 +735,10 @@ const HAUNTED: Cast = Cast {
         part(&["fallen_candle"], &[FLOOR]),
         part(&["banner"], &[Face]),
     ],
+    wall: Some(part(&["picture_frame", "banner"], &[Face])),
+    web: Some(part(&["cobweb"], &[Web])),
+    seam: None,
+    find: None,
 };
 
 const KEEP: Cast = Cast {
@@ -598,10 +754,9 @@ const KEEP: Cast = Cast {
     ],
     row_vertex: &["chain_hook", "hanging_lantern"],
     row_side: &["chain_hook", "hanging_lantern"],
-    row_face: None,
     start: part(&["chain_hook"], &[Hang, Vertex]).frame(),
     vignette: &[
-        part(&["barrel_tankard"], &[Corner, Foot, Vertex]),
+        part(&["barrel_tankard", "stool_bowl"], &[Corner, Foot]).listed(),
         part(&["stool_bowl"], &[Foot, Corner]),
     ],
     loose: &[
@@ -609,6 +764,17 @@ const KEEP: Cast = Cast {
         part(&["rope_peg"], &[Face]),
         part(&["broken_planks"], &[FLOOR]),
     ],
+    wall: Some(part(&["rope_peg", "banner"], &[Face])),
+    web: None,
+    seam: None,
+    find: Some(Find {
+        by: rig::Kind::ColdWindow,
+        stands: &[
+            (part(&["shield"], &[Foot]), 0.33),
+            (part(&["helmet_post"], &[Foot]), -0.33),
+        ],
+        lies: None,
+    }),
 };
 
 const EMBER: Cast = Cast {
@@ -618,22 +784,26 @@ const EMBER: Cast = Cast {
         part(&["basalt_columns", "broken_columns"], &[Vertex, Corner])
             .by_host()
             .listed(),
+        part(&["crust_seam_small"], &[FLOOR])
+            .glow(SEAM_GLOW)
+            .needed(),
         part(&["broken_columns", "obsidian_shard"], &[Vertex, Corner]).by_host(),
         part(&["stalactite"], &[Vertex]).by_host().frame(),
         part(&["stalactite_wide"], &[Vertex]).by_host().frame(),
-        part(&["crust_seam_small"], &[FLOOR]).glow(SEAM_GLOW),
     ],
-    row_vertex: &["obsidian_shard", "broken_columns"],
+    row_vertex: &["broken_columns", "stalactite_thin"],
     row_side: &["stalactite_thin"],
-    row_face: None,
     start: part(&["stalactite_thin"], &[Hang, Vertex]).frame(),
     vignette: &[
-        part(&["kettle_tripod"], &[Corner, Foot, Vertex]),
+        part(&["kettle_tripod", "pickaxe_rock"], &[Corner, Foot]).listed(),
         part(&["crust_seam_small"], &[FLOOR]).glow(KETTLE_GLOW),
     ],
     loose: &[part(&["ash_embers"], &[FLOOR]).glow(SEAM_GLOW * 0.5)],
+    wall: None,
+    web: None,
+    seam: Some(part(&["crust_seam_small"], &[FLOOR]).glow(SEAM_GLOW)),
+    find: None,
 };
-
 fn cast(theme: Theme) -> &'static Cast {
     match theme {
         Theme::Tombs => &TOMBS,
@@ -799,6 +969,12 @@ struct Planner<'a> {
     signature_seen: bool,
     rows: Vec<(GridPos, Facing, u8)>,
     loose_count: u8,
+    /// How far the vignette's rules were loosened (an index into
+    /// [`LOOSER`]).
+    vignette_tier: u8,
+    /// The sconce a signature's chief piece is being tried under: its
+    /// cell and wall.
+    under: Cell<Option<(GridPos, Facing)>>,
 }
 
 /// A prop that could be placed.
@@ -861,19 +1037,25 @@ pub fn plan(
         signature_seen: false,
         rows: Vec::new(),
         loose_count: 0,
+        vignette_tier: 0,
+        under: Cell::new(None),
     };
     planner.signature();
     planner.vignette();
     planner.rows();
     planner.start_slot();
+    planner.finds();
+    planner.accents();
     planner.empty_rooms();
     planner.loose();
     planner.thin();
+    planner.wide_view();
     let fullest = fullest(map, &planner.pieces);
     Props {
         pieces: planner.pieces,
         views: planner.views,
         signature_seen: planner.signature_seen,
+        vignette_loosened: planner.vignette_tier,
         rows: planner.rows,
         fullest,
     }
@@ -930,10 +1112,16 @@ pub fn looks(floor: &Floor, path: &[GridPos]) -> Vec<(GridPos, Facing)> {
     out
 }
 
+/// Whether a view holds more than a view may.
+pub fn crowded(view: &Fullest) -> bool {
+    view.standing > VIEW_STANDING || view.hanging > VIEW_HANGING || view.groups > VIEW_GROUPS
+}
+
 /// The fullest view of `pieces`: from every cell but the stairs', every
 /// way, the standing and hanging pieces in sight and the arrangements
-/// they belong to.
+/// they belong to (a crowded view before any that is not).
 pub fn fullest(map: &Map, pieces: &[Piece]) -> Fullest {
+    let key = |v: &Fullest| (crowded(v), v.standing + v.hanging, v.groups);
     let mut worst = Fullest::default();
     for cell in map
         .positions()
@@ -941,9 +1129,7 @@ pub fn fullest(map: &Map, pieces: &[Piece]) -> Fullest {
     {
         for facing in Facing::ALL {
             let view = count_view(map, pieces, cell, facing);
-            if (view.standing + view.hanging, view.groups)
-                > (worst.standing + worst.hanging, worst.groups)
-            {
+            if key(&view) > key(&worst) {
                 worst = view;
             }
         }
@@ -995,8 +1181,15 @@ impl Planner<'_> {
         prop_view::art(self.cast.place, name)
     }
 
-    /// Whether a light reaches `p`: it is within [`LIT_WITHIN`] of some
-    /// fixture's reach, and that fixture's cell sees it.
+    /// Whether the fixture `f` lights the floor at `p`: its cell sees it,
+    /// it is within [`LIT_WITHIN`] of its reach, and under a light that
+    /// shines in a cone (a lantern, the moon through a grate or a
+    /// window), inside the cone where it meets the floor.
+    fn lights(&self, f: &Fixture, p: Vec2) -> bool {
+        lights(self.map, f, p)
+    }
+
+    /// Whether a light reaches `p`.
     fn lit(&self, p: Vec2) -> bool {
         self.light_on(p).is_some()
     }
@@ -1004,23 +1197,44 @@ impl Planner<'_> {
     /// The fixture that lights `p` best (the one it is deepest inside the
     /// reach of).
     fn light_on(&self, p: Vec2) -> Option<&Fixture> {
-        self.light_within(p, LIT_WITHIN)
-    }
-
-    /// The fixture whose pool `p` is in, if only at its edge.
-    fn pool_on(&self, p: Vec2) -> Option<&Fixture> {
-        self.light_within(p, 1.0)
-    }
-
-    fn light_within(&self, p: Vec2, share: f32) -> Option<&Fixture> {
-        let cell = cell_at(p);
         self.rig
             .iter()
-            .filter(|f| self.map.in_sight(f.cell, cell))
+            .filter(|f| self.lights(f, p))
             .map(|f| (flat(f.light_at()).distance(p) / f.light.range, f))
-            .filter(|(d, _)| *d <= share)
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, f)| f)
+    }
+
+    /// Whether `p` is within a light's reach, in its sight (whichever way
+    /// the light shines): near enough that it shows.
+    fn in_reach(&self, p: Vec2) -> bool {
+        self.rig.iter().any(|f| {
+            self.map.in_sight(f.cell, cell_at(p))
+                && flat(f.light_at()).distance(p) <= f.light.range * LIT_WITHIN
+        })
+    }
+
+    /// Whether a fixture is within `within` of `p`, in its sight.
+    fn near_fixture(&self, p: Vec2, within: f32) -> bool {
+        near_fixture(self.map, self.rig, p, within, false)
+    }
+
+    /// Whether a flame or a lit lantern is.
+    fn flame_near(&self, p: Vec2, within: f32) -> bool {
+        near_fixture(self.map, self.rig, p, within, true)
+    }
+
+    /// Whether a fern stands or vines hang within a cell of `p`.
+    fn overgrown(&self, p: Vec2) -> bool {
+        self.taken
+            .ferns
+            .iter()
+            .any(|&(_, _, at)| flat(at).distance(p) < 1.0)
+            || self
+                .taken
+                .vines
+                .iter()
+                .any(|&(q, dir)| (mid(q) + dir2(dir) * 0.5).distance(p) < 1.0)
     }
 
     /// Whether an upright prop `w` wide, from `y0` to `y1` up, standing at
@@ -1233,8 +1447,12 @@ impl Planner<'_> {
                         // width lets it: room for another beside it.
                         let off = (0.5 - WALL_GAP - w * 0.5).min(0.27);
                         let alongs: &[(i8, f32)] = if light {
-                            // Only something short, right under a sconce.
-                            if !self.sconce(q, dir) || h > UNDER_SCONCE {
+                            // Only something short, right under a sconce;
+                            // or a signature's chief piece under the
+                            // sconce it is set at: a bier under its
+                            // candles.
+                            let host = self.under.get() == Some((q, dir)) && h <= UNDER_HOST;
+                            if !self.sconce(q, dir) || (h > UNDER_SCONCE && !host) {
                                 continue;
                             }
                             &[(0, 0.0)]
@@ -1247,52 +1465,47 @@ impl Planner<'_> {
                             &[(0, 0.0), (-1, -off), (1, off)]
                         };
                         for &(slot, along) in alongs {
-                            if !self.bays.wall_clear(q, dir, along, w * 0.5) {
+                            // Not at the end of a wall that stops there:
+                            // seen along it, the piece would seem cut
+                            // into the corner.
+                            let side = match slot {
+                                0 => None,
+                                s if s > 0 => Some(dir.right()),
+                                _ => Some(dir.left()),
+                            };
+                            if side.is_some_and(|s| self.walk(q + s) && self.walk(q + s + dir)) {
                                 continue;
                             }
-                            let c = m + dir2(dir) * (0.5 - FOOT_OUT) + dir2(dir.right()) * along;
-                            let home = yaw_of(-dir2(dir));
-                            // It turns toward you as far as it can without
-                            // its ends reaching the wall or the lane: a
-                            // wide piece a little, a small one more, so
-                            // that seen along its wall it is no sliver.
-                            let swings: &[f32] = if wide { &[WIDE_SWING] } else { &FOOT_SWINGS };
-                            let swing = swings.iter().copied().find(|&swing| {
-                                w * 0.5 * swing.sin() <= FOOT_OUT - WALL_GAP + 1e-4
-                                    && self.clear(c, w, y, home, swing, spot)
-                            });
-                            let Some(swing) = swing else {
-                                continue;
-                            };
-                            let end = across(home) * w * 0.5;
-                            let fixed = swing == 0.0;
-                            out.push(Cand {
-                                order: Order {
-                                    home,
-                                    ground: !fixed,
-                                    class: if fixed { Class::Flat } else { Class::Lit },
-                                    ..Order::new(
-                                        place,
-                                        name,
-                                        if fixed {
-                                            Form::Flat
-                                        } else {
-                                            Form::Card { swing }
-                                        },
-                                        up(c, 0.0),
-                                    )
-                                },
-                                spot,
-                                cell: q,
-                                wall: Some(dir),
-                                kind: art.kind,
-                                size,
-                                shape: Shape::Bar(c - end, c + end),
-                                key: Key::Foot(q, dir, slot),
-                            });
+                            out.extend(self.foot_cand(name, q, dir, slot, along));
                         }
                     }
                 }
+                Spot::Drape => {
+                    if !hang {
+                        continue;
+                    }
+                    for dir in Facing::ALL {
+                        if self.walk(q + dir) || !self.plain(q, dir, 0.0, w * 0.5) {
+                            continue;
+                        }
+                        let c = m + dir2(dir) * (0.5 - DECAL_OUT);
+                        out.push(Cand {
+                            order: Order {
+                                home: yaw_of(-dir2(dir)),
+                                ..Order::new(place, name, Form::Decal, up(c, DECAL_HIGH - h * 0.5))
+                            },
+                            spot,
+                            cell: q,
+                            wall: Some(dir),
+                            kind: art.kind,
+                            size,
+                            shape: Shape::Disc(c, w * 0.5),
+                            key: Key::Face(q, dir),
+                        });
+                    }
+                }
+                // A niche is the bays', not a cell's: see `niche_cand`.
+                Spot::Niche => {}
                 Spot::Face => {
                     if art.kind != Kind::Wall {
                         continue;
@@ -1460,6 +1673,105 @@ impl Planner<'_> {
         out
     }
 
+    /// `name` at the foot of the wall of `q` toward `dir`, `along` its
+    /// face (`slot` names which of the face's places that is): a card
+    /// that turns toward you as far as it can without its ends reaching
+    /// the wall or the lane (a wide piece a little, a small one more, so
+    /// that seen along its wall it is no sliver). `None` where it would
+    /// reach a brazier in the corner, a pilaster or a recess, or would
+    /// not stand clear.
+    fn foot_cand(
+        &self,
+        name: &'static str,
+        q: GridPos,
+        dir: Facing,
+        slot: i8,
+        along: f32,
+    ) -> Option<Cand> {
+        let art = self.art(name)?;
+        let [w, h] = art.size;
+        let half = w * 0.5;
+        // A brazier in a corner of this cell fills the ends of its two
+        // walls.
+        let corners = &self.taken.corners;
+        if (corners.contains(&(q, dir)) && along + half > BRAZIER_CLEAR)
+            || (corners.contains(&(q, dir.left())) && along - half < -BRAZIER_CLEAR)
+            || !self.bays.wall_clear(q, dir, along, half)
+        {
+            return None;
+        }
+        let c = mid(q) + dir2(dir) * (0.5 - FOOT_OUT) + dir2(dir.right()) * along;
+        let home = yaw_of(-dir2(dir));
+        let swings: &[f32] = if w >= WIDE {
+            &[WIDE_SWING]
+        } else {
+            &FOOT_SWINGS
+        };
+        let swing = swings.iter().copied().find(|&swing| {
+            half * swing.sin() <= FOOT_OUT - WALL_GAP + 1e-4
+                && self.clear(c, w, (0.0, h), home, swing, Spot::Foot)
+        })?;
+        let end = across(home) * half;
+        let fixed = swing == 0.0;
+        Some(Cand {
+            order: Order {
+                home,
+                ground: !fixed,
+                class: if fixed { Class::Flat } else { Class::Lit },
+                ..Order::new(
+                    self.cast.place,
+                    name,
+                    if fixed {
+                        Form::Flat
+                    } else {
+                        Form::Card { swing }
+                    },
+                    up(c, 0.0),
+                )
+            },
+            spot: Spot::Foot,
+            cell: q,
+            wall: Some(dir),
+            kind: art.kind,
+            size: Vec2::new(w, h),
+            shape: Shape::Bar(c - end, c + end),
+            key: Key::Foot(q, dir, slot),
+        })
+    }
+
+    /// `name` on the sill of the niche `r`, half way into the wall, if
+    /// it fits there with 0.02 to spare at its sides and over its head.
+    fn niche_cand(&self, name: &'static str, r: &depth::Recess) -> Option<Cand> {
+        let art = self.art(name)?;
+        let [w, h] = art.size;
+        if art.kind != Kind::Standing
+            || w * 0.5 + NICHE_SPARE > r.half + 1e-4
+            || h + NICHE_SPARE > r.head - r.sill + 1e-4
+            || self.taken.cells.contains(&r.cell)
+        {
+            return None;
+        }
+        let shelf = r.shelf();
+        Some(Cand {
+            order: Order {
+                home: yaw_of(-dir2(r.dir)),
+                ..Order::new(
+                    self.cast.place,
+                    name,
+                    Form::Decal,
+                    shelf + Vec3::Y * h * 0.5,
+                )
+            },
+            spot: Spot::Niche,
+            cell: r.cell,
+            wall: Some(r.dir),
+            kind: art.kind,
+            size: Vec2::new(w, h),
+            shape: Shape::Disc(flat(shelf), w * 0.5),
+            key: Key::Niche(r.cell, r.dir),
+        })
+    }
+
     /// Whether a floor decal about `c` lies wholly on open floor that
     /// nothing is set into, off every cell's middle.
     fn floor_clear(&self, c: Vec2, half: Vec2, yaw: f32) -> bool {
@@ -1488,14 +1800,13 @@ impl Planner<'_> {
             return false;
         }
         let upright = cand.order.form != Form::Decal;
-        let wall = matches!(cand.spot, Spot::Face | Spot::Web);
         let count = |f: &dyn Fn(&Piece) -> bool| self.pieces.iter().filter(|p| f(p)).count();
         let full = if upright && cand.order.hang {
             count(&|p| p.hangs()) >= MAX_HANGING
         } else if upright {
             count(&|p| p.upright() && !p.hangs()) >= MAX_STANDING
-        } else if wall {
-            count(&|p| matches!(p.spot, Spot::Face | Spot::Web)) >= MAX_WALL
+        } else if on_wall(cand.spot) {
+            count(&|p| p.on_wall()) >= MAX_WALL
         } else {
             count(&|p| p.spot == Spot::Floor) >= MAX_FLOOR
         };
@@ -1531,12 +1842,27 @@ impl Planner<'_> {
         role: Role,
         score: &dyn Fn(&Cand) -> Option<f32>,
     ) -> Option<Cand> {
+        self.ranked(part, cells, role, score).into_iter().next()
+    }
+
+    /// Every candidate for `part` among `cells`, best first: by its name
+    /// (the rolled one first), then its anchor, then as `score` rates it
+    /// (the lower the better; `None`: not at all).
+    fn ranked(
+        &self,
+        part: &Part,
+        cells: &[GridPos],
+        role: Role,
+        score: &dyn Fn(&Cand) -> Option<f32>,
+    ) -> Vec<Cand> {
         let n = part.names.len();
         let first = if part.listed {
             0
         } else {
             (self.roll(self.floor.stairs, SALT_NAME + role as u64) * n as f32) as usize % n
         };
+        let mut out: Vec<(usize, f32, Cand)> = Vec::new();
+        let mut rank = 0;
         for k in 0..n {
             let name = part.names[(first + k) % n];
             // One of a kind in an arrangement.
@@ -1550,27 +1876,46 @@ impl Planner<'_> {
                 continue;
             }
             for &spot in part.spots {
-                let best = self
-                    .cands(name, spot, cells)
-                    .into_iter()
-                    .filter(|c| self.free(c, role))
-                    .filter_map(|c| score(&c).map(|s| (s, c)))
-                    .min_by(|a, b| a.0.total_cmp(&b.0));
-                if let Some((_, cand)) = best {
-                    return Some(cand);
+                for cand in self.cands(name, spot, cells) {
+                    if self.free(&cand, role)
+                        && let Some(s) = score(&cand)
+                    {
+                        out.push((rank, s, cand));
+                    }
                 }
+                rank += 1;
             }
         }
-        None
+        out.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        out.into_iter().map(|(_, _, cand)| cand).collect()
     }
 
     /// Place `cand` as part of `role`'s arrangement `group`, dressed as
     /// `part` says and lit from `light`.
     fn put(&mut self, mut cand: Cand, part: &Part, role: Role, group: u8, light: Option<Vec3>) {
+        let at = cand.at();
+        let upright = cand.order.form != Form::Decal;
+        // Dark, unless a light is right by it: a black shape a pace from
+        // a flame would be wrong.
+        let dark = part.frame && upright && !self.near_fixture(at, LIT_NEAR);
+        // What stands throws one shadow, away from its light, as far as
+        // the open floor goes.
+        let thrown = upright
+            && matches!(
+                role,
+                Role::Signature | Role::Start | Role::Row | Role::Vignette
+            );
+        let reach = light
+            .filter(|_| thrown && !cand.order.hang)
+            .map(|light| shadow_reach(self.map, at, light));
         let o = &mut cand.order;
         o.group = group;
-        if part.frame && cand.spot != Spot::Floor {
+        if dark {
             o.class = Class::Frame;
+        }
+        if thrown {
+            o.shadow_from = light;
+            o.shadow_most = reach.unwrap_or(0.0);
         }
         o.halo = part.halo.filter(|_| {
             self.pieces
@@ -1594,9 +1939,6 @@ impl Planner<'_> {
         if matches!(cand.spot, Spot::Vertex | Spot::Hang) {
             o.mirror = self.roll(cand.cell, SALT_MIRROR + group as u64) < 0.5;
         }
-        if o.form != Form::Decal && role != Role::Loose {
-            o.shadow_from = light;
-        }
         self.pieces.push(Piece {
             order: cand.order,
             spot: cand.spot,
@@ -1614,41 +1956,138 @@ impl Planner<'_> {
 
     /// The view along your way that shows `cand` best as a signature's
     /// chief piece, and how well (the lower the better): within
-    /// [`HERO_FAR`] cells, left of the middle or in it; best from two
-    /// cells off, a little left, and looking at the wall it stands
-    /// against. A wide piece along its wall is seen face on or not at
-    /// all: from along the wall it is a sliver.
+    /// [`HERO_FAR`] cells, left of the middle or in it, all of it well
+    /// inside the frame; best from a cell and a half to two cells off, a
+    /// little left, and looking at the wall it stands against. A wide
+    /// piece along its wall is seen face on or not at all: from along the
+    /// wall it is a sliver.
     fn hero_look(&self, cand: &Cand) -> Option<(f32, GridPos, Facing)> {
+        self.hero_looks(cand).into_iter().next()
+    }
+
+    /// Every view along your way that shows `cand` as a signature's chief
+    /// piece, best first (see [`Self::hero_look`]).
+    fn hero_looks(&self, cand: &Cand) -> Vec<(f32, GridPos, Facing)> {
         let wide = cand.spot == Spot::Foot && cand.size.x >= WIDE;
-        self.looks
+        let mut out: Vec<(f32, GridPos, Facing)> = self
+            .looks
             .iter()
             .filter_map(|&(cell, facing)| {
-                let (far, bearing) = sees(self.map, cell, facing, cand.at())?;
-                if far > HERO_FAR + EYE_BACK || !(HERO_LEFT..=HERO_RIGHT).contains(&bearing) {
+                let (far, bearing) = self.shows(cell, facing, cand.at())?;
+                let cells = far - EYE_BACK;
+                if cells > HERO_FAR || !(HERO_LEFT..=HERO_RIGHT).contains(&bearing) {
                     return None;
                 }
-                // All of it inside the frame.
-                if bearing.abs() + (cand.size.x * 0.5 / far).atan() > HALF_FRAME - 0.03 {
+                // Never a sliver: a piece at a wall's foot that cannot
+                // turn far is not looked at along its wall.
+                if Self::turned(cand, cell, facing) < HERO_TURNED {
                     return None;
                 }
-                let face_on = match (cand.spot, cand.wall) {
-                    (Spot::Corner, Some(wall)) => facing == wall || facing == wall.right(),
-                    (_, Some(wall)) => facing == wall,
-                    (_, None) => true,
-                };
+                // All of it inside the frame, clear of its edge.
+                if bearing.abs() + (cand.size.x * 0.5 / far).atan() > HALF_FRAME - HERO_EDGE {
+                    return None;
+                }
+                let face_on = faced(cand.spot, cand.wall, facing);
                 if wide && !face_on {
                     return None;
                 }
-                let cost = (far - 2.0 - EYE_BACK).abs()
-                    + (bearing + 0.2).abs()
+                let cost = outside(cells, HERO_BEST.0, HERO_BEST.1)
+                    + 2.0 * outside(bearing, HERO_BEST_LEFT, HERO_RIGHT)
                     + if face_on { 0.0 } else { 1.5 };
+                Some((cost, cell, facing))
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out
+    }
+
+    /// The view along your way that shows `cand` best as a vignette, and
+    /// how well: near, left of the middle (with `right`, or just right of
+    /// it), clear of the frame's edge (where neither your blade nor the
+    /// interface covers it), and looking at its wall. Where `loose`
+    /// allows it: from up to a cell further, and from along its wall, if
+    /// it can turn far enough toward you to be no sliver.
+    fn vignette_look(
+        &self,
+        cand: &Cand,
+        loose: Loose,
+        right: bool,
+    ) -> Option<(f32, GridPos, Facing)> {
+        let most = if right { HERO_RIGHT } else { 0.0 };
+        self.looks
+            .iter()
+            .filter_map(|&(cell, facing)| {
+                let (far, bearing) = self.shows(cell, facing, cand.at())?;
+                let cells = far - EYE_BACK;
+                let face_on = faced(cand.spot, cand.wall, facing);
+                if cells > HERO_FAR + if loose.far { 1.0 } else { 0.0 }
+                    || !(HERO_LEFT..=most).contains(&bearing)
+                    || bearing.abs() + (cand.size.x * 0.5 / far).atan() > HALF_FRAME - HERO_EDGE
+                    || !(face_on || (loose.along && !Self::edge_on(cand, facing)))
+                {
+                    return None;
+                }
+                let cost = outside(cells, 1.0, 2.0)
+                    + (bearing + 0.2).abs() * 0.5
+                    + if bearing > 0.0 { 1.0 } else { 0.0 }
+                    + if face_on { 0.0 } else { 1.0 };
                 Some((cost, cell, facing))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
+    /// What `cell`, looking toward `facing`, sees of the point `p`, as
+    /// [`sees`] says, and only if the line from the eye to it crosses no
+    /// wall and no pilaster or post of the bays: a piece in a cell in
+    /// sight may still stand behind the corner of a wall or a pier.
+    fn shows(&self, cell: GridPos, facing: Facing, p: Vec2) -> Option<(f32, f32)> {
+        let (far, bearing) = sees(self.map, cell, facing, p)?;
+        let eye = mid(cell) - dir2(facing) * EYE_BACK;
+        // Up to a little short of the point (it may stand on a cell's
+        // edge or a vertex).
+        let steps = (far / 0.05).ceil() as i32;
+        let last = 1.0 - 0.12 / far;
+        for k in 1..steps {
+            let t = k as f32 / steps as f32;
+            if t > last {
+                break;
+            }
+            let s = eye + (p - eye) * t;
+            if !self.map.is_walkable(cell_at(s)) {
+                return None;
+            }
+            let blocked = self.solids.iter().any(|(lo, hi)| {
+                lo.y < 0.45
+                    && hi.y > 0.25
+                    && (lo.x..hi.x).contains(&s.x)
+                    && (lo.z..hi.z).contains(&s.y)
+            });
+            if blocked {
+                return None;
+            }
+        }
+        Some((far, bearing))
+    }
+
     /// Whether `cand`, looked at toward `facing`, shows as a sliver: a
     /// piece at a wall's foot that cannot turn far, seen along its wall.
+    /// How far toward the eye at `cell` (looking toward `facing`) a
+    /// piece at a wall's foot shows its face: the angle between the line
+    /// to it and its wall, plus as far as it turns toward you (a right
+    /// angle: face on; anything else shows it whole).
+    fn turned(cand: &Cand, cell: GridPos, facing: Facing) -> f32 {
+        let (Spot::Foot, Some(wall)) = (cand.spot, cand.wall) else {
+            return FRAC_PI_2;
+        };
+        let swing = match cand.order.form {
+            Form::Card { swing } => swing,
+            Form::Flat | Form::Decal => 0.0,
+        };
+        let eye = mid(cell) - dir2(facing) * EYE_BACK;
+        let ray = (cand.at() - eye).normalize_or_zero();
+        (ray.dot(dir2(wall)).abs().asin() + swing).min(FRAC_PI_2)
+    }
+
     fn edge_on(cand: &Cand, facing: Facing) -> bool {
         let swing = match cand.order.form {
             Form::Card { swing } => swing,
@@ -1665,7 +2104,7 @@ impl Planner<'_> {
         self.looks
             .iter()
             .filter_map(|&(cell, facing)| {
-                let (far, bearing) = sees(self.map, cell, facing, cand.at())?;
+                let (far, bearing) = self.shows(cell, facing, cand.at())?;
                 // All of it well inside the frame.
                 let half = (cand.size.x * 0.5 / far).atan();
                 if far > HERO_FAR + EYE_BACK + 1.0 || bearing.abs() + half > VIEW_WITHIN {
@@ -1757,53 +2196,111 @@ impl Planner<'_> {
     }
 
     /// The signature: at the first host where its chief piece is seen
-    /// from your way; failing that, at the first host that has room.
+    /// from your way and the arrangement is whole (its chief piece in the
+    /// host's own light, nothing green about it, its small lit piece by
+    /// it); failing that, where it is seen; failing that, at the first
+    /// host that has room.
     fn signature(&mut self) {
         let hosts = self.hosts();
-        for seen in [true, false] {
-            for host in &hosts {
-                if self.arrange(host, seen) {
-                    return;
+        let names = self.cast.signature[0].names.len();
+        for (seen, whole) in [(true, true), (true, false), (false, true), (false, false)] {
+            // The stage's own chief piece (the bier, the offering table)
+            // at any host before its stand-in at the best.
+            for name in 0..names {
+                for host in &hosts {
+                    if self.arrange(host, seen, whole, name) {
+                        return;
+                    }
                 }
             }
         }
     }
 
-    /// Set the signature out at `host`. With `seen`, only where its chief
-    /// piece is seen from your way.
-    fn arrange(&mut self, host: &Fixture, seen: bool) -> bool {
-        let cast = self.cast;
-        let light = host.light_at();
-        let lamp = flat(light);
-        let hero_part = &cast.signature[0];
+    /// Set the signature out at `host`, about the `name`th of its chief
+    /// piece's names. With `seen`, only where the chief piece is seen from
+    /// your way; with `whole`, only where the arrangement is whole.
+    fn arrange(&mut self, host: &Fixture, seen: bool, whole: bool, name: usize) -> bool {
+        let chief = &self.cast.signature[0];
+        let hero_part = &Part {
+            names: &chief.names[name..=name],
+            ..*chief
+        };
+        let lamp = flat(host.light_at());
+        // The chief piece may stand right under the sconce it is set at.
+        self.under.set(match host.mount {
+            Mount::Wall(dir) if self.sconce(host.cell, dir) => Some((host.cell, dir)),
+            _ => None,
+        });
         let rate = |me: &Planner, c: &Cand| {
-            let view = me.hero_look(c).map_or(0.0, |(cost, ..)| cost);
-            if seen && me.hero_look(c).is_none() {
+            let look = me.hero_look(c);
+            if seen && look.is_none() {
                 return None;
             }
+            let view = look.map_or(0.0, |(cost, ..)| cost);
+            let far = c.at().distance(lamp);
+            // In the light: where the host's light falls on the floor,
+            // not only within its reach (the moon through a grate lights
+            // half a cell).
+            let lit = if whole {
+                (me.lights(host, c.at()) || far <= LIT_NEAR) && !me.overgrown(c.at())
+            } else {
+                far <= host.light.range * LIT_WITHIN
+            };
             // A smaller piece at a wall's foot stands to one side of
             // its face: the next stands beside it.
             let alone =
                 c.spot == Spot::Foot && c.size.x < 0.5 && matches!(c.key, Key::Foot(_, _, 0));
-            let far = c.at().distance(lamp);
-            (far <= host.light.range * LIT_WITHIN)
-                .then_some(far + view + if alone { 0.3 } else { 0.0 })
+            lit.then_some(far + view + if alone { 0.3 } else { 0.0 })
         };
-        let mut cells = self.around(host.cell, 1);
-        let mut hero = self.best(hero_part, &cells, Role::Signature, &|c| rate(self, c));
-        if hero.is_none() {
-            cells = self.around(host.cell, 2);
-            hero = self.best(hero_part, &cells, Role::Signature, &|c| rate(self, c));
+        for reach in [1, 2] {
+            let cells = self.around(host.cell, reach);
+            let heroes = self.ranked(hero_part, &cells, Role::Signature, &|c| rate(self, c));
+            self.under.set(None);
+            for hero in heroes.into_iter().take(4) {
+                if self.set_out(host, hero, &cells, whole) {
+                    return true;
+                }
+            }
         }
-        let Some(hero) = hero else {
-            return false;
-        };
+        self.under.set(None);
+        false
+    }
+
+    /// Set the signature out about its chief piece `hero`, among `cells`,
+    /// as seen from the best of the chief piece's views from your way in
+    /// which it is whole (the rest stands in that view too). With
+    /// `whole`, all or nothing: if its small lit piece will not fit,
+    /// nothing is left standing.
+    fn set_out(&mut self, host: &Fixture, hero: Cand, cells: &[GridPos], whole: bool) -> bool {
+        let looks = self.hero_looks(&hero);
+        if looks.is_empty() {
+            let view = self.any_look(&hero).map(|(_, cell, facing)| (cell, facing));
+            return self.set_out_seen(host, hero, cells, whole, view, false);
+        }
+        looks.into_iter().take(6).any(|(_, cell, facing)| {
+            self.set_out_seen(host, hero.clone(), cells, whole, Some((cell, facing)), true)
+        })
+    }
+
+    /// Set the signature out about `hero`, looked at from `view` (from
+    /// your way if `seen`).
+    fn set_out_seen(
+        &mut self,
+        host: &Fixture,
+        hero: Cand,
+        cells: &[GridPos],
+        whole: bool,
+        view: Option<(GridPos, Facing)>,
+        seen: bool,
+    ) -> bool {
+        let cast = self.cast;
+        let light = host.light_at();
+        let lamp = flat(light);
+        let hero_part = &cast.signature[0];
+        let (mark, views) = (self.pieces.len(), self.views.len());
         let at = hero.at();
-        let look = self
-            .hero_look(&hero)
-            .map(|(_, cell, facing)| (cell, facing));
-        self.signature_seen = look.is_some();
-        let view = look.or_else(|| self.any_look(&hero).map(|(_, cell, facing)| (cell, facing)));
+        let hero_name = hero.order.name;
+        self.signature_seen = seen;
         if let Some((cell, facing)) = view {
             self.views.push(Shot {
                 name: "signature",
@@ -1823,7 +2320,9 @@ impl Planner<'_> {
         );
         if let Some(piece) = self.pieces.last_mut() {
             piece.hero = true;
+            piece.order.class = Class::Hero;
         }
+        let mut lacking = false;
         for part in &cast.signature[1..] {
             let standing = self
                 .pieces
@@ -1839,7 +2338,35 @@ impl Planner<'_> {
                 if upright && view.is_some_and(|(cell, facing)| me.hides_hero(cell, facing, c)) {
                     return None;
                 }
+                // What stands is seen with the chief piece: all of it
+                // well inside its view, not hidden behind it, and not so
+                // near on the right that your blade covers it.
+                let stands = upright && !c.order.hang;
+                if stands && let Some((cell, facing)) = view {
+                    let Some((far, bearing)) = me.shows(cell, facing, c.at()) else {
+                        return None;
+                    };
+                    let half = (c.size.x * 0.5 / far).atan();
+                    if me.behind_hero(cell, facing, c)
+                        || bearing.abs() + half > HALF_FRAME - COMPANY_EDGE
+                        || (bearing > BLADE_CLEAR && far < HERO_FAR + EYE_BACK)
+                    {
+                        return None;
+                    }
+                }
                 if part.aside && me.on_axis(c.at()) {
+                    return None;
+                }
+                // What is painted dark (a cobweb) only where a light
+                // reaches the wall it is on.
+                if !upright && c.kind == Kind::Hanging && !me.in_reach(c.at()) {
+                    return None;
+                }
+                // A tall dark shard alone reads as someone standing
+                // there: only against the columns.
+                if c.order.name == "obsidian_shard"
+                    && (hero_name != "basalt_columns" || c.at().distance(at) > 1.1)
+                {
                     return None;
                 }
                 match part.near {
@@ -1850,21 +2377,29 @@ impl Planner<'_> {
                         let sliver = view.is_some_and(|(_, facing)| Self::edge_on(c, facing));
                         (far <= 1.3).then_some(far + if sliver { 0.5 } else { 0.0 })
                     }
-                    // By the light, on the side it is looked at from: a
-                    // dark shape before it.
+                    // By the light, on the side it is looked at from; the
+                    // small lit piece right by it, in its light.
                     Near::Host => {
                         let far = c.at().distance(lamp);
-                        (far <= 1.6).then_some(far + 0.3 * c.at().distance(eye))
+                        let lit = far <= LIT_NEAR || me.lights(host, c.at());
+                        (far <= 1.6 && (lit || !(part.needed && whole)))
+                            .then_some(far + 0.3 * c.at().distance(eye))
                     }
                 }
             };
-            if let Some(cand) = self.best(part, &cells, Role::Signature, &|c| rate(self, c)) {
-                self.put(cand, part, Role::Signature, GROUP_SIGNATURE, Some(light));
+            match self.best(part, cells, Role::Signature, &|c| rate(self, c)) {
+                Some(cand) => self.put(cand, part, Role::Signature, GROUP_SIGNATURE, Some(light)),
+                None => lacking |= part.needed,
             }
+        }
+        if whole && lacking {
+            self.pieces.truncate(mark);
+            self.views.truncate(views);
+            self.signature_seen = false;
+            return false;
         }
         true
     }
-
     /// Leave one in three of the rooms that hold nothing yet empty: no
     /// loose thing goes there. (A two by two room holds the signature or
     /// nothing: see `free`.)
@@ -1938,9 +2473,30 @@ impl Planner<'_> {
         near < far && b0 < a1 && a0 < b1
     }
 
+    /// Whether `cand`, seen from `from` looking toward `dir`, stands
+    /// behind the signature's chief piece, hidden by it.
+    fn behind_hero(&self, from: GridPos, dir: Facing, cand: &Cand) -> bool {
+        let Some(hero) = self.hero() else {
+            return false;
+        };
+        let eye = mid(from) - dir2(dir) * EYE_BACK;
+        let span = |p: Vec2, w: f32| {
+            let v = p - eye;
+            let bearing = v.dot(dir2(dir.right())).atan2(v.dot(dir2(dir)));
+            let half = (w * 0.5 / v.length().max(0.1)).atan();
+            (bearing - half, bearing + half, v.length())
+        };
+        let (a0, a1, near) = span(hero.at(), hero.size.x);
+        let (b0, b1, far) = span(cand.at(), cand.size.x);
+        // A third of it or more behind the chief piece.
+        let hidden = (b1.min(a1) - b0.max(a0)).max(0.0);
+        far > near && hidden * 3.0 >= b1 - b0
+    }
+
     /// One dark hanger near the start, between you and the first light:
-    /// beside the line you arrive facing, a cell and a half to three
-    /// cells off, to the left if it can be.
+    /// beside the line you arrive facing, a cell and a half or two and a
+    /// half off, to the left if it can be, with a light at least
+    /// [`DARK_BEFORE`] cells beyond it in the same view.
     fn start_slot(&mut self) {
         let (start, facing) = (self.floor.start, self.floor.start_facing);
         let steps = self.run(start, facing);
@@ -1956,11 +2512,17 @@ impl Planner<'_> {
         }
         let part = self.cast.start;
         let eye = mid(start) - dir2(facing) * EYE_BACK;
-        // A light further off than the hanger, in the same view.
-        let lit_beyond = |me: &Planner, far: f32| {
-            me.rig.iter().any(|f| {
-                sees(me.map, start, facing, flat(f.light_at())).is_some_and(|(d, _)| d > far + 0.4)
-            })
+        // The nearest light far enough beyond the hanger, in the same
+        // view.
+        let beyond = |me: &Planner, far: f32| {
+            me.rig
+                .iter()
+                .filter_map(|f| {
+                    let (d, _) = sees(me.map, start, facing, flat(f.light_at()))?;
+                    (d >= far + DARK_BEFORE).then_some((d, f.light_at()))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, at)| at)
         };
         for k in [1, 2] {
             let near = (0..k).fold(start, |p, _| p + facing);
@@ -1971,22 +2533,13 @@ impl Planner<'_> {
                     let off = c.at() - want;
                     (off.dot(dir2(facing)).abs() < 0.05
                         && off.dot(dir2(side)).abs() < 0.2
-                        && lit_beyond(self, c.at().distance(eye))
+                        && bearing(eye, facing, c.at()).abs() <= FRAME_SIDE
+                        && beyond(self, c.at().distance(eye)).is_some()
                         && !self.hides_hero(start, facing, c))
                     .then_some(0.0)
                 });
                 if let Some(cand) = cand {
-                    // The nearest light beyond it throws its shadow.
-                    let far = cand.at().distance(eye);
-                    let light = self
-                        .rig
-                        .iter()
-                        .filter_map(|f| {
-                            let (d, _) = sees(self.map, start, facing, flat(f.light_at()))?;
-                            (d > far + 0.4).then_some((d, f.light_at()))
-                        })
-                        .min_by(|a, b| a.0.total_cmp(&b.0))
-                        .map(|(_, at)| at);
+                    let light = beyond(self, cand.at().distance(eye));
                     self.put(cand, &part, Role::Start, GROUP_START, light);
                     return;
                 }
@@ -1995,39 +2548,33 @@ impl Planner<'_> {
     }
 
     /// The light a straight line from `from` toward `dir` leads to, and
-    /// the cell on the near side of the edge its row's first pair stands
-    /// on: a light on the wall the line ends at (the pair a cell before
-    /// that wall), or one over or in a cell of the line (the pair a cell
-    /// and a half before it). `None` if the line is too short for a pair
-    /// to stand clear of its start.
-    fn row_target(&self, from: GridPos, dir: Facing) -> Option<(GridPos, Fixture, i32)> {
+    /// how far along the line it is: a light on the wall the line ends
+    /// at, or one over or in a cell of the line.
+    fn row_light(&self, from: GridPos, dir: Facing) -> Option<(Fixture, f32)> {
         let n = self.run(from, dir);
         let cell = |k: i32| (0..k).fold(from, |p, _| p + dir);
+        let along = |f: &Fixture| (flat(f.light_at()) - mid(from)).dot(dir2(dir));
         let end = cell(n);
-        if n >= 2
-            && let Some(f) = self
-                .rig
-                .iter()
-                .find(|f| f.cell == end && f.mount == Mount::Wall(dir))
+        if let Some(f) = self
+            .rig
+            .iter()
+            .find(|f| f.cell == end && f.mount == Mount::Wall(dir))
         {
-            return Some((cell(n - 1), *f, n + 1));
+            return Some((*f, along(f)));
         }
         (3..=n).find_map(|k| {
             let f = self
                 .rig
                 .iter()
                 .find(|f| f.cell == cell(k) && matches!(f.mount, Mount::Ceiling | Mount::Floor))?;
-            Some((cell(k - 2), *f, n + 1))
+            Some((*f, along(f)))
         })
     }
 
-    /// The rows: down the line you arrive facing, and down the longest
-    /// straight stretch of your way that leads to a light.
-    fn rows(&mut self) {
-        let arrival = (self.floor.start, self.floor.start_facing);
-        self.row(arrival.0, arrival.1, GROUP_ROW);
-        // The straight stretches of your way, longest first.
-        let mut stretches: Vec<(i32, GridPos, Facing)> = Vec::new();
+    /// The straight stretches of your way: where in it each starts and
+    /// ends, and the way it runs.
+    fn stretches(&self) -> Vec<(usize, usize, Facing)> {
+        let mut out = Vec::new();
         let mut i = 0;
         while i + 1 < self.path.len() {
             let dir = Facing::ALL
@@ -2040,9 +2587,64 @@ impl Planner<'_> {
             while j + 1 < self.path.len() && self.path[j] + dir == self.path[j + 1] {
                 j += 1;
             }
-            stretches.push((self.run(self.path[i], dir), self.path[i], dir));
+            out.push((i, j, dir));
             i = j;
         }
+        out
+    }
+
+    /// The long corridors: every straight run of three cells or more
+    /// outside the rooms, as you walk it (those of your way first, in the
+    /// way you walk them; then the rest, longest first, from their
+    /// northern or western end).
+    fn corridors(&self) -> Vec<(Vec<GridPos>, Facing)> {
+        let corridor =
+            |q: GridPos| self.walk(q) && self.room(q).is_none() && !self.taken.cells.contains(&q);
+        let mut out: Vec<(Vec<GridPos>, Facing)> = Vec::new();
+        for (i, j, dir) in self.stretches() {
+            for run in self.path[i..=j].split(|&q| !corridor(q)) {
+                if run.len() >= 3 {
+                    out.push((run.to_vec(), dir));
+                }
+            }
+        }
+        let mut rest: Vec<(Vec<GridPos>, Facing)> = Vec::new();
+        for q in self.map.positions().filter(|&q| corridor(q)) {
+            for dir in [Facing::East, Facing::South] {
+                if corridor(q + dir.back()) && self.map.can_step(q, dir.back()) {
+                    continue;
+                }
+                let mut run = vec![q];
+                while let Some(&last) = run.last()
+                    && self.map.can_step(last, dir)
+                    && corridor(last + dir)
+                {
+                    run.push(last + dir);
+                }
+                let on_way = out
+                    .iter()
+                    .any(|(r, _)| run.iter().filter(|c| r.contains(c)).count() >= 2);
+                if run.len() >= 3 && !on_way {
+                    rest.push((run, dir));
+                }
+            }
+        }
+        rest.sort_by_key(|(run, _)| (usize::MAX - run.len(), run[0].y, run[0].x));
+        out.extend(rest);
+        out
+    }
+
+    /// The rows: down the line you arrive facing, and down the longest
+    /// straight stretch of your way that leads to a light.
+    fn rows(&mut self) {
+        let arrival = (self.floor.start, self.floor.start_facing);
+        self.row(arrival.0, arrival.1, GROUP_ROW);
+        // The straight stretches of your way, longest first.
+        let mut stretches: Vec<(i32, GridPos, Facing)> = self
+            .stretches()
+            .into_iter()
+            .map(|(i, _, dir)| (self.run(self.path[i], dir), self.path[i], dir))
+            .collect();
         stretches.sort_by_key(|&(n, p, _)| (-n, p.y, p.x));
         for (_, from, dir) in stretches {
             if (from, dir) != arrival && self.row(from, dir, GROUP_ROW + 1) {
@@ -2051,10 +2653,15 @@ impl Planner<'_> {
         }
     }
 
-    /// One row down the line from `from` toward `dir`. Returns whether
-    /// anything was placed.
+    /// One row down the line from `from` toward `dir`: dark shapes near
+    /// you, against the light the line leads to. One piece on one side, a
+    /// cell and a half along (the left, if it will go there; nothing
+    /// stands on the right so near you, where your blade is); on a line
+    /// long enough, one more on the other side a cell further. Never a
+    /// pair side by side, and each at least [`DARK_BEFORE`] cells before
+    /// the light. Returns whether anything was placed.
     fn row(&mut self, from: GridPos, dir: Facing, group: u8) -> bool {
-        let Some((near, light, length)) = self.row_target(from, dir) else {
+        let Some((light, reach)) = self.row_light(from, dir) else {
             return false;
         };
         // No row of candelabra marches under the chandelier.
@@ -2062,16 +2669,13 @@ impl Planner<'_> {
             let v = p.at() - mid(from);
             p.order.name == "chandelier"
                 && v.dot(dir2(dir.right())).abs() < 0.6
-                && (-0.5..length as f32).contains(&v.dot(dir2(dir)))
+                && (-0.5..reach + 1.0).contains(&v.dot(dir2(dir)))
         }) {
             return false;
         }
         let mark = self.pieces.len();
         let hero = self.hero().map(|p| p.at());
-        // The line leads to the signature if its chief piece shows from
-        // the line's start.
         let eye = mid(from) - dir2(dir) * EYE_BACK;
-        let leads = hero.is_some_and(|at| sees(self.map, from, dir, at).is_some());
         // No row piece stands on the chief piece's side of the line
         // within two cells of it, nor across it from the line's start.
         let covers = |me: &Planner, c: &Cand| {
@@ -2079,81 +2683,61 @@ impl Planner<'_> {
             hero.is_some_and(|at| c.at().distance(at) <= 2.0 && side(c.at()) == side(at))
                 || me.hides_hero(from, dir, c)
         };
-        // A second pair, two cells nearer, on a long line that does not
-        // lead to the signature, where the row has pieces that stand:
-        // four of one hanger in a line is a curtain, not a row.
-        let stands = self
-            .cast
-            .row_vertex
-            .iter()
-            .any(|name| self.art(name).is_some_and(|a| a.kind == Kind::Standing));
-        let pairs: &[(u8, i32)] = if length >= 5 && !leads && stands {
-            &[(0, 0), (1, 2)]
-        } else {
-            &[(0, 0)]
-        };
-        for &(pair, back) in pairs {
-            let a = (0..back).fold(near, |p, _| p + dir.back());
-            if pair == 1 && chebyshev(a, from) < 1 {
-                continue;
+        let cast = self.cast;
+        let mut first: Option<Facing> = None;
+        for (pair, k) in [(0u8, 1), (1, 2)] {
+            let ahead = k as f32 + 0.5;
+            if reach - ahead < DARK_BEFORE - 1e-3 || ahead > DARK_NEAR + 1e-3 {
+                break;
             }
+            let sides = match (pair, first) {
+                (0, _) => vec![dir.left(), dir.right()],
+                (_, Some(side)) => vec![side.back()],
+                (_, None) => break,
+            };
+            let a = (0..k).fold(from, |p, _| p + dir);
             let edge = mid(a) + dir2(dir) * 0.5;
-            for (i, side) in [dir.left(), dir.right()].into_iter().enumerate() {
+            'sides: for side in sides {
+                let left = side == dir.left();
+                let i = usize::from(!left);
                 let want = edge + dir2(side) * 0.5;
-                let near_want = |c: &Cand| {
+                let fits = |me: &Planner, c: &Cand| {
                     let off = c.at() - want;
-                    (off.dot(dir2(dir)).abs() < 0.05
+                    off.dot(dir2(dir)).abs() < 0.05
                         && off.dot(dir2(side)).abs() < 0.2
-                        && !covers(self, c))
-                    .then_some(0.0)
+                        && bearing(eye, dir, c.at()).abs() <= FRAME_SIDE
+                        && !covers(me, c)
+                        // No dead lantern beside a flame.
+                        && !(c.order.name == "hanging_lantern"
+                            && me.flame_near(c.at(), LANTERN_APART))
+                        // So near you, nothing stands on the right.
+                        && (pair > 0 || left || c.order.hang)
                 };
-                let cells = [a, a + dir];
-                let cast = self.cast;
-                // On a vertex: the row's own pieces, left then right; in
-                // the nearer pair the left one stands and the right one
-                // hangs. By a wall: the side hanger.
+                // On a vertex: the row's own pieces, left then right. By
+                // a wall: the side hangers.
                 let mut names: Vec<(&'static str, Spot)> = Vec::new();
-                let sides = cast.row_side.len();
-                if !(pair == 1 && i == 1)
-                    && let Some(&name) = cast.row_vertex.get(i % cast.row_vertex.len().max(1))
-                {
+                if let Some(&name) = cast.row_vertex.get(i % cast.row_vertex.len().max(1)) {
                     names.push((name, Spot::Vertex));
                 }
+                let sides = cast.row_side.len();
                 for spot in [Spot::Hang, Spot::Vertex] {
-                    for k in 0..sides {
-                        names.push((cast.row_side[(pair as usize + i + k) % sides], spot));
+                    for n in 0..sides {
+                        names.push((cast.row_side[(i + n) % sides], spot));
                     }
                 }
-                let mut placed = false;
                 for (name, spot) in names {
                     let cand = self
-                        .cands(name, spot, &cells)
+                        .cands(name, spot, &[a, a + dir])
                         .into_iter()
                         .filter(|c| self.free(c, Role::Row))
-                        .find(|c| near_want(c).is_some());
+                        .find(|c| fits(self, c));
                     if let Some(cand) = cand {
                         self.put(cand, &DARK, Role::Row, group, Some(light.light_at()));
                         if let Some(piece) = self.pieces.last_mut() {
                             piece.pair = pair;
                         }
-                        placed = true;
-                        break;
-                    }
-                }
-                // Neither stands nor hangs here: a ring on the wall, if
-                // the wall is by the lane and in the light.
-                if !placed
-                    && pair == 0
-                    && let Some(name) = cast.row_face
-                    && !self.walk(a + side)
-                {
-                    let cand = self
-                        .cands(name, Spot::Face, &[a])
-                        .into_iter()
-                        .filter(|c| c.wall == Some(side) && self.lit(c.at()) && !covers(self, c))
-                        .find(|c| self.free(c, Role::Row));
-                    if let Some(cand) = cand {
-                        self.put(cand, &DARK, Role::Row, group, Some(light.light_at()));
+                        first = first.or(Some(side));
+                        break 'sides;
                     }
                 }
             }
@@ -2161,17 +2745,12 @@ impl Planner<'_> {
         if self.pieces.len() == mark {
             return false;
         }
-        // Seen from the line's start, or from four cells before the pair
-        // on a longer line.
-        let to_pair = (0..40)
-            .find(|&k| (0..k).fold(from, |p, _| p + dir) == near)
-            .unwrap_or(0);
-        let at = (0..(to_pair - 3).max(0)).fold(from, |p, _| p + dir);
+        // Seen from the line's start.
         self.rows.push((from, dir, group));
         if !self.views.iter().any(|v| v.name == "row") {
             self.views.push(Shot {
                 name: "row",
-                at,
+                at: from,
                 facing: dir,
             });
         }
@@ -2179,60 +2758,352 @@ impl Planner<'_> {
     }
 
     /// The vignette: something lived in, 40 to 70% of the way along your
-    /// way and at most a cell off it, in the light, seen as you come.
+    /// way and at most a cell off it: at a wall's foot or in a corner,
+    /// right by a light and in it, seen as you come where neither your
+    /// blade nor the interface covers it, and never along its wall. A
+    /// vignette that needs its second piece (a cairn its lamp) stands
+    /// with it or not at all.
     fn vignette(&mut self) {
         let cast = self.cast;
-        let Some(chief) = cast.vignette.first() else {
-            return;
-        };
         let n = self.path.len();
         if n < 5 {
             return;
         }
+        if self.niche_vignette() {
+            return;
+        }
+        let Some(chief) = cast.vignette.first() else {
+            return;
+        };
+        // By the middle of your way, a cell off it at most; failing
+        // that, by more of it, and (in a room) two cells off it.
+        let span = |lo: f32, hi: f32, wide: bool| {
+            let (lo, hi) = (
+                (n as f32 * lo).floor() as usize,
+                (n as f32 * hi).ceil() as usize,
+            );
+            let mut cells: Vec<GridPos> = Vec::new();
+            for &p in &self.path[lo..hi.min(n)] {
+                let mut about = self.around_any(p);
+                if wide && self.room(p).is_some() {
+                    about.extend(self.around(p, 2));
+                }
+                for q in about {
+                    if !cells.contains(&q) {
+                        cells.push(q);
+                    }
+                }
+            }
+            cells
+        };
+        let spans = [
+            span(0.4, 0.7, false),
+            span(VIGNETTE_SPAN.0, VIGNETTE_SPAN.1, true),
+        ];
+        // The best place there is: right by a light and looked at face
+        // on; failing that, further into its pool; from along its wall;
+        // from a cell further off.
+        // (All of that left of the middle of its view, before any of
+        // it just right of the middle.)
+        let spans = &spans;
+        let tries = [false, true].into_iter().flat_map(|right| {
+            LOOSER
+                .into_iter()
+                .flat_map(move |loose| spans.iter().map(move |cells| (loose, cells, right)))
+        });
+        for (loose, cells, right) in tries {
+            let rate = |me: &Planner, c: &Cand| {
+                let at = c.at();
+                if !me.apart(at, GROUP_VIGNETTE) {
+                    return None;
+                }
+                // In a light: where it falls on the floor (in the haunted
+                // halls, whose moon falls in narrow shafts, within its
+                // reach), and of the nearest that does, how near.
+                let light = me
+                    .rig
+                    .iter()
+                    .filter(|f| {
+                        if me.theme == Theme::Haunted {
+                            me.map.in_sight(f.cell, cell_at(at))
+                                && flat(f.light_at()).distance(at) <= f.light.range * LIT_WITHIN
+                        } else {
+                            me.lights(f, at)
+                        }
+                    })
+                    .map(|f| flat(f.anchor()).distance(at))
+                    .filter(|d| loose.pool || *d <= VIGNETTE_NEAR)
+                    .min_by(f32::total_cmp)?;
+                let (view, ..) = me.vignette_look(c, loose, right)?;
+                Some(light + view)
+            };
+            let chiefs = self.ranked(chief, cells, Role::Vignette, &|c| rate(self, c));
+            for cand in chiefs.into_iter().take(6) {
+                let (mark, at, home) = (self.pieces.len(), cand.at(), cand.cell);
+                let light = self.light_on(at).map(Fixture::light_at);
+                let look = self.vignette_look(&cand, loose, right);
+                self.put(cand, chief, Role::Vignette, GROUP_VIGNETTE, light);
+                let cells = self.around(home, 1);
+                let mut lacking = false;
+                for part in &cast.vignette[1..] {
+                    let cand = self.best(part, &cells, Role::Vignette, &|c| {
+                        let far = c.at().distance(at);
+                        (far <= 0.9 && self.apart(c.at(), GROUP_VIGNETTE)).then_some(far)
+                    });
+                    match cand {
+                        Some(cand) => self.put(cand, part, Role::Vignette, GROUP_VIGNETTE, light),
+                        None => lacking |= part.needed,
+                    }
+                }
+                if lacking {
+                    self.pieces.truncate(mark);
+                    continue;
+                }
+                if let Some((_, cell, facing)) = look {
+                    self.views.push(Shot {
+                        name: "vignette",
+                        at: cell,
+                        facing,
+                    });
+                }
+                self.vignette_tier = LOOSER.iter().position(|l| *l == loose).unwrap_or(0) as u8;
+                return;
+            }
+        }
+    }
+
+    /// The tombs' vignette, where the floor has the place for it: a bowl
+    /// with a flower on the sill of a real niche (the bays') by the
+    /// middle of your way, in the light, seen face on as you come (a lit
+    /// niche before a dark one). Returns whether it was placed.
+    fn niche_vignette(&mut self) -> bool {
+        if self.theme != Theme::Tombs {
+            return false;
+        }
+        let n = self.path.len();
         let (lo, hi) = (
             (n as f32 * 0.4).floor() as usize,
             (n as f32 * 0.7).ceil() as usize,
         );
-        let mut cells: Vec<GridPos> = Vec::new();
-        for &p in &self.path[lo..hi.min(n)] {
-            for q in self.around_any(p) {
-                if !cells.contains(&q) {
-                    cells.push(q);
+        let span = &self.path[lo..hi.min(n)];
+        let mut best: Option<(f32, Cand, GridPos, Facing)> = None;
+        for r in self.bays.niches() {
+            if !span.iter().any(|&p| chebyshev(p, r.cell) <= 1) {
+                continue;
+            }
+            let Some(cand) = self.niche_cand(NICHE_BOWL, r) else {
+                continue;
+            };
+            let face = mid(r.cell) + dir2(r.dir) * 0.45;
+            if !self.free(&cand, Role::Vignette)
+                || !self.apart(cand.at(), GROUP_VIGNETTE)
+                || !self.lit(face)
+            {
+                continue;
+            }
+            let look = self
+                .looks
+                .iter()
+                .filter_map(|&(cell, facing)| {
+                    let (far, bearing) = sees(self.map, cell, facing, face)?;
+                    let cells = far - EYE_BACK;
+                    (facing == r.dir
+                        && cells <= HERO_FAR
+                        && (HERO_LEFT..=HERO_RIGHT).contains(&bearing))
+                    .then_some((cells + bearing.abs(), cell, facing))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            let Some((cost, cell, facing)) = look else {
+                continue;
+            };
+            let cost = cost
+                + if r.glow == depth::Glow::Warm {
+                    0.0
+                } else {
+                    1.0
+                };
+            if best.as_ref().is_none_or(|b| cost < b.0) {
+                best = Some((cost, cand, cell, facing));
+            }
+        }
+        let Some((_, cand, cell, facing)) = best else {
+            return false;
+        };
+        self.views.push(Shot {
+            name: "vignette",
+            at: cell,
+            facing,
+        });
+        self.put(cand, &PLAIN, Role::Vignette, GROUP_VIGNETTE, None);
+        true
+    }
+
+    /// The find: what was left by the floor's accent light, at the foot
+    /// of its wall either side of it, well away from the signature and
+    /// the vignette.
+    fn finds(&mut self) {
+        let Some(find) = &self.cast.find else {
+            return;
+        };
+        let accent = self
+            .rig
+            .iter()
+            .copied()
+            .find(|f| f.kind == find.by && f.role == rig::Role::Accent);
+        let Some(f) = accent else {
+            return;
+        };
+        let Mount::Wall(dir) = f.mount else {
+            return;
+        };
+        let (q, by) = (f.cell, flat(f.anchor()));
+        // In a room, or against the wall a dead end stops at: corridors
+        // hold nothing else that stands.
+        let cap = !self.walk(q + dir.left()) && !self.walk(q + dir.right());
+        if self.taken.cells.contains(&q)
+            || (self.room(q).is_none() && !cap)
+            || self.fern(q, dir)
+            || self
+                .pieces
+                .iter()
+                .any(|p| p.role == Role::Signature && p.at().distance(by) < FIND_APART + 0.5)
+        {
+            return;
+        }
+        for (part, along) in find.stands {
+            // Its own side of the light; the other, if that will not do.
+            for along in [*along, -*along] {
+                let slot = if along > 0.0 { 2 } else { -2 };
+                let cand = self
+                    .foot_cand(part.names[0], q, dir, slot, along)
+                    .filter(|c| self.free(c, Role::Find) && self.apart(c.at(), GROUP_FIND));
+                if let Some(cand) = cand {
+                    self.put(cand, part, Role::Find, GROUP_FIND, None);
+                    break;
                 }
             }
         }
-        let rate = |me: &Planner, c: &Cand| {
-            let at = c.at();
-            if !me.apart(at, GROUP_VIGNETTE) {
-                return None;
-            }
-            let light = me.pool_on(at)?;
-            // Deep in the light, and well seen as you come.
-            let (view, ..) = me.any_look(c)?;
-            Some(flat(light.light_at()).distance(at) / light.light.range * 2.0 + view)
-        };
-        let Some(cand) = self.best(chief, &cells, Role::Vignette, &|c| rate(self, c)) else {
+        if !self.pieces.iter().any(|p| p.role == Role::Find) {
             return;
-        };
-        let at = cand.at();
-        let home = cand.cell;
-        let light = self.pool_on(at).map(Fixture::light_at);
-        if let Some((_, cell, facing)) = self.any_look(&cand) {
-            self.views.push(Shot {
-                name: "vignette",
-                at: cell,
-                facing,
-            });
         }
-        self.put(cand, chief, Role::Vignette, GROUP_VIGNETTE, light);
-        let cells = self.around(home, 1);
-        for part in &cast.vignette[1..] {
-            let cand = self.best(part, &cells, Role::Vignette, &|c| {
-                let far = c.at().distance(at);
-                (far <= 0.9 && self.apart(c.at(), GROUP_VIGNETTE)).then_some(far)
+        if let Some(name) = find.lies {
+            let cand = self
+                .cands(name, Spot::Floor, &[q])
+                .into_iter()
+                .find(|c| c.wall == Some(dir) && self.free(c, Role::Find));
+            if let Some(cand) = cand {
+                self.put(cand, &PLAIN, Role::Find, GROUP_FIND, None);
+            }
+        }
+    }
+
+    /// What the stretches between the arrangements wear, a few a floor:
+    /// one thing on a lit wall of each long corridor of your way, at eye
+    /// height, on your left if it can be; a cobweb in an upper corner of
+    /// a lit dead end; in the tombs, a jar in a lit niche; in the ember
+    /// deep, one glowing seam in the floor of your way.
+    fn accents(&mut self) {
+        let cast = self.cast;
+        let mut count = 0u8;
+        // Clear of every arrangement, and well apart from each other and
+        // from the loose things.
+        let alone = |me: &Planner, at: Vec2| {
+            me.pieces.iter().all(|p| {
+                let apart = match p.role {
+                    Role::Row | Role::Start => 0.0,
+                    Role::Accent | Role::Loose => GROUPS_APART,
+                    _ => 2.0,
+                };
+                p.at().distance(at) >= apart
+            })
+        };
+        if let Some(part) = &cast.wall {
+            for (run, dir) in self.corridors() {
+                if count as usize >= MAX_ACCENTS {
+                    break;
+                }
+                // From the stretch's middle outward.
+                let mut order: Vec<(usize, GridPos)> = run.iter().copied().enumerate().collect();
+                order.sort_by_key(|&(k, _)| k.abs_diff(run.len() / 2));
+                let mut found = None;
+                'sides: for side in [dir.left(), dir.right()] {
+                    for &(_, q) in &order {
+                        found = self.best(part, &[q], Role::Accent, &|c| {
+                            (c.wall == Some(side) && self.in_reach(c.at()) && alone(self, c.at()))
+                                .then_some(0.0)
+                        });
+                        if found.is_some() {
+                            break 'sides;
+                        }
+                    }
+                }
+                if let Some(cand) = found {
+                    self.put(cand, part, Role::Accent, GROUP_ACCENT + count, None);
+                    count += 1;
+                }
+            }
+        }
+        if let Some(web) = cast.web {
+            let ends: Vec<GridPos> = self
+                .map
+                .positions()
+                .filter(|&q| {
+                    self.walk(q)
+                        && Facing::ALL
+                            .into_iter()
+                            .filter(|&f| self.walk(q + f))
+                            .count()
+                            == 1
+                })
+                .collect();
+            for q in ends {
+                if count as usize >= MAX_ACCENTS {
+                    break;
+                }
+                let cand = self.best(&web, &[q], Role::Accent, &|c| {
+                    (self.in_reach(c.at()) && alone(self, c.at())).then_some(0.0)
+                });
+                if let Some(cand) = cand {
+                    self.put(cand, &web, Role::Accent, GROUP_ACCENT + count, None);
+                    count += 1;
+                }
+            }
+        }
+        if self.theme == Theme::Tombs && !self.pieces.iter().any(|p| p.spot == Spot::Niche) {
+            // The niche your way comes to first that is lit and holds it.
+            let cand = self
+                .path
+                .iter()
+                .flat_map(|&p| {
+                    self.bays
+                        .niches()
+                        .filter(move |r| chebyshev(p, r.cell) <= 1)
+                })
+                .filter_map(|r| self.niche_cand(NICHE_JAR, r))
+                .find(|c| {
+                    let face = c.at() - dir2(c.wall.unwrap_or(Facing::North)) * 0.15;
+                    self.free(c, Role::Accent) && self.lit(face) && alone(self, c.at())
+                });
+            if let Some(cand) = cand {
+                self.put(cand, &PLAIN, Role::Accent, GROUP_ACCENT + count, None);
+                count += 1;
+            }
+        }
+        if let Some(seam) = &cast.seam {
+            let n = self.path.len();
+            let cells: Vec<GridPos> = self.path[n * 3 / 10..(n * 8 / 10).max(n * 3 / 10)].to_vec();
+            let middle = mid(self.path[n / 2]);
+            let cand = self.best(seam, &cells, Role::Accent, &|c| {
+                self.pieces
+                    .iter()
+                    .all(|p| {
+                        matches!(p.role, Role::Row | Role::Start)
+                            || p.at().distance(c.at()) >= GROUPS_APART
+                    })
+                    .then_some(c.at().distance(middle))
             });
             if let Some(cand) = cand {
-                self.put(cand, part, Role::Vignette, GROUP_VIGNETTE, light);
+                self.put(cand, seam, Role::Accent, GROUP_ACCENT + count, None);
             }
         }
     }
@@ -2271,51 +3142,239 @@ impl Planner<'_> {
                 (!dark && alone).then_some(self.roll(q, SALT_LOOSE + 1))
             });
             if let Some(cand) = cand {
-                let light = self.light_on(cand.at()).map(Fixture::light_at);
-                self.put(cand, part, Role::Loose, group, light);
+                self.put(cand, part, Role::Loose, group, None);
                 self.loose_count += 1;
                 next += 1;
             }
         }
     }
 
-    /// Thin out the fullest views until none holds more than
-    /// [`VIEW_MOST`] standing and hanging pieces of [`VIEW_GROUPS`]
-    /// arrangements: loose things go first, then a row's nearer pair,
-    /// then the hanger by the start, then a row. Never the signature or
-    /// the vignette.
+    /// Thin out the crowded views until none holds more than
+    /// [`VIEW_STANDING`] standing and [`VIEW_HANGING`] hanging pieces of
+    /// [`VIEW_GROUPS`] arrangements: loose things go first, then a row's
+    /// further piece, then the find, the hanger by the start, a row.
+    /// Never the signature or the vignette (which together are within
+    /// what a view may hold).
     fn thin(&mut self) {
+        let rank = |p: &Piece| match (p.role, p.pair) {
+            (Role::Loose, _) => 0,
+            (Role::Row, 1) => 1,
+            (Role::Find, _) => 2,
+            (Role::Start, _) => 3,
+            (Role::Row, _) => 4,
+            _ => 9,
+        };
         loop {
-            let worst = fullest(self.map, &self.pieces);
-            if worst.standing + worst.hanging <= VIEW_MOST && worst.groups <= VIEW_GROUPS {
-                return;
+            let mut drop = None;
+            'views: for cell in self
+                .map
+                .positions()
+                .filter(|&p| self.walk(p) && self.map.get(p) != Tile::StairsDown)
+            {
+                for facing in Facing::ALL {
+                    let view = count_view(self.map, &self.pieces, cell, facing);
+                    if !crowded(&view) {
+                        continue;
+                    }
+                    // Of what there is too much of.
+                    let (standing, hanging) =
+                        (view.standing > VIEW_STANDING, view.hanging > VIEW_HANGING);
+                    drop = self
+                        .pieces
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, p)| {
+                            p.upright()
+                                && rank(p) < 9
+                                && (!standing || !p.hangs())
+                                && (standing || !hanging || p.hangs())
+                                && sees(self.map, cell, facing, p.at()).is_some()
+                        })
+                        .min_by_key(|(i, p)| (rank(p), usize::MAX - i))
+                        .map(|(i, _)| i);
+                    if drop.is_some() {
+                        break 'views;
+                    }
+                }
             }
-            let rank = |p: &Piece| match (p.role, p.pair) {
-                (Role::Loose, _) => 0,
-                (Role::Row, 1) => 1,
-                (Role::Start, _) => 2,
-                (Role::Row, _) => 3,
-                _ => 9,
-            };
-            let drop = self
-                .pieces
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| {
-                    p.upright()
-                        && rank(p) < 9
-                        && sees(self.map, worst.at, worst.facing, p.at()).is_some()
-                })
-                .min_by_key(|(i, p)| (rank(p), usize::MAX - i))
-                .map(|(i, _)| i);
             let Some(i) = drop else {
-                return;
+                break;
             };
             self.pieces.remove(i);
         }
+        // A row thinned away is no row.
+        let pieces = &self.pieces;
+        self.rows
+            .retain(|&(_, _, group)| pieces.iter().any(|p| p.order.group == group));
+        let rows = &self.rows;
+        self.views.retain(|v| {
+            v.name != "row"
+                || rows
+                    .iter()
+                    .any(|&(from, dir, _)| (from, dir) == (v.at, v.facing))
+        });
+        if !self.views.iter().any(|v| v.name == "row")
+            && let Some(&(from, dir, _)) = self.rows.first()
+        {
+            self.views.push(Shot {
+                name: "row",
+                at: from,
+                facing: dir,
+            });
+        }
+    }
+
+    /// A view along the wall of a wide piece (one that stands off its
+    /// wall as a slab): from a cell or two to its side, looking past it.
+    fn wide_view(&mut self) {
+        let shot = self
+            .pieces
+            .iter()
+            .filter(|p| p.spot == Spot::Foot && p.size.x >= WIDE)
+            .find_map(|p| {
+                let wall = p.wall?;
+                [
+                    (2, wall.left()),
+                    (2, wall.right()),
+                    (1, wall.left()),
+                    (1, wall.right()),
+                ]
+                .into_iter()
+                .find_map(|(k, side)| {
+                    let at = (0..k).fold(p.cell, |q, _| q + side);
+                    let open = (0..=k).all(|n| self.walk((0..n).fold(p.cell, |q, _| q + side)));
+                    (open
+                        && !self.taken.cells.contains(&at)
+                        && sees(self.map, at, side.back(), p.at()).is_some())
+                    .then_some(Shot {
+                        name: "wide",
+                        at,
+                        facing: side.back(),
+                    })
+                })
+            });
+        self.views.extend(shot);
     }
 }
 
+/// How far the vignette's rules are loosened to find it a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Loose {
+    /// Anywhere in a light's pool, not only right by the light.
+    pool: bool,
+    /// Seen from along its wall too, if it is no sliver from there.
+    along: bool,
+    /// Seen from a cell further off.
+    far: bool,
+}
+
+/// The vignette's rules, strictest first.
+const LOOSER: [Loose; 4] = [
+    Loose {
+        pool: false,
+        along: false,
+        far: false,
+    },
+    Loose {
+        pool: true,
+        along: false,
+        far: false,
+    },
+    Loose {
+        pool: true,
+        along: true,
+        far: false,
+    },
+    Loose {
+        pool: true,
+        along: true,
+        far: true,
+    },
+];
+
+/// A piece that is only itself: lit, with no halo or glow.
+const PLAIN: Part = part(&[], &[]);
+/// What stands in the tombs' niches: a bowl with a flower (the vignette),
+/// or a jar; each with this much to spare at its sides and over its head.
+const NICHE_BOWL: &str = "offering_bowl_flower";
+const NICHE_JAR: &str = "canopic_jar";
+pub const NICHE_SPARE: f32 = 0.02;
+
+/// Whether `spot` is on or in a wall.
+fn on_wall(spot: Spot) -> bool {
+    matches!(spot, Spot::Face | Spot::Web | Spot::Drape | Spot::Niche)
+}
+
+/// How far `x` is outside `lo..=hi` (0 inside it).
+fn outside(x: f32, lo: f32, hi: f32) -> f32 {
+    (lo - x).max(x - hi).max(0.0)
+}
+
+/// The bearing of `p` from `eye`, looking toward `facing` (to the right
+/// positive).
+fn bearing(eye: Vec2, facing: Facing, p: Vec2) -> f32 {
+    let v = p - eye;
+    v.dot(dir2(facing.right())).atan2(v.dot(dir2(facing)))
+}
+
+/// Whether a piece at `spot` against `wall` is looked at face on by a
+/// view toward `facing`: toward its wall (a corner piece: either of its
+/// two), not along it.
+fn faced(spot: Spot, wall: Option<Facing>, facing: Facing) -> bool {
+    match (spot, wall) {
+        (Spot::Corner, Some(wall)) => facing == wall || facing == wall.right(),
+        (_, Some(wall)) => facing == wall,
+        (_, None) => true,
+    }
+}
+
+/// Whether the fixture `f` lights the floor at `p`: its cell sees it, it
+/// is within [`LIT_WITHIN`] of its reach, and under a light that shines
+/// in a cone, inside the cone where it meets the floor.
+pub fn lights(map: &Map, f: &Fixture, p: Vec2) -> bool {
+    let at = f.light_at();
+    if !map.in_sight(f.cell, cell_at(p)) || flat(at).distance(p) > f.light.range * LIT_WITHIN {
+        return false;
+    }
+    f.light.cone.is_none_or(|cone| {
+        (up(p, 0.0) - at).normalize_or_zero().dot(f.light_dir()) >= cone.outer.cos()
+    })
+}
+
+/// Whether a fixture of `rig` (with `flames`: one that burns, a torch,
+/// candles, a brazier or a lantern) is within `within` of `p`, in its
+/// sight.
+pub fn near_fixture(map: &Map, rig: &[Fixture], p: Vec2, within: f32, flames: bool) -> bool {
+    rig.iter().any(|f| {
+        let burns = matches!(
+            f.kind,
+            rig::Kind::WallTorch
+                | rig::Kind::Candles
+                | rig::Kind::Brazier
+                | rig::Kind::CeilingLantern
+        );
+        (burns || !flames)
+            && flat(f.anchor()).distance(p) <= within
+            && map.in_sight(f.cell, cell_at(p))
+    })
+}
+
+/// How far a shadow thrown across the floor from `at`, away from a light
+/// at `light`, runs before a wall stops it: at most [`SHADOW_MOST`].
+pub fn shadow_reach(map: &Map, at: Vec2, light: Vec3) -> f32 {
+    let away = at - flat(light);
+    if away.length() < 0.05 {
+        return 0.0;
+    }
+    let dir = away.normalize();
+    let step = 0.02;
+    let mut reach = 0.0;
+    while reach + step <= SHADOW_MOST + 1e-4 && map.is_walkable(cell_at(at + dir * (reach + step)))
+    {
+        reach += step;
+    }
+    reach
+}
 /// An upright prop, as the clearance rules look at it.
 #[derive(Clone, Copy, Debug)]
 pub struct Upright {
@@ -2488,8 +3547,8 @@ pub fn upright_clear(map: &Map, solids: &[Bounds], ribs: usize, u: &Upright) -> 
 /// Whether a floor decal about `c`, with half extents `half`, turned by
 /// `yaw`, lies wholly on open floor: every cell it touches is walkable,
 /// holds no panel, vent or damp patch and is not the stairs' or the cell
-/// before them, no fern stands on it, and no point of it is within
-/// [`FLOOR_CLEAR`] of a cell's middle.
+/// before them, no fern or brazier stands on it, and no point of it is
+/// within [`FLOOR_CLEAR`] of a cell's middle.
 pub fn floor_decal_clear(
     map: &Map,
     bays: &Bays,
@@ -2541,6 +3600,16 @@ pub fn floor_decal_clear(
         .ferns
         .iter()
         .all(|&(_, _, at)| to_rect(flat(at), c, half, yaw) > 0.2)
+        && taken
+            .corners
+            .iter()
+            .all(|&(q, dir)| to_rect(brazier_foot(q, dir), c, half, yaw) > rig::at::BRAZIER_WIDTH)
+}
+
+/// Where the brazier in the corner of `q` between its walls toward `dir`
+/// and `dir.right()` stands.
+pub fn brazier_foot(q: GridPos, dir: Facing) -> Vec2 {
+    mid(q) + (dir2(dir) + dir2(dir.right())) * rig::at::BRAZIER_INSET
 }
 
 #[cfg(test)]
@@ -2804,14 +3873,36 @@ mod tests {
                     Spot::Foot => {
                         let dir = p.wall.expect("a wall");
                         assert!(!map.is_walkable(p.cell + dir), "{name}");
-                        assert!(!taken.dressed.contains(&(p.cell, dir)), "{name}");
-                        if taken.lights.contains(&(p.cell, dir)) {
+                        // (A find stands by its light, whatever the wall
+                        // behind the light is faced with.)
+                        assert!(
+                            p.role == Role::Find || !taken.dressed.contains(&(p.cell, dir)),
+                            "{name}"
+                        );
+                        if taken.lights.contains(&(p.cell, dir)) && p.role == Role::Find {
+                            // A find stands beside the accent light, not
+                            // under it.
+                            let accent = case.rig.iter().any(|f| {
+                                f.cell == p.cell
+                                    && f.mount == Mount::Wall(dir)
+                                    && f.role == rig::Role::Accent
+                            });
+                            let beside = along.unwrap().abs() - p.size.x * 0.5;
+                            assert!(accent && beside >= 0.06, "{name}");
+                        } else if taken.lights.contains(&(p.cell, dir)) {
                             let sconce = case.rig.iter().any(|f| {
                                 f.cell == p.cell
                                     && f.mount == Mount::Wall(dir)
                                     && matches!(f.kind, rig::Kind::WallTorch | rig::Kind::Candles)
                             });
-                            assert!(sconce && p.size.y <= UNDER_SCONCE, "{name}");
+                            // Short, under a sconce; or a signature's
+                            // chief piece under the one it is set at.
+                            assert!(
+                                sconce
+                                    && (p.size.y <= UNDER_SCONCE
+                                        || (p.hero && p.size.y <= UNDER_HOST)),
+                                "{name}"
+                            );
                         }
                         assert!(
                             bays.wall_clear(p.cell, dir, along.unwrap(), p.size.x * 0.5),
@@ -2822,7 +3913,23 @@ mod tests {
                             "{name}"
                         );
                     }
-                    Spot::Face | Spot::Web => {
+                    Spot::Niche => {
+                        // In a real niche of the bays', with 0.02 to
+                        // spare at its sides and over its head, standing
+                        // on its sill inside the wall.
+                        let dir = p.wall.expect("a wall");
+                        let r = bays
+                            .niches()
+                            .find(|r| r.cell == p.cell && r.dir == dir)
+                            .unwrap_or_else(|| panic!("{name}: no niche"));
+                        assert!(p.size.x * 0.5 + NICHE_SPARE <= r.half + 1e-4, "{name}");
+                        assert!(p.size.y + NICHE_SPARE <= r.head - r.sill + 1e-4, "{name}");
+                        assert!((p.order.at.y - p.size.y * 0.5 - r.sill).abs() < 1e-4);
+                        let into = (p.at() - mid(p.cell)).dot(dir2(dir)) - 0.5;
+                        assert!(into > 0.0 && into < r.depth, "{name}");
+                        assert_eq!(p.order.form, Form::Decal, "{name}");
+                    }
+                    Spot::Face | Spot::Web | Spot::Drape => {
                         let dir = p.wall.expect("a wall");
                         assert!(!map.is_walkable(p.cell + dir), "{name}");
                         assert!(!taken.dressed.contains(&(p.cell, dir)), "{name}");
@@ -2897,6 +4004,32 @@ mod tests {
                         }
                     }
                 }
+                // Nothing that stands reaches a brazier, however it turns
+                // (a brazier is no solid of the bays'); nothing on the
+                // floor lies under one.
+                for &(q, dir) in &taken.corners {
+                    let foot = brazier_foot(q, dir);
+                    if p.upright() && !p.hangs() {
+                        let steps = (p.swing().min(PI) / (5.0 * PI / 180.0)).ceil() as i32;
+                        for k in -steps..=steps {
+                            let yaw = p.order.home
+                                + (k as f32 * 5.0 * PI / 180.0).clamp(-p.swing(), p.swing());
+                            for point in card_points(p.at(), p.size.x, yaw) {
+                                assert!(
+                                    point.distance(foot) >= rig::at::BRAZIER_WIDTH * 0.5 + 0.02,
+                                    "{name}: in the brazier at {foot}"
+                                );
+                            }
+                        }
+                    }
+                    if p.spot == Spot::Floor {
+                        let yaw = p.order.home + p.order.turn;
+                        assert!(
+                            to_rect(foot, p.at(), p.size * 0.5, yaw) > rig::at::BRAZIER_WIDTH,
+                            "{name}: under the brazier"
+                        );
+                    }
+                }
                 // Corridors hold nothing that stands, but in a corner or
                 // against the wall a dead end stops at.
                 let room = rig::rooms(map).iter().any(|r| r.contains(&p.cell));
@@ -2924,8 +4057,16 @@ mod tests {
                 "{name}"
             );
             assert!(count(&|p| p.hangs()) <= MAX_HANGING, "{name}");
+            assert!(count(&|p| p.on_wall()) <= MAX_WALL, "{name}");
+            // What the corridors and dead ends wear: a few things on
+            // their walls, and at most a jar in a niche and a seam in the
+            // floor besides.
             assert!(
-                count(&|p| matches!(p.spot, Spot::Face | Spot::Web)) <= MAX_WALL,
+                count(&|p| p.role == Role::Accent && p.spot != Spot::Floor) <= MAX_ACCENTS + 1,
+                "{name}"
+            );
+            assert!(
+                count(&|p| p.role == Role::Accent && p.spot == Spot::Floor) <= 1,
                 "{name}"
             );
             assert!(count(&|p| p.spot == Spot::Floor) <= MAX_FLOOR, "{name}");
@@ -2978,7 +4119,8 @@ mod tests {
             // apart (the rows and the hanger by the start frame them).
             for (i, a) in pieces.iter().enumerate() {
                 for b in &pieces[..i] {
-                    let frames = |p: &Piece| matches!(p.role, Role::Row | Role::Start);
+                    let frames =
+                        |p: &Piece| matches!(p.role, Role::Row | Role::Start | Role::Accent);
                     let loose = a.role == Role::Loose || b.role == Role::Loose;
                     if a.order.group != b.order.group && (loose || (!frames(a) && !frames(b))) {
                         assert!(
@@ -3015,75 +4157,187 @@ mod tests {
     #[test]
     fn what_matters_is_seen_from_your_way() {
         let n = cases().len();
-        let (mut signed, mut seen, mut vignettes, mut vignettes_seen) = (0, 0, 0, 0);
-        let (mut arrivals, mut framed, mut dim) = (0, 0, 0);
-        let mut by_theme = [[0usize; 6]; 6];
+        let (mut signed, mut seen, mut whole, mut vignettes, mut vignettes_seen) = (0, 0, 0, 0, 0);
+        let (mut arrivals, mut framed, mut dim, mut clear_of_blade) = (0, 0, 0, 0);
+        let (mut tiers, mut faced_on, mut middle) = ([0usize; 4], 0, 0);
+        let mut by_theme = [[0usize; 8]; 6];
         for case in cases() {
             let (floor, props) = (&case.floor, &case.props);
             let map = &floor.map;
             let path = path(floor);
             let looks = looks(floor, &path);
+            let cast = cast(case.theme);
             assert_eq!(path.first(), Some(&floor.start), "{}", case.name);
             assert_eq!(path.last(), Some(&floor.stairs), "{}", case.name);
+            let t = &mut by_theme[case.theme as usize];
             if let Some(hero) = props.pieces.iter().find(|p| p.hero) {
                 signed += 1;
                 assert_eq!(hero.role, Role::Signature);
+                assert_eq!(hero.order.class, Class::Hero, "{}", case.name);
                 // Seen: from a cell of your way, facing the way you walk,
-                // within three cells, left of the middle or in it.
-                let shown = looks.iter().any(|&(cell, facing)| {
+                // within two and a half cells, left of the middle or in
+                // it, its edge clear of the frame's.
+                let shows = |cell: GridPos, facing: Facing| {
                     sees(map, cell, facing, hero.at()).is_some_and(|(far, bearing)| {
-                        far <= HERO_FAR + EYE_BACK && (HERO_LEFT..=HERO_RIGHT).contains(&bearing)
+                        far <= HERO_FAR + EYE_BACK
+                            && (HERO_LEFT..=HERO_RIGHT).contains(&bearing)
+                            && bearing.abs() + (hero.size.x * 0.5 / far).atan()
+                                <= HALF_FRAME - HERO_EDGE + 1e-4
                     })
-                });
+                };
+                let shown = looks.iter().any(|&(cell, facing)| shows(cell, facing));
                 assert!(shown || !props.signature_seen, "{}", case.name);
                 seen += usize::from(props.signature_seen);
                 // A wide piece along a wall is seen face on.
                 if let (true, Some(view)) = (props.signature_seen, props.view("signature")) {
                     let wide = hero.spot == Spot::Foot && hero.size.x >= WIDE;
                     assert!(!wide || Some(view.facing) == hero.wall, "{}", case.name);
-                    let (far, bearing) =
-                        sees(map, view.at, view.facing, hero.at()).expect("in view");
-                    assert!(
-                        far <= HERO_FAR + EYE_BACK && (HERO_LEFT..=HERO_RIGHT).contains(&bearing),
-                        "{}",
-                        case.name
-                    );
+                    assert!(shows(view.at, view.facing), "{}", case.name);
                 }
                 // Its view shows it.
-                let view = props.view("signature");
-                assert_eq!(view.is_some(), shown || view.is_some(), "{}", case.name);
-                if let Some(view) = view {
+                if let Some(view) = props.view("signature") {
                     assert!(
                         sees(map, view.at, view.facing, hero.at()).is_some(),
                         "{}",
                         case.name
                     );
+                    // And all that stands with it, well inside the frame
+                    // and clear of your blade.
+                    for p in props
+                        .of(Role::Signature)
+                        .filter(|p| p.upright() && !p.hangs())
+                    {
+                        let (far, bearing) = sees(map, view.at, view.facing, p.at())
+                            .unwrap_or_else(|| panic!("{}: {p:?} is out of view", case.name));
+                        let half = (p.size.x * 0.5 / far).atan();
+                        assert!(
+                            bearing.abs() + half <= HALF_FRAME - COMPANY_EDGE + 1e-4,
+                            "{}: {p:?} at the frame's edge",
+                            case.name
+                        );
+                        assert!(
+                            p.hero || bearing <= BLADE_CLEAR || far >= HERO_FAR + EYE_BACK,
+                            "{}: {p:?} under the blade",
+                            case.name
+                        );
+                    }
                 }
+                // Whole: its small lit piece is by it (a stage whose
+                // signature has one), and its chief piece stands where
+                // a light falls or right by one, with nothing green
+                // within a cell.
+                let needed: Vec<&Part> = cast.signature.iter().filter(|p| p.needed).collect();
+                let has = needed.iter().all(|part| {
+                    props
+                        .of(Role::Signature)
+                        .any(|p| !p.hero && part.names.contains(&p.order.name))
+                });
+                let lit = case.rig.iter().any(|f| lights(map, f, hero.at()))
+                    || near_fixture(map, &case.rig, hero.at(), LIT_NEAR, false);
+                let green = case
+                    .taken
+                    .ferns
+                    .iter()
+                    .any(|&(_, _, at)| flat(at).distance(hero.at()) < 1.0)
+                    || case
+                        .taken
+                        .vines
+                        .iter()
+                        .any(|&(q, dir)| (mid(q) + dir2(dir) * 0.5).distance(hero.at()) < 1.0);
+                let is_whole = has && lit && !green;
+                whole += usize::from(is_whole);
+                t[6] += usize::from(is_whole);
             } else {
                 assert_eq!(props.of(Role::Signature).count(), 0, "{}", case.name);
             }
             let vignette: Vec<&Piece> = props.of(Role::Vignette).collect();
             if let Some(chief) = vignette.first() {
                 vignettes += 1;
-                let shown = looks
-                    .iter()
-                    .any(|&(cell, facing)| sees(map, cell, facing, chief.at()).is_some());
-                vignettes_seen += usize::from(shown);
-                // Half way along your way, at most a cell off it.
+                vignettes_seen += usize::from(props.view("vignette").is_some());
+                // By the middle of your way (at its widest, between a
+                // quarter and 85% of the way along it), at most a cell
+                // off it, or two in a room.
                 let at = path
                     .iter()
-                    .position(|&p| chebyshev(p, chief.cell) <= 1)
+                    .position(|&p| chebyshev(p, chief.cell) <= 2)
                     .expect("the vignette is by your way");
-                let (lo, hi) = (path.len() as f32 * 0.4 - 1.0, path.len() as f32 * 0.7 + 1.0);
+                let len = path.len() as f32;
+                let (lo, hi) = (len * VIGNETTE_SPAN.0 - 1.0, len * VIGNETTE_SPAN.1 + 1.0);
+                let rooms = rig::rooms(map);
                 let near = path.iter().enumerate().any(|(i, &p)| {
-                    chebyshev(p, chief.cell) <= 1 && (lo..=hi).contains(&(i as f32))
+                    let off = if rooms.iter().any(|r| r.contains(&p)) {
+                        2
+                    } else {
+                        1
+                    };
+                    chebyshev(p, chief.cell) <= off && (lo..=hi).contains(&(i as f32))
                 });
+                middle += usize::from(path.iter().enumerate().any(|(i, &p)| {
+                    chebyshev(p, chief.cell) <= 1
+                        && (len * 0.4 - 1.0..=len * 0.7 + 1.0).contains(&(i as f32))
+                }));
                 assert!(
                     near,
                     "{}: the vignette is at step {at} of {}",
                     case.name,
                     path.len()
                 );
+                // At a wall's foot, in a corner or in a niche; right by
+                // a light and in it.
+                assert!(
+                    matches!(chief.spot, Spot::Foot | Spot::Corner | Spot::Niche),
+                    "{}: {chief:?}",
+                    case.name
+                );
+                let loosened = props.vignette_loosened;
+                tiers[loosened as usize] += 1;
+                if chief.spot != Spot::Niche {
+                    // In a light (the haunted halls: within the reach of
+                    // one); at its strictest, right by it.
+                    let by = case.rig.iter().any(|f| {
+                        let lit = if case.theme == Theme::Haunted {
+                            map.in_sight(f.cell, cell_at(chief.at()))
+                                && flat(f.light_at()).distance(chief.at())
+                                    <= f.light.range * LIT_WITHIN
+                        } else {
+                            lights(map, f, chief.at())
+                        };
+                        lit && (loosened > 0
+                            || flat(f.anchor()).distance(chief.at()) <= VIGNETTE_NEAR + 1e-3)
+                    });
+                    assert!(by, "{}: {chief:?} is not by a light", case.name);
+                }
+                // Its view: from your way, near, never along its wall,
+                // all of it clear of the frame's edge, and not where
+                // your blade is (right of the middle and low).
+                let view = props.view("vignette").expect("the vignette's view");
+                assert!(looks.contains(&(view.at, view.facing)), "{}", case.name);
+                // Looked at face on; where the rules were loosened, from
+                // along its wall only if it turns far enough to be no
+                // sliver.
+                let face_on = faced(chief.spot, chief.wall, view.facing);
+                assert!(
+                    face_on || (loosened >= 2 && chief.swing() >= FOOT_SWINGS[1] - 1e-3),
+                    "{}: {chief:?} is seen along its wall",
+                    case.name
+                );
+                faced_on += usize::from(face_on);
+                let at = if chief.spot == Spot::Niche {
+                    mid(chief.cell) + dir2(chief.wall.expect("a wall")) * 0.45
+                } else {
+                    chief.at()
+                };
+                let (far, bearing) = sees(map, view.at, view.facing, at).expect("in view");
+                let most = HERO_FAR + if loosened >= 3 { 1.0 } else { 0.0 };
+                assert!(
+                    far <= most + EYE_BACK && (HERO_LEFT..=HERO_RIGHT).contains(&bearing),
+                    "{}: the vignette at {far}, {bearing}",
+                    case.name
+                );
+                clear_of_blade += usize::from(bearing <= 0.0);
+                t[7] += usize::from(bearing <= 0.0);
+            } else {
+                assert!(props.view("vignette").is_none(), "{}", case.name);
             }
             // The first view: a dark piece before a lit end, where the
             // line you arrive facing is three cells or more.
@@ -3092,23 +4346,25 @@ mod tests {
             while map.can_step((0..steps).fold(start, |p, _| p + facing), facing) {
                 steps += 1;
             }
-            // (A first view with no light in it gets no dark piece: there
-            // is nothing for it to stand against.)
+            // (A first view with no light far enough beyond where a
+            // hanger could hang gets none: there is nothing for it to
+            // stand against.)
             let lit = case.rig.iter().any(|f| {
-                sees(map, start, facing, flat(f.light_at())).is_some_and(|(far, _)| far > 2.0)
+                sees(map, start, facing, flat(f.light_at()))
+                    .is_some_and(|(far, _)| far >= 1.5 + EYE_BACK + DARK_BEFORE)
             });
             dim += usize::from(steps >= 3 && !lit);
             // (The tombs have no hanger slim enough to hang by a wall.)
-            if steps >= 3 && lit && !cast(case.theme).row_side.is_empty() {
+            if steps >= 3 && lit && !cast.row_side.is_empty() {
                 arrivals += 1;
                 let dark = props.pieces.iter().filter(|p| p.upright()).any(|p| {
-                    p.order.class == Class::Frame && sees(map, start, facing, p.at()).is_some()
+                    matches!(p.role, Role::Row | Role::Start)
+                        && sees(map, start, facing, p.at()).is_some()
                 });
                 framed += usize::from(dark);
-                by_theme[case.theme as usize][4] += 1;
-                by_theme[case.theme as usize][5] += usize::from(dark);
+                t[4] += 1;
+                t[5] += usize::from(dark);
             }
-            let t = &mut by_theme[case.theme as usize];
             t[0] += usize::from(props.pieces.iter().any(|p| p.hero));
             t[1] += usize::from(props.signature_seen);
             t[2] += usize::from(props.of(Role::Vignette).count() > 0);
@@ -3117,55 +4373,90 @@ mod tests {
         for theme in Theme::ALL {
             let t = by_theme[theme as usize];
             println!(
-                "{theme:?}: signature {}, seen {}, vignette {}, rows {}, first views {} of {}",
-                t[0], t[1], t[2], t[3], t[5], t[4]
+                "{theme:?}: signature {}, seen {}, whole {}, vignette {} ({} clear of the \
+                 blade), rows {}, first views {} of {}",
+                t[0], t[1], t[6], t[2], t[7], t[3], t[5], t[4]
             );
         }
         println!(
-            "signature on {signed} of {n}, seen on {seen}; vignette on {vignettes}, seen on              {vignettes_seen}; first views framed {framed} of {arrivals} ({dim} more have no \
-             light in view)"
+            "signature on {signed} of {n}, seen on {seen}, whole on {whole}; vignette on \
+             {vignettes}, seen on {vignettes_seen}, clear of the blade on {clear_of_blade}, \
+             face on {faced_on}, by the middle of your way {middle}, by how far loosened \
+             {tiers:?}; first views framed {framed} of \
+             {arrivals} ({dim} more have no light far enough in view)"
         );
         assert!(share(signed, n) >= 0.8, "signatures: {signed} of {n}");
         assert!(share(seen, n) >= 0.8, "signatures seen: {seen} of {n}");
+        assert!(share(whole, signed) >= 0.8, "whole: {whole} of {signed}");
         assert!(
             share(vignettes_seen, n) >= 0.7,
             "vignettes: {vignettes_seen} of {n}"
         );
         assert!(
-            share(framed, arrivals) >= 0.8,
+            share(clear_of_blade, vignettes) >= 0.9,
+            "vignettes clear of the blade: {clear_of_blade} of {vignettes}"
+        );
+        // (Fewer first views are framed than when a dark piece could hang
+        // right before its light: it now hangs near you, a cell and a
+        // half or more before a light, or not at all.)
+        assert!(
+            share(framed, arrivals) >= 0.5,
             "first views: {framed} of {arrivals}"
         );
     }
 
     #[test]
-    fn rows_are_dark_and_leave_the_chief_piece_in_view() {
-        let mut rows = 0;
+    fn rows_are_dark_shapes_near_you_before_a_far_light() {
+        let (mut rows, mut dark) = (0, 0);
         for case in cases() {
             let (props, map) = (&case.props, &case.floor.map);
             let hero = props.pieces.iter().find(|p| p.hero);
+            let by_fixture = |p: &Piece| near_fixture(map, &case.rig, p.at(), LIT_NEAR, false);
             for p in props
                 .pieces
                 .iter()
                 .filter(|p| p.role == Role::Row || p.role == Role::Start)
             {
                 rows += 1;
-                // Dark, and before a light: one lights where it stands or
-                // shows beyond it.
-                assert_eq!(p.order.class, Class::Frame, "{}: {p:?}", case.name);
+                // Dark, unless a light is right by it; and before a
+                // light.
+                assert!(p.upright(), "{}: {p:?}", case.name);
+                assert_eq!(
+                    p.order.class == Class::Frame,
+                    !by_fixture(p),
+                    "{}: {p:?}",
+                    case.name
+                );
+                dark += usize::from(p.order.class == Class::Frame);
+                assert!(p.order.shadow_from.is_some(), "{}: {p:?}", case.name);
+                // No dead lantern beside a flame.
                 assert!(
-                    p.order.shadow_from.is_some() || !p.upright(),
+                    p.order.name != "hanging_lantern"
+                        || !near_fixture(map, &case.rig, p.at(), LANTERN_APART, true),
                     "{}: {p:?}",
                     case.name
                 );
             }
-            // The hanger by the start hangs before a light in the first
-            // view.
+            // No piece anywhere is dark within a cell of a light.
+            for p in &props.pieces {
+                assert!(
+                    p.order.class != Class::Frame || !by_fixture(p),
+                    "{}: {p:?} is dark by a light",
+                    case.name
+                );
+            }
+            // The hanger by the start hangs near you in the first view,
+            // well before a light in it, clear of the interface.
             let (start, facing) = (case.floor.start, case.floor.start_facing);
             for p in props.of(Role::Start) {
-                let (near, _) = sees(map, start, facing, p.at()).expect("in the first view");
+                let (near, side) = sees(map, start, facing, p.at()).expect("in the first view");
                 let light = p.order.shadow_from.expect("a light");
                 let (far, _) = sees(map, start, facing, flat(light)).expect("its light too");
-                assert!(far > near, "{}: {p:?}", case.name);
+                assert!(far >= near + DARK_BEFORE - 1e-3, "{}: {p:?}", case.name);
+                let along = (p.at() - mid(start)).dot(dir2(facing));
+                assert!(along <= DARK_NEAR + 1e-3, "{}: {p:?}", case.name);
+                assert!(side.abs() <= FRAME_SIDE, "{}: {p:?}", case.name);
+                assert!(p.hangs(), "{}: {p:?}", case.name);
             }
             // A signature's dark pieces stand in its light's pool.
             for p in props.of(Role::Signature) {
@@ -3178,52 +4469,109 @@ mod tests {
                     );
                 }
             }
-            // A row stands before the light its line leads to...
             for &(from, dir, group) in &props.rows {
-                for p in props.pieces.iter().filter(|p| p.order.group == group) {
-                    let along = |at: Vec2| (at - mid(from)).dot(dir2(dir));
-                    let light = p.order.shadow_from.map_or(p.at(), flat);
-                    assert!(
-                        !p.upright() || along(light) > along(p.at()),
-                        "{}: {p:?} is not before its light",
-                        case.name
-                    );
-                }
-            }
-            // ...and never on the chief piece's side of its line within
-            // two cells of it.
-            for &(from, dir, group) in &props.rows {
-                let Some(hero) = hero else {
-                    break;
-                };
-                let eye = mid(from) - dir2(dir) * EYE_BACK;
-                let side = |p: Vec2| (p - eye).dot(dir2(dir.right())).signum();
-                for p in props.pieces.iter().filter(|p| p.order.group == group) {
-                    assert_eq!(p.role, Role::Row, "{}", case.name);
-                    assert!(
-                        p.at().distance(hero.at()) > 2.0 || side(p.at()) != side(hero.at()),
-                        "{}: {p:?} stands before the chief piece",
-                        case.name
-                    );
-                }
-            }
-            // Where a stage's rows are all of one hanger (chains, hooks,
-            // lamps), a row is one pair: four in a line are a curtain.
-            let cast = cast(case.theme);
-            let stands = cast.row_vertex.iter().any(|name| {
-                prop_view::art(cast.place, name).is_some_and(|a| a.kind == Kind::Standing)
-            });
-            for &(_, _, group) in &props.rows {
-                let pieces = props
+                let pieces: Vec<&Piece> = props
                     .pieces
                     .iter()
-                    .filter(|p| p.order.group == group && p.upright())
-                    .count();
+                    .filter(|p| p.order.group == group)
+                    .collect();
+                assert!(!pieces.is_empty(), "{}: an empty row", case.name);
+                let eye = mid(from) - dir2(dir) * EYE_BACK;
+                let along = |at: Vec2| (at - mid(from)).dot(dir2(dir));
+                let right = |at: Vec2| (at - eye).dot(dir2(dir.right())) > 0.0;
+                for p in &pieces {
+                    assert_eq!(p.role, Role::Row, "{}", case.name);
+                    // Near you, at least a cell and a half before the
+                    // light the line leads to, clear of the interface.
+                    let light = flat(p.order.shadow_from.expect("a light"));
+                    assert!(
+                        along(light) >= along(p.at()) + DARK_BEFORE - 1e-3,
+                        "{}: {p:?} is not well before its light",
+                        case.name
+                    );
+                    assert!(along(p.at()) <= DARK_NEAR + 1e-3, "{}: {p:?}", case.name);
+                    assert!(
+                        bearing(eye, dir, p.at()).abs() <= FRAME_SIDE,
+                        "{}: {p:?}",
+                        case.name
+                    );
+                    // So near you, nothing stands on the right: your
+                    // blade is there.
+                    assert!(
+                        p.hangs() || !right(p.at()) || along(p.at()) > 2.0,
+                        "{}: {p:?} stands under the blade",
+                        case.name
+                    );
+                    // Never on the chief piece's side of its line within
+                    // two cells of it.
+                    if let Some(hero) = hero {
+                        let side = |at: Vec2| (at - eye).dot(dir2(dir.right())).signum();
+                        assert!(
+                            p.at().distance(hero.at()) > 2.0 || side(p.at()) != side(hero.at()),
+                            "{}: {p:?} stands before the chief piece",
+                            case.name
+                        );
+                    }
+                }
+                // One piece, or two: never side by side, one on each
+                // side of the line.
                 assert!(
-                    stands || pieces <= 2,
-                    "{}: {pieces} hangers in a row",
+                    pieces.len() <= 2,
+                    "{}: {} in a row",
+                    case.name,
+                    pieces.len()
+                );
+                if let [a, b] = pieces[..] {
+                    assert!(
+                        (along(a.at()) - along(b.at())).abs() > 0.9,
+                        "{}: a pair side by side",
+                        case.name
+                    );
+                    assert_ne!(right(a.at()), right(b.at()), "{}", case.name);
+                }
+                // Its view is from the line's start.
+                let view = props.view("row").expect("a row's view");
+                assert!(
+                    props
+                        .rows
+                        .iter()
+                        .any(|&(f, d, _)| (f, d) == (view.at, view.facing)),
+                    "{}",
                     case.name
                 );
+                // No tall narrow dark thing stands alone by the line's
+                // lit end: it would read as someone waiting there.
+                let mut end = from;
+                while map.can_step(end, dir) {
+                    end = end + dir;
+                }
+                for p in props.pieces.iter().filter(|p| {
+                    p.upright()
+                        && !p.hangs()
+                        && p.order.class == Class::Frame
+                        && p.size.y > FIGURE.0
+                        && p.size.x < FIGURE.1
+                        && p.at().distance(mid(end)) <= 1.5
+                }) {
+                    let company = props.pieces.iter().any(|q| {
+                        q.upright()
+                            && !q.hangs()
+                            && q.at() != p.at()
+                            && q.at().distance(p.at()) <= 1.1
+                    });
+                    assert!(company, "{}: {p:?} stands alone by a row's end", case.name);
+                }
+            }
+            // The shard stands only against the columns.
+            for p in props
+                .pieces
+                .iter()
+                .filter(|p| p.order.name == "obsidian_shard")
+            {
+                let columns = props.pieces.iter().any(|q| {
+                    q.order.name == "basalt_columns" && q.at().distance(p.at()) <= 1.1 + 1e-3
+                });
+                assert!(columns, "{}: {p:?} stands alone", case.name);
             }
             // No chandelier hangs on a line that holds a candelabra row,
             // nor over a corner of a cell of your way.
@@ -3255,7 +4603,171 @@ mod tests {
                 }
             }
         }
+        println!("{rows} row pieces and start hangers, {dark} of them dark");
         assert!(rows > cases().len() / 2, "{rows} row pieces in all");
+        assert!(dark * 10 >= rows * 7, "{dark} of {rows} are dark");
+    }
+
+    #[test]
+    fn what_stands_throws_a_shadow_that_stays_on_open_floor() {
+        let (mut thrown, mut standing) = (0, 0);
+        for case in cases() {
+            let map = &case.floor.map;
+            for p in &case.props.pieces {
+                let art = prop_view::art(p.order.place, p.order.name).expect("its art");
+                let shadow = prop_view::thrown(&p.order, art);
+                let lit = matches!(
+                    p.role,
+                    Role::Signature | Role::Row | Role::Start | Role::Vignette
+                ) && p.upright()
+                    && !p.hangs();
+                standing += usize::from(lit);
+                let Some(shadow) = shadow else {
+                    continue;
+                };
+                thrown += 1;
+                // Only what stands in an arrangement or a row throws one,
+                // away from its own light.
+                assert!(lit, "{}: {p:?} throws a shadow", case.name);
+                let light = flat(p.order.shadow_from.expect("its light"));
+                let reach = shadow.tip - shadow.foot;
+                assert!(reach.length() <= SHADOW_MOST + 1e-4, "{}: {p:?}", case.name);
+                assert!(
+                    reach.dot(shadow.foot - light) > 0.0,
+                    "{}: {p:?} throws its shadow at its light",
+                    case.name
+                );
+                // It never crosses a wall: from foot to tip the floor is
+                // open.
+                for k in 0..=20 {
+                    let at = shadow.foot + reach * (k as f32 / 20.0);
+                    assert!(
+                        map.is_walkable(cell_at(at)),
+                        "{}: {p:?} throws its shadow through a wall",
+                        case.name
+                    );
+                }
+            }
+        }
+        println!("{thrown} thrown shadows from {standing} standing pieces");
+        assert!(
+            thrown * 2 >= standing,
+            "{thrown} of {standing} throw a shadow"
+        );
+    }
+
+    #[test]
+    fn finds_and_what_the_corridors_wear_keep_their_places() {
+        let (mut finds, mut accents, mut niches, mut bowls, mut on_walls) = (0, 0, 0, 0, 0);
+        let mut on_way = 0;
+        for case in cases() {
+            let (map, props) = (&case.floor.map, &case.props);
+            let rooms = rig::rooms(map);
+            let lit = |at: Vec2| case.rig.iter().any(|f| lights(map, f, at));
+            let reached = |at: Vec2| {
+                case.rig.iter().any(|f| {
+                    map.in_sight(f.cell, cell_at(at))
+                        && flat(f.light_at()).distance(at) <= f.light.range * LIT_WITHIN
+                })
+            };
+            let way = path(&case.floor);
+            // A find stands by the floor's accent light, and never within
+            // three cells of the signature.
+            let found: Vec<&Piece> = props.of(Role::Find).collect();
+            finds += usize::from(!found.is_empty());
+            for p in &found {
+                let accent = case
+                    .rig
+                    .iter()
+                    .find(|f| f.role == rig::Role::Accent && f.cell == p.cell)
+                    .unwrap_or_else(|| panic!("{}: {p:?} is by no accent", case.name));
+                assert!(
+                    flat(accent.anchor()).distance(p.at()) <= 0.7,
+                    "{}",
+                    case.name
+                );
+                for s in props.of(Role::Signature) {
+                    assert!(
+                        s.at().distance(p.at()) >= FIND_APART,
+                        "{}: {p:?} is by the signature",
+                        case.name
+                    );
+                }
+                assert_ne!(p.order.class, Class::Frame, "{}: {p:?}", case.name);
+            }
+            for p in props.of(Role::Accent) {
+                accents += 1;
+                let name = format!("{}: {p:?}", case.name);
+                match p.spot {
+                    // On a wall of a long corridor, within a light's
+                    // reach.
+                    Spot::Face | Spot::Drape => {
+                        assert!(!rooms.iter().any(|r| r.contains(&p.cell)), "{name}");
+                        let run = |d: Facing| {
+                            let (mut q, mut n) = (p.cell, 0);
+                            while map.can_step(q, d) && !rooms.iter().any(|r| r.contains(&(q + d)))
+                            {
+                                q = q + d;
+                                n += 1;
+                            }
+                            n
+                        };
+                        let wall = p.wall.expect("a wall");
+                        assert!(run(wall.left()) + run(wall.right()) >= 2, "{name}");
+                        assert!(reached(p.at()), "{name}");
+                        on_walls += 1;
+                        on_way += usize::from(way.contains(&p.cell));
+                    }
+                    // In an upper corner of a lit dead end.
+                    Spot::Web => {
+                        let open = Facing::ALL
+                            .into_iter()
+                            .filter(|&f| map.is_walkable(p.cell + f))
+                            .count();
+                        assert_eq!(open, 1, "{name}");
+                        assert!(reached(p.at()), "{name}");
+                    }
+                    // A jar in a lit niche by your way.
+                    Spot::Niche => {
+                        assert_eq!(p.order.name, NICHE_JAR, "{name}");
+                        assert!(way.iter().any(|&c| chebyshev(c, p.cell) <= 1), "{name}");
+                        niches += 1;
+                    }
+                    // A glowing seam in the floor of your way.
+                    Spot::Floor => {
+                        assert!(p.order.glow > 0.0, "{name}");
+                        assert!(way.iter().any(|&c| chebyshev(c, p.cell) <= 1), "{name}");
+                    }
+                    _ => panic!("{name}: an accent at {:?}", p.spot),
+                }
+            }
+            bowls += props
+                .of(Role::Vignette)
+                .filter(|p| p.spot == Spot::Niche)
+                .count();
+            // Whatever is painted dark (all that hangs) or drawn dark has
+            // a light behind it or on it: a row's piece and the start's
+            // hanger the light of their line; a signature's its host; on
+            // a wall, a lit face; anything else stands in the light.
+            for p in &props.pieces {
+                let art = prop_view::art(p.order.place, p.order.name).expect("its art");
+                if art.kind != Kind::Hanging && p.order.class != Class::Frame {
+                    continue;
+                }
+                let ok = match p.role {
+                    _ if !p.upright() => reached(p.at()),
+                    Role::Row | Role::Start | Role::Signature => p.order.shadow_from.is_some(),
+                    _ => lit(p.at()),
+                };
+                assert!(ok, "{}: {p:?} is dark with no light by it", case.name);
+            }
+        }
+        println!(
+            "finds on {finds} floors; {accents} accents ({on_walls} on corridor walls, {on_way} \
+             of them on your way; {niches} jars in niches); {bowls} bowls in niches"
+        );
+        assert!(finds >= 40, "{finds} finds");
+        assert!(on_walls >= 80, "{on_walls} things on corridor walls");
     }
 
     #[test]
@@ -3271,7 +4783,11 @@ mod tests {
                 .iter()
                 .chain(cast.vignette)
                 .chain(cast.loose)
-                .chain([&cast.start]);
+                .chain([&cast.start])
+                .chain(&cast.wall)
+                .chain(&cast.web)
+                .chain(&cast.seam)
+                .chain(cast.find.iter().flat_map(|f| f.stands.iter().map(|s| &s.0)));
             for part in parts {
                 assert!(!part.names.is_empty() && !part.spots.is_empty());
                 for name in part.names {
@@ -3288,7 +4804,8 @@ mod tests {
                         }
                         Spot::Foot => a.kind == Kind::Standing && w <= FOOT_MOST,
                         Spot::Face => a.kind == Kind::Wall,
-                        Spot::Web => a.kind == Kind::Hanging,
+                        Spot::Web | Spot::Drape => a.kind == Kind::Hanging,
+                        Spot::Niche => a.kind == Kind::Standing,
                         Spot::Hang => a.kind == Kind::Hanging && w <= SIDE_HANG_MOST,
                         Spot::Floor => a.kind == Kind::Floor,
                     });
@@ -3308,9 +4825,6 @@ mod tests {
                     a.kind == Kind::Hanging && a.size[0] <= SIDE_HANG_MOST,
                     "{name}"
                 );
-            }
-            if let Some(name) = cast.row_face {
-                assert_eq!(art(name).kind, Kind::Wall);
             }
         }
         // As placed: corner cards 0.35 or under, flats across a corner
@@ -3341,7 +4855,7 @@ mod tests {
                     }
                     (Spot::Foot, form) => assert!(w < WIDE && form == Form::Flat, "{name}"),
                     (Spot::Hang, _) => assert!(w <= SIDE_HANG_MOST && p.hangs(), "{name}"),
-                    (Spot::Face | Spot::Web | Spot::Floor, form) => {
+                    (Spot::Face | Spot::Web | Spot::Floor | Spot::Drape | Spot::Niche, form) => {
                         assert_eq!(form, Form::Decal, "{name}")
                     }
                 }
@@ -3361,8 +4875,13 @@ mod tests {
         for case in cases() {
             let view = fullest(&case.floor.map, &case.props.pieces);
             assert_eq!(view, case.props.fullest, "{}", case.name);
+            // Five standing and three hanging pieces of two arrangements,
+            // within five cells in sight: no view holds more.
+            assert!(!crowded(&view), "{}: {view:?}", case.name);
             assert!(
-                view.standing + view.hanging <= VIEW_MOST && view.groups <= VIEW_GROUPS,
+                view.standing <= VIEW_STANDING
+                    && view.hanging <= VIEW_HANGING
+                    && view.groups <= VIEW_GROUPS,
                 "{}: {view:?}",
                 case.name
             );
