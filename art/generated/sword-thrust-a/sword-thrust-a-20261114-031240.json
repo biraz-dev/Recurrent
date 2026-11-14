@@ -1,0 +1,67 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T03:13:07+00:00",
+ "api_created": 1794625960,
+ "request_id": "req_ca7d5af7f16642eb9c2b6b8993e01acd",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "response_id": "resp_02c19df33d7e0907006af7d1a8d70c87d18c8e12a91706c82d",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1280x960",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A first-person weapon overlay: the viewer's own right hand holding a plain sword, seen through the viewer's own eyes, on a transparent background.\n\nThe attached images are our own first-person sword overlays: a 4:3 screen with the arm entering from the lower right. Paint the same sword, hand and sleeve in the new pose described below: the same narrow, straight, plain steel blade, the short straight steel crossguard, the dark brown leather grip, the small rounded steel pommel, the bare tan right hand and the plain charcoal wool sleeve; the same painting style, pixel scale, thin dark outline, lighting and sword size as the attached frames. One sword only, its blade straight and true.\n\nFraming: the whole canvas is one 4:3 screen, and anything outside it is simply cut off by the canvas edge. The viewer's right forearm, in the charcoal wool sleeve, always enters from the lower right or the bottom edge. The bare right hand grips the sword in a firm fist, all five fingers closed around the grip. Nothing else in the frame: no scenery, no floor, no cast shadow, no second hand, no border.\n\nPose, a thrust drawn back, ready to stab: the fist is low at the right, about 82% across and 86% down the screen, pulled back close to the body, and the forearm enters from the bottom right corner. The sword points forward, into the screen toward its centre: the blade is foreshortened, running from the crossguard just above the fist toward the point at about 62% across and 56% down, so it looks shorter than at rest and narrows quickly to the point. The crossguard is seen at an angle, as a short bar across the base of the blade; the pommel is hidden behind the fist. The left half of the screen is empty.\n\nOne light, upper left. The steel catches it along its upper-left edge in a pale, slightly cool highlight. Shadows turn toward a cool slate blue; deepest darks low in colour. One small accent: the warm brown leather of the grip. About 32 colours. Clean clustered pixels with the same thin dark outline as the attached frames. A held pose, no motion streaks, no blur, no glow, no sparkle. No text.",
+ "references": [
+  {
+   "path": "art/kits/first-person-sword-v02/frames/sword_v02_00_idle.png",
+   "sha256": "f074a91e229ca3e27430d8e5ddc28a75d58564ec607bcbfea037155548c432e7",
+   "size": [
+    320,
+    240
+   ]
+  },
+  {
+   "path": "art/kits/first-person-sword-v02/frames/sword_v02_10_settle.png",
+   "sha256": "029eea7bb9822a9e57affc9c7e1b6a5ee41a1df691ddff61a56258f7fc49cc90",
+   "size": [
+    320,
+    240
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/sword-thrust-a/sword-thrust-a-20261114-031240-1.png",
+   "sha256": "0d631455e4e4e5351f727c942af8699d89457c2e684a25e63d0ebf87b346bc8b",
+   "size": [
+    1280,
+    960
+   ],
+   "revised_prompt": "Low-resolution hand-painted pixel art, transparent background, 4:3 canvas. First-person weapon overlay: the viewer's own right hand holding a plain sword, seen from the viewer's eyes. Match the provided reference style: same narrow straight plain steel blade, short straight steel crossguard, dark brown leather grip, small rounded steel pommel mostly hidden by the fist, bare tan right hand, plain charcoal wool sleeve. Clean clustered pixels, thin dark outline, about 32 colors, same sword size and lighting as reference frames. Pose: thrust drawn back and ready to stab; fist low at the right around 82% across and 86% down, pulled back close to the body, forearm entering from the bottom-right corner. Sword points forward into the screen toward center; blade foreshortened, running from the crossguard just above the fist toward a point around 62% across and 56% down, making it look shorter than at rest. Crossguard seen at an angle as a short bar across base of blade. Left half of screen empty. One light from upper left: pale cool highlight on upper-left edge of steel, shadows in cool slate blue, deep darks low in color. Held pose, no motion streaks, no blur, no glow, no sparkle, no scenery, no floor, no cast shadow, no second hand, no border, no text."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 2772,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cached_tokens": 0
+  },
+  "output_tokens": 300,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 3072
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 26.9
+}

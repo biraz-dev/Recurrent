@@ -1,0 +1,67 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T03:16:42+00:00",
+ "api_created": 1794626170,
+ "request_id": "req_749909350c3f4a7c886b94132c986f08",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "response_id": "resp_07d5ee008b122aa4006af7d27a4dfc87d1b9a7747c7c0a4cf4",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1280x960",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A first-person weapon overlay: the viewer's own two hands with a hunting bow, seen through the viewer's own eyes, on a transparent background.\n\nThe attached images are our own first-person weapon overlays: a 4:3 screen with the right arm entering from the lower right. Keep exactly their bare hands, plain charcoal wool sleeves, painting style, pixel scale, thin dark outline and lighting.\n\nThe bow: a plain hunting self bow of pale ash wood, one long stave with a dark leather-wrapped grip at its middle, its limbs tapering to small plain tips, strung with a thin, pale, waxed gut string. The arrow: a straight, pale wooden shaft with a small dark iron head and three short red-brown feathers at the nock.\n\nFraming: the whole canvas is one 4:3 screen, and anything outside it is simply cut off by the canvas edge. The left hand holds the bow at its grip, its forearm in a charcoal sleeve entering from the bottom edge; the right hand works the string, its forearm in a charcoal sleeve entering from the lower right. Both hands are bare, with five fingers each. Nothing else in the frame: no scenery, no floor, no cast shadow, no quiver, no border.\n\nPose, the moment after the release (the first attached image shows the same bow and hands before the draw): the arrow is gone. The left fist still holds the bow upright at its grip, a little left of the screen centre and low, about 40% across and 68% down; the bow is straight again and the string is back at rest, straight and close to the stave. The right hand has sprung open and back toward the viewer, low at the right, about 84% across and 86% down, its fingers spread and relaxed, partly cut off by the bottom right corner. No arrow anywhere in the frame. The upper right of the screen is empty.\n\nOne light, upper left. The ash wood catches it along the upper-left edges of the limbs in a pale straw highlight. Shadows turn toward a warm umber; deepest darks low in colour. One small accent: the red-brown fletching of the arrow. About 32 colours. Clean clustered pixels with the same thin dark outline as the attached images. A held pose, no motion streaks, no blur, no glow, no sparkle. No text.",
+ "references": [
+  {
+   "path": "art/generated/bow-raised/bow-raised-20261114-031414-1.png",
+   "sha256": "033a791d323a476da7a36f116f36b5485ef2672c9ad20f40c148088b211dc4c2",
+   "size": [
+    1280,
+    960
+   ]
+  },
+  {
+   "path": "art/kits/first-person-sword-v02/frames/sword_v02_00_idle.png",
+   "sha256": "f074a91e229ca3e27430d8e5ddc28a75d58564ec607bcbfea037155548c432e7",
+   "size": [
+    320,
+    240
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/bow-release/bow-release-20261114-031609-1.png",
+   "sha256": "aaaf7c9b385e38698affc58de2d1684c7a4b53cc4e6459127f78dce49fd8988c",
+   "size": [
+    1280,
+    960
+   ],
+   "revised_prompt": "Low-resolution hand-painted pixel art, first-person weapon overlay, transparent background, 4:3 canvas. Match the attached reference style exactly: bare hands, plain charcoal wool sleeves, thin dark outline, clustered pixels, low-resolution painterly pixel art, same lighting and scale. Scene contains only the weapon and two hands, nothing else.\n\nPost-release pose: no arrow present anywhere. The left hand holds a plain hunting self bow upright at the grip, slightly left of center and low on the screen, about 40% across and 68% down. Left forearm enters from the bottom edge in a charcoal sleeve. The bow is a single pale ash wood stave with a dark leather-wrapped grip at the middle, limbs tapering to small plain tips, string slack/resting straight and close to the stave. Upper-left light creates pale straw highlights on upper-left edges, with warm umber shadows and deepest darks low in color. \n\nThe right hand is open and relaxed, sprung back toward the viewer, low on the right about 84% across and 86% down, partly cut off by the bottom-right corner. Right forearm enters from the lower right in a charcoal sleeve. Five fingers on each hand, natural anatomy, no gloves. Upper right of the screen is empty. Held pose, no motion streaks, no blur, no glow, no sparkle, no text, no border, no scenery, no floor, no cast shadow, no quiver.\n\nApproximately 32 colors, clean clustered pixels, crisp silhouette, same visual language as the references."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 4175,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cached_tokens": 0
+  },
+  "output_tokens": 341,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 4516
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 32.9
+}

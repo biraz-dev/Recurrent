@@ -1,0 +1,67 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T03:21:53+00:00",
+ "api_created": 1794626468,
+ "request_id": "req_e8c0b8f2129c4e20bcd7bb3b69371d23",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "response_id": "resp_0ad1d9e62144816c006af7d3a4453087d18876f22011e2746d",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1280x960",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A first-person weapon overlay: the viewer's own two hands with a hunting bow, seen through the viewer's own eyes, on a transparent background.\n\nThe attached images are our own first-person weapon overlays: a 4:3 screen with the right arm entering from the lower right. Keep exactly their bare hands, plain charcoal wool sleeves, painting style, pixel scale, thin dark outline and lighting.\n\nThe bow: a plain hunting self bow of pale ash wood, one long stave with a dark leather-wrapped grip at its middle, its limbs tapering to small plain tips, strung with a thin, pale, waxed gut string. The arrow: a straight, pale wooden shaft with a small dark iron head and three short red-brown feathers at the nock.\n\nFraming: the whole canvas is one 4:3 screen, and anything outside it is simply cut off by the canvas edge. The left hand holds the bow at its grip, its forearm in a charcoal sleeve entering from the bottom edge; the right hand works the string, its forearm in a charcoal sleeve entering from the lower right. Both hands are bare, with five fingers each. Nothing else in the frame: no scenery, no floor, no cast shadow, no quiver, no border.\n\nPose, the bow raised with an arrow nocked, not yet drawn (the first attached image shows the same bow, arrow and hands a moment later, at full draw): the left fist holds the bow upright at its grip, a little left of the screen centre and low, about 40% across and 68% down, the bow the same size as in the first image, its upper tip near the top of the screen and its lower limb running off the bottom edge. The string is straight, at rest, close to the stave. The arrow lies across the top of the left fist on the right side of the bow, pointing forward into the screen toward the centre, its iron head just past the bow, as in the first image; it is short in view because it points away. Its feathered nock sits on the string just right of the bow, pinched between the thumb and first two fingers of the right hand, which is close beside the bow, low, about 54% across and 84% down; the right forearm enters from the lower right corner. The upper right of the screen is empty.\n\nOne light, upper left. The ash wood catches it along the upper-left edges of the limbs in a pale straw highlight. Shadows turn toward a warm umber; deepest darks low in colour. One small accent: the red-brown fletching of the arrow. About 32 colours. Clean clustered pixels with the same thin dark outline as the attached images. A held pose, no motion streaks, no blur, no glow, no sparkle. No text.",
+ "references": [
+  {
+   "path": "art/generated/bow-draw/bow-draw-20261114-031609-1.png",
+   "sha256": "8b474e77b6e9aa1fb257041d562aec315d3d6c6fc17570912e2e9ec8f6011c81",
+   "size": [
+    1280,
+    960
+   ]
+  },
+  {
+   "path": "art/kits/first-person-sword-v02/frames/sword_v02_00_idle.png",
+   "sha256": "f074a91e229ca3e27430d8e5ddc28a75d58564ec607bcbfea037155548c432e7",
+   "size": [
+    320,
+    240
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/bow-raised-2/bow-raised-2-20261114-032107-1.png",
+   "sha256": "97376d5a5554dc734777aa03b9190d452dcabf1d74d53cb84b4188dee8b10db4",
+   "size": [
+    1280,
+    960
+   ],
+   "revised_prompt": "Create a low-resolution hand-painted pixel art first-person weapon overlay on a transparent background, matching the attached reference images\u2019 style: 4:3 composition, clean clustered pixels, thin dark outline, bare hands, plain charcoal wool sleeves, same lighting and pixel scale, no scenery, no floor, no border, no text, no cast shadow, no glow, no motion blur.\n\nScene: the viewer sees their own two hands holding a hunting bow and nocked arrow, from first-person perspective. Keep the pose as a held, not-yet-drawn state. The left hand grips the bow upright at its grip, positioned a little left of screen center and low; its forearm in a charcoal sleeve enters from the bottom edge. The right hand is close beside the bow, low near the lower-right area, with its forearm entering from the lower right corner, pinching the arrow\u2019s feathered nock against the string. Both hands are bare, with five fingers each.\n\nBow: a plain hunting self bow made of pale ash wood, one long stave with a dark leather-wrapped grip at the middle, limbs tapering to small plain tips, strung with a thin pale waxed gut string. The bow is raised upright; the upper tip reaches near the top of the screen and the lower limb runs off the bottom edge.\n\nArrow: a straight pale wooden shaft with a small dark iron head and three short red-brown feathers at the nock. The arrow lies across the top of the left fist on the right side of the bow, pointing forward into the screen toward the center, with its iron head just past the bow, short in view because it points away. The nock sits on the string just right of the bow, held by the right hand. The upper right of the screen should remain empty.\n\nLighting: one light from upper left. Ash wood catches pale straw highlights along upper-left edges; shadows turn warm umber; deepest darks low in color. Use about 32 colors total. Preserve the same thin dark outline and held-pose look as the references."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 4373,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cached_tokens": 0
+  },
+  "output_tokens": 448,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 4821
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 46.1
+}

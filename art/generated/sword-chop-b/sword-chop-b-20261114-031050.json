@@ -1,0 +1,67 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T03:11:22+00:00",
+ "api_created": 1794625851,
+ "request_id": "req_0a63cebb04a94b378c73462612b983ba",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "response_id": "resp_000c28da34866b86006af7d13b90fc87d19816bc1bb03a70bd",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1280x960",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A first-person weapon overlay: the viewer's own right hand holding a plain sword, seen through the viewer's own eyes, on a transparent background.\n\nThe attached images are our own first-person sword overlays: a 4:3 screen with the arm entering from the lower right. Paint the same sword, hand and sleeve in the new pose described below: the same narrow, straight, plain steel blade, the short straight steel crossguard, the dark brown leather grip, the small rounded steel pommel, the bare tan right hand and the plain charcoal wool sleeve; the same painting style, pixel scale, thin dark outline, lighting and sword size as the attached frames. One sword only, its blade straight and true.\n\nFraming: the whole canvas is one 4:3 screen, and anything outside it is simply cut off by the canvas edge. The viewer's right forearm, in the charcoal wool sleeve, always enters from the lower right or the bottom edge. The bare right hand grips the sword in a firm fist, all five fingers closed around the grip. Nothing else in the frame: no scenery, no floor, no cast shadow, no second hand, no border.\n\nPose, the contact of an overhead chop, the sword brought down in front of the viewer: the arm reaches up and forward from the lower right corner, and the fist is in the upper middle of the screen, about 56% across and 30% down, the back of the hand toward the viewer. The blade hangs straight down from the fist, near vertical, down the middle of the screen, its point at about 50% across and 86% down; the crossguard sits just below the fist and the pommel just above it. The left third of the screen is empty.\n\nOne light, upper left. The steel catches it along its upper-left edge in a pale, slightly cool highlight. Shadows turn toward a cool slate blue; deepest darks low in colour. One small accent: the warm brown leather of the grip. About 32 colours. Clean clustered pixels with the same thin dark outline as the attached frames. A held pose, no motion streaks, no blur, no glow, no sparkle. No text.",
+ "references": [
+  {
+   "path": "art/kits/first-person-sword-v02/frames/sword_v02_00_idle.png",
+   "sha256": "f074a91e229ca3e27430d8e5ddc28a75d58564ec607bcbfea037155548c432e7",
+   "size": [
+    320,
+    240
+   ]
+  },
+  {
+   "path": "art/kits/first-person-sword-v02/frames/sword_v02_03_release.png",
+   "sha256": "a541103a4d38ec5f2aff556c0a8c9b75ab48608a8c497ee1526a07b4ebbefd5e",
+   "size": [
+    320,
+    240
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/sword-chop-b/sword-chop-b-20261114-031050-1.png",
+   "sha256": "171bd6b27e69ad025afdbdb112f0ff2c9cdcd0ae2c69aec93344e87c39525ff1",
+   "size": [
+    1280,
+    960
+   ],
+   "revised_prompt": "Low-resolution hand-painted pixel art, transparent background, 4:3 canvas. First-person weapon overlay seen from the viewer's eyes: the viewer's own bare tan right hand grips a plain sword in a firm fist, back of hand toward viewer, all five fingers closed around the dark brown leather grip. The viewer's right forearm in a plain charcoal wool sleeve enters from the lower right edge. Pose: an overhead chop held in front of the viewer, arm reaching up and forward from lower right; fist positioned in the upper middle of the screen about 56% across and 30% down; blade hangs straight down near-vertical through the middle of the screen, point at about 50% across and 86% down. Only one sword, straight and true. Plain narrow straight steel blade, short straight steel crossguard, small rounded steel pommel. Left third of the screen empty. No scenery, no floor, no cast shadow, no second hand, no border, no motion streaks, no blur, no glow, no sparkle, no text. Lighting from upper left: pale slightly cool highlight along the blade's upper-left edge, shadows toward cool slate blue, deepest darks low in color. Clean clustered pixels, thin dark outline, about 32 colors, matching low-res painted sprite style."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 2730,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cached_tokens": 0
+  },
+  "output_tokens": 284,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 3014
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 31.6
+}

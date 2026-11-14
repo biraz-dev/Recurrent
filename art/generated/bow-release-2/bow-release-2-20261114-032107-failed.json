@@ -1,0 +1,38 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T03:21:15+00:00",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1280x960",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A first-person weapon overlay: the viewer's own two hands with a hunting bow, seen through the viewer's own eyes, on a transparent background.\n\nThe attached images are our own first-person weapon overlays: a 4:3 screen with the right arm entering from the lower right. Keep exactly their bare hands, plain charcoal wool sleeves, painting style, pixel scale, thin dark outline and lighting.\n\nThe bow: a plain hunting self bow of pale ash wood, one long stave with a dark leather-wrapped grip at its middle, its limbs tapering to small plain tips, strung with a thin, pale, waxed gut string. The arrow: a straight, pale wooden shaft with a small dark iron head and three short red-brown feathers at the nock.\n\nFraming: the whole canvas is one 4:3 screen, and anything outside it is simply cut off by the canvas edge. The left hand holds the bow at its grip, its forearm in a charcoal sleeve entering from the bottom edge; the right hand works the string, its forearm in a charcoal sleeve entering from the lower right. Both hands are bare, with five fingers each. Nothing else in the frame: no scenery, no floor, no cast shadow, no quiver, no border.\n\nPose, the moment after the release (the first attached image shows the same bow and hands a moment earlier, at full draw): the arrow is gone. The left fist still holds the bow upright at its grip in the same place as in the first image, about 40% across and 66% down, and the bow is the same size as there: its upper tip near the top of the screen, its lower limb running off the bottom edge. The string has sprung back and is straight, at rest, close to the stave. The right hand has opened and flown back toward the viewer, low at the right, about 82% across and 88% down, its fingers spread and relaxed, partly cut off by the bottom right corner. No arrow anywhere in the frame. The upper right of the screen is empty.\n\nOne light, upper left. The ash wood catches it along the upper-left edges of the limbs in a pale straw highlight. Shadows turn toward a warm umber; deepest darks low in colour. One small accent: the red-brown fletching of the arrow. About 32 colours. Clean clustered pixels with the same thin dark outline as the attached images. A held pose, no motion streaks, no blur, no glow, no sparkle. No text.",
+ "references": [
+  {
+   "path": "art/generated/bow-draw/bow-draw-20261114-031609-1.png",
+   "sha256": "8b474e77b6e9aa1fb257041d562aec315d3d6c6fc17570912e2e9ec8f6011c81",
+   "size": [
+    1280,
+    960
+   ]
+  },
+  {
+   "path": "art/kits/first-person-sword-v02/frames/sword_v02_00_idle.png",
+   "sha256": "f074a91e229ca3e27430d8e5ddc28a75d58564ec607bcbfea037155548c432e7",
+   "size": [
+    320,
+    240
+   ]
+  }
+ ],
+ "failed": {
+  "status": null,
+  "error": "{\"status\": \"completed\", \"error\": null, \"incomplete_details\": null}",
+  "request_id": "req_38bb645cdf6e4084beb14ddea6071637"
+ },
+ "seconds": 7.5
+}

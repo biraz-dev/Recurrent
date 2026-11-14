@@ -1,0 +1,67 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T03:23:23+00:00",
+ "api_created": 1794626568,
+ "request_id": "req_c54f9b183b2f4a4586796932cd10ec4f",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "response_id": "resp_0af7a598451c38b0006af7d408643087d1aeaac106212e5d26",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1280x960",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A first-person weapon overlay: the viewer's own two hands with a hunting bow, seen through the viewer's own eyes, on a transparent background.\n\nThe attached images are our own first-person weapon overlays: a 4:3 screen with the right arm entering from the lower right. Keep exactly their bare hands, plain charcoal wool sleeves, painting style, pixel scale, thin dark outline and lighting.\n\nThe bow: a plain hunting self bow of pale ash wood, one long stave with a dark leather-wrapped grip at its middle, its limbs tapering to small plain tips, strung with a thin, pale, waxed gut string. The arrow: a straight, pale wooden shaft with a small dark iron head and three short red-brown feathers at the nock.\n\nFraming: the whole canvas is one 4:3 screen, and anything outside it is simply cut off by the canvas edge. The left hand holds the bow at its grip, its forearm in a charcoal sleeve entering from the bottom edge; the right hand works the string, its forearm in a charcoal sleeve entering from the lower right. Both hands are bare, with five fingers each. Nothing else in the frame: no scenery, no floor, no cast shadow, no quiver, no border.\n\nPose, the bow raised with a new arrow nocked, not drawn at all. The first attached image shows the same bow at rest, in exactly the place it should be, with the string straight and close to the stave: keep the bow, the left hand and the string exactly as there. The second attached image shows how the arrow lies on the bow at full draw: use it only for the arrow itself. Now the string is NOT pulled: it stays straight, at rest, close to the stave, from the upper tip to the lower limb. A short arrow is nocked: it rests across the top of the left fist on the right side of the bow, its iron head just past the bow, pointing forward into the screen toward the centre; its feathered nock sits on the straight string just right of the bow grip. The right hand is close beside the bow, low and just right of the left fist, about 50% across and 80% down, pinching the nock on the string between the thumb and first two fingers; the right forearm enters from the lower right corner. The upper right of the screen is empty.\n\nOne light, upper left. The ash wood catches it along the upper-left edges of the limbs in a pale straw highlight. Shadows turn toward a warm umber; deepest darks low in colour. One small accent: the red-brown fletching of the arrow. About 32 colours. Clean clustered pixels with the same thin dark outline as the attached images. A held pose, no motion streaks, no blur, no glow, no sparkle. No text.",
+ "references": [
+  {
+   "path": "art/generated/bow-release-2/bow-release-2-20261114-032136-1.png",
+   "sha256": "40f125221f4339c77e36f9fbee6791da38fca57d756747a6f86fa6d24a128430",
+   "size": [
+    1280,
+    960
+   ]
+  },
+  {
+   "path": "art/generated/bow-draw/bow-draw-20261114-031609-1.png",
+   "sha256": "8b474e77b6e9aa1fb257041d562aec315d3d6c6fc17570912e2e9ec8f6011c81",
+   "size": [
+    1280,
+    960
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/bow-raised-3/bow-raised-3-20261114-032247-1.png",
+   "sha256": "3b8df2fe1d6b6411140e9c0d21350a201ba15470799fff88301bcbdf85cb3082",
+   "size": [
+    1280,
+    960
+   ],
+   "revised_prompt": "Create a low-resolution hand-painted pixel art first-person weapon overlay on a transparent background, matching the attached references: 4:3 composition, same bare hands, plain charcoal wool sleeves, painting style, pixel scale, thin dark outline, and lighting. The bow is a plain hunting self bow of pale ash wood: one long stave with a dark leather-wrapped grip at its middle, limbs tapering to small plain tips, strung with a thin pale waxed gut string. The arrow is a straight pale wooden shaft with a small dark iron head and three short red-brown feathers at the nock.\n\nFraming: entire canvas is one 4:3 screen and anything outside is cut off by the canvas edge. No scenery, no floor, no cast shadow, no quiver, no border, no text. One light from upper left, with pale straw highlights on the upper-left edges of the ash limbs and warm umber shadows, deepest darks low in color. About 32 colors, clean clustered pixels, thin dark outline.\n\nPose: the bow is raised with a new arrow nocked, not drawn at all. The string remains straight and at rest, close to the stave, running from upper tip to lower limb. Keep the bow, left hand, and string exactly in the same place and rest-like posture as the first reference image. The left hand holds the bow at the grip, its forearm in a charcoal sleeve entering from the bottom edge. The right hand works the string, its forearm in a charcoal sleeve entering from the lower right. Both hands are bare with five fingers each.\n\nArrow placement: the arrow rests across the top of the left fist on the right side of the bow, its iron head just past the bow and pointing forward into the screen toward the centre. Its feathered nock sits on the straight string just right of the bow grip. The right hand is close beside the bow, low and just right of the left fist, about 50% across and 80% down, pinching the nock on the string between the thumb and first two fingers. The upper right of the screen is empty. Held pose, no motion streaks, no blur, no glow, no sparkle."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 5750,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cached_tokens": 0
+  },
+  "output_tokens": 476,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 6226
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 35.8
+}

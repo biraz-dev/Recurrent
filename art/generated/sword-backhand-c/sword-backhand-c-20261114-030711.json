@@ -1,0 +1,67 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T03:07:39+00:00",
+ "api_created": 1794625632,
+ "request_id": "req_d3a7340cf3ab4cfcbb076cdee7b30ede",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "response_id": "resp_048e9177e635d0d9006af7d060813087d1b71cc078ffd9cb4a",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1280x960",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A first-person weapon overlay: the viewer's own right hand holding a plain sword, seen through the viewer's own eyes, on a transparent background.\n\nThe attached images are our own first-person sword overlays: a 4:3 screen with the arm entering from the lower right. Paint the same sword, hand and sleeve in the new pose described below: the same narrow, straight, plain steel blade, the short straight steel crossguard, the dark brown leather grip, the small rounded steel pommel, the bare tan right hand and the plain charcoal wool sleeve; the same painting style, pixel scale, thin dark outline, lighting and sword size as the attached frames. One sword only, its blade straight and true.\n\nFraming: the whole canvas is one 4:3 screen, and anything outside it is simply cut off by the canvas edge. The viewer's right forearm, in the charcoal wool sleeve, always enters from the lower right or the bottom edge. The bare right hand grips the sword in a firm fist, all five fingers closed around the grip. Nothing else in the frame: no scenery, no floor, no cast shadow, no second hand, no border.\n\nPose, the follow-through of a rising backhand cut, the sword leaving at the top right: the forearm rises steeply from the bottom right edge, and the fist is high at the right, about 86% across and 32% down the screen, the back of the hand toward the viewer. The blade points up and to the right at about 45 degrees and runs out past the top right corner of the screen, so only the pommel, the grip in the fist, the crossguard and the lower part of the blade show. The left two thirds of the screen are empty.\n\nOne light, upper left. The steel catches it along its upper-left edge in a pale, slightly cool highlight. Shadows turn toward a cool slate blue; deepest darks low in colour. One small accent: the warm brown leather of the grip. About 32 colours. Clean clustered pixels with the same thin dark outline as the attached frames. A held pose, no motion streaks, no blur, no glow, no sparkle. No text.",
+ "references": [
+  {
+   "path": "art/kits/first-person-sword-v02/frames/sword_v02_00_idle.png",
+   "sha256": "f074a91e229ca3e27430d8e5ddc28a75d58564ec607bcbfea037155548c432e7",
+   "size": [
+    320,
+    240
+   ]
+  },
+  {
+   "path": "art/kits/first-person-sword-v02/frames/sword_v02_02_maximum_windup.png",
+   "sha256": "8f79389c8127d6254f69d8d9bfdc6d58642731890c8f288b9b3aed2dc70d0fb1",
+   "size": [
+    320,
+    240
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/sword-backhand-c/sword-backhand-c-20261114-030711-1.png",
+   "sha256": "9846ff08c6dcc10efe71cab8ebc394e64b45222fca32612b33c7168b47de1554",
+   "size": [
+    1280,
+    960
+   ],
+   "revised_prompt": "Low-resolution hand-painted pixel art, first-person weapon overlay on a transparent background, 4:3 canvas. Match the provided reference style exactly: same thin dark outline, clustered pixels, pixel scale, lighting, and sword size. One sword only. Viewer's own bare tan right hand and forearm in a plain charcoal wool sleeve, entering from the lower right edge. Pose: follow-through of a rising backhand cut, with the fist high on the right side of the screen, about 86% across and 32% down; back of the hand toward the viewer. The plain steel sword is narrow and straight with a short straight steel crossguard, dark brown leather grip, small rounded steel pommel. The blade points up and to the right at about 45 degrees and exits past the top right corner, so only the pommel, grip, crossguard, and lower part of the blade are visible. The left two thirds of the frame are empty black transparent space. Lighting from upper left: pale slightly cool highlight on the steel upper-left edge, shadows turn to cool slate blue, deepest darks low in colour. Held pose, no motion streaks, no blur, no glow, no sparkle, no scenery, no floor, no second hand, no border, no text."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 2726,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cached_tokens": 0
+  },
+  "output_tokens": 279,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 3005
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 27.3
+}

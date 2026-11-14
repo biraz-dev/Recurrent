@@ -1,0 +1,67 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T03:16:40+00:00",
+ "api_created": 1794626170,
+ "request_id": "req_bb96fb4b9a304d949c90c011de63aad8",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "response_id": "resp_051a7a5942b0ae24006af7d27a546087d18c46dbab6a5c0f6d",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1280x960",
+ "quality": "high",
+ "background": "transparent",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Low-resolution hand-painted pixel art. A first-person weapon overlay: the viewer's own two hands with a hunting bow, seen through the viewer's own eyes, on a transparent background.\n\nThe attached images are our own first-person weapon overlays: a 4:3 screen with the right arm entering from the lower right. Keep exactly their bare hands, plain charcoal wool sleeves, painting style, pixel scale, thin dark outline and lighting.\n\nThe bow: a plain hunting self bow of pale ash wood, one long stave with a dark leather-wrapped grip at its middle, its limbs tapering to small plain tips, strung with a thin, pale, waxed gut string. The arrow: a straight, pale wooden shaft with a small dark iron head and three short red-brown feathers at the nock.\n\nFraming: the whole canvas is one 4:3 screen, and anything outside it is simply cut off by the canvas edge. The left hand holds the bow at its grip, its forearm in a charcoal sleeve entering from the bottom edge; the right hand works the string, its forearm in a charcoal sleeve entering from the lower right. Both hands are bare, with five fingers each. Nothing else in the frame: no scenery, no floor, no cast shadow, no quiver, no border.\n\nPose, the bow at full draw, aimed at the screen centre (the first attached image shows the same bow and hands a moment earlier, before the draw): the left fist holds the bow upright at its grip, pushed forward, a little left of the centre and low, about 40% across and 66% down; the limbs bend back deeply, the upper tip near the top of the screen and the lower limb running off the bottom edge. The string is pulled far back toward the viewer: from both bow tips it runs in a sharp V down to the right hand, which is close to the viewer at the lower right, about 80% across and 90% down, partly cut off by the bottom edge, its first two fingers hooked on the string around the arrow's nock. The arrow lies along the line of aim from the right hand to the bow, resting across the top of the left fist, its iron head just past the bow, pointing at the centre of the screen. The upper right of the screen is empty.\n\nOne light, upper left. The ash wood catches it along the upper-left edges of the limbs in a pale straw highlight. Shadows turn toward a warm umber; deepest darks low in colour. One small accent: the red-brown fletching of the arrow. About 32 colours. Clean clustered pixels with the same thin dark outline as the attached images. A held pose, no motion streaks, no blur, no glow, no sparkle. No text.",
+ "references": [
+  {
+   "path": "art/generated/bow-raised/bow-raised-20261114-031414-1.png",
+   "sha256": "033a791d323a476da7a36f116f36b5485ef2672c9ad20f40c148088b211dc4c2",
+   "size": [
+    1280,
+    960
+   ]
+  },
+  {
+   "path": "art/kits/first-person-sword-v02/frames/sword_v02_00_idle.png",
+   "sha256": "f074a91e229ca3e27430d8e5ddc28a75d58564ec607bcbfea037155548c432e7",
+   "size": [
+    320,
+    240
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/bow-draw/bow-draw-20261114-031609-1.png",
+   "sha256": "8b474e77b6e9aa1fb257041d562aec315d3d6c6fc17570912e2e9ec8f6011c81",
+   "size": [
+    1280,
+    960
+   ],
+   "revised_prompt": "Create a low-resolution hand-painted pixel art first-person weapon overlay on a transparent background, matching the attached reference style exactly: 4:3 screen composition, clean clustered pixels, thin dark outline, roughly 32 colors, same bare hands, plain charcoal wool sleeves, lighting, pixel scale, and painterly pixel rendering. Scene: the viewer's own two hands and a hunting bow seen from first person, with no scenery, no floor, no shadow, no border, no text.\n\nPose: the bow is at full draw aimed at the screen center. The left hand holds the bow at its grip, pushed forward, low and a little left of center at about 40% across and 66% down; the left forearm enters from the bottom edge in a charcoal sleeve. The right hand works the string near the lower right at about 80% across and 90% down, partly cut off by the bottom edge; the right forearm enters from the lower right in a charcoal sleeve. Both hands are bare with five fingers.\n\nBow: a plain hunting self bow of pale ash wood, one long stave with a dark leather-wrapped grip at the middle, limbs tapering to small plain tips, strung with a thin pale waxed gut string. The upper limb bends up with the upper tip near the top of the screen; the lower limb runs off the bottom edge. The string is pulled far back in a sharp V toward the right hand.\n\nArrow: a straight pale wooden shaft with a small dark iron head and three short red-brown feathers at the nock. The arrow lies along the line of aim from the right hand to the bow, resting across the top of the left fist, with its iron head just past the bow pointing at the centre of the screen. The upper right of the screen is empty.\n\nLighting: one light from upper left. Ash wood catches pale straw highlights along upper-left edges of the limbs, shadows turn warm umber, deepest darks low in color. Keep the small red-brown fletching accent. Held pose, no motion blur, no glow, no sparkle."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 4362,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cached_tokens": 0
+  },
+  "output_tokens": 455,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 4817
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 30.4
+}
