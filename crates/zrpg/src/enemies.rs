@@ -210,14 +210,16 @@ impl Headroom {
     /// so a creature loses little to it: the built forms (round and pointed
     /// ribs, corbelled slabs, joists) cross the whole lane at the same
     /// height; rough rock and basalt teeth, never the same twice, hang a
-    /// hair higher at their lowest. These are the undersides of the lowest
-    /// rib of each stage, as `depth.rs` shapes them now
+    /// hair higher at their lowest (but in the catacombs the lanterns'
+    /// feet hang where the built ribs do: `rig::at::LANTERN_BOTTOM`). These
+    /// are the undersides of the lowest rib of each stage, as `depth.rs`
+    /// shapes them now
     /// (`depth::lowest_rib` is the check, in this file's tests: should a
     /// stage's ribs change, it says by how much these must).
     pub fn stage(theme: Theme) -> Headroom {
         let (middle, edge) = match theme {
             Theme::Crypt => (0.97, 0.97),
-            Theme::Catacombs => (0.972, 0.972),
+            Theme::Catacombs => (0.97, 0.97),
             Theme::Tombs => (0.97, 0.97),
             Theme::EmberDeep => (0.972, 0.972),
             Theme::Haunted => (0.97, 0.97),
@@ -1321,6 +1323,70 @@ mod tests {
             assert!(headroom.edge >= depth::CLEAR_LANE - HEAD_MARGIN);
         }
         assert_eq!(Headroom::CLASSIC.at(0.0), WALL_HEIGHT - HEAD_MARGIN);
+    }
+
+    #[test]
+    fn every_kind_stands_clear_of_a_lantern_in_its_cell() {
+        use crate::rig::{self, Kind};
+        use zrpg_core::dungeon::GenParams;
+        // A lantern hangs over the middle of its cell, where a creature
+        // stands, and a creature's picture turns to face you: its paint as
+        // near its middle as the cage's corners are could meet the cage.
+        let reach = rig::at::LANTERN_WIDTH * 0.5 * std::f32::consts::SQRT_2;
+        let foot = rig::at::LANTERN_BOTTOM;
+        let params = GenParams::default();
+        let (mut lanterns, mut themes) = (0, Vec::new());
+        for run in 0..24 {
+            for depth in [3, 8, 13, 18, 23, 28] {
+                let floor = Floor::for_depth(run, depth, &params);
+                let theme = floor.stage.expect("a generated floor has a stage").theme;
+                let rig = rig::plan(&floor, rig::floor_seed(run, depth), theme);
+                let headroom = Headroom::of(&floor);
+                for f in rig.iter().filter(|f| f.kind == Kind::CeilingLantern) {
+                    lanterns += 1;
+                    if !themes.contains(&theme) {
+                        themes.push(theme);
+                    }
+                    // The cage is over the cell's middle, all of it at or
+                    // above its foot; its light is where it always was.
+                    let middle = cell_center(f.cell);
+                    assert_eq!(f.anchor().with_y(0.0), middle);
+                    assert!(f.anchor().y > foot);
+                    assert_eq!(f.light_at(), middle + Vec3::Y * rig::at::LANTERN_LIGHT);
+                    for kind in EnemyKind::ALL {
+                        let o = outline(kind);
+                        let st = Stance::of(&o, hovers(kind), &headroom);
+                        let what = format!("{kind:?} under a lantern of {theme:?}: {st:?}");
+                        // Standing, walking and at full wind-up (the zombie
+                        // reared up and tilted), at the top of its bob: no
+                        // paint within the cage's reach comes nearer its
+                        // foot than the margin.
+                        let bob = 2.0 * st.hover;
+                        let under = |q: Vec2| q.x <= reach + 1e-4;
+                        for q in reaches(&o, st.scale, o.stretch) {
+                            let top = q.y + bob;
+                            assert!(!under(q) || top <= foot - HEAD_MARGIN + 1e-5, "{what}: {q}");
+                        }
+                        // Nor as it dies, drifting up and stretching.
+                        for k in 0..=10 {
+                            let ease = k as f32 / 10.0;
+                            let (rise, stretch) = st.drift(&o, &headroom, ease, bob);
+                            let thin = 1.0 - 0.5 * DISSOLVE_STRETCH * ease;
+                            let still = Outline { roll: 0.0, ..o };
+                            for q in reaches(&still, st.scale, Vec2::new(thin, stretch)) {
+                                let top = q.y + bob + rise;
+                                assert!(!under(q) || top <= foot - HEAD_MARGIN + 1e-4, "{what}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // The catacombs and the fallen keep hang lanterns.
+        assert!(
+            lanterns > 20 && themes.len() >= 2,
+            "{lanterns} in {themes:?}"
+        );
     }
 
     /// Shoulder height: what hangs over a creature is above this.

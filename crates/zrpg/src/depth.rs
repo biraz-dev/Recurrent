@@ -30,6 +30,10 @@
 //!   walls, and varied a little in value and hue from one face and cell to
 //!   the next. A few floor cells of the damp stages hold a wet patch that
 //!   catches the lights.
+//! - **Coffers**: where the rig hangs a lantern, the ceiling is cut away
+//!   about the cell's middle and goes up to a small roof of its own; the
+//!   lantern hangs in it, warm on the stone round it, with only its foot
+//!   below the ceiling. So a lantern is over the lane and out of it.
 //!
 //! [`plan`] is pure, like the light rig's: the same floor, seed and stage
 //! always give the same bays. Its rolls use salts from 100 up, clear of the
@@ -622,10 +626,11 @@ impl Rib {
         for c in 0..self.span {
             let near = half(c == 0, 2 * c as usize);
             let far = half(c == self.span - 1, 2 * c as usize + 1);
-            let over = near
-                .iter()
-                .map(|&(d, y)| Vec2::new(c as f32 + d, y))
-                .chain(far.iter().rev().map(|&(d, y)| Vec2::new((c + 1) as f32 - d, y)));
+            let over = near.iter().map(|&(d, y)| Vec2::new(c as f32 + d, y)).chain(
+                far.iter()
+                    .rev()
+                    .map(|&(d, y)| Vec2::new((c + 1) as f32 - d, y)),
+            );
             for p in over {
                 if pts.last().is_none_or(|q| p.x > q.x + 1e-4) {
                     pts.push(p);
@@ -1666,6 +1671,19 @@ const WALL_UP: [(f32, f32); 6] = [
     (0.87, 0.68),
     (1.0, 0.46),
 ];
+/// A lantern's coffer: how strongly its sides and roof are tinted by the
+/// lantern (`Glow::Warm`'s tint, at its strongest), and how far from the
+/// flame that reaches. The cage that stands in it: its lid is this thick,
+/// its corner posts and the hook it hangs by this wide; how light its
+/// posts and the sides of its lid are (one shade: they meet), and the
+/// hook, and the lid's underside, right over the flame.
+const COFFER_GLOW: f32 = 1.6;
+const COFFER_REACH: (f32, f32) = (0.1, 0.75);
+const CAGE_LID: f32 = 0.03;
+const CAGE_POST: f32 = 0.022;
+const CAGE_HOOK: f32 = 0.016;
+const CAGE_SHADE: [f32; 2] = [0.45, 0.3];
+const CAGE_UNDER_LID: Vec3 = Vec3::new(1.7, 1.25, 0.7);
 /// A wall right in an inside corner, behind a pilaster, and at an outside
 /// corner (an edge that catches the light); how far each reaches.
 const IN_CORNER: f32 = 0.52;
@@ -1703,6 +1721,8 @@ pub(crate) struct Shade<'a> {
     soot: Vec<Soot>,
     /// The damp patches: (middle, radius).
     damp: Vec<(Vec3, f32)>,
+    /// The cells a lantern hangs in: their ceilings are coffered.
+    coffers: Vec<GridPos>,
 }
 
 impl<'a> Shade<'a> {
@@ -1746,6 +1766,11 @@ impl<'a> Shade<'a> {
                 (cell_center(p) + wander, radius)
             })
             .collect();
+        let coffers = rig
+            .iter()
+            .filter(|f| f.kind == Kind::CeilingLantern)
+            .map(|f| f.cell)
+            .collect();
         Some(Shade {
             map,
             bays,
@@ -1753,6 +1778,7 @@ impl<'a> Shade<'a> {
             style,
             soot,
             damp,
+            coffers,
         })
     }
 
@@ -1900,8 +1926,11 @@ impl<'a> Shade<'a> {
     }
 
     /// The ceiling of cell `p`, cut into a grid: darker at its edges than a
-    /// floor, under and beside the ribs, and sooted over a flame.
+    /// floor, under and beside the ribs, and sooted over a flame. Where a
+    /// lantern hangs, its middle is a coffer.
     pub fn ceiling(&self, into: &mut QuadBuilder, p: GridPos) {
+        let coffered = self.coffers.contains(&p);
+        let in_coffer = |u: f32| (u - 0.5).abs() < rig::at::LANTERN_COFFER * 0.5;
         let o = Vec3::new(p.x as f32, WALL_HEIGHT, p.y as f32);
         // Every rib near enough to matter, whichever cell it is over.
         let near: Vec<&Rib> = self
@@ -1935,6 +1964,9 @@ impl<'a> Shade<'a> {
             for i in 0..cuts.len() - 1 {
                 let at = |u: f32, v: f32| o + Vec3::X * u + Vec3::Z * v;
                 let (u0, u1, v0, v1) = (cuts[i], cuts[i + 1], cuts[j], cuts[j + 1]);
+                if coffered && in_coffer((u0 + u1) * 0.5) && in_coffer((v0 + v1) * 0.5) {
+                    continue;
+                }
                 let corners = [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)];
                 let uvs = [
                     [u0, 1.0 - v0],
@@ -1945,6 +1977,121 @@ impl<'a> Shade<'a> {
                 into.quad_rgba(corners, uvs, corners.map(color));
             }
         }
+        if coffered {
+            self.coffer(into, p);
+        }
+    }
+
+    /// The coffer over cell `p`, where a lantern hangs: its four sides up
+    /// from the ceiling and its roof; and the lantern's cage in it, on the
+    /// foot plate the level builds flat under the ceiling: four posts, a
+    /// lid, the hook it hangs by. All in the ceiling's own surface. The
+    /// lantern is the light in it: the stone is warm where it faces the
+    /// flame and near it, sooted over it.
+    fn coffer(&self, into: &mut QuadBuilder, p: GridPos) {
+        let half = rig::at::LANTERN_COFFER * 0.5;
+        let (lip, roof) = (WALL_HEIGHT, rig::at::LANTERN_ROOF);
+        let c = cell_center(p);
+        let heart = c + Vec3::Y * rig::at::LANTERN_FLAME;
+        // The colour of the stone at `q`, on a face that looks toward `n`.
+        let color = |q: Vec3, n: Vec3| {
+            let to = heart - q;
+            let near = 1.0 - smoothstep(COFFER_REACH.0, COFFER_REACH.1, to.length());
+            let facing = (to.normalize_or_zero().dot(n)).max(0.0);
+            let warm = Glow::Warm.spill() * COFFER_GLOW * near * (0.35 + 0.65 * facing);
+            (self.drift(q, 1) * self.style.ceiling * self.sooted(q) * (Vec3::ONE + warm))
+                .min(Vec3::splat(BAKE_MOST))
+        };
+        // The cuts of the cell that fall on the coffer, about its middle.
+        let cuts: Vec<f32> = CELL_CUTS
+            .iter()
+            .map(|u| u - 0.5)
+            .filter(|u| u.abs() <= half + 1e-4)
+            .collect();
+        for pair in cuts.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            // The roof: the ceiling's own grid, higher up.
+            for other in cuts.windows(2) {
+                let at = |u: f32, v: f32| c + Vec3::new(u, roof, v);
+                let (v0, v1) = (other[0], other[1]);
+                let corners = [at(a, v0), at(b, v0), at(b, v1), at(a, v1)];
+                let uvs = corners.map(|q| [q.x - c.x + 0.5, 0.5 - (q.z - c.z)]);
+                face_rgb(
+                    into,
+                    corners,
+                    uvs,
+                    corners.map(|q| color(q, Vec3::NEG_Y)),
+                    Vec3::NEG_Y,
+                );
+            }
+            // The sides: each faces the middle.
+            for out in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
+                let along = Vec3::Y.cross(out);
+                let at = |s: f32, y: f32| c + out * half + along * s + Vec3::Y * y;
+                let mid = (lip + roof) * 0.5;
+                for (y0, y1) in [(lip, mid), (mid, roof)] {
+                    let corners = [at(a, y0), at(b, y0), at(b, y1), at(a, y1)];
+                    let uvs = [
+                        [a + 0.5, y0 - lip],
+                        [b + 0.5, y0 - lip],
+                        [b + 0.5, y1 - lip],
+                        [a + 0.5, y1 - lip],
+                    ];
+                    face_rgb(into, corners, uvs, corners.map(|q| color(q, -out)), -out);
+                }
+            }
+        }
+        // The cage: a box's four sides about `mid`, `w` wide, between two
+        // heights.
+        let tint = self.drift(c, 1) * self.style.ceiling;
+        let mut sides = |mid: Vec3, w: f32, [y0, y1]: [f32; 2], light: f32| {
+            for out in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
+                let along = Vec3::Y.cross(out);
+                let at = |s: f32, y: f32| mid.with_y(y) + out * w * 0.5 + along * s * 0.5;
+                let (u, v) = (0.4, 0.6);
+                face_rgb(
+                    into,
+                    [at(-w, y0), at(w, y0), at(w, y1), at(-w, y1)],
+                    [
+                        [u, v],
+                        [u + w, v],
+                        [u + w, v - (y1 - y0)],
+                        [u, v - (y1 - y0)],
+                    ],
+                    [tint * light; 4],
+                    out,
+                );
+            }
+        };
+        let (wide, lid) = (rig::at::LANTERN_WIDTH, rig::at::LANTERN_LID);
+        let [cage, hook] = CAGE_SHADE;
+        let corner = (wide - CAGE_POST) * 0.5;
+        for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            let at = c + Vec3::new(sx * corner, 0.0, sz * corner);
+            sides(at, CAGE_POST, [lip, lid - CAGE_LID], cage);
+        }
+        sides(c, wide, [lid - CAGE_LID, lid], cage);
+        sides(c, CAGE_HOOK, [lid, roof], hook);
+        // The lid's underside, lit from right below.
+        let under =
+            |sx: f32, sz: f32| c + Vec3::new(sx * wide * 0.5, lid - CAGE_LID, sz * wide * 0.5);
+        face_rgb(
+            into,
+            [
+                under(-1.0, -1.0),
+                under(1.0, -1.0),
+                under(1.0, 1.0),
+                under(-1.0, 1.0),
+            ],
+            [
+                [0.4, 0.6],
+                [0.4 + wide, 0.6],
+                [0.4 + wide, 0.6 - wide],
+                [0.4, 0.6 - wide],
+            ],
+            [(tint * CAGE_UNDER_LID).min(Vec3::splat(BAKE_MOST)); 4],
+            Vec3::NEG_Y,
+        );
     }
 
     /// The wall of cell `p` toward `dir`, cut into a grid, with a hole
@@ -2232,9 +2379,14 @@ mod tests {
                 let (lo, hi) = around(Vec3::splat(rig::at::BRAZIER_WIDTH * 0.5));
                 (lo.with_y(0.0), hi.with_y(at.y + 0.25))
             }
+            // The cage, from its foot under the ceiling up to the roof of
+            // its coffer.
             Kind::CeilingLantern => {
                 let (lo, hi) = around(Vec3::splat(rig::at::LANTERN_WIDTH * 0.5));
-                (lo.with_y(rig::at::LANTERN_BOTTOM), hi.with_y(WALL_HEIGHT))
+                (
+                    lo.with_y(rig::at::LANTERN_BOTTOM),
+                    hi.with_y(rig::at::LANTERN_ROOF),
+                )
             }
             // The grate, and its beam down to the floor.
             Kind::MoonGrate => {
@@ -2488,6 +2640,101 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_lantern_hangs_in_a_coffer_clear_of_the_lane() {
+        use rig::at::{
+            LANTERN_BOTTOM, LANTERN_COFFER, LANTERN_FLAME, LANTERN_LID, LANTERN_ROOF, LANTERN_TOP,
+            LANTERN_WIDTH,
+        };
+        // The cage's foot hangs no lower than a rib crosses the lane, and
+        // is all of it that is below the ceiling (the level builds it, and
+        // nothing above the ceiling); the flame burns over it, under the
+        // lid, under the coffer's roof; the coffer has room all round the
+        // cage, and its sides fall on the ceiling's own cuts.
+        const { assert!(LANTERN_BOTTOM >= CLEAR_MIDDLE) };
+        const { assert!(LANTERN_BOTTOM < LANTERN_TOP && LANTERN_TOP < WALL_HEIGHT) };
+        const { assert!(WALL_HEIGHT < LANTERN_FLAME && LANTERN_FLAME < LANTERN_LID - CAGE_LID) };
+        const { assert!(LANTERN_LID < LANTERN_ROOF) };
+        const { assert!(LANTERN_WIDTH + 0.2 < LANTERN_COFFER) };
+        let half = LANTERN_COFFER * 0.5;
+        assert!(CELL_CUTS.iter().any(|u| (u - (0.5 - half)).abs() < 1e-5));
+        assert!(CELL_CUTS.iter().any(|u| (u - (0.5 + half)).abs() < 1e-5));
+        let mut lanterns = 0;
+        for case in cases() {
+            let map = &case.floor.map;
+            let style = case.style();
+            let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
+            for f in case.rig.iter().filter(|f| f.kind == Kind::CeilingLantern) {
+                lanterns += 1;
+                let c = cell_center(f.cell);
+                // It hangs at its cell's middle, its light below it where
+                // it always was.
+                assert_eq!(f.anchor().with_y(0.0), c, "{}", case.name());
+                assert_eq!(f.light_at(), c + Vec3::Y * rig::at::LANTERN_LIGHT);
+                assert_eq!(f.light_dir(), Vec3::NEG_Y);
+                // No rib reaches under the coffer further than its own
+                // thickness: the ribs lie on the cell's edges, or (a frame)
+                // just inside one.
+                for rib in &case.bays.ribs {
+                    if let Some(gap) = rib.distance(c) {
+                        let under = half - (gap - rib.thick(&style) * 0.5);
+                        assert!(
+                            under <= rib.thick(&style) + 0.01,
+                            "{}: {rib:?}",
+                            case.name()
+                        );
+                    }
+                }
+                let mut built = QuadBuilder::default();
+                shade.ceiling(&mut built, f.cell);
+                let inside =
+                    |q: Vec3| (q.x - c.x).abs() < half - 1e-4 && (q.z - c.z).abs() < half - 1e-4;
+                let mut roofed = false;
+                for (quad, normals) in built.positions.chunks(4).zip(built.normals.chunks(4)) {
+                    let (n, mid) = (
+                        Vec3::from(normals[0]),
+                        quad.iter().map(|p| Vec3::from(*p)).sum::<Vec3>() / 4.0,
+                    );
+                    for q in quad.iter().map(|p| Vec3::from(*p)) {
+                        // Nothing of the ceiling is left across the coffer,
+                        // and nothing of the coffer leaves it or comes
+                        // below the ceiling.
+                        assert!((q.x - c.x).abs() <= 0.5 + 1e-4 && (q.z - c.z).abs() <= 0.5 + 1e-4);
+                        assert!(q.y >= WALL_HEIGHT - 1e-5 && q.y <= LANTERN_ROOF + 1e-5);
+                        if q.y > WALL_HEIGHT + 1e-4 {
+                            assert!((q.x - c.x).abs() <= half + 1e-4, "{q}");
+                            assert!((q.z - c.z).abs() <= half + 1e-4, "{q}");
+                        }
+                    }
+                    if mid.y <= WALL_HEIGHT + 1e-4 {
+                        assert!(!inside(mid), "{}: ceiling at {mid}", case.name());
+                        continue;
+                    }
+                    // The coffer's sides look into it (the cage in its
+                    // middle is seen from all round).
+                    let out = (mid - c).with_y(0.0);
+                    if (out.x.abs().max(out.z.abs()) - half).abs() < 1e-4 {
+                        assert!(out.dot(n) < 0.0, "{}: {mid} {n}", case.name());
+                    }
+                    roofed |= n.y < -0.9 && (mid.y - LANTERN_ROOF).abs() < 1e-4;
+                }
+                assert!(roofed, "{}: a coffer without a roof", case.name());
+                // The cell beside it keeps its plain ceiling.
+                let beside = f.cell + Facing::North;
+                let mut plain = QuadBuilder::default();
+                shade.ceiling(&mut plain, beside);
+                if !case
+                    .rig
+                    .iter()
+                    .any(|g| g.kind == Kind::CeilingLantern && g.cell == beside)
+                {
+                    assert!(plain.positions.iter().all(|p| p[1] == WALL_HEIGHT));
+                }
+            }
+        }
+        assert!(lanterns > 100, "only {lanterns} lanterns");
     }
 
     #[test]
