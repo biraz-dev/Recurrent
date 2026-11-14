@@ -27,7 +27,7 @@ use zrpg_core::{Facing, GridPos};
 
 use crate::atmosphere::{GradedMaterial, Look, untonemapped};
 use crate::kit_level::{self, MeshData};
-use crate::level::{cell_center, grid_dir};
+use crate::level::{self, cell_center, grid_dir};
 use crate::textures;
 use crate::view::PlayerCamera;
 
@@ -113,9 +113,12 @@ pub fn surface(p: GridPos) -> f32 {
 }
 
 /// The kit's floor and bridge slabs stand a few millimetres apart; looking
-/// straight down a seam, you would see the sky through it. This fill, just
-/// below the deepest slab, shows instead, dark in the slabs' shadow.
-const FILL_DEPTH: f32 = -0.85 * SCALE;
+/// straight down a seam, you would see the sky through it. This fill, below
+/// the deepest slab, shows instead, dark in the slabs' shadow. It lies
+/// below the way down's lowest step too: just under the slabs, it cut
+/// across the tunnel the flight goes on down in, a lit floor where the
+/// steps should go on into the dark.
+pub(crate) const FILL_DEPTH: f32 = level::UNDERGROUND_BOTTOM - 0.2 * SCALE;
 
 #[derive(Resource)]
 pub struct RuinsAssets {

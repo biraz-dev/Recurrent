@@ -50,6 +50,9 @@ const STAIR_STEPS: usize = 4;
 const TUNNEL_STEPS: usize = 4;
 const STAIR_DROP: f32 = 0.05;
 const STEEP_DROP: f32 = 0.1;
+/// The lowest step of a flight under a floor: the ruins' seam fill lies
+/// below it (`ruins::FILL_DEPTH`).
+pub(crate) const UNDERGROUND_BOTTOM: f32 = -((STAIR_STEPS + TUNNEL_STEPS) as f32) * STEEP_DROP;
 /// The tunnel's ceiling comes down this many times as steeply as its
 /// steps: it closes in as it goes down.
 const ROOF_FALL: f32 = 1.5;
@@ -2631,6 +2634,26 @@ mod tests {
             .fold(0.0, f32::min);
         let flight = (STAIR_STEPS + TUNNEL_STEPS) as f32;
         assert!((lowest + flight * STEEP_DROP).abs() < 1e-5, "{lowest}");
+    }
+
+    #[test]
+    fn the_ruins_seam_fill_lies_below_their_way_down() {
+        // The way down out of the ruins, as `rebuild_level` builds it: every
+        // step, wall and the tunnel's end stand above the seam fill, which
+        // would otherwise cut the tunnel off with a lit floor.
+        let floor = zrpg_core::ruins::floor();
+        let mut geo = LevelGeometry::default();
+        geo.add_stairs(floor.stairs, floor.stairs_dir, Mouth::Underground);
+        let lowest = [&geo.stairs, &geo.stair_walls]
+            .iter()
+            .flat_map(|b| b.positions.iter().map(|p| p[1]))
+            .fold(0.0, f32::min);
+        assert!((lowest - UNDERGROUND_BOTTOM).abs() < 1e-5, "{lowest}");
+        assert!(
+            ruins::FILL_DEPTH < lowest - 0.05,
+            "{} {lowest}",
+            ruins::FILL_DEPTH
+        );
     }
 
     #[test]
