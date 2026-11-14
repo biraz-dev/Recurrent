@@ -22,10 +22,14 @@
 //!
 //! All of a place's props share one picture with four mip levels
 //! (`textures::prop_mipmaps`) and a handful of materials: cut-out and lit
-//! like the stone around them, in three strengths ([`Class`]): as bright
-//! as the walls, a dark one for pieces meant to stand as shapes before a
-//! light, and one for flats; a blended one for floor art; and a plain dark
-//! one for far silhouettes. Fixed flats and wall decals are merged into
+//! like the stone around them, in a few strengths ([`Class`]): as bright
+//! as the walls, a step brighter for an arrangement's chief piece, a dark
+//! one for pieces meant to stand as shapes before a light, and one for
+//! flats; a blended one for floor art; and a plain dark one for far
+//! silhouettes. What stands is tied to the floor: a card by a pool of
+//! shade under it, a fixed flat by a strip of shade along its foot, and a
+//! piece with a light of its own (`Order::shadow_from`) by one shadow
+//! thrown away from that light. Fixed flats and wall decals are merged into
 //! one mesh per material, floor decals into one; cards, whatever hangs and
 //! whatever moves by itself (`life::motion_of`) are entities of their own,
 //! each with a [`PropPiece`] and a [`Sway`] that small life may write to.
@@ -38,7 +42,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use zrpg_core::{Floor, Place};
+use zrpg_core::{Floor, Place, Theme};
 
 use crate::atmosphere::{GradedMaterial, Look};
 use crate::contact::{self, ContactShadow};
@@ -56,8 +60,33 @@ pub const FLOOR_LIFT: f32 = 0.006;
 /// see `mist::MIST_FIRST`): drawn first of all, so the pools of shade and
 /// the mist lie over them, and every halo and beam shows in front.
 pub const DECALS_FIRST: f32 = -300.0;
-/// The dark class is drawn at this share of the lit one's brightness.
+/// The dark class is drawn at this share of the lit one's brightness:
+/// what stands (teeth of rock, a candelabra) as a near-black shape, what
+/// hangs (its art is painted dark already, with its modelling) less so.
 pub const FRAME_GAIN: f32 = 0.55;
+pub const HUNG_GAIN: f32 = 0.7;
+/// A thrown shadow is no longer than this, and one shorter than
+/// [`SHADOW_LEAST`] is not drawn.
+pub const SHADOW_MOST: f32 = 0.6;
+pub const SHADOW_LEAST: f32 = 0.08;
+/// It lies this far above the ground (over floor decals, under the pools
+/// of shade), starts this share of its piece's width wide and this far
+/// behind its foot, widens by this much to its tip, and is this dark at
+/// its darkest (the alpha of black).
+pub const SHADOW_LIFT: f32 = 0.008;
+const SHADOW_WIDTH: f32 = 0.8;
+const SHADOW_BACK: f32 = 0.03;
+const SHADOW_SPREAD: f32 = 1.3;
+const SHADOW_DARK: f32 = 0.55;
+/// Thrown shadows' place among blended things: after the floor decals,
+/// before the pools of shade.
+pub const SHADOWS_FIRST: f32 = -250.0;
+/// The strip of shade along a fixed flat's foot: this share of its width,
+/// this deep.
+const STRIP_WIDTH: f32 = 0.9;
+const STRIP_DEEP: f32 = 0.12;
+/// The shadow's picture, in pixels across and along.
+const SHADOW_PX: (u32, u32) = (16, 32);
 /// A standing flat's foot is baked this dark: it stands in its own shade.
 const FLAT_FOOT_SHADE: f32 = 0.75;
 /// A card's pool of shade reaches this share of its width from its foot,
@@ -152,7 +181,10 @@ pub enum Style {
 pub enum Class {
     /// As the walls are.
     Lit,
-    /// Dark ([`FRAME_GAIN`]): a shape before a light, framing the view.
+    /// A step brighter than the walls: an arrangement's chief piece.
+    Hero,
+    /// Dark ([`FRAME_GAIN`], or [`HUNG_GAIN`] for what hangs): a shape
+    /// before a light, framing the view.
     Frame,
     /// For fixed flats.
     Flat,
@@ -191,8 +223,11 @@ pub struct Order {
     pub glow: f32,
     /// A halo of this radius and colour about it.
     pub halo: Option<(f32, Color)>,
-    /// The light that throws its shadow, for a piece that is to throw one.
+    /// The light that throws its shadow, for a piece that is to throw one
+    /// (only what stands on the ground throws one), and the furthest the
+    /// shadow may run: as far as the floor is open that way.
     pub shadow_from: Option<Vec3>,
+    pub shadow_most: f32,
     /// It stands on the ground: a card that does gets a pool of shade.
     pub ground: bool,
     /// Which arrangement it belongs to, for whoever counts them.
@@ -219,10 +254,47 @@ impl Order {
             glow: 0.0,
             halo: None,
             shadow_from: None,
+            shadow_most: SHADOW_MOST,
             ground: false,
             group: 0,
         }
     }
+}
+
+/// A shadow thrown across the floor: from under its piece's foot to its
+/// tip, and half its width at each end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Thrown {
+    pub foot: Vec2,
+    pub tip: Vec2,
+    pub half: (f32, f32),
+}
+
+/// The shadow `order` throws, if it throws one: a piece of standing art
+/// on the ground with a light of its own, away from that light, as long
+/// as the piece is tall times how far the light is over how high it is,
+/// at most [`SHADOW_MOST`] and the order's own `shadow_most`.
+pub fn thrown(order: &Order, art: &PropArt) -> Option<Thrown> {
+    let light = order.shadow_from?;
+    if order.hang || order.form == Form::Decal || art.kind != Kind::Standing {
+        return None;
+    }
+    let foot = Vec2::new(order.at.x, order.at.z);
+    let away = foot - Vec2::new(light.x, light.z);
+    let far = away.length();
+    if far < 0.05 {
+        return None;
+    }
+    let [w, h] = art.size.map(|v| v * order.scale);
+    let length = (h * far / light.y.max(0.05))
+        .min(SHADOW_MOST)
+        .min(order.shadow_most);
+    let half = w * SHADOW_WIDTH * 0.5;
+    (length >= SHADOW_LEAST).then(|| Thrown {
+        foot,
+        tip: foot + away / far * length,
+        half: (half, half * SHADOW_SPREAD),
+    })
 }
 
 /// The yaw at which a prop faces along `dir` (across the ground): its
@@ -324,21 +396,43 @@ fn sheet_size(sheet: &PropSheet) -> UVec2 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Gains {
     pub lit: f32,
+    pub hero: f32,
+    /// The dark class: what stands, and what hangs.
     pub frame: f32,
+    pub hung: f32,
     pub flat: f32,
 }
 
-/// A floor's gains: in a stage, what its walls are brightened by; the
-/// dark class at [`FRAME_GAIN`] of that.
+/// How much brighter than its walls a stage draws its props, and an
+/// arrangement's chief piece: tuned in captures, so that the props sit
+/// with the stone and the chief piece one clear step above it (the
+/// crypt's and the haunted halls' stone is dim and their chief pieces
+/// are its own colour).
+fn stage_gains(theme: Theme) -> (f32, f32) {
+    match theme {
+        Theme::Tombs => (1.0, 1.15),
+        Theme::Crypt => (1.0, 1.45),
+        Theme::Catacombs => (1.0, 1.2),
+        Theme::Haunted => (1.1, 1.45),
+        Theme::FallenKeep => (1.0, 1.25),
+        Theme::EmberDeep => (1.0, 1.2),
+    }
+}
+
+/// A floor's gains: in a stage, what its walls are brightened by, times
+/// the stage's own; the dark class at [`FRAME_GAIN`] and [`HUNG_GAIN`] of
+/// the walls'.
 pub fn gains(floor: &Floor) -> Gains {
-    let wall = match (floor.place, floor.stage) {
-        (Place::Dungeon, Some(stage)) => level::wall_gain(stage.theme),
-        _ => 1.0,
+    let (wall, (lit, hero)) = match (floor.place, floor.stage) {
+        (Place::Dungeon, Some(stage)) => (level::wall_gain(stage.theme), stage_gains(stage.theme)),
+        _ => (1.0, (1.0, 1.0)),
     };
     Gains {
-        lit: wall,
+        lit: wall * lit,
+        hero: wall * hero,
         frame: wall * FRAME_GAIN,
-        flat: wall,
+        hung: wall * HUNG_GAIN,
+        flat: wall * lit,
     }
 }
 
@@ -347,6 +441,8 @@ pub fn gains(floor: &Floor) -> Gains {
 enum Paint {
     /// Cut out at half alpha, lit.
     Cut(Class),
+    /// The dark class, of art that hangs.
+    Hung,
     /// Blended over the floor, lit.
     Soft,
     /// Cut out, dark, unlit and out of the haze.
@@ -474,6 +570,8 @@ fn paint_of(order: &Order, art: &PropArt) -> PaintKey {
         Paint::Silhouette
     } else if on_floor(order, art) {
         Paint::Soft
+    } else if order.class == Class::Frame && art.kind == Kind::Hanging {
+        Paint::Hung
     } else {
         Paint::Cut(order.class)
     };
@@ -533,6 +631,29 @@ impl Quads {
             .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
 
+    /// Add a shadow lying on the ground: its two corners at the foot it
+    /// falls from, then its two far corners (the shadow's picture runs
+    /// from its dark end at the foot to its faint end).
+    fn push_flat(&mut self, corners: [Vec3; 4]) {
+        let base = self.positions.len() as u32;
+        for (corner, uv) in
+            corners
+                .into_iter()
+                .zip([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
+        {
+            self.positions.push(corner.to_array());
+            self.normals.push([0.0, 1.0, 0.0]);
+            self.uvs.push(uv);
+            self.colors.push([1.0; 4]);
+        }
+        self.indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+
+    fn is_empty(&self) -> bool {
+        self.indices.is_empty()
+    }
+
     fn into_mesh(self) -> Mesh {
         Mesh::new(
             PrimitiveTopology::TriangleList,
@@ -574,6 +695,9 @@ struct Layout {
     merged: Vec<(PaintKey, Quads)>,
     pieces: Vec<Piece>,
     halos: Vec<Glow>,
+    /// The thrown shadows and the strips of shade along the flats' feet,
+    /// in one mesh on the floor.
+    shade: Quads,
 }
 
 /// Lay the orders out. An order whose art is on no sheet is left out
@@ -603,6 +727,36 @@ fn lay_out(orders: &[Order]) -> Layout {
                 color,
                 flickers: f32::from_bits(paint.glow) == 0.0,
             });
+        }
+        if let Some(shadow) = thrown(order, art) {
+            let along = (shadow.tip - shadow.foot).normalize_or_zero();
+            let side = along.perp();
+            let foot = shadow.foot - along * SHADOW_BACK;
+            let up = |p: Vec2| Vec3::new(p.x, SHADOW_LIFT, p.y);
+            layout.shade.push_flat([
+                up(foot - side * shadow.half.0),
+                up(foot + side * shadow.half.0),
+                up(shadow.tip + side * shadow.half.1),
+                up(shadow.tip - side * shadow.half.1),
+            ]);
+        }
+        if order.form == Form::Flat
+            && !order.hang
+            && art.kind == Kind::Standing
+            && order.style == Style::Graded
+        {
+            // A fixed flat stands in a strip of its own shade.
+            let turn = Quat::from_rotation_y(order.home);
+            let (across, front) = (turn * Vec3::X, turn * Vec3::Z);
+            let half = across * art.size[0] * order.scale * STRIP_WIDTH * 0.5;
+            let foot = order.at.with_y(SHADOW_LIFT) - front * 0.01;
+            let deep = front * STRIP_DEEP;
+            layout.shade.push_flat([
+                foot - half,
+                foot + half,
+                foot + half + deep,
+                foot - half + deep,
+            ]);
         }
         if stands_alone(order) {
             let card = matches!(order.form, Form::Card { .. });
@@ -671,6 +825,70 @@ fn silhouette_material(picture: Handle<Image>) -> StandardMaterial {
     }
 }
 
+/// How dark the shadow's picture is `across` it (0 its middle line, 1 its
+/// edge) and `along` it (0 at the foot it falls from, 1 at its tip): in a
+/// few flat steps, like the pools of shade.
+fn shadow_shade(across: f32, along: f32) -> f32 {
+    let step = |bands: &[(f32, f32)], x: f32| {
+        bands
+            .iter()
+            .find(|(end, _)| x < *end)
+            .map_or(0.0, |&(_, dark)| dark)
+    };
+    step(&[(0.5, 1.0), (0.78, 0.6), (1.0, 0.25)], across)
+        * step(
+            &[
+                (0.3, 1.0),
+                (0.55, 0.75),
+                (0.75, 0.45),
+                (0.9, 0.22),
+                (1.0, 0.08),
+            ],
+            along,
+        )
+}
+
+/// The shadow's picture: black, its alpha the shade, darkest at the foot
+/// (the top row) and fading to the tip.
+fn shadow_image() -> Image {
+    let (w, h) = SHADOW_PX;
+    let mut data = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let across = ((x as f32 + 0.5) / w as f32 * 2.0 - 1.0).abs();
+            let along = (y as f32 + 0.5) / h as f32;
+            data.extend_from_slice(&[0, 0, 0, (shadow_shade(across, along) * 255.0).round() as u8]);
+        }
+    }
+    Image::new(
+        bevy::render::render_resource::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        bevy::render::render_resource::TextureDimension::D2,
+        data,
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+}
+
+/// The thrown shadows' material: black, unlit, blended over the floor
+/// (and the floor decals) and under the pools of shade and the mist; the
+/// haze takes it with distance as it takes the ground.
+fn shadow_material(picture: Handle<Image>) -> StandardMaterial {
+    StandardMaterial {
+        base_color: Color::srgba(0.0, 0.0, 0.0, SHADOW_DARK),
+        base_color_texture: Some(picture),
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        depth_bias: SHADOWS_FIRST,
+        cull_mode: None,
+        double_sided: true,
+        ..default()
+    }
+}
+
 /// A sheet's props as `textures::prop_mipmaps` takes them: each rect, and
 /// whether it is drawn cut (all but floor art).
 fn rects(sheet: &PropSheet) -> Vec<(URect, bool)> {
@@ -689,7 +907,16 @@ fn sheet_image(sheet: &PropSheet) -> Image {
     textures::prop_mipmaps(textures::embedded(sheet.png), &rects(sheet))
 }
 
-/// What glows of a sheet (`textures::glow_mask`), if any of its props do.
+/// The one colour a place's glowing paint shines in, where it is not the
+/// paint's own: the catacombs' fungus glows the green of their shrine
+/// crystal (its painted body keeps its hue), so the stage has one cold
+/// accent, not two.
+fn glow_tint(place: &str) -> Option<Color> {
+    (place == "catacombs").then_some(Color::srgb(0.55, 1.0, 0.5))
+}
+
+/// What glows of a sheet (`textures::glow_mask`), if any of its props do:
+/// in its paint's own colours, or all in the place's one ([`glow_tint`]).
 fn sheet_glow(sheet: &PropSheet) -> Option<Image> {
     let glowing: Vec<URect> = rects(sheet)
         .into_iter()
@@ -697,7 +924,26 @@ fn sheet_glow(sheet: &PropSheet) -> Option<Image> {
         .filter(|(_, a)| a.glows)
         .map(|((rect, _), _)| rect)
         .collect();
-    (!glowing.is_empty()).then(|| textures::glow_mask(&textures::embedded(sheet.png), &glowing))
+    if glowing.is_empty() {
+        return None;
+    }
+    let mut mask = textures::glow_mask(&textures::embedded(sheet.png), &glowing);
+    if let Some(tint) = glow_tint(sheet.place) {
+        let tint = tint.to_linear();
+        let to_linear = |c: u8| (c as f32 / 255.0).powf(2.2);
+        let to_srgb = |l: f32| (l.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
+        // Every level: as bright as it was, in the one colour.
+        for p in mask
+            .data
+            .as_mut()
+            .expect("the mask has data")
+            .chunks_exact_mut(4)
+        {
+            let most = to_linear(p[0].max(p[1]).max(p[2]));
+            p[..3].copy_from_slice(&[tint.red, tint.green, tint.blue].map(|c| to_srgb(c * most)));
+        }
+    }
+    Some(mask)
 }
 
 /// A sheet repainted for silhouettes: [`SILHOUETTE_PAINT`] of its paint
@@ -774,7 +1020,9 @@ impl PropPictures {
                 return Some(Wear::Plain(material.clone()));
             }
             Paint::Cut(Class::Lit) | Paint::Soft => gains.lit,
+            Paint::Cut(Class::Hero) => gains.hero,
             Paint::Cut(Class::Frame) => gains.frame,
+            Paint::Hung => gains.hung,
             Paint::Cut(Class::Flat) => gains.flat,
         };
         if let Some(material) = place.graded.get(&key) {
@@ -839,6 +1087,7 @@ fn furnish(
         merged,
         pieces,
         halos,
+        shade,
     } = lay_out(&orders.0);
     if list.is_empty() {
         if !placed.0.is_empty() {
@@ -858,10 +1107,23 @@ fn furnish(
         .into_iter()
         .map(|piece| (wear(piece.paint), piece))
         .collect();
+    let shade = (!shade.is_empty()).then(|| {
+        (
+            meshes.add(shade.into_mesh()),
+            plain.add(shadow_material(images.add(shadow_image()))),
+        )
+    });
     commands.entity(root).with_children(|level| {
         level
             .spawn((Furniture, Transform::default(), Visibility::default()))
             .with_children(|parent| {
+                if let Some((mesh, material)) = shade {
+                    parent.spawn((
+                        Mesh3d(mesh),
+                        MeshMaterial3d(material),
+                        bevy::light::NotShadowCaster,
+                    ));
+                }
                 for (wear, mesh) in merged {
                     let mut entity = parent.spawn(Mesh3d(meshes.add(mesh)));
                     match wear {
@@ -940,8 +1202,11 @@ fn turn_props(
 
 // The order blended things are drawn in: floor decals, then the pools of
 // shade, then the mist, then everything else by distance.
-const _: () =
-    assert!(DECALS_FIRST < contact::POOLS_FIRST && contact::POOLS_FIRST < mist::MIST_FIRST);
+const _: () = assert!(
+    DECALS_FIRST < SHADOWS_FIRST
+        && SHADOWS_FIRST < contact::POOLS_FIRST
+        && contact::POOLS_FIRST < mist::MIST_FIRST
+);
 
 #[cfg(test)]
 mod tests {
@@ -1074,6 +1339,27 @@ mod tests {
             let budget = if glow.is_some() { 1_600_000 } else { 800_000 };
             assert!(total <= budget, "{}: {total} bytes", sheet.place);
         }
+    }
+
+    #[test]
+    fn the_catacombs_glow_in_one_green() {
+        // The fungus glows the shrine crystal's green, whatever its paint:
+        // every lit texel of the mask has green its strongest channel,
+        // and blue no stronger than red.
+        let mask = sheet_glow(sheet("catacombs").expect("the sheet")).expect("it glows");
+        let lit: Vec<&[u8]> = mask
+            .data
+            .as_ref()
+            .expect("data")
+            .chunks_exact(4)
+            .filter(|p| p[..3].iter().any(|&c| c > 40))
+            .collect();
+        assert!(lit.len() > 100, "{} lit texels", lit.len());
+        for p in lit {
+            assert!(p[1] > p[0] && p[0] >= p[2], "{p:?}");
+        }
+        // The ember deep's lava keeps its own colour.
+        assert!(glow_tint("ember").is_none());
     }
 
     #[test]
@@ -1341,10 +1627,87 @@ mod tests {
                 first_floor: true,
             });
             let g = gains(&floor);
-            assert_eq!(g.lit, level::wall_gain(theme));
-            assert_eq!(g.frame, g.lit * FRAME_GAIN);
+            let wall = level::wall_gain(theme);
+            assert!(g.lit >= wall && g.lit <= wall * 1.2, "{theme:?}");
+            // An arrangement's chief piece: a step above the stone, no
+            // more than half as bright again.
+            assert!(g.hero > g.lit && g.hero <= wall * 1.5, "{theme:?}");
+            assert_eq!(g.frame, wall * FRAME_GAIN);
+            assert_eq!(g.hung, wall * HUNG_GAIN);
+            assert!(g.frame < g.hung && g.hung < g.lit, "{theme:?}");
             assert_eq!(g.flat, g.lit);
         }
+        // The thrown shadows blend, after the decals and before the
+        // pools of shade.
+        let shade = shadow_material(Handle::<Image>::default());
+        assert!(shade.unlit && shade.alpha_mode == AlphaMode::Blend);
+        assert!(DECALS_FIRST < shade.depth_bias && shade.depth_bias < contact::POOLS_FIRST);
+    }
+
+    #[test]
+    fn what_stands_throws_one_shadow_away_from_its_light() {
+        let coffin = art("crypt", "coffin").expect("the coffin");
+        let at = Vec3::new(4.5, 0.0, 2.5);
+        let light = Vec3::new(4.5, 0.6, 1.5);
+        let order = Order {
+            shadow_from: Some(light),
+            ..Order::new("crypt", "coffin", Form::Card { swing: 0.2 }, at)
+        };
+        // Away from the light, as long as it is tall times how far the
+        // light is over how high.
+        let shadow = thrown(&order, coffin).expect("a shadow");
+        assert_eq!(shadow.foot, Vec2::new(4.5, 2.5));
+        let length = shadow.tip.distance(shadow.foot);
+        assert!((shadow.tip.x - 4.5).abs() < 1e-5 && shadow.tip.y > 2.5);
+        assert!((length - (0.52_f32 * 1.0 / 0.6).min(SHADOW_MOST)).abs() < 1e-5);
+        // Never longer than the most, nor than the open floor it was
+        // given; too short a one is not drawn.
+        let low = Order {
+            shadow_from: Some(light.with_y(0.05)),
+            ..order.clone()
+        };
+        let long = thrown(&low, coffin).expect("a shadow");
+        assert!((long.tip.distance(long.foot) - SHADOW_MOST).abs() < 1e-5);
+        let short = Order {
+            shadow_most: 0.3,
+            ..order.clone()
+        };
+        let cut = thrown(&short, coffin).expect("a shadow");
+        assert!((cut.tip.distance(cut.foot) - 0.3).abs() < 1e-5);
+        let none = Order {
+            shadow_most: 0.02,
+            ..order.clone()
+        };
+        assert_eq!(thrown(&none, coffin), None);
+        // Nothing that hangs, lies or has no light of its own throws one.
+        let chain = art("crypt", "chain_shackle").expect("the chain");
+        let hung = Order {
+            hang: true,
+            shadow_from: Some(light),
+            ..Order::new("crypt", "chain_shackle", Form::Card { swing: PI }, at)
+        };
+        assert_eq!(thrown(&hung, chain), None);
+        assert_eq!(
+            thrown(&Order::new("crypt", "coffin", Form::Flat, at), coffin),
+            None
+        );
+        // In the layout: one quad for the shadow, one for the strip of
+        // shade along a fixed flat's foot.
+        let layout = lay_out(&[order, Order::new("crypt", "grave_slab", Form::Flat, at)]);
+        assert_eq!(layout.shade.indices.len(), 12);
+        assert!(
+            layout
+                .shade
+                .positions
+                .iter()
+                .all(|p| (p[1] - SHADOW_LIFT).abs() < 1e-6)
+        );
+        // The picture is darkest at the foot and fades to the tip and
+        // the sides.
+        assert_eq!(shadow_shade(0.0, 0.0), 1.0);
+        assert!(shadow_shade(0.0, 0.95) < 0.1 && shadow_shade(0.9, 0.0) < 0.3);
+        let image = shadow_image();
+        assert_eq!((image.width(), image.height()), SHADOW_PX);
     }
 
     #[test]
@@ -1412,12 +1775,14 @@ mod tests {
             app.world().get::<ChildOf>(furniture[0]).map(|c| c.parent()),
             Some(root)
         );
-        // 3 merged meshes and 2 pieces.
+        // The strips of shade along the two flats' feet, 3 merged meshes
+        // and 2 pieces.
         let children = app.world().get::<Children>(furniture[0]).expect("children");
-        assert_eq!(children.len(), 5);
-        // One sheet, three graded materials (flat, lit, soft) and the
-        // lit one again for the candles, the dark one for the chain.
-        assert_eq!(app.world().resource::<Assets<Image>>().len(), 1);
+        assert_eq!(children.len(), 6);
+        // One sheet and the shade's picture; three graded materials (flat,
+        // lit, soft) and the lit one again for the candles, the dark one
+        // for the chain.
+        assert_eq!(app.world().resource::<Assets<Image>>().len(), 2);
         assert_eq!(app.world().resource::<Assets<GradedMaterial>>().len(), 4);
         // New orders replace the old furniture; none clear it.
         app.world_mut().resource_mut::<Orders>().0.truncate(3);
