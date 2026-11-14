@@ -12,7 +12,7 @@
 // Playwright (npm i playwright). CI runs it, with --phone --touch, before
 // every Pages deploy. On the desktop the stage must be the whole page; it
 // also checks that the '?' controls card never takes the keyboard from the
-// game.
+// game, and that F11 goes to full screen and back.
 //
 //   --phone      also load the page on touch screens, drawn at their real
 //                device pixels: a phone held sideways (844x390 at 3x) and
@@ -24,7 +24,8 @@
 //                48 CSS px, and, like the corner buttons, off the stage:
 //                beside it on a screen held sideways, below it upright.
 //   --touch      with --phone, also press them: a forward press must move
-//                the view, and attack must work while forward is held
+//                the view, attack must work while forward is held, and the
+//                weapon button must send its key
 //   --timeout=S  how long the game may take to draw (default 120 s)
 //
 // Screenshots: web-0.png (started), web-1.png (after W, W, Space), and
@@ -225,6 +226,7 @@ async function check(browser, helper, { name, prefix, touch, insets, opts }) {
       await sleep(150);
       await page.screenshot({ path: `${out}/${prefix}-1.png`, scale: 'css' });
       await keysAroundHelp(page, problems);
+      await fullScreenKey(page, problems);
     } else {
       if (!where.touchShown) problems.push('the thumb buttons are not shown on a touch screen');
       const small = where.buttons.filter((b) => b.w < 48 || b.h < 48).map((b) => b.code);
@@ -234,6 +236,9 @@ async function check(browser, helper, { name, prefix, touch, insets, opts }) {
       if (where.offScreen.length) problems.push(`buttons off the screen: ${where.offScreen.join(', ')}`);
       if (where.apart.length) problems.push(`thumb buttons not ${where.upright ? 'below' : 'beside'} the stage: ${where.apart.join(', ')}`);
       if (where.pixel < 0.99) problems.push(`the picture's pixels are ${where.pixel.toFixed(2)} CSS px`);
+      const codes = where.buttons.map((b) => b.code).join(' ');
+      const wanted = 'KeyQ KeyW KeyE KeyA KeyS KeyD Space KeyV KeyZ KeyT Digit1';
+      if (codes !== wanted) problems.push(`thumb buttons "${codes}", wanted "${wanted}"`);
       if (touchChecks && where.touchShown) await pressThumbs(context, page, helper, where, area, prefix, problems);
     }
   }
@@ -288,6 +293,32 @@ async function keysAroundHelp(page, problems) {
   }
 }
 
+// F11 is full screen: the game swallows the key on its canvas, so the page
+// answers it. Where the browser has no full screen to give (the corner
+// button can't either), there is nothing to check.
+async function fullScreenKey(page, problems) {
+  const full = () => page.evaluate(() => !!document.fullscreenElement);
+  const settle = async (want) => {
+    for (let i = 0; i < 10 && (await full()) !== want; i++) await sleep(100);
+    return (await full()) === want;
+  };
+  const shown = await page.evaluate(() => !document.getElementById('fs').hidden);
+  if (!shown) return console.log('  full screen: not offered here');
+  await page.keyboard.press('F11');
+  if (await settle(true)) {
+    await page.keyboard.press('F11');
+    const back = await settle(false);
+    console.log(`  full screen: F11 goes there${back ? ' and back' : ''}`);
+    if (!back) problems.push('F11 did not leave full screen');
+    return;
+  }
+  await page.click('#fs');
+  if (!(await settle(true))) return console.log('  full screen: this browser gives none');
+  problems.push('F11 did not go to full screen (the corner button did)');
+  await page.click('#fs');
+  await settle(false);
+}
+
 // Real touches through the DevTools protocol, one finger or two.
 async function pressThumbs(context, page, helper, where, area, prefix, problems) {
   const cdp = await context.newCDPSession(page);
@@ -340,6 +371,15 @@ async function pressThumbs(context, page, helper, where, area, prefix, problems)
   const want = 'keydown KeyW, keydown Space, keyup Space, keyup KeyW';
   console.log(`  two fingers: ${keys}`);
   if (keys !== want) problems.push(`two-finger press sent "${keys}", wanted "${want}"`);
+
+  // The weapon button: one tap, one key.
+  await page.evaluate(() => { window.checkKeys.length = 0; });
+  await touch('touchStart', [at('KeyT')]);
+  await sleep(120);
+  await touch('touchEnd', [at('KeyT')]);
+  await sleep(200);
+  const swap = (await page.evaluate(() => window.checkKeys)).join(', ');
+  if (swap !== 'keydown KeyT, keyup KeyT') problems.push(`the weapon button sent "${swap}", wanted "keydown KeyT, keyup KeyT"`);
 }
 
 (async () => {

@@ -190,6 +190,9 @@
     #acts .shoot { right: calc(var(--u) * 1.83); bottom: calc(var(--u) * 0.08); }
     #acts .spark { right: calc(var(--u) * 0.15); bottom: calc(var(--u) * 1.83); }
     #acts .potion { right: calc(var(--u) * 1.5); bottom: calc(var(--u) * 1.5); width: max(48px, calc(var(--u) * 0.92)); height: max(48px, calc(var(--u) * 0.92)); }
+    /* Above the rest, at the screen's edge: a reach, for a button pressed
+       now and then. */
+    #acts .weapon { right: calc(var(--u) * 0.15); bottom: calc(var(--u) * 2.95); }
     #acts .spark svg, #acts .potion .liquid { fill: currentColor; stroke: none; }
     #acts .potion .liquid { fill: #c72924; }
 
@@ -220,6 +223,7 @@
         <dt><kbd>Q</kbd><kbd>E</kbd> <kbd>←</kbd><kbd>→</kbd></dt><dd>turn</dd>
         <dt><kbd>A</kbd><kbd>D</kbd></dt><dd>sidestep</dd>
         <dt><kbd>Space</kbd><kbd>F</kbd></dt><dd>attack</dd>
+        <dt><kbd>T</kbd></dt><dd>change weapon</dd>
         <dt><kbd>V</kbd></dt><dd>shoot an arrow</dd>
         <dt><kbd>Z</kbd><kbd>X</kbd><kbd>C</kbd><kbd>B</kbd><kbd>N</kbd></dt><dd>spells</dd>
         <dt><kbd>G</kbd></dt><dd>Spark Barrage (hold)</dd>
@@ -229,11 +233,13 @@
         <dt><kbd>M</kbd></dt><dd>sound on, off</dd>
         <dt><kbd>P</kbd></dt><dd>auto play</dd>
         <dt><kbd>Esc</kbd></dt><dd>pause</dd>
+        <dt><kbd>H</kbd></dt><dd>the keys, in the game</dd>
+        <dt><kbd>F11</kbd></dt><dd>full screen</dd>
       </dl>
       <p class="aside keyboard-help">Hold a direction to keep walking; <kbd>R</kbd> twice starts a new run. Sound starts with your first key or click. Gamepads work too (press a button first).</p>
       <ul class="touch-help">
         <li><b>Left thumb</b> forward, back, turn and sidestep. Hold to keep walking.</li>
-        <li><b>Right thumb</b> attack (hold to keep swinging), bow, Spark and a potion.</li>
+        <li><b>Right thumb</b> attack (hold to keep swinging), bow, Spark and a potion; above them, change weapon.</li>
         <li>Sound starts with your first tap. A keyboard or gamepad works too.</li>
       </ul>
     </div>
@@ -270,6 +276,7 @@
       <button type="button" class="attack" data-code="Space" aria-label="Attack"><svg viewBox="0 0 24 24"><path d="M20 4 9.5 14.5M6.5 11.5l6 6M8 16l-4 4M20 4h-3.5M20 4v3.5"/></svg><span>Attack</span></button>
       <button type="button" class="shoot" data-code="KeyV" aria-label="Shoot an arrow"><svg viewBox="0 0 24 24"><path d="M7 3c7 3 7 15 0 18M7 3v18M4 12h15M16 9l3 3-3 3"/></svg><span>Bow</span></button>
       <button type="button" class="spark" data-code="KeyZ" aria-label="Cast Spark"><svg viewBox="0 0 24 24"><path d="M12 2.5l1.8 7.7 7.7 1.8-7.7 1.8-1.8 7.7-1.8-7.7L2.5 12l7.7-1.8z"/></svg><span>Spark</span></button>
+      <button type="button" class="weapon" data-code="KeyT" aria-label="Change weapon"><svg viewBox="0 0 24 24"><path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/></svg><span>Weapon</span></button>
       <button type="button" class="potion" data-code="Digit1" aria-label="Drink a potion"><svg viewBox="0 0 24 24"><path class="liquid" d="M7.4 14h9.2l1.6 3a1.6 1.6 0 0 1-1.4 2.4H7.2A1.6 1.6 0 0 1 5.8 17z"/><path d="M9.5 3h5M10.5 3v5.5L5 18a2.2 2.2 0 0 0 2 3.2h10a2.2 2.2 0 0 0 2-3.2l-5.5-9.5V3"/></svg><span>Potion</span></button>
     </div>
   </div>
@@ -438,7 +445,7 @@
     // and an installed app is full screen already.
     fsButton.hidden = !(requestFs && (document.fullscreenEnabled || document.webkitFullscreenEnabled))
       || matchMedia("(display-mode: fullscreen)").matches;
-    fsButton.addEventListener("click", async () => {
+    const toggleFs = async () => {
       try {
         if (fullscreenElement()) await exitFs.call(document);
         else await requestFs.call(root, { navigationUI: "hide" });
@@ -446,7 +453,15 @@
         // Refused: stay as we are.
       }
       canvas.focus({ preventScroll: true });
-    });
+    };
+    fsButton.addEventListener("click", toggleFs);
+    // F11 too. The game takes every key pressed on its canvas, so the
+    // browser never sees this one: the page does what it would have done.
+    addEventListener("keydown", (e) => {
+      if (e.code !== "F11" || fsButton.hidden || !e.isTrusted) return;
+      e.preventDefault();
+      if (!e.repeat) toggleFs();
+    }, { capture: true });
     const fsChanged = () => root.classList.toggle("fullscreen", !!fullscreenElement());
     document.addEventListener("fullscreenchange", fsChanged);
     document.addEventListener("webkitfullscreenchange", fsChanged);
@@ -498,7 +513,7 @@
     // own bindings (crates/zrpg/src/input.rs).
     const KEYS = {
       KeyW: "w", KeyS: "s", KeyQ: "q", KeyE: "e", KeyA: "a", KeyD: "d",
-      Space: " ", KeyV: "v", KeyZ: "z", Digit1: "1",
+      Space: " ", KeyV: "v", KeyZ: "z", KeyT: "t", Digit1: "1",
     };
     const coarse = matchMedia("(pointer: coarse)");
     const upright = matchMedia("(orientation: portrait)");

@@ -25,7 +25,14 @@ python3 -m http.server --directory target/web 8000  # then open http://localhost
 ```
 
 - The page is `web/index.html`; the game draws into its `<canvas id="zrpg">`,
-  which fills the window. Click it if the keyboard doesn't respond.
+  which fills the window. Click it if the keyboard doesn't respond. F11 (or
+  the corner button) goes to full screen and back.
+- On a touch screen the page adds thumb buttons (walk and turn on the left;
+  attack, bow, Spark, a potion and change weapon on the right), and the
+  canvas takes the part of the screen they leave, which the game fills edge
+  to edge: between them when the screen is held sideways, above them when
+  it is upright. `scripts/web-check.js --phone --touch` checks those
+  layouts and presses the buttons; CI runs it before every Pages deploy.
 - URL options: `?seed=42`, `?auto`, or both (`?seed=42&auto`). Hiding the
   tab pauses the game; `?awake` keeps it going, for headless checks
   (`scripts/web-check.js` adds it).
