@@ -1,0 +1,21 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T00:54:16+00:00",
+ "endpoint": "/v1/images/generations",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1024x1024",
+ "quality": "high",
+ "background": "opaque",
+ "output_format": "png",
+ "n": 1,
+ "stream": true,
+ "partial_images": 1,
+ "prompt": "A hand-painted head-and-shoulders portrait of a weathered human adventurer in their thirties.\n\nThe subject: short dark hair, a lean, lined face, tired but alert eyes, and a healed pale scar running down through the eyebrow nearest the viewer. The head is turned three-quarters toward the right of the picture and the eyes glance slightly off to the right, not at the viewer. Travel-worn brown leather over a shirt of dull iron mail; a frayed dark green wool hood is pushed down and lies in heavy folds around the neck and shoulders.\n\nFraming: a square portrait with the head large in the frame, the top of the hair close to the top edge, the shoulders running off the bottom edge.\n\nLight: warm orange torchlight from the left of the picture falls across the near side of the face, the hood and the shoulder; the far side of the face turns into cool slate-blue shadow. Behind the figure is a plain, dark painted background of warm umber that falls to near black, with no glow or rim light around the figure.\n\nCraft: a traditional painting in opaque oils on board. Soft painted forms built from a few large, clearly shaped planes of colour with gently blended edges, described by value and colour temperature only: no outlines, no black lines. Every colour ramp shifts hue as it brightens: skin goes from deep plum-brown in shadow through ruddy sienna to warm peach and pale straw in the lights; the green hood from blue-green shadow to olive and yellow-green where the torch hits; the leather from deep red-brown to ochre; the mail from slate blue to warm grey glints. A limited, deliberate palette, matte surfaces, no pure black. Strong, simple value design that still reads at thumbnail size: the lit side of the face is the brightest and warmest shape, the hair and the background are the darkest.\n\nAvoid: photographic realism, skin pores and hair-strand detail, airbrushed smooth gradients, a glossy digital-art finish, 3D rendering, depth of field, bloom, glow halos, cinematic colour grading, text, signature, border or frame.",
+ "references": [],
+ "failed": {
+  "status": 502,
+  "error": "upstream request failed",
+  "request_id": ""
+ },
+ "seconds": 30.3
+}

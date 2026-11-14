@@ -1,0 +1,50 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T00:56:05+00:00",
+ "api_created": 1794617718,
+ "request_id": "req_170e100bbc784803a693f707afcaa29d",
+ "endpoint": "/v1/images/generations",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "response_id": "resp_09bfe007e2789630006af7b1760b8887d1a2976c37a2888543",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1024x1024",
+ "quality": "high",
+ "background": "opaque",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "A hand-painted head-and-shoulders portrait of a weathered human adventurer in their thirties.\n\nThe subject: short dark hair, a lean, lined face, tired but alert eyes, and a healed pale scar running down through the eyebrow nearest the viewer. The head is turned three-quarters toward the right of the picture and the eyes glance slightly off to the right, not at the viewer. Travel-worn brown leather over a shirt of dull iron mail; a frayed dark green wool hood is pushed down and lies in heavy folds around the neck and shoulders.\n\nFraming: a square portrait with the head large in the frame, the top of the hair close to the top edge, the shoulders running off the bottom edge.\n\nLight: warm orange torchlight from the left of the picture falls across the near side of the face, the hood and the shoulder; the far side of the face turns into cool slate-blue shadow. Behind the figure is a plain, dark painted background of warm umber that falls to near black, with no glow or rim light around the figure.\n\nCraft: a traditional painting in opaque oils on board. Soft painted forms built from a few large, clearly shaped planes of colour with gently blended edges, described by value and colour temperature only: no outlines, no black lines. Every colour ramp shifts hue as it brightens: skin goes from deep plum-brown in shadow through ruddy sienna to warm peach and pale straw in the lights; the green hood from blue-green shadow to olive and yellow-green where the torch hits; the leather from deep red-brown to ochre; the mail from slate blue to warm grey glints. A limited, deliberate palette, matte surfaces, no pure black. Strong, simple value design that still reads at thumbnail size: the lit side of the face is the brightest and warmest shape, the hair and the background are the darkest.\n\nAvoid: photographic realism, skin pores and hair-strand detail, airbrushed smooth gradients, a glossy digital-art finish, 3D rendering, depth of field, bloom, glow halos, cinematic colour grading, text, signature, border or frame.",
+ "references": [],
+ "outputs": [
+  {
+   "file": "art/generated/hero-portrait/hero-portrait-20261114-005517-1.png",
+   "sha256": "391bb14464b8e98ba5a9a9b03713e879b35fc266595532b33ef15e7ab1a6f298",
+   "size": [
+    1024,
+    1024
+   ],
+   "revised_prompt": "A hand-painted square head-and-shoulders portrait of a weathered human adventurer in their thirties. Short dark hair, a lean lined face, tired but alert eyes, and a healed pale scar running down through the eyebrow nearest the viewer. The head is turned three-quarters toward the right of the picture and the eyes glance slightly off to the right, not at the viewer. Travel-worn brown leather over a shirt of dull iron mail; a frayed dark green wool hood is pushed down and lies in heavy folds around the neck and shoulders. The head is large in the frame, top of the hair close to the top edge, shoulders running off the bottom edge. Warm orange torchlight from the left of the picture falls across the near side of the face, hood and shoulder; the far side of the face turns into cool slate-blue shadow. Behind the figure is a plain dark painted background of warm umber fading to near black, with no glow or rim light around the figure. Traditional painting in opaque oils on board, soft painted forms built from a few large clearly shaped planes of colour with gently blended edges, described by value and colour temperature only, no outlines, no black lines. Every colour ramp shifts hue as it brightens: skin goes from deep plum-brown in shadow through ruddy sienna to warm peach and pale straw in the lights; the green hood from blue-green shadow to olive and yellow-green where the torch hits; the leather from deep red-brown to ochre; the mail from slate blue to warm grey glints. Limited deliberate palette, matte surfaces, no pure black. Strong simple value design that still reads at thumbnail size: the lit side of the face is the brightest and warmest shape, the hair and the background are the darkest. Avoid photographic realism, skin pores and hair-strand detail, airbrushed smooth gradients, glossy digital-art finish, 3D rendering, depth of field, bloom, glow halos, cinematic colour grading, text, signature, border or frame."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 2447,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cached_tokens": 0
+  },
+  "output_tokens": 428,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 2875
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 48.3
+}
