@@ -47,7 +47,13 @@ const BOB_SECS: f32 = 0.32;
 const SUNLIT_SWORD: Color = Color::srgb(1.0, 0.98, 0.93);
 const TORCHLIT_SWORD: f32 = 0.78;
 /// How dark the screen's corners are, by torchlight and in the sun.
-const VIGNETTE_DARK: f32 = 0.85;
+const VIGNETTE_DARK: f32 = 0.75;
+/// The vignette's colour: the place's shade tint at this (linear) value,
+/// about 5% in sRGB.
+const VIGNETTE_SHADE: f32 = 0.004;
+/// The hand torch the sword's light was first tuned for; a smaller torch
+/// lights it less, so the hand sits in the darker world's range.
+const FULL_TORCH_LUMENS: f32 = 11_000.0;
 const VIGNETTE_SUNLIT: f32 = 0.45;
 
 /// One broad swing, high right to low left, then back up: (frame, seconds).
@@ -395,7 +401,8 @@ fn vignette_image() -> Image {
             let d = (dx * dx + dy * dy).sqrt() / std::f32::consts::SQRT_2;
             let k = ((d - 0.3) / 0.7).clamp(0.0, 1.0);
             let alpha = k * k * (3.0 - 2.0 * k);
-            data.extend_from_slice(&[0, 0, 0, (alpha * 255.0) as u8]);
+            // White: the place's shade colour tints it (`carry_the_sword`).
+            data.extend_from_slice(&[255, 255, 255, (alpha * 255.0) as u8]);
         }
     }
     Image::new(
@@ -432,7 +439,9 @@ fn carry_the_sword(
         SUNLIT_SWORD
     } else {
         let torch = Color::WHITE.mix(&look.torch, 0.85).to_linear();
-        let k = TORCHLIT_SWORD * crate::lighting::hand_torch_flicker(t);
+        // As bright as the torch in your hand burns here.
+        let held = look.hand_torch.lumens / FULL_TORCH_LUMENS;
+        let k = TORCHLIT_SWORD * held * crate::lighting::hand_torch_flicker(t);
         Color::LinearRgba(LinearRgba::rgb(
             torch.red * k,
             torch.green * k,
@@ -485,8 +494,10 @@ fn carry_the_sword(
     } else {
         VIGNETTE_DARK
     };
+    // Not black: the colour of this place's dark, very deep.
+    let shade = look.shade_tint().to_linear() * VIGNETTE_SHADE;
     for mut image in &mut vignette {
-        let c = Color::srgba(0.0, 0.0, 0.0, dark);
+        let c = Color::LinearRgba(shade.with_alpha(dark));
         if image.color != c {
             image.color = c;
         }

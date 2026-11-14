@@ -21,6 +21,7 @@ mod level;
 mod lighting;
 mod loot;
 mod motes;
+mod palettes;
 mod persist;
 mod picker;
 mod platform;

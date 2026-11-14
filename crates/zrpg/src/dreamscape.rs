@@ -23,6 +23,8 @@ use zrpg_core::dream::{DreamId, SANCTUM};
 use crate::atmosphere::{GradedMaterial, Look, untonemapped};
 use crate::dream_pool::{FLOORS, MODULES, THEMES};
 use crate::kit_level::{self, Library, MeshData, Reader, SCALE};
+use crate::lighting::{self, TorchAssets};
+use crate::palettes::PALETTES;
 use crate::view::PlayerCamera;
 use crate::{Run, textures};
 
@@ -39,10 +41,26 @@ const SANCTUM_ROLES: [&[u8]; 4] = [
 const REPEATS: [bool; 4] = [true, true, false, false];
 const ROUGHNESS: [f32; 4] = [0.85, 0.7, 0.8, 0.55];
 /// How brightly each role glows by itself (the kit supplies no emission
-/// map, so this is the colour texture, faintly).
-const GLOW: [f32; 4] = [0.0, 0.0, 0.0, 0.12];
-/// The lights: how far they reach, and how they breathe.
-const GLOW_RANGE: f32 = 6.5;
+/// map, so this is the colour texture, faintly): just enough to show the
+/// detail panels in the dark, not to light the room.
+const GLOW: [f32; 4] = [0.0, 0.0, 0.0, 0.06];
+/// The sanctum: darker walls, so the crystals' light reads; a polished
+/// floor the crystal light streaks across; fainter panel glow.
+const SANCTUM_GAIN: [f32; 4] = [0.55, 1.0, 1.0, 1.0];
+const SANCTUM_ROUGHNESS: [f32; 4] = [0.85, 0.3, 0.8, 0.55];
+const SANCTUM_GLOW: [f32; 4] = [0.0, 0.0, 0.0, 0.05];
+/// The crystal light nearest the astral ring burns brighter, so the
+/// reliquary is the brightest place in the sanctum.
+const RING_LIGHT: f32 = 1.5;
+/// The lights: how far they reach (local pools, not room fill), and how
+/// they breathe.
+const GLOW_RANGE: f32 = 3.0;
+/// The halo around each light, in game units.
+const GLOW_HALO_RADIUS: f32 = 0.3;
+/// How strongly a dream room's shadows and lit parts take their concept's
+/// lean.
+const DREAM_SHADE: f32 = 0.3;
+const DREAM_KEY: f32 = 0.2;
 const BREATH_HZ: f32 = 0.23;
 const BREATH_DEPTH: f32 = 0.18;
 /// How quickly a threshold's change of air settles (per second).
@@ -86,31 +104,47 @@ impl DreamCells {
     }
 }
 
-/// A pool theme's look: its haze, ambient light and distance tint, as
-/// `make_patchwork.py` derived them from its textures.
+/// A pool theme's look: its haze and distance tint, as `make_patchwork.py`
+/// derived them from its textures, and its light as its concept is painted
+/// (`make_palettes.py`).
 pub fn theme_look(theme: usize) -> Look {
     let t = &THEMES[theme];
-    let mut look = Look::SANCTUM;
+    let p = &PALETTES[theme];
+    debug_assert_eq!(p.id, t.id, "palettes.rs follows the dream pool");
+    let mut look = Look::DREAM;
     look.sky = Color::srgb(t.fog[0], t.fog[1], t.fog[2]);
-    look.ambient_color = Color::linear_rgb(t.ambient[0], t.ambient[1], t.ambient[2]);
+    // The room's light, as its concept is painted: the fill's colour, and
+    // which way its shadows and its lit parts lean.
+    look.ambient_color = Color::linear_rgb(p.fill[0], p.fill[1], p.fill[2]);
+    let lean = |ab: [f32; 2], strength: f32| {
+        let c = Color::oklab(0.6, 2.5 * ab[0], 2.5 * ab[1]).to_linear();
+        Vec4::new(c.red, c.green, c.blue, strength)
+    };
+    look.set_split(lean(p.shade, DREAM_SHADE), lean(p.key, DREAM_KEY));
     look.set_tint(Vec3::from_array(t.tint));
     look
 }
 
+/// One role's material: its texture brightened by `gain`, with its own
+/// roughness and a faint glow of its own colours.
+#[allow(clippy::too_many_arguments)]
 fn role_material(
     png: &[u8],
     role: usize,
     look: &Look,
+    gain: f32,
+    roughness: f32,
+    glow: f32,
     images: &mut Assets<Image>,
     materials: &mut Assets<GradedMaterial>,
 ) -> Handle<GradedMaterial> {
     let texture = images.add(textures::kit_image(png, REPEATS[role]));
-    let glow = GLOW[role];
     materials.add(look.graded(StandardMaterial {
+        base_color: Color::linear_rgb(gain, gain, gain),
         base_color_texture: Some(texture.clone()),
         emissive: LinearRgba::rgb(glow, glow, glow),
         emissive_texture: (glow > 0.0).then_some(texture),
-        perceptual_roughness: ROUGHNESS[role],
+        perceptual_roughness: roughness,
         metallic: 0.0,
         reflectance: 0.3,
         ..default()
@@ -142,14 +176,27 @@ pub fn load(
                 SANCTUM_ROLES[role],
                 role,
                 &Look::SANCTUM,
+                SANCTUM_GAIN[role],
+                SANCTUM_ROUGHNESS[role],
+                SANCTUM_GLOW[role],
                 &mut images,
                 &mut materials,
             )
         })
         .collect();
     let (merged, mut r) = kit_level::parse(LEVEL, 4, |slot, _| slot);
-    let sanctum_glows = read_glows(&mut r);
+    let mut sanctum_glows = read_glows(&mut r);
     assert!(r.is_done(), "sanctum level.bin has trailing data");
+    // The ring stands over the way down.
+    let ring = crate::level::cell_center(zrpg_core::dream::sanctum().stairs);
+    let flat = |p: Vec3| p.with_y(0.0);
+    if let Some(nearest) = sanctum_glows.iter_mut().min_by(|a, b| {
+        flat(a.0)
+            .distance(flat(ring))
+            .total_cmp(&flat(b.0).distance(flat(ring)))
+    }) {
+        nearest.2 *= RING_LIGHT;
+    }
     let theme_materials = (0..THEMES.len())
         .flat_map(|t| (0..4).map(move |role| (t, role)))
         .map(|(t, role)| {
@@ -157,6 +204,9 @@ pub fn load(
                 THEMES[t].textures[role],
                 role,
                 &theme_look(t),
+                1.0,
+                ROUGHNESS[role],
+                GLOW[role],
                 &mut images,
                 &mut materials,
             )
@@ -224,12 +274,27 @@ pub fn build(id: DreamId, assets: &DreamAssets, meshes: &mut Assets<Mesh>) -> Bu
     }
 }
 
-/// A dream's geometry and lights, as children of the level.
-pub fn spawn(parent: &mut ChildSpawnerCommands, built: &Built) {
+/// A dream's geometry and lights (each with a soft halo), as children of
+/// the level.
+pub fn spawn(
+    parent: &mut ChildSpawnerCommands,
+    built: &Built,
+    torch: &TorchAssets,
+    materials: &mut Assets<StandardMaterial>,
+) {
     for (mesh, material) in &built.parts {
         parent.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
     }
     for (i, &(at, color, lumens)) in built.glows.iter().enumerate() {
+        lighting::spawn_halo(
+            parent,
+            torch,
+            materials,
+            at,
+            GLOW_HALO_RADIUS,
+            color,
+            i as f32 * 1.7,
+        );
         parent.spawn((
             Glow {
                 lumens,
@@ -306,6 +371,14 @@ pub fn thresholds(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn palettes_follow_the_pool() {
+        assert_eq!(PALETTES.len(), THEMES.len());
+        for (p, t) in PALETTES.iter().zip(&THEMES) {
+            assert_eq!(p.id, t.id);
+        }
+    }
 
     /// The sanctum lands on the game grid: the 15 x 16 cell layout, its
     /// coffered ceiling up at 4.26 m (halved), its floor slabs' tops at 0,

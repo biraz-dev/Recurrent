@@ -285,7 +285,7 @@ fn sync_roster(
     for enemy in &run.enemies {
         let art = assets.art(enemy.kind, &mut meshes, &mut images);
         // One material each so a blow bends only the enemy that was hit.
-        let material = materials.add(look.graded(StandardMaterial {
+        let material = materials.add(look.graded_actor(StandardMaterial {
             base_color_texture: Some(art.texture.clone()),
             alpha_mode: AlphaMode::Mask(0.5),
             // Lit like the walls: enemies loom out of the dark as torchlight

@@ -372,15 +372,10 @@ class Theme:
         self.wall_overhangs = wb["min"][0] < -1.0 - 1e-6 or wb["max"][0] > 1.0 + 1e-6
         assert catalog[self.portal]["collision"]["clear_openings"], (theme_id, self.portal)
         wall = mean_colour(self.textures["wall"])
-        ground = mean_colour(self.textures["ground"])
         detail = mean_colour(self.textures["detail"])
         lin = lambda c: [srgb_to_linear(x) for x in c]  # noqa: E731
         # The haze: the walls' own colour, deep in shadow.
         self.fog = [min(1.0, x * 0.22 + 0.01) for x in wall]
-        # Ambient light: the floor's colour, lifted toward white.
-        g = lin(ground)
-        top = max(g) or 1.0
-        self.ambient = [0.55 + 0.45 * x / top for x in g]
         # Distance drains colour toward the walls' hue.
         w = lin(wall)
         mid = sum(w) / 3 or 1.0
@@ -809,10 +804,10 @@ def main():
         "pub struct DreamTheme {",
         "    pub id: &'static str,",
         "    pub textures: [&'static [u8]; 4],",
-        "    /// Haze colour (sRGB), ambient light (linear) and the colour",
-        "    /// distance drains toward. (Its exhibits' light is in each floor.)",
+        "    /// Haze colour (sRGB) and the colour distance drains toward. (Its",
+        "    /// ambient light comes from its concept: palettes.rs; its exhibits'",
+        "    /// light is in each floor.)",
         "    pub fog: [f32; 3],",
-        "    pub ambient: [f32; 3],",
         "    pub tint: [f32; 3],",
         "}",
         "",
@@ -827,7 +822,6 @@ def main():
             f"        id: {rust_str(t.id)},",
             f"        textures: [{tex}],",
             f"        fog: {f3(t.fog)},",
-            f"        ambient: {f3(t.ambient)},",
             f"        tint: {f3(t.tint)},",
             "    },",
         ]

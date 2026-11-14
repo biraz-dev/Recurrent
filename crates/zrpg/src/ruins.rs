@@ -77,8 +77,16 @@ const SKY_RADIUS: f32 = 30.0;
 
 /// Afternoon sun, from high over the east: the corridor's roof and the
 /// court walls throw real shadows, as in the kit's reference.
-const SUN_COLOR: Color = Color::srgb(1.0, 0.9, 0.74);
-const SUN_LUX: f32 = 1100.0;
+const SUN_COLOR: Color = Color::srgb(1.0, 0.88, 0.68);
+const SUN_LUX: f32 = 1400.0;
+/// A firelit doorway at the far end of the view you arrive to, as in the
+/// kit's reference painting: its colour, lumens, reach, how far it stands
+/// from the far wall, and how high.
+const DOORWAY_FIRE: Color = Color::srgb(1.0, 0.7, 0.4);
+const DOORWAY_LUMENS: f32 = 4000.0;
+const DOORWAY_RANGE: f32 = 3.0;
+const DOORWAY_INSET: f32 = 0.4;
+const DOORWAY_HEIGHT: f32 = 0.6;
 const SUN_TRAVEL: Vec3 = Vec3::new(-0.55, -0.78, -0.3);
 
 /// Ground height at the centre of a ruins cell, in game units: the pool's
@@ -223,6 +231,39 @@ pub fn spawn(parent: &mut ChildSpawnerCommands, assets: &RuinsAssets) {
         .build(),
         Transform::IDENTITY.looking_to(SUN_TRAVEL, Vec3::Y),
     ));
+    parent.spawn((
+        PointLight {
+            color: DOORWAY_FIRE,
+            intensity: DOORWAY_LUMENS,
+            range: DOORWAY_RANGE,
+            radius: 0.1,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_translation(doorway_fire()),
+    ));
+}
+
+/// Where the doorway fire burns: just inside the far end of the longest
+/// line you can walk from where you arrive, so the first view ends on it.
+fn doorway_fire() -> Vec3 {
+    let floor = zrpg_core::ruins::floor();
+    let reach = |dir: Facing| {
+        let (mut at, mut n) = (floor.start, 0);
+        while n < 40 && floor.map.can_step(at, dir) {
+            at = at + dir;
+            n += 1;
+        }
+        (n, at)
+    };
+    let dir = Facing::ALL
+        .into_iter()
+        .max_by_key(|&d| reach(d).0)
+        .unwrap_or(Facing::North);
+    let far = reach(dir).1;
+    cell_center(far)
+        + grid_dir(dir) * (0.5 - DOORWAY_INSET)
+        + Vec3::Y * (surface(far) + DOORWAY_HEIGHT)
 }
 
 /// The pools drift slowly.

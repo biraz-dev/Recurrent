@@ -6,10 +6,10 @@
 pub struct DreamTheme {
     pub id: &'static str,
     pub textures: [&'static [u8]; 4],
-    /// Haze colour (sRGB), ambient light (linear) and the colour
-    /// distance drains toward. (Its exhibits' light is in each floor.)
+    /// Haze colour (sRGB) and the colour distance drains toward. (Its
+    /// ambient light comes from its concept: palettes.rs; its exhibits'
+    /// light is in each floor.)
     pub fog: [f32; 3],
-    pub ambient: [f32; 3],
     pub tint: [f32; 3],
 }
 
@@ -23,7 +23,6 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/mindglass-sanctum/detail.png"),
         ],
         fog: [0.0517, 0.0455, 0.0566],
-        ambient: [0.9871, 0.8695, 1.0000],
         tint: [1.0082, 0.7512, 1.2406],
     },
     DreamTheme {
@@ -35,7 +34,6 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/tatami-house/detail.png"),
         ],
         fog: [0.1820, 0.1615, 0.1357],
-        ambient: [1.0000, 0.8304, 0.6325],
         tint: [1.2500, 1.0030, 0.7500],
     },
     DreamTheme {
@@ -47,7 +45,6 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/sunflower-sanctuary/detail.png"),
         ],
         fog: [0.2035, 0.1629, 0.0843],
-        ambient: [1.0000, 0.7886, 0.5908],
         tint: [1.2500, 1.0324, 0.7500],
     },
     DreamTheme {
@@ -59,7 +56,6 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/lost-toy-world/detail.png"),
         ],
         fog: [0.1192, 0.0882, 0.0727],
-        ambient: [1.0000, 0.8185, 0.6956],
         tint: [1.2500, 0.8185, 0.7500],
     },
     DreamTheme {
@@ -71,7 +67,6 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/clockwork/detail.png"),
         ],
         fog: [0.0480, 0.0433, 0.0576],
-        ambient: [1.0000, 0.7620, 0.6132],
         tint: [0.9053, 0.7500, 1.2500],
     },
     DreamTheme {
@@ -83,7 +78,6 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/enchanted-forest/detail.png"),
         ],
         fog: [0.0768, 0.0631, 0.0423],
-        ambient: [1.0000, 0.9053, 0.6837],
         tint: [1.2500, 1.0087, 0.7500],
     },
     DreamTheme {
@@ -95,7 +89,6 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/embroidered-world/detail.png"),
         ],
         fog: [0.0509, 0.0561, 0.0805],
-        ambient: [1.0000, 0.8874, 0.7461],
         tint: [0.7500, 0.7500, 1.2500],
     },
     DreamTheme {
@@ -107,7 +100,6 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/aquatic-living-laboratory/detail.png"),
         ],
         fog: [0.2005, 0.1928, 0.1697],
-        ambient: [1.0000, 0.9614, 0.8566],
         tint: [1.1607, 1.0577, 0.7816],
     },
     DreamTheme {
@@ -119,7 +111,6 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/alabaster-temple/detail.png"),
         ],
         fog: [0.2107, 0.1894, 0.1667],
-        ambient: [1.0000, 0.9153, 0.8299],
         tint: [1.2500, 0.9913, 0.7500],
     },
     DreamTheme {
@@ -131,7 +122,6 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/golden-plains/detail.png"),
         ],
         fog: [0.2008, 0.1812, 0.1467],
-        ambient: [1.0000, 0.8248, 0.6580],
         tint: [1.2500, 1.0407, 0.7500],
     },
     DreamTheme {
@@ -143,7 +133,6 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/tavern-inn/detail.png"),
         ],
         fog: [0.1063, 0.0814, 0.0581],
-        ambient: [1.0000, 0.7121, 0.6045],
         tint: [1.2500, 0.9022, 0.7500],
     },
     DreamTheme {
@@ -155,7 +144,6 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/crypt-catacombs/detail.png"),
         ],
         fog: [0.1105, 0.1017, 0.1086],
-        ambient: [0.9320, 0.8744, 1.0000],
         tint: [1.0780, 0.8870, 1.0351],
     },
 ];

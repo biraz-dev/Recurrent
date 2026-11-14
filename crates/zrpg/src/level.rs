@@ -358,9 +358,12 @@ struct Skin {
 
 #[derive(Resource)]
 struct LevelMaterials {
-    /// The original dungeon's set, also for the stairs in the ruins and the
-    /// dreams.
+    /// The original dungeon's set...
     classic: Skin,
+    /// ...and the same surfaces in the ruins' and the dreams' grades, for
+    /// the stairs down out of them.
+    classic_ruins: Skin,
+    classic_dream: Skin,
     /// Each stage's painted kit, in `Theme::ALL` order.
     stages: [Skin; 6],
 }
@@ -369,7 +372,9 @@ impl LevelMaterials {
     fn skin(&self, floor: &Floor) -> &Skin {
         match (floor.place, floor.stage) {
             (Place::Dungeon, Some(stage)) => &self.stages[stage.theme as usize],
-            _ => &self.classic,
+            (Place::Dungeon, None) => &self.classic,
+            (Place::Ruins, _) => &self.classic_ruins,
+            (Place::Dream(_), _) => &self.classic_dream,
         }
     }
 }
@@ -469,6 +474,34 @@ impl EnvImages {
     }
 }
 
+/// The classic set, decoded once and shared by its three grades.
+struct ClassicImages {
+    walls: [EnvImages; WALL_KINDS],
+    floors: [EnvImages; FLOOR_KINDS],
+    ceiling: EnvImages,
+    stairs: EnvImages,
+    arch: EnvImages,
+    trim: EnvImages,
+    vines: EnvImages,
+    fern: EnvImages,
+}
+
+impl ClassicImages {
+    fn decode(images: &mut Assets<Image>) -> Self {
+        let mut d = |maps: Maps| EnvImages::decode(maps, images);
+        Self {
+            walls: env::WALLS.map(&mut d),
+            floors: env::FLOORS.map(&mut d),
+            ceiling: d(env::CEILING),
+            stairs: d(env::STAIRS),
+            arch: d(env::ARCH),
+            trim: d(env::TRIM),
+            vines: d(env::VINES),
+            fern: d(env::FERN),
+        }
+    }
+}
+
 /// Every PNG is decoded once, here: the classic set and the six stage kits.
 fn load_materials(
     mut commands: Commands,
@@ -476,7 +509,9 @@ fn load_materials(
     mut materials: ResMut<Assets<GradedMaterial>>,
 ) {
     let sconce = EnvImages::decode(env::SCONCE, &mut images);
-    let classic = classic_skin(&sconce, &mut images, &mut materials);
+    let classic_images = ClassicImages::decode(&mut images);
+    let [classic, classic_ruins, classic_dream] = [Look::DUNGEON, Look::RUINS, Look::SANCTUM]
+        .map(|look| classic_skin(&classic_images, &sconce, &look, &mut materials));
     let foliage =
         [stage_kits::VINES, stage_kits::FERN].map(|png| images.add(textures::embedded(png)));
     let stages = core::array::from_fn(|i| {
@@ -490,32 +525,34 @@ fn load_materials(
             &mut materials,
         )
     });
-    commands.insert_resource(LevelMaterials { classic, stages });
+    commands.insert_resource(LevelMaterials {
+        classic,
+        classic_ruins,
+        classic_dream,
+        stages,
+    });
 }
 
-/// The original dungeon's set, graded as the plain dungeon.
+/// The original dungeon's set in `look`'s grade.
 fn classic_skin(
+    i: &ClassicImages,
     sconce: &EnvImages,
-    images: &mut Assets<Image>,
+    look: &Look,
     materials: &mut Assets<GradedMaterial>,
 ) -> Skin {
-    let look = Look::DUNGEON;
-    let sconce = sconce.material(true, &look, materials);
-    let mut make = |maps: Maps, cutout: bool| {
-        EnvImages::decode(maps, images).material(cutout, &look, materials)
-    };
-    let walls = env::WALLS.map(|maps| make(maps, false));
-    let floors = env::FLOORS.map(|maps| make(maps, false));
+    let mut make = |images: &EnvImages, cutout: bool| images.material(cutout, look, materials);
+    let walls = i.walls.each_ref().map(|w| make(w, false));
+    let floors = i.floors.each_ref().map(|f| make(f, false));
     Skin {
         // The classic dressing sets nothing into its floors.
         inset: floors[0].clone(),
-        ceiling: make(env::CEILING, false),
-        stairs: make(env::STAIRS, false),
-        arch: make(env::ARCH, false),
-        trim: make(env::TRIM, false),
-        vines: make(env::VINES, true),
-        fern: make(env::FERN, true),
-        sconce,
+        ceiling: make(&i.ceiling, false),
+        stairs: make(&i.stairs, false),
+        arch: make(&i.arch, false),
+        trim: make(&i.trim, false),
+        vines: make(&i.vines, true),
+        fern: make(&i.fern, true),
+        sconce: make(sconce, true),
         walls,
         floors,
     }
@@ -624,6 +661,7 @@ fn rebuild_level(
     dream_assets: Res<DreamAssets>,
     mut ground: ResMut<GroundHeights>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut plain: ResMut<Assets<StandardMaterial>>,
 ) {
     let current = roots
         .iter()
@@ -684,7 +722,9 @@ fn rebuild_level(
         .with_children(|parent| {
             match (&place, &dream) {
                 (Place::Ruins, _) => ruins::spawn(parent, &ruins_assets),
-                (Place::Dream(_), Some(built)) => dreamscape::spawn(parent, built),
+                (Place::Dream(_), Some(built)) => {
+                    dreamscape::spawn(parent, built, &torch_assets, &mut plain)
+                }
                 _ => {}
             }
             let parts = geo
@@ -717,14 +757,15 @@ fn rebuild_level(
 }
 
 const FLOOR_BRIGHTNESS: f32 = 1.0;
-const CEILING_BRIGHTNESS: f32 = 0.85;
+/// Ceilings are dark lids, not bright ones: the light comes from below.
+const CEILING_BRIGHTNESS: f32 = 0.38;
 
 /// Baked ambient occlusion: wall tops sit in the ceiling's shadow, and the
 /// floor and ceiling darken where they meet walls. Free at runtime, and the
 /// main source of depth in an unlit renderer.
 const WALL_TOP_SHADE: f32 = 0.72;
-const WALL_FOOT_SHADE: f32 = 0.9;
-const CORNER_SHADE: f32 = 0.16;
+const WALL_FOOT_SHADE: f32 = 0.72;
+const CORNER_SHADE: f32 = 0.2;
 const UV: [[f32; 2]; 4] = [[0., 1.], [1., 1.], [1., 0.], [0., 0.]];
 
 /// How lit a floor or ceiling corner at grid point `(x, z)` is: darker for
@@ -894,7 +935,8 @@ impl LevelGeometry {
                     Vec3::new(x0, h, z1),
                 ],
                 UV,
-                [nw, ne, se, sw].map(|s| s * CEILING_BRIGHTNESS),
+                // Ceiling corners sink deeper into shadow than the floor's.
+                [nw, ne, se, sw].map(|s| s * s * CEILING_BRIGHTNESS),
             );
 
             for dir in Facing::ALL {

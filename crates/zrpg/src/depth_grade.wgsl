@@ -1,8 +1,11 @@
-// Depth grading for lit surfaces: Bevy's standard PBR shading, then two
-// distance effects before the built-in fog and tonemapping run:
+// Depth grading for lit surfaces: Bevy's standard PBR shading, then a split
+// tone and two distance effects before the built-in fog and tonemapping run:
 //
-// - desaturation: colours drain toward a cool grey with distance;
+// - split tone: what the light barely reaches takes the place's shade tint,
+//   what it lights takes its key tint (judged by light over paint);
+// - desaturation: colours drain toward a tinted grey with distance;
 // - darkness: brightness falls away with distance (on top of light falloff).
+// Bright pixels resist both, so a lit room down a corridor keeps its colour.
 //
 // Mirrors bevy_pbr's own `pbr.wgsl` fragment entry point; see
 // `atmosphere.rs` for the parameters.
@@ -35,10 +38,14 @@ struct DepthGrade {
     // x: how far it has dissolved (0..1), y: the pixel grid it breaks up on,
     // z: the force of a blow landing (0..1, already fading), w: seconds since.
     dream: vec4<f32>,
-    // x: albedo saturation (1 = as painted); y, z: the split tone's
-    // illumination band (for the light model); w: how much bright pixels
-    // resist distance grading (0 = not at all).
+    // x: albedo saturation (1 = as painted); y, z: the illumination band
+    // (light over paint) over which the split tone moves from shade to key;
+    // w: how much bright pixels resist distance grading (0 = not at all).
     surface: vec4<f32>,
+    // The split tone: rgb the tint (luminance 1) of what the light barely
+    // reaches, w its strength; then the same for what it lights.
+    shade: vec4<f32>,
+    key: vec4<f32>,
 }
 
 // Where on a sprite blows land, in its quad's UVs: about the chest.
@@ -117,17 +124,28 @@ fn fragment(
     let out = deferred_output(in, pbr_input);
 #else
     var out: FragmentOutput;
+    let weights = vec3<f32>(0.2126, 0.7152, 0.0722);
     if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
         out.color = apply_pbr_lighting(pbr_input);
+        // How lit this pixel is, against its own paint: albedo and baked
+        // shading cancel out, so dark paint is never taken for shadow.
+        let paint = max(dot(pbr_input.material.base_color.rgb, weights), 1e-3);
+        let illum = dot(out.color.rgb, weights) / paint;
+        let k = smoothstep(grade.surface.y, grade.surface.z, illum);
+        let shade = mix(vec3<f32>(1.0), grade.shade.rgb, grade.shade.w);
+        let key = mix(vec3<f32>(1.0), grade.key.rgb, grade.key.w);
+        out.color = vec4<f32>(out.color.rgb * mix(shade, key, k), out.color.a);
     } else {
         out.color = pbr_input.material.base_color;
     }
 
     let d = distance(in.world_position.xyz, view.world_position.xyz);
     let t = smoothstep(grade.params.x, grade.params.y, d);
-    let luma = dot(out.color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let drained = mix(out.color.rgb, vec3<f32>(luma) * grade.tint.rgb, t * grade.params.z);
-    out.color = vec4<f32>(drained * mix(1.0, grade.params.w, t), out.color.a);
+    let luma = dot(out.color.rgb, weights);
+    // Bright pixels resist the distance grade.
+    let td = t * (1.0 - grade.surface.w * smoothstep(0.25, 0.9, luma));
+    let drained = mix(out.color.rgb, vec3<f32>(luma) * grade.tint.rgb, td * grade.params.z);
+    out.color = vec4<f32>(drained * mix(1.0, grade.params.w, td), out.color.a);
     out.color = vec4<f32>(out.color.rgb + vec3<f32>(0.7, 0.85, 1.0) * 1.6 * dream_glow, out.color.a);
     // The shockwave catches the light a little as it passes.
     out.color = vec4<f32>(out.color.rgb + vec3<f32>(1.0, 0.9, 0.8) * 0.35 * impact_glow, out.color.a);

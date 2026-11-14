@@ -197,7 +197,7 @@ fn sync(
     if cached.as_ref().is_none_or(|m| m.look != key) {
         let look = Look::of(&run.floor);
         let mut make = |texture: &Handle<Image>, glint, metallic| {
-            materials.add(look.graded(StandardMaterial {
+            materials.add(look.graded_actor(StandardMaterial {
                 base_color_texture: Some(texture.clone()),
                 alpha_mode: AlphaMode::Mask(0.5),
                 emissive: glint,
