@@ -268,12 +268,15 @@ fn fragment(
         let frame_luma = dot(out.color.rgb, weights);
         // How much of its light it keeps: `tint.w` of it, and however
         // much falls on it (the hand torch, a hand's breadth away) never
-        // more than `light.w`: it nears that as the light grows, so its
-        // stone still shows.
+        // more than would show a mid-grey stone at `light.w`: it nears
+        // that as the light grows. The limit is on the light, not on the
+        // picture, so every joint and chip of the stone keeps its value
+        // against the next.
         var keep = grade.tint.w;
         if (grade.light.w > 0.0) {
-            let kept = max(frame_luma * grade.tint.w, 1e-5);
-            keep = keep * grade.light.w * (1.0 - exp(-kept / grade.light.w)) / kept;
+            let most = grade.light.w / OWN_MID;
+            let kept = max(frame_luma / max(albedo_luma, 0.02) * grade.tint.w, 1e-5);
+            keep = keep * most * (1.0 - exp(-kept / most)) / kept;
         }
         // What it keeps turns to the shade's hue (`light.z`): a frame in
         // the place's own dark, not the hand torch's brown.

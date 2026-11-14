@@ -84,6 +84,12 @@ pub fn kit_image_of(image: Image, repeat: bool) -> Image {
     kit_sampler(with_mipmaps(image), repeat)
 }
 
+/// [`kit_image`] for stone drawn texel by texel: its mips keep its joints
+/// ([`with_drawn_mipmaps`]).
+pub fn drawn_kit_image(png: &[u8], repeat: bool) -> Image {
+    kit_sampler(with_drawn_mipmaps(embedded(png)), repeat)
+}
+
 /// Decode a painted cutout (vines, a fern, a sconce: drawn alpha-masked at
 /// 0.5) with mips that keep its coverage ([`cutout_mipmaps`]) and the kits'
 /// sampler, clamped at its edges.
@@ -141,7 +147,31 @@ fn kit_sampler(mut image: Image, repeat: bool) -> Image {
 /// one halves on), so tiled surfaces far away show their average colour
 /// instead of shimmering as you move. Pixels are averaged in linear light,
 /// so distance doesn't darken.
-pub fn with_mipmaps(mut image: Image) -> Image {
+pub fn with_mipmaps(image: Image) -> Image {
+    reduce_mipmaps(image, &[])
+}
+
+/// How far each of the first reduced levels of a texture drawn joint by
+/// joint ([`with_drawn_mipmaps`]) keeps its joints: level 1 first.
+pub const JOINTS_KEPT: [f32; 4] = [0.8, 0.65, 0.45, 0.2];
+
+/// A pixel this much darker than the brightest beside it, or more, is a
+/// joint (or the shaded foot of a block): what a drawn mip keeps.
+const JOINT_RATIO: f32 = 0.3;
+
+/// [`with_mipmaps`], for stone drawn texel by texel: in its first reduced
+/// levels ([`JOINTS_KEPT`]) a pixel that takes in a joint keeps much of the
+/// joint's dark, as a painter reducing a wall keeps its lines, so a floor
+/// or a vault a few cells off still shows its flags and courses instead of
+/// a soft blur. Farther off it is the plain mean again, so nothing crawls.
+pub fn with_drawn_mipmaps(image: Image) -> Image {
+    reduce_mipmaps(image, &JOINTS_KEPT)
+}
+
+/// Mips, each level `keep[level - 1]` of the way from the mean of a block
+/// to its darkest pixel where that pixel is a joint (`JOINT_RATIO`); the
+/// plain mean past the end of `keep`.
+fn reduce_mipmaps(mut image: Image, keep: &[f32]) -> Image {
     let (width, height) = (image.width() as usize, image.height() as usize);
     assert!(
         width.is_power_of_two() && height.is_power_of_two(),
@@ -164,16 +194,32 @@ pub fn with_mipmaps(mut image: Image) -> Image {
         .collect();
     let mut all = data;
     let (mut w, mut h, mut levels) = (width, height, 1);
+    let luma = |p: &[f32; 4]| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
     while w > 1 || h > 1 {
         // Each side halves until it is one pixel.
         let (sx, sy) = ((w > 1) as usize, (h > 1) as usize);
         let (hw, hh) = (w >> sx, h >> sy);
+        let pull = keep.get(levels as usize - 1).copied().unwrap_or(0.0);
         level = (0..hw * hh)
             .map(|i| {
                 let (x, y) = ((i % hw) << sx, (i / hw) << sy);
                 let px = [(x, y), (x + sx, y), (x, y + sy), (x + sx, y + sy)]
                     .map(|(x, y)| level[y * w + x]);
-                core::array::from_fn(|c| px.iter().map(|p| p[c]).sum::<f32>() / 4.0)
+                let mean: [f32; 4] =
+                    core::array::from_fn(|c| px.iter().map(|p| p[c]).sum::<f32>() / 4.0);
+                if pull == 0.0 {
+                    return mean;
+                }
+                let darkest = px
+                    .iter()
+                    .min_by(|a, b| luma(a).total_cmp(&luma(b)))
+                    .unwrap();
+                let brightest = px.iter().map(luma).fold(0.0, f32::max);
+                if luma(darkest) < brightest * JOINT_RATIO {
+                    core::array::from_fn(|c| mean[c] + (darkest[c] - mean[c]) * pull)
+                } else {
+                    mean
+                }
             })
             .collect();
         for p in &level {
@@ -326,6 +372,26 @@ mod tests {
             TextureFormat::Rgba8UnormSrgb,
             RenderAssetUsages::RENDER_WORLD,
         )
+    }
+
+    #[test]
+    fn drawn_mips_keep_their_joints_up_close_and_blend_far_off() {
+        // A 4 x 4 face of pale stone with a black joint down its first
+        // column.
+        let (pale, black) = ([200, 200, 200, 255], [0, 0, 0, 255]);
+        let row = [black, pale, pale, pale];
+        let face = rgba(4, 4, &[row, row, row, row].concat());
+        let plain = with_mipmaps(face.clone());
+        let drawn = with_drawn_mipmaps(face);
+        assert_eq!(drawn.texture_descriptor.mip_level_count, 3);
+        let (p, d) = (plain.data.unwrap(), drawn.data.unwrap());
+        // Level 1 (2 x 2) starts at byte 64: its left column takes in the
+        // joint, and keeps it darker than the mean does; its right column
+        // has none and is the same either way.
+        assert!(d[64] < p[64] / 2, "{} against {}", d[64], p[64]);
+        assert_eq!(d[68], p[68]);
+        // Level 2 (1 x 1) keeps it too: darker than the plain mean.
+        assert!(d[80] < p[80], "{} against {}", d[80], p[80]);
     }
 
     #[test]

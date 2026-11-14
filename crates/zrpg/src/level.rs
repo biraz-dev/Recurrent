@@ -822,15 +822,26 @@ fn kit_skin(
     // shows a cell's worth of it per unit of UV, and the baked faces step
     // on through it from cell to cell (`depth::repeat`).
     let mut cells = [Vec2::ONE; 5];
+    // Stone drawn texel by texel for its stage (the crypt's) keeps its
+    // joints a few cells off (`textures::with_drawn_mipmaps`): flags and
+    // courses, not a blur, where a painter would still draw them.
+    let drawn = depth::surface_of(theme) == Surface::Dressed;
+    let decode = |png: &[u8], repeat: bool| {
+        if drawn {
+            textures::drawn_kit_image(png, repeat)
+        } else {
+            textures::kit_image(png, repeat)
+        }
+    };
     let mut tiling = |png: &[u8], slot: usize, images: &mut Assets<Image>| {
-        let image = textures::kit_image(png, true);
+        let image = decode(png, true);
         cells[slot] = Vec2::new(image.width() as f32, image.height() as f32) / KIT_CELL_PX;
         images.add(image)
     };
     let tex: [Handle<Image>; 4] = [
         tiling(kit.textures[0], 0, images),
         tiling(kit.textures[1], 1, images),
-        images.add(textures::kit_image(kit.textures[2], false)),
+        images.add(decode(kit.textures[2], false)),
         images.add(textures::kit_image(kit.textures[3], false)),
     ];
     // A ceiling painted for the stage, or one cut from its kit.
@@ -1398,12 +1409,12 @@ pub(crate) fn mid_wall(map: &Map, p: GridPos, dir: Facing) -> bool {
     trim_ends(map, p, dir, |_, _| true) == [TrimEnd::Flush; 2]
 }
 
-/// Lantern parts: the cage's lid and floor are this thick, and its corner
-/// posts this wide; the chain is this wide.
 /// A candle ring's iron, baked dark whatever its stage's stone: its flanks
 /// (lower edge, upper edge) and its underside.
 const RING_IRON: [f32; 2] = [0.2, 0.1];
 const RING_UNDER: f32 = 0.14;
+/// Lantern parts: the cage's lid and floor are this thick, and its corner
+/// posts this wide; the chain is this wide.
 const LANTERN_PLATE: f32 = 0.03;
 const LANTERN_POST: f32 = 0.022;
 const CHAIN_WIDTH: f32 = 0.016;

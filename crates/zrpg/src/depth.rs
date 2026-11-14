@@ -291,7 +291,6 @@ pub(crate) fn repeat(theme: Theme) -> i32 {
 }
 
 /// Which surface a stage's ribs, pilasters and posts are cut from.
-#[cfg(test)]
 pub(crate) fn surface_of(theme: Theme) -> Surface {
     style(theme).surface
 }
