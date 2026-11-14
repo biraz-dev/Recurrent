@@ -67,6 +67,11 @@ const FERN_GROWTH: f32 = 1.2;
 /// half this, clear of a wall at either side.
 const FERN_TURN: f32 = 0.5;
 const FERN_SLIDE: f32 = 0.2;
+/// A fern or vine that will not fit even in the middle of its wall (a
+/// pilaster's capital beside a vine's top, a block at a fern's foot) is
+/// tried this much narrower there before it is left out: a vine shows the
+/// middle of its picture, a fern is smaller.
+const NARROWER: f32 = 0.7;
 /// Vine card size; it hangs from the top of the 4 m wall.
 const VINES_SIZE: Vec2 = Vec2::new(0.62, 0.95);
 /// The kit's walls are 0.4 m thick, centred on the cell edge (its 2 m wall
@@ -327,17 +332,14 @@ fn sky_dome(look: &Look) -> Mesh {
 
 /// Ferns at the feet of walls and vines down them, picked by a hash of the
 /// wall face so the ruin always looks the same. Every card stands clear of
-/// the `stone` ([`clear_of`]): one that would go into it (a block at the
-/// foot of a wall, a column in a corner) moves to the middle of its wall,
-/// or if that will not do either, is left out.
+/// the `stone` ([`clear_of`]): one that would go into it (a pilaster beside
+/// it, a block at the foot of a wall) moves to the middle of its wall, then
+/// narrows (`NARROWER`), and only if that will not do either is left out.
 fn foliage(faces: &[(GridPos, Facing)], stone: &[[Vec3; 3]]) -> (Mesh, Mesh) {
     let mut ferns = Cards::default();
     let mut vines = Cards::default();
     for &(cell, dir) in faces {
-        let roll = |salt: u64| {
-            let h = mix64((cell.x as u64) << 40 ^ (cell.y as u64) << 20 ^ (dir as u64) << 8 ^ salt);
-            (h % 10_000) as f32 / 10_000.0
-        };
+        let roll = |salt: u64| face_roll(cell, dir, salt);
         let toward = grid_dir(dir);
         let along = grid_dir(dir.right());
         let floor = cell_center(cell) + Vec3::Y * surface(cell);
@@ -351,39 +353,52 @@ fn foliage(faces: &[(GridPos, Facing)], stone: &[[Vec3; 3]]) -> (Mesh, Mesh) {
             // along it.
             let reach = FERN_SIZE.x * FERN_GROWTH * 0.5 * FERN_TURN.sin();
             let scale = 1.0 + (FERN_GROWTH - 1.0) * (roll(3) * 2.0 - 1.0);
-            let fern = |slide: f32| {
+            let fern = |(slide, size): (f32, f32)| {
                 let at = floor + toward * (WALL_FACE - reach) + along * slide;
                 [-1.0, 1.0].map(|k| {
                     let across = along * FERN_TURN.cos() + toward * k * FERN_TURN.sin();
-                    corners(at, across, FERN_SIZE * scale, false)
+                    corners(at, across, FERN_SIZE * scale * size, false)
                 })
             };
-            let slides = [(roll(2) - 0.5) * FERN_SLIDE, 0.0];
-            if let Some(cards) = slides
+            let tries = [
+                ((roll(2) - 0.5) * FERN_SLIDE, 1.0),
+                (0.0, 1.0),
+                (0.0, NARROWER),
+            ];
+            if let Some(cards) = tries
                 .map(fern)
                 .into_iter()
                 .find(|cards| cards.iter().all(|c| clear_of(&near, cell, c)))
             {
-                cards.iter().for_each(|c| ferns.card(c));
+                cards.iter().for_each(|c| ferns.card(c, 1.0));
             }
         }
         if roll(4) < VINES_SHARE {
             let length = 0.75 + 0.5 * roll(6);
-            let vine = |slide: f32| {
+            let vine = |(slide, width): (f32, f32)| {
                 let at =
                     cell_center(cell) + toward * WALL_FACE + along * slide + Vec3::Y * WALL_TOP;
-                corners(at, along, VINES_SIZE * Vec2::new(1.0, length), true)
+                let card = corners(at, along, VINES_SIZE * Vec2::new(width, length), true);
+                (card, width)
             };
-            if let Some(card) = [(roll(5) - 0.5) * 0.45, 0.0]
+            let tries = [((roll(5) - 0.5) * 0.45, 1.0), (0.0, 1.0), (0.0, NARROWER)];
+            if let Some((card, width)) = tries
                 .map(vine)
                 .into_iter()
-                .find(|c| clear_of(&near, cell, c))
+                .find(|(c, _)| clear_of(&near, cell, c))
             {
-                vines.card(&card);
+                vines.card(&card, width);
             }
         }
     }
     (ferns.into_mesh(), vines.into_mesh())
+}
+
+/// A stable number in 0..1 for the wall face of `cell` toward `dir`, one
+/// per `salt`.
+fn face_roll(cell: GridPos, dir: Facing, salt: u64) -> f32 {
+    let h = mix64((cell.x as u64) << 40 ^ (cell.y as u64) << 20 ^ (dir as u64) << 8 ^ salt);
+    (h % 10_000) as f32 / 10_000.0
 }
 
 /// The ruin's upright faces (walls, columns, blocks; floors and slabs
@@ -460,14 +475,16 @@ struct Cards {
 }
 
 impl Cards {
-    /// A card with these [`corners`].
-    fn card(&mut self, corners: &[Vec3; 4]) {
+    /// A card with these [`corners`], showing `width` of its picture
+    /// across it, from the middle.
+    fn card(&mut self, corners: &[Vec3; 4], width: f32) {
         let normal = (corners[1] - corners[0]).cross(Vec3::Y).normalize();
         let d = &mut self.data;
         let base = d.positions.len() as u32;
+        let (u0, u1) = (0.5 - width * 0.5, 0.5 + width * 0.5);
         for (&p, uv) in corners
             .iter()
-            .zip([[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]])
+            .zip([[u0, 1.0], [u1, 1.0], [u1, 0.0], [u0, 0.0]])
         {
             d.positions.push(p.to_array());
             d.normals.push(normal.to_array());
@@ -563,10 +580,10 @@ mod tests {
     }
 
     /// Every vine and fern card stands proud of the stone ([`clear_of`]):
-    /// none is buried in a wall or sliced off by one, and nearly every face
-    /// the kit means to carry vines shows them. (Placed for walls 0.2 m
-    /// thick, every vine was buried in the 0.4 m stone, and many ferns lost
-    /// their wall-side wing.)
+    /// none is buried in a wall or sliced off by one, every face the kit
+    /// means to carry a vine shows one, and nearly every fern grows. (Placed
+    /// for walls 0.2 m thick, every vine was buried in the 0.4 m stone, and
+    /// many ferns lost their wall-side wing.)
     #[test]
     fn foliage_stands_in_front_of_the_stone() {
         let Parsed { meshes, wall_faces } = parse(LEVEL);
@@ -589,13 +606,19 @@ mod tests {
                 "{card:?} in the stone"
             );
         }
-        let meant = wall_faces.len() as f32 * VINES_SHARE;
+        let meant = |share: f32, salt: u64, fern: bool| {
+            let faces = wall_faces.iter().filter(|&&(cell, dir)| {
+                face_roll(cell, dir, salt) < share && (!fern || ground(cell) == Ground::Dry)
+            });
+            faces.count()
+        };
+        assert_eq!(vines.len(), meant(VINES_SHARE, 4, false), "a vine left out");
+        let ferns_meant = meant(FERN_SHARE, 1, true);
         assert!(
-            vines.len() as f32 > meant * 0.8,
-            "{} of {meant} vines",
-            vines.len()
+            ferns.len() / 2 * 10 >= ferns_meant * 9,
+            "{} of {ferns_meant} ferns",
+            ferns.len() / 2
         );
-        assert!(ferns.len() as f32 > wall_faces.len() as f32 * FERN_SHARE * 0.5);
         // Where vines used to hang, as far out as walls 0.2 m thick would
         // have their face, they would be in the stone.
         let old_face = 0.5 - 0.2 * SCALE / 2.0 - 0.012;
