@@ -1765,13 +1765,13 @@ impl LevelGeometry {
             across(dir, at::LEDGE_WIDTH * 0.5, at::LEDGE_DEPTH * 0.5),
             [top - at::LEDGE_THICK, top],
             BoxShade {
-                sides: [0.62, 0.92],
+                sides: [0.8, 1.0],
                 lid: Some(1.0),
-                base: Some(0.3),
+                base: Some(0.4),
             },
         );
         // ...and the corbel under it, stepping back to the wall.
-        for (width, depth, drop) in [(0.62, 0.7, 0.04), (0.36, 0.42, 0.08)] {
+        for (width, depth, drop) in [(0.66, 0.72, 0.04), (0.42, 0.46, 0.08), (0.2, 0.22, 0.12)] {
             add_box(
                 &mut self.walls[0],
                 wall - f * at::LEDGE_DEPTH * depth * 0.5,
@@ -1785,9 +1785,25 @@ impl LevelGeometry {
                     top - at::LEDGE_THICK - drop + 0.04,
                 ],
                 BoxShade {
-                    sides: [0.4, 0.6],
+                    sides: [0.5, 0.72],
                     lid: None,
-                    base: Some(0.25),
+                    base: Some(0.3),
+                },
+            );
+        }
+        // Wax run over the ledge's lip and set: three drips down its
+        // front, of uneven lengths.
+        let lip = wall - f * (at::LEDGE_DEPTH + 0.004);
+        for (x, long) in [(-0.15, 0.03), (-0.02, 0.055), (0.11, 0.022)] {
+            add_box(
+                &mut self.wax,
+                (lip + r * x).with_y(0.0),
+                across(dir, at::CANDLE_WIDTH * 0.42, 0.004),
+                [top - long, top + 0.004],
+                BoxShade {
+                    sides: [0.3, 0.42],
+                    lid: None,
+                    base: Some(0.3),
                 },
             );
         }

@@ -300,7 +300,8 @@ fn style(theme: Theme) -> Style {
     match theme {
         // Dressed lavender limestone: round ribs on heavy pilasters with
         // capitals, burial shelves, a stub of candle burning in most of
-        // them; moss low on the damp walls. Its members are cut from the
+        // them; the damp low on some walls is a colder dark (a green one
+        // read as a stray stain on the pale stone). Its members are cut from the
         // dressed stone of its trims, fine-jointed and crisp: a rib or a
         // pilaster is often the nearest thing in view, drawn large, and
         // the ashlar's brushwork, enlarged, was a blur.
@@ -319,7 +320,7 @@ fn style(theme: Theme) -> Style {
             // A stub of candle left burning at the back of most shelves:
             // the dead are still visited.
             glow: (0.7, Glow::Candle),
-            grime: (0.45, [0.78, 0.9, 0.74]),
+            grime: (0.45, [0.74, 0.8, 0.94]),
             damp: 0.0,
             ceiling: 0.85,
             repeat: 2,

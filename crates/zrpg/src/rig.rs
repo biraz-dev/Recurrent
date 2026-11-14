@@ -192,19 +192,19 @@ pub mod at {
     /// almost down. They stand near the ledge's front edge, this far out
     /// from the wall (as far as a sconce holds its flame, so a pilaster
     /// along the wall never hides them), and are this thick.
-    pub const LEDGE_WIDTH: f32 = 0.36;
-    pub const LEDGE_DEPTH: f32 = 0.13;
+    pub const LEDGE_WIDTH: f32 = 0.42;
+    pub const LEDGE_DEPTH: f32 = 0.15;
     pub const LEDGE_TOP: f32 = 0.36;
-    pub const LEDGE_THICK: f32 = 0.035;
+    pub const LEDGE_THICK: f32 = 0.04;
     pub const LEDGE_CANDLES: [(f32, f32, f32); 5] = [
-        (-0.135, 0.07, 0.3),
-        (-0.07, 0.13, 0.34),
-        (0.0, 0.175, 0.4),
-        (0.065, 0.045, 0.27),
-        (0.125, 0.1, 0.32),
+        (-0.17, 0.09, 0.42),
+        (-0.088, 0.17, 0.48),
+        (0.0, 0.235, 0.56),
+        (0.082, 0.06, 0.38),
+        (0.16, 0.13, 0.45),
     ];
-    pub const LEDGE_CANDLES_OUT: f32 = 0.088;
-    pub const CANDLE_WIDTH: f32 = 0.026;
+    pub const LEDGE_CANDLES_OUT: f32 = 0.092;
+    pub const CANDLE_WIDTH: f32 = 0.036;
     /// A candle ring: an iron hoop this wide hanging level on a chain from
     /// the ceiling, the underside of its band at this height and the band
     /// this tall and thick, with a spoke to each of its eight corners. On

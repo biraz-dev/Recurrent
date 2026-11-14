@@ -300,8 +300,10 @@ impl Look {
             /// round.
             hood: ((f32, f32), (f32, f32)),
             /// How much of its light a surface right at the eye keeps
-            /// (`depth_grade.wgsl`): 1, all of it.
+            /// (`depth_grade.wgsl`): 1, all of it; and how far what it
+            /// keeps turns to the shade's hue (0: not at all).
             frame: f32,
+            frame_hue: f32,
         }
         const SMOOTH: (f32, f32) = (0.0, 0.0);
         const HOODED: ((f32, f32), (f32, f32)) = (HOOD, HOOD_SPILL);
@@ -343,10 +345,12 @@ impl Look {
                 hood: ((0.3, 0.74), (130.0, 2.0)),
                 // What stands right beside you (a doorway's jambs, the
                 // pilaster you pass, the wall at your shoulder) keeps a
-                // quarter of its light: a dark frame of stone, in the cold
-                // of the fill, round the candlelight you are walking
-                // toward.
-                frame: 0.28,
+                // fifth of its light, turned to the cold of the fill (the
+                // hand torch, a hand's breadth from a door frame, made it
+                // the brightest and brownest thing in view): a dark frame
+                // of stone round the candlelight you are walking toward.
+                frame: 0.2,
+                frame_hue: 0.85,
             },
             // Teal rock and old bone: a dim fill that leans green (what
             // light there is down here has come a long way through wet
@@ -366,6 +370,7 @@ impl Look {
                 steps: SMOOTH,
                 hood: HOODED,
                 frame: 1.0,
+                frame_hue: 0.0,
             },
             // Ochre and gold: a maroon-umber fill and red-leaning shadows,
             // as the kit's concept has them; brazier light. The haze is
@@ -384,6 +389,7 @@ impl Look {
                 steps: SMOOTH,
                 hood: HOODED,
                 frame: 1.0,
+                frame_hue: 0.0,
             },
             // Basalt and lava: an ember-dark fill, near-neutral shadows
             // warmed a little, hot low fires.
@@ -400,6 +406,7 @@ impl Look {
                 steps: SMOOTH,
                 hood: HOODED,
                 frame: 1.0,
+                frame_hue: 0.0,
             },
             // Cold gothic halls: a blue fill; torches warmed from cyan so
             // the crimson damask doesn't turn grey.
@@ -416,6 +423,7 @@ impl Look {
                 steps: SMOOTH,
                 hood: HOODED,
                 frame: 1.0,
+                frame_hue: 0.0,
             },
             // Slate and oak: a neutral, faintly warm fill (the kit's shadows
             // are near neutral), amber lanterns; the cold is the windows'.
@@ -432,6 +440,7 @@ impl Look {
                 steps: SMOOTH,
                 hood: HOODED,
                 frame: 1.0,
+                frame_hue: 0.0,
             },
         };
         let d = Look::DUNGEON;
@@ -449,7 +458,7 @@ impl Look {
                 shade: Vec4::from_array(air.shade),
                 key: Vec4::from_array(air.key),
                 air: Vec4::ZERO,
-                light: Vec4::new(air.steps.0, air.steps.1, 0.0, 0.0),
+                light: Vec4::new(air.steps.0, air.steps.1, air.frame_hue, 0.0),
                 ..d.grade
             },
             ambient_color: srgb(air.ambient),
@@ -523,8 +532,10 @@ impl Look {
         look.grade.shade.w *= 0.35;
         look.grade.key.w *= 0.35;
         look.grade.surface.x = 1.0;
-        // Whatever comes right up to you is seen, not framed dark.
+        // Whatever comes right up to you is seen, not framed dark, and
+        // in its own colours.
         look.grade.tint.w = 1.0;
+        look.grade.light.z = 0.0;
         look.graded(base)
     }
 }
@@ -622,7 +633,8 @@ pub struct DepthGradeUniform {
     air: Vec4,
     /// The light laid in steps: x how many it falls through as it halves
     /// (0: smooth, as everywhere but the crypt), y the share of each step
-    /// that is dithered into the next. z, w: spare.
+    /// that is dithered into the next. z: how far the dark frame nearest
+    /// the eye (`tint.w`) turns to the shade's hue. w: spare.
     light: Vec4,
 }
 
@@ -737,11 +749,16 @@ mod tests {
         for look in others {
             assert_eq!(look.grade.light.x, 0.0, "{:?} steps its light", look.sky);
             assert_eq!(look.grade.tint.w, 1.0, "{:?} frames its view", look.sky);
+            assert_eq!(look.grade.light.z, 0.0, "{:?} tints its frame", look.sky);
         }
         // Creatures and loot are never framed dark: what comes right up
         // to you is seen.
         let actor = Look::stage(Theme::Crypt).graded_actor(StandardMaterial::default());
         assert_eq!(actor.extension.grade.tint.w, 1.0);
+        assert_eq!(actor.extension.grade.light.z, 0.0);
+        // The frame turns to the cold of the crypt's shade.
+        assert!(crypt.light.z > 0.5 && crypt.light.z <= 1.0);
+        assert!(crypt.shade.z > crypt.shade.x);
     }
 
     #[test]

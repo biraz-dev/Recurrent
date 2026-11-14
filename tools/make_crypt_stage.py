@@ -25,10 +25,12 @@ block. It writes, under crates/zrpg/assets/stages/crypt-catacombs/:
                                a carved boss where they meet, and between
                                them webs of small stones coursed along
                                each ridge, darker than the ribs
-    structure.png  128 x 128   dressed stone for the trims, ribs,
-                               pilasters and posts: courses of drafted
-                               blocks whose first course (the rows under V
-                               0.5, `MEMBER_BAND`) is what a member up to a
+    structure.png  256 x 256   dressed stone for the trims, ribs,
+                               pilasters and posts, a metre of it at twice
+                               the texels (a member is often the nearest
+                               thing in view): courses of tooled blocks
+                               whose first course (the rows under V 0.5,
+                               `MEMBER_BAND`) is what a member up to a
                                fifth of a metre wide shows
     detail.png     128 x 128   the grave slab, a skull over crossed bones
     arch.png       128 x 128   the stairs' arch: the wall, its doorway
@@ -165,23 +167,26 @@ def stone(
     chip: float = 0.4,
     pits: int = 2,
     planes: float = 1.0,
+    t: int = 1,
 ) -> None:
     """One stone, its upper left corner at (x0, y0), w by h with its joint
-    (the last row and the last column): a lit arris along its top and left,
-    a shaded foot and right end (`foot`: how much of the foot is two rows
-    deep), its face in flat planes (lighter toward the upper left; `worn`:
-    a pale patch worn in its middle instead, as a flag's is), and maybe a
-    chipped corner, a crack, a few pits."""
+    (the last `t` rows and columns): a lit arris along its top and left, a
+    shaded foot and right end (each `t` texels, and `foot`: how much of
+    the foot is a row deeper), its face in flat planes (lighter toward the
+    upper left; `worn`: a pale patch worn in its middle instead, as a
+    flag's is), and maybe a chipped corner, a crack, a few pits. `t` is 2
+    for stone drawn at twice the texels a metre."""
     rng = s.rng
-    fw, fh = w - 1, h - 1
+    fw, fh = w - t, h - t
     # The joint: its bed below, its end to the right.
-    for x in range(w):
-        s.cut(x0 + x, y0 + fh, CROSS if x == fw else JOINT)
-    for y in range(fh):
-        s.cut(x0 + fw, y0 + y)
+    for k in range(t):
+        for x in range(w):
+            s.cut(x0 + x, y0 + fh + k, CROSS if x >= fw else JOINT)
+        for y in range(fh):
+            s.cut(x0 + fw + k, y0 + y)
     # The face's planes: -1, 0 or +1 about the stone's own value, in a
     # few large shapes.
-    n = smooth(rng, fw, fh, 10) * 0.75 + smooth(rng, fw, fh, 4) * 0.25
+    n = smooth(rng, fw, fh, 10 * t) * 0.75 + smooth(rng, fw, fh, 4 * t) * 0.25
     v, u = np.mgrid[0:fh, 0:fw]
     u, v = u / max(fw - 1, 1), v / max(fh - 1, 1)
     if worn > 0:
@@ -189,37 +194,54 @@ def stone(
         rim = np.minimum(np.minimum(u, 1 - u) * fw, np.minimum(v, 1 - v) * fh) / (0.5 * min(fw, fh))
         lean = (rim - 0.5) * 1.6 * worn
     else:
-        lean = ((1 - u) * 0.6 + (1 - v) * 1.4 - 1) * 0.6
-    field = (n * 0.8 + lean) * planes
+        # Lighter in its upper part, darker toward its foot: nearly every
+        # block has both planes, their edge a ragged level line.
+        lean = ((1 - u) * 0.4 + (1 - v) * 1.6 - 1) * 1.0
+    field = (n * 0.7 + lean) * planes
     face = settle(settle(np.where(field > 0.36, 1, np.where(field < -0.4, -1, 0))))
     tone = base + face
-    # The arris: the top row, and under it a second row in runs; the left
-    # end likewise. The foot: the last row, and over it a second in runs.
+    # The arris: the top rows, and under them one more in runs; the left
+    # end likewise. The foot: the last rows, and over them one more in
+    # runs.
 
     def runs(length: int, share: float) -> np.ndarray:
-        """Which texels along an edge take its second row: whole runs of
+        """Which texels along an edge take its extra row: whole runs of
         them, never one alone."""
-        on = smooth(rng, max(length, 2), 1, 5)[0, :length] > 1 - 2 * share
+        on = smooth(rng, max(length, 2), 1, 5 * t)[0, :length] > 1 - 2 * share
         return on & (np.roll(on, 1) | np.roll(on, -1))
 
     top2, foot2 = runs(fw, 0.5), runs(fw, foot)
     left2 = runs(fh, 0.3)
     for x in range(fw):
-        tone[0, x] = base + arris
-        if top2[x] and fh > 8:
-            tone[1, x] = base + arris - 2
-        tone[fh - 1, x] = base - 2
-        if foot2[x] and fh > 8:
-            tone[fh - 2, x] = min(tone[fh - 2, x], base - 1)
-    for y in range(1, fh):
-        tone[y, 0] = base + arris - 1 if y < fh - 1 else base - 1
-        if left2[y] and 1 < y < fh - 2 and fw > 8:
-            tone[y, 1] = max(tone[y, 1], base + 1)
-        tone[y, fw - 1] = base - 2
-    tone[0, fw - 1] = base
+        for k in range(t):
+            tone[k, x] = base + arris - k
+            tone[fh - 1 - k, x] = base - 2 + (k + 1) // 2
+        if top2[x] and fh > 8 * t:
+            tone[t, x] = base + arris - 2
+        if foot2[x] and fh > 8 * t:
+            tone[fh - 1 - t, x] = min(tone[fh - 1 - t, x], base - 1)
+    for y in range(t, fh):
+        for k in range(t):
+            tone[y, k] = base + arris - 1 - k if y < fh - t else base - 1
+            tone[y, fw - 1 - k] = base - 2 + k
+        if left2[y] and t < y < fh - 1 - t and fw > 8 * t:
+            tone[y, t] = max(tone[y, t], base + 1)
+    for k in range(t):
+        tone[0 : t - k, fw - 1 - k] = base
     for y in range(fh):
         for x in range(fw):
             s.put(x0 + x, y0 + y, tone[y, x])
+    if t > 1:
+        # Drawn finer, a stone has more on it: its corners are rounded by
+        # a texel, tool marks run across its face in short level strokes.
+        for cx, cy in ((0, 0), (fw - 1, 0), (0, fh - 1), (fw - 1, fh - 1)):
+            s.cut(x0 + cx, y0 + cy)
+        for _ in range(int(rng.integers(5, 10))):
+            x, y = int(rng.integers(4, max(fw - 12, 5))), int(rng.integers(5, max(fh - 6, 6)))
+            for i in range(int(rng.integers(3, 8))):
+                if x + i < fw - 3:
+                    s.put(x0 + x + i, y0 + y, s.get(x0 + x + i, y0 + y) - 1)
+                    s.put(x0 + x + i, y0 + y + 1, s.get(x0 + x + i, y0 + y + 1) + 1)
     # Rounded corners: the joint takes a corner texel.
     if rng.random() < 0.55:
         s.cut(x0, y0)
@@ -235,8 +257,8 @@ def stone(
     if rng.random() < chip and fw > 14 and fh > 10:
         if rng.random() < 0.5:
             # Off the top edge.
-            cx = int(rng.integers(3, fw - 6))
-            wide = int(rng.integers(3, 6))
+            cx = int(rng.integers(3, fw - 6 * t))
+            wide = int(rng.integers(3, 6)) * t
             for i in range(wide):
                 s.cut(x0 + cx + i, y0)
                 if 0 < i < wide - 1 and wide > 3 and rng.random() < 0.6:
@@ -247,7 +269,7 @@ def stone(
         else:
             # A corner knocked off: the lower right or the upper right.
             lower = rng.random() < 0.6
-            size = int(rng.integers(2, 5))
+            size = int(rng.integers(2, 5)) * t
             for i in range(size):
                 for j in range(size - i):
                     x = x0 + fw - 1 - i
@@ -259,7 +281,7 @@ def stone(
                 if x0 < x and y0 < y < y0 + fh - 1:
                     s.put(x, y, base - 2 if lower else base + arris - 1)
     # Pits: a dark texel with a lit one under it and to its right.
-    for _ in range(int(rng.integers(0, pits + 1))):
+    for _ in range(int(rng.integers(0, pits + 1)) * t):
         if fw < 10 or fh < 10:
             break
         x, y = int(rng.integers(3, fw - 4)), int(rng.integers(3, fh - 4))
@@ -386,41 +408,46 @@ def ground() -> np.ndarray:
         (34, 30, 36, 28, 34, 30, 36, 28),
         26,
         58,
-        ((4, 0.12), (5, 0.3), (6, 0.3), (7, 0.2), (8, 0.08)),
+        ((3, 0.1), (4, 0.2), (5, 0.26), (6, 0.22), (7, 0.14), (8, 0.08)),
         worn=1.0,
         foot=0.9,
-        crack=0.24,
-        chip=0.6,
-        pits=4,
+        crack=0.34,
+        chip=0.7,
+        pits=5,
     )
     return s.pixels()
 
 
 def dressed() -> np.ndarray:
-    """Dressed stone for the trims and the members, a metre square: five
-    courses of blocks, each a little over a quarter of a metre long. The
-    course that ends just under V 0.5 (its bed joint is the row below
-    PX / 2) is the one a member shows: clear of every bed joint for a
-    fifth of a metre up from there, so along a pilaster or a skirting
-    only the blocks' end joints cross (a pilaster is drums, a rib
+    """Dressed stone for the trims and the members, a metre square at 256
+    texels a metre (twice the walls': a pilaster or a door frame is often
+    the nearest thing in view, drawn large): five courses of blocks, each
+    about a quarter of a metre long, with tool marks across their faces.
+    The course that ends just under V 0.5 (its bed joint is the rows from
+    the sheet's middle down) is the one a member shows: clear of every bed
+    joint for a fifth of a metre up from there, so along a pilaster or a
+    skirting only the blocks' end joints cross (a pilaster is drums, a rib
     voussoirs); a rib's taller face shows the course above too, a second
     ring."""
-    s = Sheet(PX, PX, 3301)
+    n = 2 * PX
+    s = Sheet(n, n, 3301)
     rng = s.rng
     # Each course's first row and its height: the member's own ends on
-    # row PX / 2 (its joint), and the last wraps round the sheet's edge.
+    # the sheet's middle rows (its joint), and the last wraps round the
+    # sheet's edge.
     laid: list[int] = []
     first: list[int] = []
-    rows = ((13, 26), (39, 26), (65, 26), (91, 26), (117, 24))
+    rows = ((26, 52), (78, 52), (130, 52), (182, 52), (234, 48))
     for i, (y, h) in enumerate(rows):
         avoid = laid + (first if i == len(rows) - 1 else [])
-        ends = sorted(lay(rng, PX, 28, 38, avoid, 5))
+        ends = sorted(lay(rng, n, 54, 78, avoid, 10))
         laid = ends
         first = first or ends
         for j, e in enumerate(ends):
-            w = (ends[(j + 1) % len(ends)] - e - 1) % PX + 1
-            stone(s, e + 1, y, w, h, int(rng.choice([5, 6, 6, 7])), crack=0.1, chip=0.5, pits=3, planes=0.8)
-    assert s.joint[PX // 2].all() and not s.joint[PX // 2 - 25 : PX // 2].all(1).any()
+            w = (ends[(j + 1) % len(ends)] - e - 1) % n + 1
+            stone(s, e + 2, y, w, h, int(rng.choice([5, 6, 6, 7])), crack=0.15, chip=0.5, pits=2, planes=0.8, t=2)
+    band = int(MEMBER_BAND * n)
+    assert s.joint[band].all() and not s.joint[band - 50 : band].all(1).any()
     return s.pixels()
 
 

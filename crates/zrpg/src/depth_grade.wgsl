@@ -66,7 +66,8 @@ struct DepthGrade {
     air: vec4<f32>,
     // The light laid in steps: x how many steps it falls through as it
     // halves (0: it is not stepped); y the share of each step over which it
-    // is dithered into the next. z, w: spare.
+    // is dithered into the next. z: how far the dark frame nearest the eye
+    // (`tint.w`) turns to the shade's hue (0: not at all). w: spare.
     light: vec4<f32>,
 }
 
@@ -261,8 +262,12 @@ fn fragment(
     // The frame nearest the eye stays dark: walls, members and the ceiling,
     // never the floor you are about to step on.
     let upward = smoothstep(0.3, 0.7, in.world_normal.y);
-    let framed = mix(mix(grade.tint.w, 1.0, upward), 1.0, smoothstep(NEAR_FRAME.x, NEAR_FRAME.y, d));
-    out.color = vec4<f32>(out.color.rgb * framed, out.color.a);
+    let framing = (1.0 - upward) * (1.0 - smoothstep(NEAR_FRAME.x, NEAR_FRAME.y, d));
+    // What light it keeps turns to the shade's hue (`light.z`): a frame
+    // in the place's own dark, not the hand torch's brown.
+    let frame_luma = dot(out.color.rgb, weights);
+    let frame = mix(out.color.rgb, vec3<f32>(frame_luma) * grade.shade.rgb, grade.light.z) * grade.tint.w;
+    out.color = vec4<f32>(mix(out.color.rgb, frame, framing), out.color.a);
     let t = smoothstep(grade.params.x, grade.params.y, d);
     let luma = dot(out.color.rgb, weights);
     // Bright pixels resist the distance grade.
