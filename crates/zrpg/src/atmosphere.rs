@@ -354,9 +354,9 @@ impl Look {
                 // of its light, a frame the torch missed was a black
                 // shape with no stone in it): a dark frame of stone round
                 // the candlelight you are walking toward.
-                frame: 0.5,
+                frame: 0.6,
                 frame_hue: 0.75,
-                frame_most: 0.05,
+                frame_most: 0.12,
             },
             // Teal rock and old bone: a dim fill that leans green (what
             // light there is down here has come a long way through wet
@@ -689,7 +689,7 @@ impl DepthGrade {
     /// door frame a hand's breadth away is what you look past.
     pub fn frame_harder(&mut self) {
         if self.grade.light.w > 0.0 {
-            self.grade.tint.w *= 0.5;
+            self.grade.tint.w *= 0.8;
             self.grade.light.w *= 0.6;
             self.grade.light.z = 1.0;
         }
