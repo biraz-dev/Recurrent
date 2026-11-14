@@ -395,4 +395,85 @@ mod tests {
             "plainly averaged levels drift: {plain:?}"
         );
     }
+
+    /// The creature sheets are most of the download, so they ship as
+    /// 256-colour indexed PNGs with alpha in the palette
+    /// (`tools/make_creatures.py`), a quarter the size of the painted RGBA.
+    /// The game decodes each to the RGBA picture its mips are made from:
+    /// every pixel one of the palette's colours with that colour's alpha,
+    /// soft edges and all.
+    #[test]
+    fn creature_sheets_are_indexed_and_decode_to_rgba() {
+        use crate::sheets::*;
+        let sheets = [
+            ("undead", &UNDEAD),
+            ("skeleton_warrior", &SKELETON_WARRIOR),
+            ("mummy", &MUMMY),
+            ("royal_mummy", &ROYAL_MUMMY),
+            ("ember_skeleton", &EMBER_SKELETON),
+            ("wraith", &WRAITH),
+            ("skeleton_knight", &SKELETON_KNIGHT),
+            ("inner_demon", &INNER_DEMON),
+            ("demon_knight", &DEMON_KNIGHT),
+        ];
+        let mut bytes = 0;
+        for (name, sheet) in sheets {
+            let png = sheet.png;
+            bytes += png.len();
+            // IHDR: 8 bits a pixel, colour type 3 (indexed).
+            assert_eq!(&png[12..16], b"IHDR", "{name}");
+            assert_eq!((png[24], png[25]), (8, 3), "{name} is not an indexed PNG");
+            // Its palette: PLTE's colours with tRNS's alphas (opaque past
+            // the end of tRNS).
+            let (mut at, mut plte, mut trns) = (8, &png[..0], &png[..0]);
+            while at < png.len() {
+                let len = u32::from_be_bytes(png[at..at + 4].try_into().unwrap()) as usize;
+                let body = &png[at + 8..at + 8 + len];
+                match &png[at + 4..at + 8] {
+                    b"PLTE" => plte = body,
+                    b"tRNS" => trns = body,
+                    _ => {}
+                }
+                at += 12 + len;
+            }
+            assert!(!trns.is_empty(), "{name}: no alpha in the palette");
+            let palette: std::collections::HashSet<[u8; 4]> = plte
+                .chunks_exact(3)
+                .enumerate()
+                .map(|(i, c)| [c[0], c[1], c[2], trns.get(i).copied().unwrap_or(255)])
+                .collect();
+            let image = embedded(png);
+            assert_eq!(
+                image.texture_descriptor.format,
+                TextureFormat::Rgba8UnormSrgb,
+                "{name}"
+            );
+            let data = image.data.as_ref().expect("decoded");
+            assert_eq!(
+                data.len(),
+                (image.width() * image.height() * 4) as usize,
+                "{name}"
+            );
+            let (mut clear, mut soft, mut solid) = (0, 0, 0);
+            let mut last = [0, 0, 0, 1];
+            for p in data.chunks_exact(4) {
+                let p: [u8; 4] = p.try_into().unwrap();
+                if p != last {
+                    assert!(palette.contains(&p), "{name}: {p:?} is not in its palette");
+                    last = p;
+                }
+                match p[3] {
+                    0 => clear += 1,
+                    1..=249 => soft += 1,
+                    _ => solid += 1,
+                }
+            }
+            assert!(
+                clear > 0 && soft > 0 && solid > 0,
+                "{name}: {clear} clear, {soft} soft, {solid} solid"
+            );
+        }
+        // 4.7 MiB in all; as painted RGBA they were 19.4.
+        assert!(bytes < 6 << 20, "the creature sheets are {bytes} bytes");
+    }
 }

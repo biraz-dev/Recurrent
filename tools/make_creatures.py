@@ -17,11 +17,23 @@ re-fitted. The masters are close to the size a creature one cell ahead takes
 on screen; the game makes the smaller sizes itself (mip levels), so nothing
 is ever enlarged much.
 
+The sheets are embedded in the game, and they are most of its download: a
+painted RGBA sheet is 1.6 to 4.2 MiB of PNG that no further compression
+shrinks. So each is written as a 256-colour indexed PNG, its palette
+carrying alpha (PLTE and tRNS; the game decodes it to the same RGBA
+picture), which is about a quarter of the size (`indexed`). The palette is
+each sheet's own, fitted to its colours and alphas together, with no
+dither: a creature is drawn alpha-masked at one half, and no pixel changes
+side of that mask, so every silhouette is exactly as the kit drew it; within
+it, a colour moves by 4 or 5 levels of 255 on average.
+
 Requires Pillow.
 """
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 from pathlib import Path
 
 from PIL import Image
@@ -38,6 +50,9 @@ CELL = 256
 TOP = 72
 FRAMES = 6
 PIVOT = [128, 232]
+# A sheet's palette, and the alpha the game's mask cuts at (0.5).
+COLOURS = 256
+MASK = 128
 
 # name -> (manifest, EnemyKind variant, standing height in world units).
 # A wall is 1.0 (2 m); the zombie stands 0.95.
@@ -113,6 +128,19 @@ def load(name, manifest_path):
     return sheet, clips, body_px
 
 
+def indexed(name, sheet):
+    """`sheet` (RGBA) as a `COLOURS`-colour indexed picture with alpha in
+    its palette: Pillow's octree quantiser over colour and alpha together,
+    no dither (a dithered sprite crawls as it animates). Checked: every
+    pixel stays on its side of the game's alpha mask, so nothing drawn
+    appears or disappears, and no pixel that showed turns clear."""
+    out = sheet.quantize(COLOURS, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
+    assert out.mode == "P" and out.palette.mode == "RGBA", name
+    cut = lambda im: im.getchannel("A").point(lambda a: 255 if a >= MASK else 0).tobytes()  # noqa: E731
+    assert cut(out.convert("RGBA")) == cut(sheet), f"{name}: the palette moved the silhouette"
+    return out
+
+
 def rust_clip(action, fps, hit):
     hit = "None" if hit is None else f"Some({hit})"
     return f'Clip {{ name: "{action}", fps: {fps:.1f}, hit: {hit} }}'
@@ -124,7 +152,7 @@ def main():
     arms = []
     for name, (manifest, kind, height) in CREATURES.items():
         sheet, clips, body_px = load(name, manifest)
-        sheet.save(OUT / f"{name}.png", optimize=True)
+        indexed(name, sheet).save(OUT / f"{name}.png", optimize=True)
         const = name.upper()
         locomotion, attacks = clips[0], clips[1:]
         consts.append(
@@ -160,6 +188,10 @@ pub fn sheet(kind: EnemyKind) -> Option<&'static Sheet> {{
 }}
 """
     )
+    # Keep the generated Rust as `cargo fmt` would have it, if rustfmt is
+    # installed (it is with any Rust toolchain).
+    if shutil.which("rustfmt"):
+        subprocess.run(["rustfmt", "--edition", "2024", str(RUST)], check=True)
 
 
 if __name__ == "__main__":
