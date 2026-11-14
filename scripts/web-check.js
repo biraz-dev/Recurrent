@@ -9,17 +9,20 @@
 // page URL, e.g. 'seed=5' or 'seed=5&auto', after 'awake', which keeps the
 // game going whatever the headless browser does with focus or sight (else
 // it would pause). BASE_URL defaults to http://localhost:8123/. Needs
-// Playwright (npm i playwright). CI runs it (desktop only) before every
-// Pages deploy. On the desktop it also checks
-// that the '?' controls card never takes the keyboard from the game.
+// Playwright (npm i playwright). CI runs it, with --phone --touch, before
+// every Pages deploy. On the desktop the stage must be the whole page; it
+// also checks that the '?' controls card never takes the keyboard from the
+// game.
 //
 //   --phone      also load the page on touch screens, drawn at their real
 //                device pixels: a phone held sideways (844x390 at 3x) and
 //                upright (390x844), a notched one sideways (844x390 with
 //                47/47/21 px safe-area insets), a 16:9 one (667x375 at 2x)
-//                and a tablet (1024x768 at 2x). The thumb buttons must be
-//                there, at least 48 CSS px, and, like the corner buttons,
-//                off the game's picture.
+//                and a tablet (1024x768 at 2x). The stage must be a shape
+//                the game fills edge to edge, at a CSS px or more to each
+//                of its pixels; the thumb buttons must be there, at least
+//                48 CSS px, and, like the corner buttons, off the stage:
+//                beside it on a screen held sideways, below it upright.
 //   --touch      with --phone, also press them: a forward press must move
 //                the view, and attack must work while forward is held
 //   --timeout=S  how long the game may take to draw (default 120 s)
@@ -95,19 +98,39 @@ async function measure(helper, png, rect, other) {
   );
 }
 
-// Where the game's 320x240 picture sits: whole-pixel scaled and centred in
-// the canvas (crates/zrpg/src/screen.rs), with the thumbs' places and the
-// buttons that lie over the picture (by more than a pixel).
+// Where the game's picture sits. It fills the canvas, and so the stage,
+// unless the canvas is narrower than 4:3 (then it is 320x240, whole-pixel
+// scaled, with bars) or wider than 2.4:1 (bars at the sides): this is
+// Canvas::for_window in crates/zrpg/src/screen.rs. With it, the thumbs'
+// places and the buttons that lie over the stage (by more than a pixel).
 const layout = () => {
   const c = document.getElementById('zrpg');
   const r = c.getBoundingClientRect();
-  const fit = Math.min(c.width / 320, c.height / 240);
-  const s = (fit >= 1 ? Math.floor(fit) : fit) * (r.width / c.width);
+  const stage = document.getElementById('stage').getBoundingClientRect();
+  const pictureFor = (w, h) => {
+    const even = (n) => 2 * Math.ceil(n / 2);
+    const rows = (s) => even(Math.ceil(h / s));
+    const cols = (s) => even(Math.ceil(w / s));
+    const [scale] = [Math.max(1, Math.floor(h / 240)), Math.max(1, Math.ceil(h / 240))]
+      .filter((s) => cols(s) >= 320)
+      .sort((a, b) => Math.abs(rows(a) - 240) - Math.abs(rows(b) - 240) || a - b);
+    if (!(w > 0 && h > 0) || w * 3 < h * 4 || !scale) {
+      const fit = Math.min(w / 320, h / 240);
+      return { width: 320, height: 240, scale: fit >= 1 ? Math.floor(fit) : Math.max(fit, 0.01) };
+    }
+    const height = rows(scale);
+    return { width: Math.min(cols(scale), 2 * Math.floor(Math.floor((height * 12) / 5) / 2)), height, scale };
+  };
+  const picture = pictureFor(c.width, c.height);
+  const css = r.width / c.width; // CSS px per canvas (device) pixel
+  // Centred, and cut off at the canvas's edges (a pixel's worth at most).
+  const w = Math.min(picture.width * picture.scale, c.width) * css;
+  const h = Math.min(picture.height * picture.scale, c.height) * css;
   const view = {
-    x: Math.round(r.x + (r.width - 320 * s) / 2),
-    y: Math.round(r.y + (r.height - 240 * s) / 2),
-    w: Math.round(320 * s),
-    h: Math.round(240 * s),
+    x: Math.round(r.x + (r.width - w) / 2),
+    y: Math.round(r.y + (r.height - h) / 2),
+    w: Math.round(w),
+    h: Math.round(h),
   };
   const touch = document.getElementById('touch');
   const place = (b, code) => {
@@ -117,13 +140,28 @@ const layout = () => {
   const buttons = [...document.querySelectorAll('#touch [data-code]')].map((b) => place(b, b.dataset.code));
   const corner = [...document.querySelectorAll('#corner button')].filter((b) => !b.hidden).map((b) => place(b, b.id));
   const over = (b) =>
-    Math.min(b.x + b.w / 2, view.x + view.w) - Math.max(b.x - b.w / 2, view.x) > 1 &&
-    Math.min(b.y + b.h / 2, view.y + view.h) - Math.max(b.y - b.h / 2, view.y) > 1;
+    Math.min(b.x + b.w / 2, stage.right) - Math.max(b.x - b.w / 2, stage.left) > 1 &&
+    Math.min(b.y + b.h / 2, stage.bottom) - Math.max(b.y - b.h / 2, stage.top) > 1;
+  const off = (b) => b.x - b.w / 2 < -1 || b.y - b.h / 2 < -1 || b.x + b.w / 2 > innerWidth + 1 || b.y + b.h / 2 > innerHeight + 1;
   const hit = (x, y) => document.elementFromPoint(x, y) === c;
+  const round = (box) => [box.x, box.y, box.width, box.height].map((n) => Math.round(n * 10) / 10);
   return {
     view,
+    picture,
+    stage: round(stage),
+    canvas: round(r),
+    page: [innerWidth, innerHeight],
+    // Bars: the picture is smaller than its canvas.
+    bars: picture.width * picture.scale < c.width || picture.height * picture.scale < c.height,
+    pixel: picture.scale * css, // CSS px to a pixel of the picture
+    upright: innerHeight > innerWidth,
     buttons,
     covering: [...buttons, ...corner].filter(over).map((b) => b.code),
+    offScreen: [...buttons, ...corner].filter(off).map((b) => b.code),
+    // Beside the stage (or, upright, below it).
+    apart: buttons.filter((b) => (innerHeight > innerWidth
+      ? b.y - b.h / 2 < stage.bottom - 1
+      : b.x + b.w / 2 > stage.left + 1 && b.x - b.w / 2 < stage.right - 1)).map((b) => b.code),
     touchShown: !!touch && !touch.hidden,
     clear: hit(view.x + view.w / 2, view.y + view.h / 2) && hit(view.x + view.w / 2, view.y + view.h * 0.85),
   };
@@ -170,10 +208,15 @@ async function check(browser, helper, { name, prefix, touch, insets, opts }) {
     const area = { x: where.view.x + 4, y: where.view.y + 4, w: where.view.w - 8, h: where.view.h - 8 };
     const { dominant } = await measure(helper, first, area);
     const { w, h } = where.view;
-    console.log(`${name}: running after ${seconds} s; picture ${w}x${h} CSS px; one colour covers ${(100 * dominant).toFixed(0)}% of it`);
+    const { picture } = where;
+    console.log(`${name}: running after ${seconds} s; stage ${where.stage[2]}x${where.stage[3]} at ${where.stage[0]},${where.stage[1]}; ` +
+      `picture ${picture.width}x${picture.height} at ${picture.scale}x, ${w}x${h} CSS px; one colour covers ${(100 * dominant).toFixed(0)}% of it`);
     if (dominant > 0.9) problems.push(`the view is blank (${(100 * dominant).toFixed(0)}% one colour)`);
+    if (where.canvas.join() !== where.stage.join()) problems.push(`the canvas (${where.canvas}) does not fill the stage (${where.stage})`);
+    if (where.bars) problems.push(`the game leaves bars in a stage of ${where.stage[2]}x${where.stage[3]} (its picture: ${picture.width}x${picture.height} at ${picture.scale}x)`);
 
     if (!touch) {
+      if (where.stage.join() !== [0, 0, ...where.page].join()) problems.push(`the stage (${where.stage}) is not the whole page`);
       await page.keyboard.press('KeyW');
       await sleep(600);
       await page.keyboard.press('KeyW');
@@ -187,7 +230,10 @@ async function check(browser, helper, { name, prefix, touch, insets, opts }) {
       const small = where.buttons.filter((b) => b.w < 48 || b.h < 48).map((b) => b.code);
       if (small.length) problems.push(`thumb buttons under 48 px: ${small.join(', ')}`);
       if (!where.clear) problems.push('thumb buttons cover the middle of the view');
-      if (where.covering.length) problems.push(`buttons over the picture: ${where.covering.join(', ')}`);
+      if (where.covering.length) problems.push(`buttons over the stage: ${where.covering.join(', ')}`);
+      if (where.offScreen.length) problems.push(`buttons off the screen: ${where.offScreen.join(', ')}`);
+      if (where.apart.length) problems.push(`thumb buttons not ${where.upright ? 'below' : 'beside'} the stage: ${where.apart.join(', ')}`);
+      if (where.pixel < 0.99) problems.push(`the picture's pixels are ${where.pixel.toFixed(2)} CSS px`);
       if (touchChecks && where.touchShown) await pressThumbs(context, page, helper, where, area, prefix, problems);
     }
   }
