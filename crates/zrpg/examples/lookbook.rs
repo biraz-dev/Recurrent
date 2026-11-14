@@ -15,7 +15,9 @@
 //! its wall, a ghost light's cold flame, and a wall of the ruins. Last, for
 //! each stage, a walk of six steps down its longest corridor (one picture a
 //! step, all on one dressing of the floor) and its most open spot again with
-//! two of its residents standing awake in view.
+//! two of its residents standing awake in view; and after all of those,
+//! for each stage, one of its recesses (a glowing one, if it has any) seen
+//! face on from two cells off.
 //!
 //! `--only a,b` visits just the views whose names contain one of those
 //! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
@@ -355,7 +357,32 @@ fn views(seed: u64) -> Vec<View> {
         }));
         out.push(lived_in(name, *open_view, floor));
     }
+    // A recess of each stage, face on.
+    for (name, _, floor) in &stages {
+        let view = out.len();
+        out.extend(facing_a_recess(name, seed, view, floor));
+    }
     out
+}
+
+/// Facing a recess of `floor`'s bays (as the game will plan them when the
+/// floor is shown as view `view`): a glowing one first, from two cells
+/// off, or one where two will not do.
+fn facing_a_recess(name: &str, seed: u64, view: usize, floor: &Floor) -> Option<View> {
+    let theme = floor.stage?.theme;
+    let dressed = rig::floor_seed(seed, depth_of(view));
+    let plan = rig::plan(floor, dressed, theme);
+    let bays = zrpg::depth::plan(floor, dressed, theme, &plan);
+    let map = &floor.map;
+    let mut recesses: Vec<&zrpg::depth::Recess> = bays.recesses.iter().collect();
+    recesses.sort_by_key(|r| r.glow == zrpg::depth::Glow::None);
+    [2, 1].into_iter().find_map(|back| {
+        recesses.iter().find_map(|r| {
+            let at = (0..back).fold(r.cell, |p, _| p + r.dir.back());
+            (map.is_walkable(at) && map.in_sight(at, r.cell) && map.get(at) != Tile::StairsDown)
+                .then(|| View::new(format!("{name}-recess"), floor.clone(), at, r.dir))
+        })
+    })
 }
 
 /// A walk of six steps through the longest straight corridor of `floor`

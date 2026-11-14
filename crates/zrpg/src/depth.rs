@@ -6,13 +6,18 @@
 //!   stage's own form: timber joists in the fallen keep, round stone ribs
 //!   in the crypt, slender pointed ones in the haunted halls, heavy lintels
 //!   in the tombs, rough rock in the catacombs, basalt teeth in the ember
-//!   deep. Their undersides and far faces are baked dark, so against the
-//!   light beyond them they show as bands stepping away.
+//!   deep. They are built members, a tenth to a fifth of a cell thick:
+//!   their undersides are baked dark and the lower edge of each face
+//!   light, the ceiling beside them is in their shade, so against the
+//!   light beyond them they show as bands stepping away, and lit from
+//!   your side as stone with an edge.
 //! - **Pilasters** stand under the ends of a corridor's ribs, **posts** in
 //!   the corners of rooms.
-//! - **Recesses** are set into a few whole stretches of wall: niches,
-//!   burial shelves, barred grates (some with a faint cold light behind the
-//!   bars, as if there were space beyond), fissures.
+//! - **Recesses** are set into a few whole stretches of wall: niches (some
+//!   lit warm from within, as by a lamp left burning), burial shelves,
+//!   barred grates (some with a faint cold light behind the bars, as if
+//!   there were space beyond), fissures with embers just inside the rock.
+//!   What glows also tints the stone round it and the floor at its foot.
 //! - **Baked shade** ([`Shade`]): the floor, ceiling and walls of a stage
 //!   are cut finer than a quad a cell, and every vertex is darkened where
 //!   surfaces meet (wall feet, room corners, the ceiling's edge, behind
@@ -57,19 +62,31 @@ pub const LANE_HALF: f32 = 0.3;
 pub const HEAD_ROOM: f32 = 0.84;
 /// ...nor lower than this over its middle (`MIDDLE_HALF` either side),
 /// where a creature's head is: from the eye (0.5 up, a quarter cell behind
-/// a cell's centre) a rib this high hides nothing below the ceiling of a
-/// creature within two cells.
+/// a cell's centre) a thin rib this high hides nothing below the ceiling
+/// of a creature within two cells. A thicker rib hangs a little higher
+/// there, so that its far edge hides no more (`Rib::clear_middle`).
 pub const CLEAR_MIDDLE: f32 = 0.89;
 pub const MIDDLE_HALF: f32 = 0.2;
+/// The most of a creature's height a rib may hide below the ceiling: a
+/// pixel of the 240 the view is tall, two cells off.
+pub const HIDDEN_MOST: f32 = 0.012;
+/// The farthest a creature is looked at for that: two cells on from the
+/// eye, which is a quarter of a cell behind its own cell's centre.
+const SEEN_FROM: f32 = 2.25;
 /// A doorway's frame stands inside its corridor's last cell, nearer to
 /// whatever stands in that cell than a rib on a cell's edge would be, so
 /// its head is this high over the lane's middle.
 pub const CLEAR_DOORWAY: f32 = 0.93;
 /// Whatever stands on the floor or the walls keeps this close to a wall.
 pub const WALL_REACH: f32 = 0.2;
-/// A floor holds at most this many recesses, this far apart (in cells).
-pub const MAX_RECESSES: usize = 5;
+/// A floor holds at most this many recesses (each stage its own number,
+/// `Style::recesses`), this far apart (in cells).
+pub const MAX_RECESSES: usize = 8;
 const RECESS_SPACING: i32 = 3;
+/// A recess in a wall that ends a straight view of at least this many
+/// cells is placed before the others, and glows if its stage's recesses
+/// ever do: something lit to walk toward.
+const RECESS_VIEW: i32 = 4;
 /// A doorway's frame, pilasters and all, stands this far inside its
 /// corridor's end, clear of the room's wall.
 const FRAME_INSET: f32 = 0.004;
@@ -153,8 +170,23 @@ pub enum Glow {
     None,
     /// A faint cold light, as from a space beyond.
     Cold,
-    /// Embers, deep in the rock.
+    /// Embers in the rock.
     Ember,
+    /// A warm light low in it, as from a lamp left burning.
+    Warm,
+}
+
+impl Glow {
+    /// What it adds to the stone round it and the floor at its foot (a
+    /// tint over the baked light, at its strongest).
+    fn spill(self) -> Vec3 {
+        match self {
+            Glow::None => Vec3::ZERO,
+            Glow::Cold => Vec3::new(0.2, 0.42, 0.9),
+            Glow::Ember => Vec3::new(1.3, 0.34, 0.06),
+            Glow::Warm => Vec3::new(1.0, 0.5, 0.16),
+        }
+    }
 }
 
 /// How a stage builds its bays.
@@ -175,6 +207,8 @@ struct Style {
     post: f32,
     post_taper: f32,
     recess: RecessKind,
+    /// How many recesses a floor holds at most.
+    recesses: usize,
     /// Half the recess's width, its sill and head heights, and its depth.
     recess_size: [f32; 4],
     /// The share of recesses that glow, and how.
@@ -184,6 +218,9 @@ struct Style {
     grime: (f32, [f32; 3]),
     /// The share of floor cells with a damp patch (the wet stages only).
     damp: f32,
+    /// How light its ceilings are baked, out in the open (a wall's top is
+    /// 0.46, a floor 1).
+    ceiling: f32,
 }
 
 impl Style {
@@ -236,100 +273,115 @@ fn style(theme: Theme) -> Style {
         Theme::Crypt => Style {
             form: Form::Round,
             surface: Surface::Trim,
-            thick: [0.1, 0.07],
-            proud: [0.07, 0.07],
-            half: [0.06, 0.06],
+            thick: [0.13, 0.12],
+            proud: [0.08, 0.08],
+            half: [0.07, 0.07],
             capital: true,
-            post: 0.07,
+            post: 0.09,
             post_taper: 1.0,
             recess: RecessKind::Shelf,
+            recesses: 5,
             recess_size: [0.34, 0.26, 0.52, 0.24],
             glow: (0.0, Glow::None),
             grime: (0.45, [0.78, 0.9, 0.74]),
             damp: 0.0,
+            ceiling: 0.6,
         },
         // Teal rock: rough ribs on lumps of it, rough shelves, wet floors.
         Theme::Catacombs => Style {
             form: Form::Rough,
             surface: Surface::Wall,
-            thick: [0.13, 0.1],
+            thick: [0.2, 0.15],
             proud: [0.1, 0.05],
-            half: [0.11, 0.07],
+            half: [0.12, 0.08],
             capital: false,
-            post: 0.09,
+            post: 0.11,
             post_taper: 0.5,
             recess: RecessKind::Shelf,
+            recesses: 5,
             recess_size: [0.3, 0.22, 0.46, 0.22],
             glow: (0.0, Glow::None),
             grime: (0.5, [0.7, 0.82, 0.84]),
             damp: 0.16,
+            ceiling: 0.6,
         },
-        // Ochre stone: heavy lintels on battered piers, offering niches;
-        // sand-dark low on the walls.
+        // Ochre stone: heavy lintels on battered piers, offering niches,
+        // half of them lit from within; sand-dark low on the walls.
         Theme::Tombs => Style {
             form: Form::Lintel,
             surface: Surface::Wall,
-            thick: [0.18, 0.1],
+            thick: [0.22, 0.15],
             proud: [0.1, 0.06],
-            half: [0.11, 0.08],
+            half: [0.12, 0.09],
             capital: true,
-            post: 0.09,
+            post: 0.11,
             post_taper: 0.7,
             recess: RecessKind::Niche,
+            recesses: 6,
             recess_size: [0.17, 0.3, 0.74, 0.2],
-            glow: (0.0, Glow::None),
+            glow: (0.5, Glow::Warm),
             grime: (0.35, [0.86, 0.76, 0.62]),
             damp: 0.0,
+            ceiling: 0.6,
         },
         // Basalt: teeth across the ceiling on short columns, fissures with
-        // embers deep in them; ash low on the walls.
+        // embers in them; ash low on the walls.
         Theme::EmberDeep => Style {
             form: Form::Jagged,
             surface: Surface::Wall,
-            thick: [0.1, 0.08],
-            proud: [0.09, 0.06],
-            half: [0.08, 0.06],
+            thick: [0.15, 0.12],
+            proud: [0.1, 0.06],
+            half: [0.1, 0.07],
             capital: false,
-            post: 0.08,
+            post: 0.1,
             post_taper: 0.6,
+            // Shallow: the embers lie just inside the rock's face, so a
+            // fissure shows as a red streak from along its wall too.
             recess: RecessKind::Fissure,
-            recess_size: [0.07, 0.06, 0.78, 0.2],
+            recesses: MAX_RECESSES,
+            recess_size: [0.11, 0.06, 0.78, 0.05],
             glow: (1.0, Glow::Ember),
             grime: (0.5, [0.62, 0.56, 0.55]),
             damp: 0.0,
+            ceiling: 0.6,
         },
-        // Silver-blue ashlar: slender pointed ribs on thin pilasters,
-        // barred grates with the night beyond; damp flags.
+        // Silver-blue ashlar: pointed ribs on tall pilasters, barred
+        // grates with the night beyond; damp flags.
         Theme::Haunted => Style {
             form: Form::Pointed,
             surface: Surface::Trim,
-            thick: [0.06, 0.05],
-            proud: [0.06, 0.06],
-            half: [0.04, 0.04],
+            thick: [0.12, 0.09],
+            proud: [0.1, 0.1],
+            half: [0.07, 0.07],
             capital: true,
-            post: 0.06,
+            post: 0.1,
             post_taper: 1.0,
             recess: RecessKind::Grate,
+            recesses: 5,
             recess_size: [0.17, 0.36, 0.8, 0.16],
             glow: (0.6, Glow::Cold),
             grime: (0.4, [0.7, 0.78, 0.92]),
             damp: 0.12,
+            ceiling: 0.6,
         },
         // Slate and oak: joists on posts with knee braces, barred cells.
         Theme::FallenKeep => Style {
             form: Form::Timber,
             surface: Surface::Timber,
-            thick: [0.1, 0.07],
-            proud: [0.07, 0.07],
-            half: [0.05, 0.05],
+            thick: [0.16, 0.12],
+            proud: [0.09, 0.09],
+            half: [0.08, 0.08],
             capital: false,
-            post: 0.07,
+            post: 0.11,
             post_taper: 1.0,
             recess: RecessKind::Grate,
+            recesses: 5,
             recess_size: [0.2, 0.42, 0.78, 0.16],
             glow: (0.5, Glow::Cold),
             grime: (0.4, [0.76, 0.86, 0.68]),
             damp: 0.0,
+            // Its planks are its best surface.
+            ceiling: 0.65,
         },
     }
 }
@@ -452,13 +504,13 @@ impl Rib {
         let mut pts = match style.form {
             Form::Timber | Form::Lintel => {
                 let y = match self.weight {
-                    Weight::Room => 0.915,
+                    Weight::Room => 0.9,
                     Weight::Corridor => CLEAR_MIDDLE,
                     Weight::Doorway => CLEAR_DOORWAY,
                 };
                 vec![Vec2::new(0.0, y), Vec2::new(span, y)]
             }
-            Form::Round if room => mirrored(&[(0.0, 0.8), (0.07, 0.87), (0.18, 0.912)]),
+            Form::Round if room => mirrored(&[(0.0, 0.78), (0.07, 0.86), (0.18, 0.9)]),
             Form::Round => mirrored(&[
                 (0.0, 0.7),
                 (0.06, 0.79),
@@ -466,7 +518,7 @@ impl Rib {
                 (0.26, 0.893),
                 (0.5, 0.905),
             ]),
-            Form::Pointed if room => mirrored(&[(0.0, 0.78), (0.06, 0.86), (0.16, 0.918)]),
+            Form::Pointed if room => mirrored(&[(0.0, 0.74), (0.06, 0.84), (0.16, 0.905)]),
             Form::Pointed => mirrored(&[
                 (0.0, 0.66),
                 (0.05, 0.75),
@@ -541,7 +593,50 @@ impl Rib {
                 p.y = (p.y + lift * smoothstep(0.1, LANE_HALF, d)).min(0.975);
             }
         }
-        pts
+        // Over the middle of every lane it crosses, no lower than hides
+        // nothing of a creature (`clear_middle`): a point where each such
+        // stretch begins and ends, and every point within raised to it.
+        let clear = self.clear_middle(style);
+        let mut cut: Vec<Vec2> = Vec::with_capacity(pts.len() + 2 * self.span as usize);
+        for pair in pts.windows(2) {
+            let (p, q) = (pair[0], pair[1]);
+            cut.push(p);
+            for cell in 0..self.span {
+                for edge in [0.5 - MIDDLE_HALF, 0.5 + MIDDLE_HALF] {
+                    let x = cell as f32 + edge;
+                    if x > p.x + 1e-4 && x < q.x - 1e-4 {
+                        cut.push(p.lerp(q, (x - p.x) / (q.x - p.x)));
+                    }
+                }
+            }
+        }
+        cut.push(pts[pts.len() - 1]);
+        for p in &mut cut {
+            if (p.x - p.x.floor() - 0.5).abs() <= MIDDLE_HALF + 1e-4 {
+                p.y = p.y.max(clear);
+            }
+        }
+        cut
+    }
+
+    /// How high its underside must be over the middle of a lane, so that
+    /// from the eye its far edge hides no more than `HIDDEN_MOST` of a
+    /// creature two cells on: the rib is on the cell edge before the
+    /// creature, a doorway's frame inside the creature's own cell.
+    fn clear_middle(&self, style: &Style) -> f32 {
+        let eye = crate::view::EYE_HEIGHT;
+        let to_rib = SEEN_FROM - self.far_face_before(style);
+        (eye + (WALL_HEIGHT - HIDDEN_MOST - eye) * to_rib / SEEN_FROM + 1e-4).max(CLEAR_MIDDLE)
+    }
+
+    /// How far before a creature (at its cell's centre) the far face of
+    /// the rib it is seen under stands.
+    fn far_face_before(&self, style: &Style) -> f32 {
+        let half = self.thick(style) * 0.5;
+        match self.weight {
+            Weight::Doorway => 0.5 - style.frame_inset() - half,
+            Weight::Corridor | Weight::Room => 0.5 - half,
+        }
     }
 
     fn thick(&self, style: &Style) -> f32 {
@@ -770,10 +865,21 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
         }
     }
 
-    // Recesses: the luckiest whole stretches of plain wall, well apart,
-    // that hold no fixture.
+    // Recesses: whole stretches of plain wall that hold no fixture, well
+    // apart: first the ones that end a long straight view (seen face on,
+    // from far off), then the luckiest.
     let dressing = Dressing::for_theme(theme);
-    let mut faces: Vec<(f32, GridPos, Facing)> = map
+    // How many cells in a straight line look at the wall of `p` toward
+    // `dir`, its own included.
+    let view = |p: GridPos, dir: Facing| {
+        let (mut at, mut n) = (p, 1);
+        while n < RECESS_VIEW && map.is_walkable(at + dir.back()) {
+            at = at + dir.back();
+            n += 1;
+        }
+        n
+    };
+    let mut faces: Vec<(bool, f32, GridPos, Facing)> = map
         .positions()
         .filter(|&p| open(p))
         .flat_map(|p| Facing::ALL.into_iter().map(move |dir| (p, dir)))
@@ -783,15 +889,23 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
                 && level::dress_face(map, p, dir, seed, &dressing).kind == 0
                 && !rig.iter().any(|f| f.cell == p)
         })
-        .map(|(p, dir)| (roll(seed, p, SALT_RECESS + dir as u64), p, dir))
+        .map(|(p, dir)| {
+            (
+                view(p, dir) >= RECESS_VIEW,
+                roll(seed, p, SALT_RECESS + dir as u64),
+                p,
+                dir,
+            )
+        })
         .collect();
     faces.sort_by(|a, b| {
-        a.0.total_cmp(&b.0)
-            .then((a.1.y, a.1.x, a.2 as u8).cmp(&(b.1.y, b.1.x, b.2 as u8)))
+        b.0.cmp(&a.0)
+            .then(a.1.total_cmp(&b.1))
+            .then((a.2.y, a.2.x, a.3 as u8).cmp(&(b.2.y, b.2.x, b.3 as u8)))
     });
     let [half, sill, head, depth] = style.recess_size;
-    for (_, cell, dir) in faces {
-        if bays.recesses.len() >= MAX_RECESSES {
+    for (seen, _, cell, dir) in faces {
+        if bays.recesses.len() >= style.recesses.min(MAX_RECESSES) {
             break;
         }
         if bays
@@ -801,7 +915,8 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
         {
             continue;
         }
-        let glow = if roll(seed, cell, SALT_RECESS_LIT + dir as u64) < style.glow.0 {
+        let lit = seen && style.glow.0 > 0.0;
+        let glow = if lit || roll(seed, cell, SALT_RECESS_LIT + dir as u64) < style.glow.0 {
             style.glow.1
         } else {
             Glow::None
@@ -973,13 +1088,39 @@ fn face(
     }
 }
 
-/// How the bays' own faces are baked: a rib's underside, its lower edge
-/// (which catches what light there is) and where it meets the ceiling; a
-/// pilaster's foot, shaft and top, and its sides against its front.
-const RIB_UNDER: f32 = 0.16;
-const RIB_EDGE: f32 = 0.6;
+/// A quad that faces `toward`, a colour at each corner.
+fn face_rgb(
+    into: &mut QuadBuilder,
+    corners: [Vec3; 4],
+    uvs: [[f32; 2]; 4],
+    colors: [Vec3; 4],
+    toward: Vec3,
+) {
+    let n = (corners[1] - corners[0]).cross(corners[2] - corners[0]);
+    let i = if n.dot(toward) >= 0.0 {
+        [0, 1, 2, 3]
+    } else {
+        [1, 0, 3, 2]
+    };
+    into.quad_rgba(
+        i.map(|k| corners[k]),
+        i.map(|k| uvs[k]),
+        i.map(|k| colors[k].extend(1.0).to_array()),
+    );
+}
+
+/// How the bays' own faces are baked: a rib's underside (darker than the
+/// open ceiling behind it), the lower edge of its faces (a light line: it
+/// catches what light there is) and where they meet the ceiling; a
+/// pilaster's foot, shaft and top (its lit front), and its sides against
+/// its front (its dark ones).
+const RIB_UNDER: f32 = 0.32;
+const RIB_EDGE: f32 = 0.95;
 const RIB_TOP: f32 = 0.3;
-const SHAFT: [f32; 4] = [0.3, 0.52, 0.52, 0.36];
+/// A rib's face is its edge's light this far up from the edge, then falls
+/// away to where it meets the ceiling.
+const RIB_EDGE_BAND: f32 = 0.03;
+const SHAFT: [f32; 4] = [0.4, 0.75, 0.75, 0.5];
 const INNER_FACE: f32 = 0.55;
 
 fn add_rib(into: &mut QuadBuilder, rib: &Rib, style: &Style, seed: u64) {
@@ -1009,21 +1150,38 @@ fn add_rib(into: &mut QuadBuilder, rib: &Rib, style: &Style, seed: u64) {
         );
         for side in [-1.0, 1.0] {
             let h = WALL_HEIGHT;
+            // The edge's light band, then the rest of the face up to the
+            // ceiling.
+            let top_of_band = |y: f32| y + RIB_EDGE_BAND.min((h - y) * 0.5);
+            let (pb, qb) = (top_of_band(p.y), top_of_band(q.y));
+            let band = RIB_EDGE * 0.8;
             face(
                 into,
                 [
                     at(p.x, p.y, side * t),
                     at(q.x, q.y, side * t),
-                    at(q.x, h, side * t),
-                    at(p.x, h, side * t),
+                    at(q.x, qb, side * t),
+                    at(p.x, pb, side * t),
                 ],
                 [
                     uv(p.x, h - p.y),
                     uv(q.x, h - q.y),
-                    uv(q.x, 0.0),
-                    uv(p.x, 0.0),
+                    uv(q.x, h - qb),
+                    uv(p.x, h - pb),
                 ],
-                [RIB_EDGE, RIB_EDGE, RIB_TOP, RIB_TOP],
+                [RIB_EDGE, RIB_EDGE, band, band],
+                n * side,
+            );
+            face(
+                into,
+                [
+                    at(p.x, pb, side * t),
+                    at(q.x, qb, side * t),
+                    at(q.x, h, side * t),
+                    at(p.x, h, side * t),
+                ],
+                [uv(p.x, h - pb), uv(q.x, h - qb), uv(q.x, 0.0), uv(p.x, 0.0)],
+                [band, band, RIB_TOP, RIB_TOP],
                 n * side,
             );
         }
@@ -1037,7 +1195,7 @@ fn add_rib(into: &mut QuadBuilder, rib: &Rib, style: &Style, seed: u64) {
         match (style.form, rib.weight) {
             // A knee brace from the post up to the joist.
             (Form::Timber, Weight::Corridor | Weight::Doorway) => {
-                let (w, proud) = (0.025, style.proud[0]);
+                let (w, proud) = (0.04, style.proud[0]);
                 let brace = [
                     (proud, under - 0.21),
                     (WALL_REACH, under),
@@ -1058,7 +1216,7 @@ fn add_rib(into: &mut QuadBuilder, rib: &Rib, style: &Style, seed: u64) {
                         into,
                         brace.map(|(p, _)| p + n * side * w),
                         brace.map(|(p, d)| uv(p.y, d)),
-                        [0.7, 0.7, 0.5, 0.5],
+                        [0.85, 0.85, 0.6, 0.6],
                         n * side,
                     );
                 }
@@ -1069,9 +1227,9 @@ fn add_rib(into: &mut QuadBuilder, rib: &Rib, style: &Style, seed: u64) {
                 style.surface,
                 wall,
                 (a * -inward, n),
-                (t, 0.06),
-                [under - 0.06, under],
-                [0.75, INNER_FACE, 0.35],
+                (t, 0.08),
+                [under - 0.09, under],
+                [0.85, INNER_FACE, 0.35],
             ),
             _ => {}
         }
@@ -1204,7 +1362,7 @@ fn add_pilaster(into: &mut QuadBuilder, p: &Pilaster, style: &Style, seed: u64) 
             (f, r),
             (half + CAPITAL, proud + CAPITAL),
             [h - 0.045, h],
-            [0.66, 0.4, 0.22],
+            [0.9, 0.5, 0.25],
         );
     }
 }
@@ -1219,8 +1377,9 @@ fn add_post(into: &mut QuadBuilder, post: &Post, style: &Style) {
         let (y0, y1) = (pair[0], pair[1]);
         let (q0, q1) = (size(y0), size(y1));
         let (s0, s1) = (SHAFT[i], SHAFT[i + 1]);
-        // Two faces: each stands off one wall and runs out from the other.
-        for (off, run, k) in [(f1, f2, 1.0), (f2, f1, 0.8)] {
+        // Two faces: each stands off one wall and runs out from the other;
+        // one is its lit face, the other its dark one.
+        for (off, run, k) in [(f1, f2, 1.0), (f2, f1, INNER_FACE)] {
             let at = |q: f32, along: f32, y: f32| c - off * q - run * along + Vec3::Y * y;
             face(
                 into,
@@ -1239,10 +1398,12 @@ fn add_post(into: &mut QuadBuilder, post: &Post, style: &Style) {
 }
 
 /// The builders a recess is cut into: its wall's own surface, and the two
-/// unlit ones a glow shows by (a window's glass, a vent's rock).
+/// unlit ones a glow shows by (plain light added over the stone behind it,
+/// in the colours of its mesh: the cold and the warm glows; a vent's rock:
+/// the embers).
 pub(crate) struct RecessInto<'a> {
     pub wall: &'a mut QuadBuilder,
-    pub cold: &'a mut QuadBuilder,
+    pub glow: &'a mut QuadBuilder,
     pub ember: &'a mut QuadBuilder,
 }
 
@@ -1256,10 +1417,21 @@ const BAR: f32 = 0.1;
 /// A grate's bars: this wide, set this far into the opening.
 const BAR_WIDTH: f32 = 0.028;
 const BAR_SET: f32 = 0.03;
-/// A cold glow's strength against a window's glass, at its foot and its
-/// top; an ember glow's against a vent's rock.
-const COLD_GLOW: [f32; 2] = [0.006, 0.034];
-const EMBER_GLOW: [f32; 2] = [0.2, 0.0];
+/// A cold glow, at its foot and its top (linear light, unlit): the night
+/// beyond the bars, darkest low down. A warm one: a lamp on the sill, its
+/// light dying upward. An ember glow's strength against a vent's rock:
+/// hottest deep at its foot.
+const COLD_GLOW: [[f32; 3]; 2] = [[0.004, 0.007, 0.016], [0.04, 0.075, 0.16]];
+const WARM_GLOW: [[f32; 3]; 2] = [[0.42, 0.15, 0.025], [0.035, 0.01, 0.002]];
+const EMBER_GLOW: [f32; 2] = [1.6, 0.5];
+/// How far a glow's spill reaches over its wall (from the recess's edge)
+/// and out across the floor at its foot, and how much of it the inside of
+/// the recess takes, from the wall's face to the back.
+const SPILL_REACH: f32 = 0.28;
+const SPILL_FLOOR: f32 = 0.6;
+const SPILL_INSIDE: [f32; 2] = [0.9, 2.2];
+/// No baked colour is lighter than this.
+pub(crate) const BAKE_MOST: f32 = 2.0;
 
 /// Build the inside of `recess` (the hole in its wall's face is left by
 /// [`Shade::wall`]): jambs, sill, head and back, darker the deeper; a
@@ -1271,9 +1443,31 @@ pub(crate) fn add_recess(into: RecessInto, recess: &Recess) {
     let (w, y0, y1, d) = (recess.half, recess.sill, recess.head, recess.depth);
     // The wall's own texture runs on into it.
     let uv = |along: f32, y: f32| [along + 0.5, 1.0 - y];
+    // Dark stone, darker the deeper; where something glows at the back,
+    // the inside takes its light instead, most at the back and (as the
+    // glow itself) at its brighter end.
+    let spill = recess.glow.spill();
+    let (low, high) = match recess.glow {
+        Glow::None => (0.0, 0.0),
+        Glow::Cold => (0.35, 1.0),
+        Glow::Ember | Glow::Warm => (1.0, 0.3),
+    };
+    let lit = |shade: f32, deep: bool, k: f32| {
+        let inside = SPILL_INSIDE[usize::from(deep)] * k;
+        let base = if recess.glow == Glow::None {
+            shade
+        } else if deep {
+            // Light from behind: the back of a jamb is no darker than its
+            // front.
+            shade.max(JAMB[0] * 0.8).max(BACK * 2.0)
+        } else {
+            shade
+        };
+        (Vec3::splat(base) * (Vec3::ONE + spill * inside)).min(Vec3::splat(BAKE_MOST))
+    };
     for side in [-1.0, 1.0] {
         let x = side * w;
-        face(
+        face_rgb(
             into.wall,
             [at(x, 0.0, y0), at(x, d, y0), at(x, d, y1), at(x, 0.0, y1)],
             [
@@ -1282,24 +1476,41 @@ pub(crate) fn add_recess(into: RecessInto, recess: &Recess) {
                 uv(x + side * d, y1),
                 uv(x, y1),
             ],
-            [JAMB[0], JAMB[1], JAMB[1], JAMB[0]],
+            [
+                lit(JAMB[0], false, low),
+                lit(JAMB[1], true, low),
+                lit(JAMB[1], true, high),
+                lit(JAMB[0], false, high),
+            ],
             -r * side,
         );
     }
-    for (y, shade, up) in [(y0, SILL, 1.0), (y1, HEAD, -1.0)] {
-        face(
+    for (y, shade, up, k) in [(y0, SILL, 1.0, low), (y1, HEAD, -1.0, high)] {
+        face_rgb(
             into.wall,
             [at(-w, 0.0, y), at(w, 0.0, y), at(w, d, y), at(-w, d, y)],
             [uv(-w, y), uv(w, y), uv(w, y + up * d), uv(-w, y + up * d)],
-            [shade[0], shade[0], shade[1], shade[1]],
+            [
+                lit(shade[0], false, k),
+                lit(shade[0], false, k),
+                lit(shade[1], true, k),
+                lit(shade[1], true, k),
+            ],
             Vec3::Y * up,
         );
     }
-    face(
+    // The back: stone, which a cold or a warm glow is laid over as light
+    // (so its courses show through it).
+    face_rgb(
         into.wall,
         [at(-w, d, y0), at(w, d, y0), at(w, d, y1), at(-w, d, y1)],
         [uv(-w, y0), uv(w, y0), uv(w, y1), uv(-w, y1)],
-        [BACK * 1.3, BACK * 1.3, BACK, BACK],
+        [
+            lit(BACK * 1.3, true, low),
+            lit(BACK * 1.3, true, low),
+            lit(BACK, true, high),
+            lit(BACK, true, high),
+        ],
         -f,
     );
     if recess.kind == RecessKind::Grate {
@@ -1327,33 +1538,53 @@ pub(crate) fn add_recess(into: RecessInto, recess: &Recess) {
         let across = y0 + (y1 - y0) * 0.62;
         bar(-w, w, across - b, across + b);
     }
+    let whole = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
     let (glow, [foot, top], piece) = match recess.glow {
         Glow::None => return,
-        Glow::Cold => (
-            into.cold,
-            COLD_GLOW,
-            [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
-        ),
-        // A strip of the vent's cracked rock.
+        Glow::Cold => (into.glow, COLD_GLOW.map(Vec3::from), whole),
+        Glow::Warm => (into.glow, WARM_GLOW.map(Vec3::from), whole),
+        // A strip of the vent's cracked rock, as wide as the fissure.
         Glow::Ember => (
             into.ember,
-            EMBER_GLOW,
-            [[0.3, 0.9], [0.44, 0.9], [0.44, 0.1], [0.3, 0.1]],
+            EMBER_GLOW.map(Vec3::splat),
+            [[0.26, 0.9], [0.48, 0.9], [0.48, 0.1], [0.26, 0.1]],
         ),
     };
     let deep = d - level::DECAL_OFFSET;
-    face(
-        glow,
-        [
-            at(-w, deep, y0),
-            at(w, deep, y0),
-            at(w, deep, y1),
-            at(-w, deep, y1),
-        ],
-        piece,
-        [foot, foot, top, top],
-        -f,
-    );
+    // Three rows, so a glow dies away from its bright end faster than a
+    // straight fade would let it.
+    let rows = [0.0, 0.3, 0.7, 1.0];
+    for pair in rows.windows(2) {
+        let (k0, k1) = (pair[0], pair[1]);
+        let y = |k: f32| y0 + (y1 - y0) * k;
+        // Eased toward the dark end.
+        let color = |k: f32| {
+            let (dark, bright, t) = if recess.glow == Glow::Cold {
+                (foot, top, k)
+            } else {
+                (top, foot, 1.0 - k)
+            };
+            dark.lerp(bright, t * t)
+        };
+        let v = |k: f32| piece[0][1] + (piece[3][1] - piece[0][1]) * k;
+        face_rgb(
+            glow,
+            [
+                at(-w, deep, y(k0)),
+                at(w, deep, y(k0)),
+                at(w, deep, y(k1)),
+                at(-w, deep, y(k1)),
+            ],
+            [
+                [piece[0][0], v(k0)],
+                [piece[1][0], v(k0)],
+                [piece[1][0], v(k1)],
+                [piece[0][0], v(k1)],
+            ],
+            [color(k0), color(k0), color(k1), color(k1)],
+            -f,
+        );
+    }
 }
 
 /// Where the cuts fall across a floor or ceiling cell, and up a wall.
@@ -1370,9 +1601,10 @@ const FLOOR_CONTACT: f32 = 0.66;
 const CEILING_CONTACT: f32 = 0.5;
 const CONTACT_REACH: f32 = 0.3;
 const BROAD_SHADE: f32 = 0.1;
-const CEILING_BRIGHTNESS: f32 = 0.4;
-/// A ceiling beside a rib, and how far that shade reaches from its faces.
-const UNDER_RIB: f32 = 0.5;
+/// A ceiling beside a rib (the rib's shade on it: darker than the rib's
+/// own underside), and how far that shade reaches from its faces. How
+/// light the open ceiling is, is the stage's (`Style::ceiling`).
+const UNDER_RIB: f32 = 0.4;
 const RIB_REACH: f32 = 0.22;
 /// A wall from its foot up: (height, light).
 const WALL_UP: [(f32, f32); 6] = [
@@ -1546,6 +1778,29 @@ impl<'a> Shade<'a> {
             .product()
     }
 
+    /// What the glowing recesses add to the floor at `q` (a tint: 1 where
+    /// none is near): a wedge of their light at the foot of their wall,
+    /// the same from whichever cell asks.
+    fn floor_spill(&self, q: Vec3) -> Vec3 {
+        let mut tint = Vec3::ONE;
+        for x in self.bays.recesses.iter().filter(|x| x.glow != Glow::None) {
+            let (f, r) = (grid_dir(x.dir), grid_dir(x.dir.right()));
+            let foot = cell_center(x.cell) + f * 0.5;
+            let rel = (q - foot).with_y(0.0);
+            let out = -rel.dot(f);
+            if !(0.0..=SPILL_FLOOR).contains(&out) {
+                continue;
+            }
+            let reach = SPILL_REACH.min(0.5 - x.half);
+            let across = (rel.dot(r).abs() - x.half).max(0.0) / reach;
+            let d = Vec2::new(across, out / SPILL_FLOOR).length();
+            // The lower the recess's sill, the more of it reaches the floor.
+            let k = 1.0 - 0.5 * smoothstep(0.1, 0.5, x.sill);
+            tint += x.glow.spill() * k * (1.0 - smoothstep(0.0, 1.0, d));
+        }
+        tint
+    }
+
     /// How damp the floor is at `q`: 0 dry, 1 the heart of a patch.
     fn dampness(&self, q: Vec3) -> f32 {
         self.damp
@@ -1565,7 +1820,10 @@ impl<'a> Shade<'a> {
             let light = self.contact(p, q, FLOOR_CONTACT)
                 * self.broad(q)
                 * (1.0 - (1.0 - DAMP_DARK) * self.dampness(q));
-            (self.drift(q, 0) * light).extend(1.0).to_array()
+            (self.drift(q, 0) * light * self.floor_spill(q))
+                .min(Vec3::splat(BAKE_MOST))
+                .extend(1.0)
+                .to_array()
         };
         let cuts = &CELL_CUTS;
         for j in 0..cuts.len() - 1 {
@@ -1618,7 +1876,7 @@ impl<'a> Shade<'a> {
                 * broad
                 * ribs
                 * self.sooted(q)
-                * CEILING_BRIGHTNESS;
+                * self.style.ceiling;
             (self.drift(q, 1) * light).extend(1.0).to_array()
         };
         let cuts = &CELL_CUTS;
@@ -1711,7 +1969,25 @@ impl<'a> Shade<'a> {
             let grimed = grime * (1.0 - smoothstep(0.0, top, y));
             let tint = Vec3::ONE.lerp(Vec3::from(self.style.grime.1) * GRIME, grimed);
             let light = up * end(u, ends[0]) * end(1.0 - u, ends[1]) * behind * self.sooted(q);
-            (drift * tint * light).extend(1.0).to_array()
+            // What glows in this wall's recess lights the stone round it:
+            // nothing at the wall's own ends, so it meets its neighbours.
+            let spill = recess.map_or(Vec3::ZERO, |x| {
+                let reach = SPILL_REACH.min(0.5 - x.half);
+                let across = ((u - 0.5).abs() - x.half).max(0.0) / reach;
+                let below = (x.sill - y).max(0.0) / SPILL_REACH;
+                let above = (y - x.head).max(0.0) / SPILL_REACH;
+                let d = Vec2::new(across, below.max(above)).length();
+                // A cold glow is brightest at its top, the others low down.
+                let k = match x.glow {
+                    Glow::Cold => 0.5 + 0.5 * smoothstep(x.sill, x.head, y),
+                    _ => 1.0 - 0.6 * smoothstep(x.sill, x.head, y),
+                };
+                x.glow.spill() * k * (1.0 - smoothstep(0.0, 1.0, d))
+            });
+            (drift * tint * light * (Vec3::ONE + spill))
+                .min(Vec3::splat(BAKE_MOST))
+                .extend(1.0)
+                .to_array()
         };
         let mut across: Vec<f32> = WALL_CUTS_ACROSS.to_vec();
         let mut up: Vec<f32> = WALL_CUTS_UP.to_vec();
@@ -1802,10 +2078,10 @@ mod tests {
             let mut all = QuadBuilder::default();
             self.bays.build(&mut all, self.seed);
             for recess in &self.bays.recesses {
-                let (mut cold, mut ember) = (QuadBuilder::default(), QuadBuilder::default());
+                let (mut glow, mut ember) = (QuadBuilder::default(), QuadBuilder::default());
                 let into = RecessInto {
                     wall: &mut all,
-                    cold: &mut cold,
+                    glow: &mut glow,
                     ember: &mut ember,
                 };
                 add_recess(into, recess);
@@ -1935,7 +2211,11 @@ mod tests {
             let map = &case.floor.map;
             let cells = map.positions().filter(|&p| map.is_walkable(p)).count();
             let b = &case.bays;
-            assert!(b.recesses.len() <= MAX_RECESSES, "{}", case.name());
+            assert!(
+                b.recesses.len() <= case.style().recesses.min(MAX_RECESSES),
+                "{}",
+                case.name()
+            );
             // Fewer ribs than cells, and no more posts than corners.
             assert!(
                 b.ribs.len() <= cells / 2 + 2,
@@ -2007,7 +2287,8 @@ mod tests {
         // centre; a creature stands at a cell's centre one or two cells on.
         // A rib that could hide it is on the cell edge before it; a
         // doorway's frame may stand inside the creature's own cell, nearer
-        // to it. As you step, all come nearer together.
+        // to it. As you step, all come nearer together. What hides the
+        // most is the lower edge of the rib's far face.
         let eye = crate::view::EYE_HEIGHT;
         for theme in Theme::ALL {
             let style = style(theme);
@@ -2018,11 +2299,9 @@ mod tests {
                     span: if weight == Weight::Room { 3 } else { 1 },
                     weight,
                 };
-                // How far before the creature the rib's near face is.
-                let before = match weight {
-                    Weight::Doorway => 0.5 - style.frame_inset() + style.thick[0] * 0.5,
-                    Weight::Corridor | Weight::Room => 0.5 + rib.thick(&style) * 0.5,
-                };
+                // How far before the creature the rib's far face is.
+                let before = rib.far_face_before(&style);
+                assert!(before > 0.0 && before < 0.5, "{theme:?} {weight:?}");
                 for seed in 0..20 {
                     let low = rib
                         .profile(&style, seed)
@@ -2032,13 +2311,13 @@ mod tests {
                         .map(|p| p.y)
                         .fold(f32::MAX, f32::min);
                     for step in 0..=20 {
-                        let to_creature = 0.25 + 2.0 - step as f32 * 0.05;
+                        let to_creature = SEEN_FROM - step as f32 * 0.05;
                         let to_rib = to_creature - before;
                         // The lowest height on the creature the rib covers:
                         // none of it below the ceiling, within a pixel.
                         let hidden_from = eye + (low - eye) * to_creature / to_rib;
                         assert!(
-                            hidden_from >= WALL_HEIGHT - 0.012,
+                            hidden_from >= WALL_HEIGHT - HIDDEN_MOST,
                             "{theme:?} {weight:?}: hides a creature from {hidden_from} up, \
                              {to_creature} away"
                         );
@@ -2144,7 +2423,7 @@ mod tests {
     #[test]
     fn recesses_are_few_and_on_plain_whole_walls() {
         let mut glowing: HashMap<Theme, usize> = HashMap::new();
-        let mut total = 0;
+        let (mut total, mut views) = (0, 0);
         for case in cases() {
             let map = &case.floor.map;
             let dressing = Dressing::for_theme(case.theme);
@@ -2171,15 +2450,31 @@ mod tests {
                     assert_eq!(r.glow, style.glow.1);
                     *glowing.entry(case.theme).or_default() += 1;
                 }
+                // One that ends a long straight view glows, where the
+                // stage's recesses ever do: a lit thing to walk toward.
+                let seen = (1..RECESS_VIEW).all(|k| {
+                    let back = (0..k).fold(r.cell, |p, _| p + r.dir.back());
+                    map.is_walkable(back)
+                });
+                if seen {
+                    views += 1;
+                    assert_eq!(r.glow != Glow::None, style.glow.0 > 0.0, "{}", case.name());
+                }
                 total += 1;
             }
         }
         assert!(total > 0);
+        // Many of them end such a view: those are placed first.
+        assert!(views * 3 >= total, "only {views} of {total} end a view");
         // Cold light behind the bars in the haunted halls and the fallen
-        // keep, embers in the ember deep's fissures, and nowhere else.
+        // keep, embers in the ember deep's fissures, a lamp's warmth in
+        // some of the tombs' niches, and nowhere else.
         for theme in Theme::ALL {
             let glows = glowing.get(&theme).copied().unwrap_or(0) > 0;
-            let should = matches!(theme, Theme::Haunted | Theme::FallenKeep | Theme::EmberDeep);
+            let should = matches!(
+                theme,
+                Theme::Haunted | Theme::FallenKeep | Theme::EmberDeep | Theme::Tombs
+            );
             assert_eq!(glows, should, "{theme:?}");
         }
     }
@@ -2246,7 +2541,7 @@ mod tests {
                             case.name()
                         );
                     }
-                    assert!(c.iter().all(|v| (0.0..=1.5).contains(v)), "{c:?}");
+                    assert!(c.iter().all(|v| (0.0..=BAKE_MOST).contains(v)), "{c:?}");
                 }
             }
         }

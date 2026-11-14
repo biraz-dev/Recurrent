@@ -462,6 +462,10 @@ struct LevelMaterials {
     stages: [Skin; 6],
     /// Window slits: night sky, unlit, cold and bright.
     window: Handle<StandardMaterial>,
+    /// What glows at the back of a stage's recesses (`depth.rs`): plain
+    /// light in its mesh's colours, added over the stone behind it, and in
+    /// the haze like the stone round it.
+    glow: Handle<StandardMaterial>,
 }
 
 impl LevelMaterials {
@@ -647,6 +651,12 @@ fn load_materials(
         classic_dream,
         stages,
         window: plain.add(lighting::window_material()),
+        glow: plain.add(StandardMaterial {
+            base_color: Color::WHITE,
+            unlit: true,
+            alpha_mode: AlphaMode::Add,
+            ..default()
+        }),
     });
 }
 
@@ -1068,6 +1078,12 @@ fn rebuild_level(
                     MeshMaterial3d(mats.window.clone()),
                 ));
             }
+            if !geo.glows.is_empty() {
+                parent.spawn((
+                    Mesh3d(meshes.add(geo.glows.into_mesh())),
+                    MeshMaterial3d(mats.glow.clone()),
+                ));
+            }
             // WebGL2 shades a dozen lights at most, the hand torch aside.
             debug_assert!(
                 geo.fixtures.len() <= 12,
@@ -1227,6 +1243,9 @@ struct LevelGeometry {
     vents: QuadBuilder,
     grates: QuadBuilder,
     windows: QuadBuilder,
+    /// The cold and warm lights at the backs of a stage's recesses
+    /// (`depth.rs`); the embers in a fissure are in `vents`.
+    glows: QuadBuilder,
     /// Every light on the floor, for `lighting.rs` to kindle.
     fixtures: Vec<Fixture>,
 }
@@ -1434,7 +1453,7 @@ impl LevelGeometry {
                         if let Some(recess) = recess(p, dir) {
                             let into = depth::RecessInto {
                                 wall: &mut geo.walls[face.kind],
-                                cold: &mut geo.windows,
+                                glow: &mut geo.glows,
                                 ember: &mut geo.vents,
                             };
                             depth::add_recess(into, recess);
