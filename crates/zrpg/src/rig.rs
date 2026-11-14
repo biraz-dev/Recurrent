@@ -77,6 +77,12 @@ pub const HAZE_GAIN: f32 = 1.5;
 const CLASSIC_TORCH_LUMENS: f32 = 6_000.0;
 const CLASSIC_TORCH_RANGE: f32 = 4.5;
 
+/// The lights of the floor shown, as `level.rs` built them: a stage's rig,
+/// the original dungeon's torches, none in the ruins and the dreams. For
+/// whatever shows in their light (the dust in a moonbeam, `motes.rs`).
+#[derive(Resource, Default)]
+pub struct FloorRig(pub Vec<Fixture>);
+
 /// The dressing's seed for floor `depth` of the run `run_seed`: it picks the
 /// walls, the panels and the torch candidates, and the rig's rolls.
 pub fn floor_seed(run_seed: u64, depth: u32) -> u64 {

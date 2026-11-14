@@ -11,6 +11,7 @@ mod audio;
 mod auto;
 mod automap;
 mod controls;
+pub mod depth;
 mod dream_pool;
 mod dreamscape;
 mod enemies;
