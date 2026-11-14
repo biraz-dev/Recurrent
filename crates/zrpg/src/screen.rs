@@ -9,7 +9,11 @@
 //! window is exactly 320 x 240 at 3x, as the game was first drawn. Windows
 //! narrower than 4:3 (a phone held upright) keep 320 x 240 with bars above
 //! and below, and the canvas is never wider than 2.4 times its height, so an
-//! ultrawide window gets bars at the sides.
+//! ultrawide window gets bars at the sides. Its width and height are even
+//! (cropping a pixel more at most), so the view's centre lines fall between
+//! pixels, as at 320 x 240: an odd count puts a pixel's centre on the line,
+//! and wherever the world has a seam down a corridor's middle (the ruins'
+//! sky does) that pixel shows it, a bright line from the vanishing point.
 
 use bevy::camera::RenderTarget;
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -66,8 +70,8 @@ impl Canvas {
         if w == 0 || h == 0 || w * 3 < h * 4 {
             return letterbox();
         }
-        let rows = |s: u32| h.div_ceil(s);
-        let cols = |s: u32| w.div_ceil(s);
+        let rows = |s: u32| h.div_ceil(s).next_multiple_of(2);
+        let cols = |s: u32| w.div_ceil(s).next_multiple_of(2);
         // The whole scales either side of 240 rows; the one nearer wins (on
         // a tie, the one with more rows). Never narrower than 320.
         let best = [(h / HEIGHT).max(1), h.div_ceil(HEIGHT).max(1)]
@@ -79,7 +83,7 @@ impl Canvas {
         };
         let height = rows(s);
         Canvas {
-            width: cols(s).min(height * MAX_ASPECT.0 / MAX_ASPECT.1),
+            width: cols(s).min(height * MAX_ASPECT.0 / MAX_ASPECT.1 / 2 * 2),
             height,
             scale: s as f32,
         }
@@ -245,26 +249,51 @@ mod tests {
     #[test]
     fn wide_windows_fill_with_rows_near_240() {
         assert_eq!(canvas(1920, 1080), (384, 216, 5.0));
-        assert_eq!(canvas(2560, 1440), (427, 240, 6.0));
+        assert_eq!(canvas(2560, 1440), (428, 240, 6.0));
         assert_eq!(canvas(1366, 768), (456, 256, 3.0));
-        assert_eq!(canvas(1280, 720), (427, 240, 3.0));
+        assert_eq!(canvas(1280, 720), (428, 240, 3.0));
         // A phone held sideways, 20:9.
         assert_eq!(canvas(2400, 1080), (480, 216, 5.0));
     }
 
     #[test]
-    fn the_canvas_covers_the_window_cropping_under_a_pixel() {
+    fn the_canvas_covers_the_window_cropping_under_two_pixels() {
         for (w, h) in [
             (1920, 1080),
             (2560, 1440),
             (1366, 768),
             (1367, 769),
             (2400, 1080),
+            (1280, 720),
+            (1600, 900),
         ] {
             let c = Canvas::for_window(w, h);
             let s = c.scale as u32;
-            assert!(c.width * s >= w && c.width * s - w < s, "{w}x{h}: {c:?}");
-            assert!(c.height * s >= h && c.height * s - h < s, "{w}x{h}: {c:?}");
+            assert!(
+                c.width * s >= w && c.width * s - w < 2 * s,
+                "{w}x{h}: {c:?}"
+            );
+            assert!(
+                c.height * s >= h && c.height * s - h < 2 * s,
+                "{w}x{h}: {c:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_canvas_has_even_sides() {
+        // So the view's centre lines fall between pixels: at 1280 x 720 an
+        // odd 427 columns showed the ruins' sky through a seam down the
+        // middle of the view.
+        for h in (200..2200).step_by(13) {
+            for aspect in [1.0, 1.25, 4.0 / 3.0, 1.6, 16.0 / 9.0, 2.0, 2.22, 2.4, 3.5] {
+                let w = (h as f32 * aspect) as u32;
+                let c = Canvas::for_window(w, h);
+                assert!(
+                    c.width.is_multiple_of(2) && c.height.is_multiple_of(2),
+                    "{w}x{h}: {c:?}"
+                );
+            }
         }
     }
 
