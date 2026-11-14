@@ -10,7 +10,8 @@
 // game going whatever the headless browser does with focus or sight (else
 // it would pause). BASE_URL defaults to http://localhost:8123/. Needs
 // Playwright (npm i playwright). CI runs it (desktop only) before every
-// Pages deploy.
+// Pages deploy. On the desktop it also checks
+// that the '?' controls card never takes the keyboard from the game.
 //
 //   --phone      also load the page as a phone, landscape (844x390) and
 //                portrait (390x844): the thumb buttons must be there, at
@@ -156,6 +157,7 @@ async function check(browser, helper, { name, prefix, touch, opts }) {
       await page.keyboard.press('Space');
       await sleep(150);
       await page.screenshot({ path: `${out}/${prefix}-1.png`, scale: 'css' });
+      await keysAroundHelp(page, problems);
     } else {
       if (!where.touchShown) problems.push('the thumb buttons are not shown on a touch screen');
       const small = where.buttons.filter((b) => b.w < 48 || b.h < 48).map((b) => b.code);
@@ -166,6 +168,53 @@ async function check(browser, helper, { name, prefix, touch, opts }) {
   }
   await context.close();
   return problems.map((p) => `${name}: ${p}`);
+}
+
+// The '?' card must not take the keyboard from the game, which hears keys
+// only on the focused canvas. Open it with the button and close it with
+// Tab (the map key, which must not move focus on to a corner button), then
+// open it again and close it with a click on the card: the next key must
+// still reach the game.
+async function keysAroundHelp(page, problems) {
+  await page.evaluate(() => {
+    window.checkKeys = [];
+    document.getElementById('zrpg').addEventListener('keydown', (e) => window.checkKeys.push(e.code));
+  });
+  const look = () =>
+    page.evaluate(() => ({
+      open: /\bhelp\b/.test(document.getElementById('card').className),
+      focused: document.activeElement === document.getElementById('zrpg'),
+      keys: window.checkKeys.splice(0).join(' '),
+    }));
+  const help = await page.evaluate(() => {
+    const r = document.getElementById('help').getBoundingClientRect();
+    return [r.x + r.width / 2, r.y + r.height / 2];
+  });
+  const { width, height } = page.viewportSize();
+  const seen = [];
+  await page.mouse.click(...help);
+  await sleep(200);
+  seen.push(['the ? button', await look(), { open: true, focused: true, keys: '' }]);
+  await page.keyboard.press('Tab');
+  await sleep(200);
+  seen.push(['Tab', await look(), { open: false, focused: true, keys: 'Tab' }]);
+  await page.keyboard.press('Tab'); // the map off again
+  await sleep(200);
+  seen.push(['Tab again', await look(), { open: false, focused: true, keys: 'Tab' }]);
+  await page.mouse.click(...help);
+  await sleep(200);
+  seen.push(['the ? button again', await look(), { open: true, focused: true, keys: '' }]);
+  await page.mouse.click(width / 2, height / 2);
+  await sleep(200);
+  await page.keyboard.press('KeyQ');
+  await sleep(200);
+  seen.push(['a click on the card, then Q', await look(), { open: false, focused: true, keys: 'KeyQ' }]);
+  const wrong = seen.filter(([, got, want]) => JSON.stringify(got) !== JSON.stringify(want));
+  console.log(`  controls card: ${wrong.length ? 'keys go astray' : 'keys still reach the game'}`);
+  for (const [what, got, want] of wrong) {
+    problems.push(`after ${what}: card ${got.open ? 'open' : 'closed'}, canvas ${got.focused ? '' : 'not '}focused, ` +
+      `keys "${got.keys}" (wanted ${want.open ? 'open' : 'closed'}, focused, "${want.keys}")`);
+  }
 }
 
 // Real touches through the DevTools protocol, one finger or two.

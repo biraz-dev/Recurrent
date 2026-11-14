@@ -431,22 +431,40 @@
     document.addEventListener("fullscreenchange", fsChanged);
     document.addEventListener("webkitfullscreenchange", fsChanged);
 
+    // ---- Keyboard focus -------------------------------------------------
+    // The game hears keys only on the focused canvas. A click or tap
+    // anywhere else (a corner button, the card, the page around the view)
+    // must not take focus from it. The error card keeps the default, so
+    // its text can be selected.
+    addEventListener("mousedown", (e) => {
+      if (z.state !== "error" && e.target !== canvas) e.preventDefault();
+    }, { capture: true });
+
     // ---- The controls card on demand -------------------------------------
     const helpOpen = () => card.classList.contains("help");
     const showHelp = (open) => {
       if (z.state !== "running") return; // while loading, the card shows them anyway
       card.classList.toggle("help", open);
-      card.classList.toggle("gone", !open && z.state === "running");
-      if (!open) canvas.focus({ preventScroll: true });
+      card.classList.toggle("gone", !open);
+      canvas.focus({ preventScroll: true });
     };
     helpButton.addEventListener("click", () => showHelp(!helpOpen()));
     // Any click or tap elsewhere closes it, and still does what it does.
     addEventListener("pointerdown", (e) => {
       if (helpOpen() && !helpButton.contains(e.target)) showHelp(false);
     }, { capture: true, passive: true });
+    // So does any key but a modifier alone (Shift is half of '?').
+    const MODIFIER = /^(Shift|Control|Alt|AltGraph|Meta|OS|Fn|CapsLock)$/;
     addEventListener("keydown", (e) => {
-      if (e.key === "?") showHelp(!helpOpen());
-      else if (helpOpen() && e.isTrusted) showHelp(false);
+      if (e.key === "?") {
+        if (!e.repeat) showHelp(!helpOpen());
+      } else if (helpOpen() && e.isTrusted && !MODIFIER.test(e.key)) {
+        // A key that went somewhere other than the game must not also act
+        // on the page: Tab would move focus on to a corner button, and
+        // Space or Enter would press one.
+        if (e.target !== canvas) e.preventDefault();
+        showHelp(false);
+      }
     });
 
     // ---- Thumb controls ------------------------------------------------
