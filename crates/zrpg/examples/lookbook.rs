@@ -9,14 +9,17 @@
 //! as `NN-name.png` and it ends after the last. `--seed N` (default 5) picks
 //! the run: which floors the stages generate and how they are dressed, so the
 //! same seed always gives the same pictures. New views go at the end, which
-//! keeps every earlier picture's number.
+//! keeps every earlier picture's number: after the vent come close-ups, the
+//! way down in the ruins, the sanctum and each patchwork dream (from the
+//! cell before it), a wall torch from one and two cells off and from along
+//! its wall, a ghost light's cold flame, and a wall of the ruins.
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
-use zrpg::rig::{self, Kind};
+use zrpg::rig::{self, Kind, Mount};
 use zrpg::{Frame, Run};
 use zrpg_core::dungeon::{GenParams, Slot, slot};
-use zrpg_core::{Facing, Floor, GridPos, Map, Theme};
+use zrpg_core::{Facing, Floor, GridPos, Map, Theme, Tile};
 
 /// Seconds per view, and when in it to take the picture (after the fade in).
 const STAY: f32 = 3.0;
@@ -85,7 +88,8 @@ fn longest(map: &Map, p: GridPos) -> Facing {
         .unwrap_or(Facing::North)
 }
 
-/// The walkable cell with the most walkable cells around it.
+/// The walkable cell with the most walkable cells around it, never the
+/// stairs: standing on them takes them, down to another floor.
 fn most_open(map: &Map) -> GridPos {
     let open = |p: GridPos| {
         let mut n = 0;
@@ -97,7 +101,7 @@ fn most_open(map: &Map) -> GridPos {
         n
     };
     map.positions()
-        .filter(|&p| map.is_walkable(p))
+        .filter(|&p| map.is_walkable(p) && map.get(p) != Tile::StairsDown)
         .max_by_key(|&p| (open(p), -(p.x + p.y)))
         .unwrap_or(GridPos::new(1, 1))
 }
@@ -125,6 +129,57 @@ fn facing_a_vent(name: &str, seed: u64, view: usize, floor: &Floor) -> Option<Vi
                 at,
                 facing: dir,
             })
+        })
+    })
+}
+
+/// The way down of `floor`, from the cell before it.
+fn facing_the_stairs(name: &str, floor: &Floor) -> View {
+    View {
+        name: format!("{name}-stairs"),
+        at: floor.stairs + floor.stairs_dir.back(),
+        facing: floor.stairs_dir,
+        floor: floor.clone(),
+    }
+}
+
+/// The first wall fixture of `kind` in `floor`'s light rig (as the game
+/// will plan it when the floor is shown as view `view`) that can be seen
+/// from `back` cells in front of its wall, facing it; or, with `along`,
+/// from the cell beside its own, looking along its wall.
+fn facing_a_fixture(
+    name: &str,
+    seed: u64,
+    view: usize,
+    floor: &Floor,
+    kind: Kind,
+    back: i32,
+    along: bool,
+) -> Option<View> {
+    let theme = floor.stage?.theme;
+    let plan = rig::plan(floor, rig::floor_seed(seed, depth_of(view)), theme);
+    let map = &floor.map;
+    plan.iter().find_map(|f| {
+        let Mount::Wall(dir) = f.mount else {
+            return None;
+        };
+        if f.kind != kind {
+            return None;
+        }
+        let (at, facing) = if along {
+            // Beside it, with its wall carrying on beside you.
+            [dir.right(), dir.left()]
+                .into_iter()
+                .map(|side| (f.cell + side, side.back()))
+                .find(|&(at, _)| map.is_walkable(at) && !map.is_walkable(at + dir))?
+        } else {
+            ((0..back).fold(f.cell, |p, _| p + dir.back()), dir)
+        };
+        (map.is_walkable(at) && map.in_sight(at, f.cell)).then(|| View {
+            name: name.to_string(),
+            floor: floor.clone(),
+            at,
+            facing,
         })
     })
 }
@@ -198,6 +253,52 @@ fn views(seed: u64) -> Vec<View> {
     if let Some((name, floor)) = ember {
         out.extend(facing_a_vent(&name, seed, out.len(), &floor));
     }
+    // Close-ups. The way down out of the ruins, the sanctum and the dreams.
+    out.push(facing_the_stairs("ruins", &zrpg_core::ruins::floor()));
+    out.push(facing_the_stairs("sanctum", &zrpg_core::dream::sanctum()));
+    for id in DREAMS {
+        let name = format!("dream{id:02}");
+        out.push(facing_the_stairs(&name, &zrpg_core::dream::floor(id)));
+    }
+    // A wall torch on the first floor of the first stage that has one, one
+    // and two cells off, and from beside it along its wall; then a ghost
+    // light (the crypt's cold accent) on the first of the crypt's floors
+    // that has one.
+    let stage_floor = |stage: u32, k: u32| {
+        let want = Slot::Generated(2 + 4 * stage + k);
+        (2..200)
+            .find(|&d| slot(d, &params) == want)
+            .map(|d| Floor::for_depth(seed, d, &params))
+    };
+    let firsts: Vec<Floor> = (0..6).filter_map(|s| stage_floor(s, 0)).collect();
+    let torches = [
+        ("torch-1", 1, false),
+        ("torch-2", 2, false),
+        ("torch-along", 0, true),
+    ];
+    for (name, back, along) in torches {
+        let view = out.len();
+        out.extend(firsts.iter().find_map(|floor| {
+            facing_a_fixture(name, seed, view, floor, Kind::WallTorch, back, along)
+        }));
+    }
+    let crypts: Vec<Floor> = (0..6)
+        .flat_map(|s| (0..4).filter_map(move |k| stage_floor(s, k)))
+        .filter(|f| f.stage.is_some_and(|s| s.theme == Theme::Crypt))
+        .collect();
+    let view = out.len();
+    out.extend(crypts.iter().find_map(|floor| {
+        let ghost =
+            |back| facing_a_fixture("ghost", seed, view, floor, Kind::GhostLight, back, false);
+        ghost(1).or_else(|| ghost(0))
+    }));
+    // A wall of the ruins' first corridor, two cells off.
+    out.push(View {
+        name: "ruins-wall".into(),
+        floor: zrpg_core::ruins::floor(),
+        at: GridPos::new(2, 14),
+        facing: Facing::East,
+    });
     out
 }
 
