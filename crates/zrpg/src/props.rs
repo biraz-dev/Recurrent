@@ -141,6 +141,9 @@ pub const HERO_TURNED: f32 = 28.0 * PI / 180.0;
 pub const BLADE_CLEAR: f32 = 16.0 * PI / 180.0;
 /// And all of it this far inside the frame's edge.
 pub const COMPANY_EDGE: f32 = 3.0 * PI / 180.0;
+/// A whole signature's chief piece stands no further than this from its
+/// light: in the bright of its pool, not at the edge of its reach.
+pub const HERO_LIT: f32 = 1.5;
 /// A brazier fills its corner from this far along each of its two walls
 /// (it stands 0.38 in, 0.16 wide): nothing at a wall's foot reaches it.
 pub const BRAZIER_CLEAR: f32 = 0.28;
@@ -2242,7 +2245,8 @@ impl Planner<'_> {
             // not only within its reach (the moon through a grate lights
             // half a cell).
             let lit = if whole {
-                (me.lights(host, c.at()) || far <= LIT_NEAR) && !me.overgrown(c.at())
+                ((me.lights(host, c.at()) && far <= HERO_LIT) || far <= LIT_NEAR)
+                    && !me.overgrown(c.at())
             } else {
                 far <= host.light.range * LIT_WITHIN
             };
@@ -4242,7 +4246,13 @@ mod tests {
                         .vines
                         .iter()
                         .any(|&(q, dir)| (mid(q) + dir2(dir) * 0.5).distance(hero.at()) < 1.0);
-                let is_whole = has && lit && !green;
+                // In the bright of its own light, not at the edge of its
+                // reach.
+                let bright = hero
+                    .order
+                    .shadow_from
+                    .is_some_and(|light| flat(light).distance(hero.at()) <= HERO_LIT + 1e-3);
+                let is_whole = has && lit && bright && !green;
                 whole += usize::from(is_whole);
                 t[6] += usize::from(is_whole);
             } else {
