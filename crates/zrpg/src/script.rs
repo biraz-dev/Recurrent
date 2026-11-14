@@ -7,7 +7,9 @@
 //! idles on `wait`, saves `zrpg-N.png` on `shot`, and exits on `quit`.
 //! `slow` runs the game at a twentieth of its speed (steps keep their real
 //! pace), to catch quick effects like spells on screen; `fast` undoes it.
-//! Does nothing when the variable is unset.
+//! For the HUD and the hand there are also `help`, `speed:K`, `tick:S`,
+//! `levelup` and `stock` (see `looking_step`); `ZRPG_WINDOW=WxH` sets the
+//! window's size. Does nothing when the variable is unset.
 
 use std::collections::VecDeque;
 
@@ -41,6 +43,7 @@ struct Script {
     shots: u32,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn tick(
     mut commands: Commands,
     time: Res<Time<Real>>,
@@ -48,7 +51,8 @@ fn tick(
     mut pilot: ResMut<Script>,
     mut actions: ResMut<Actions>,
     mut exit: MessageWriter<AppExit>,
-    run: Res<crate::Run>,
+    mut run: ResMut<crate::Run>,
+    mut card: ResMut<crate::controls::ControlsCard>,
 ) {
     if !pilot.timer.tick(time.delta()).just_finished() {
         return;
@@ -99,9 +103,53 @@ fn tick(
             return;
         }
         other => {
-            warn!("script: unknown step {other:?}");
+            if !looking_step(other, &mut pilot, &mut virtual_time, &mut run, &mut card) {
+                warn!("script: unknown step {other:?}");
+            }
             return;
         }
     };
     actions.inject(action);
+}
+
+/// Steps for looking at the HUD and the hand: `help` shows or hides the
+/// controls card; `speed:K` runs the game at K times its speed and `tick:S`
+/// takes a step every S seconds of real time (so `speed:0.075` shoots a
+/// swing every 30 ms of game time); `levelup` offers an ability; `stock`
+/// puts potions in the belt, gold in the purse and half a level in the XP
+/// line, and spends some Health and Chi.
+fn looking_step(
+    step: &str,
+    pilot: &mut Script,
+    time: &mut Time<Virtual>,
+    run: &mut crate::Run,
+    card: &mut crate::controls::ControlsCard,
+) -> bool {
+    if let Some(k) = step.strip_prefix("speed:").and_then(|k| k.parse().ok()) {
+        time.set_relative_speed(k);
+    } else if let Some(s) = step.strip_prefix("tick:").and_then(|s| s.parse().ok()) {
+        pilot
+            .timer
+            .set_duration(std::time::Duration::from_secs_f32(s));
+    } else {
+        match step {
+            "help" => card.toggle(),
+            "levelup" => {
+                run.player.level += 1;
+                run.pending.push(zrpg_core::Perk::ALL[..3].to_vec());
+            }
+            "stock" => {
+                let p = &mut run.player;
+                for _ in 0..2 {
+                    p.bag.add(zrpg_core::Item::HealthPotion);
+                }
+                p.gold += 37;
+                p.xp = p.xp_needed() / 2;
+                p.hp = p.max_hp * 2 / 3;
+                p.energy = p.max_energy * 0.6;
+            }
+            _ => return false,
+        }
+    }
+    true
 }

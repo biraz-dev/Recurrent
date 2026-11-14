@@ -1,7 +1,8 @@
 //! Auto mode: the game plays itself, using the bot in `zrpg_core::auto`.
-//! Toggle with P (gamepad: Y / North). Pressing any move or attack takes
-//! control back. Start in auto mode with `--auto`, `ZRPG_AUTO=1`, or `?auto`
-//! in the page URL on the web.
+//! Toggle with P (gamepad: Y / North). Pressing any key that plays (a move,
+//! an attack, a spell, the bow or the belt) takes control back; the map,
+//! the equipment screen, sound and the controls card do not. Start in auto
+//! mode with `--auto`, `ZRPG_AUTO=1`, or `?auto` in the page URL on the web.
 
 use bevy::prelude::*;
 
@@ -11,8 +12,8 @@ use crate::{Frame, platform};
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AutoMode(pub bool);
 
-/// Actions that mean "I'll play now".
-const TAKE_OVER: [Action; 7] = [
+/// Actions that mean "I'll play now" (the AUTO label says any key).
+const TAKE_OVER: [Action; 15] = [
     Action::Forward,
     Action::Back,
     Action::StrafeLeft,
@@ -20,6 +21,14 @@ const TAKE_OVER: [Action; 7] = [
     Action::TurnLeft,
     Action::TurnRight,
     Action::Attack,
+    Action::Shoot,
+    Action::Item1,
+    Action::Spell1,
+    Action::Spell2,
+    Action::Spell3,
+    Action::Spell4,
+    Action::Spell5,
+    Action::Spell6,
 ];
 
 pub struct AutoPlugin;

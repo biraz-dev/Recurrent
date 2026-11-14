@@ -93,7 +93,7 @@ impl Action {
         Action::Spell6,
     ];
 
-    fn keys(self) -> &'static [KeyCode] {
+    pub(crate) fn keys(self) -> &'static [KeyCode] {
         use KeyCode::*;
         match self {
             Action::Forward => &[KeyW, ArrowUp, Numpad8],
@@ -119,7 +119,7 @@ impl Action {
         }
     }
 
-    fn buttons(self) -> &'static [GamepadButton] {
+    pub(crate) fn buttons(self) -> &'static [GamepadButton] {
         use GamepadButton::*;
         match self {
             Action::Forward => &[DPadUp],
@@ -143,7 +143,7 @@ impl Action {
     }
 
     /// Left stick moves/turns, right stick strafes. Returns `(axis, sign)`.
-    fn stick(self) -> Option<(GamepadAxis, f32)> {
+    pub(crate) fn stick(self) -> Option<(GamepadAxis, f32)> {
         use GamepadAxis::*;
         match self {
             Action::Forward => Some((LeftStickY, 1.0)),

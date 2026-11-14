@@ -23,8 +23,9 @@ const CORNER_OPACITY: f32 = 0.75;
 const FULL_OPACITY: f32 = 0.95;
 /// The full-screen map dims the world behind it.
 const FULL_BACKDROP: Color = Color::srgba(0.0, 0.0, 0.0, 0.78);
-/// Room the full-screen map may fill, in screen pixels.
-const FULL_ROOM: (u32, u32) = (300, 210);
+/// Room the full-screen map leaves around it, in canvas pixels (across,
+/// down): it may fill 300 x 210 of a 320 x 240 canvas.
+const FULL_BORDER: (u32, u32) = (20, 30);
 /// Dark floors and pale walls read over both the bright ruins and the
 /// dark dungeon.
 const FLOOR: [u8; 4] = [18, 14, 10, 150];
@@ -175,10 +176,11 @@ fn explore(run: Res<Run>, mut explored: ResMut<Explored>) {
     }
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn draw(
     run: Res<Run>,
     mode: Res<MapMode>,
+    canvas: Res<crate::screen::Canvas>,
     hold: crate::Hold,
     mut explored: ResMut<Explored>,
     mut images: ResMut<Assets<Image>>,
@@ -204,13 +206,17 @@ fn draw(
     }
 
     // Place it: small in the corner, or as large as fits in the middle of
-    // the screen (in whole pixels per map pixel, so cells stay crisp).
+    // the canvas (in whole pixels per map pixel, so cells stay crisp).
     let map = &run.floor.map;
     let (w, h) = (map.width() as u32 * CELL, map.height() as u32 * CELL);
     let (scale, left, top, opacity, back) = if *mode == MapMode::Full {
-        let k = (FULL_ROOM.0 / w).min(FULL_ROOM.1 / h).max(1);
-        let left = crate::screen::WIDTH.saturating_sub(w * k) / 2;
-        let top = crate::screen::HEIGHT.saturating_sub(h * k) / 2;
+        let room = (
+            canvas.width.saturating_sub(FULL_BORDER.0),
+            canvas.height.saturating_sub(FULL_BORDER.1),
+        );
+        let k = (room.0 / w).min(room.1 / h).max(1);
+        let left = canvas.width.saturating_sub(w * k) / 2;
+        let top = canvas.height.saturating_sub(h * k) / 2;
         (k, left, top, FULL_OPACITY, FULL_BACKDROP)
     } else {
         (1, 5, 5, CORNER_OPACITY, Color::NONE)

@@ -9,8 +9,10 @@ Pick it up, play a floor, put it down.
 
 ![A zombie shambles down a sandstone corridor (seed 7)](docs/screenshot.png)
 
-Built with Rust and [Bevy](https://bevy.org). Renders at 320×240, scaled up
-with crisp pixels. Runs on Linux, in the browser, and on Android handhelds.
+Built with Rust and [Bevy](https://bevy.org). Renders at about 240 rows
+(320×240 in a 4:3 window), scaled up by whole pixels to fill the screen; a
+wider window shows more to the sides. Runs on Linux, in the browser, and on
+Android handhelds.
 
 ## Run
 
@@ -50,6 +52,8 @@ See [docs/PLATFORMS.md](docs/PLATFORMS.md) for web and Android details and
 | Equipment screen | I              | Start                |
 | Sound on/off  | M                 |                      |
 | Restart (new seed) | R (or Attack once dead) | Select / Back |
+| Controls card | H / F1            |                      |
+| Full screen (desktop) | F11       |                      |
 
 Hold a direction to keep walking; hold Attack to keep swinging. Taps made
 mid-step are buffered.
@@ -96,10 +100,11 @@ short cooldown. Damage grows by one every six levels.
 | Magic Hammer | N | 3 | after Dungeon Hack: throws a hammer down the line that thwacks the first foe (5 to 7) and flies back to your hand. Two can be in the air at once: tap twice, thwack thwack |
 | Spark Barrage | G (hold) | ½ a spark | after Lands of Lore's Spark: hold it to hose about eleven little sparks a second down the line, each a missile of its own (1 damage) |
 
-The spell bar (bottom right) dims a spell you can't afford and shades it
-while it cools down. Spark and Chain Lightning fizzle, costing nothing, with
-no one to strike; a bolt always flies. Auto mode casts too: chain or bolt
-into crowds, Spark at what's coming, always keeping Chi for a swing.
+The spell slots (top right, above the bow's) dim a spell you can't afford
+and shade it while it cools down. Spark and Chain Lightning fizzle, costing
+nothing, with no one to strike; a bolt always flies. Auto mode casts too:
+chain or bolt into crowds, Spark at what's coming, always keeping Chi for a
+swing.
 
 The art is placeholder pixel art from `tools/make_spell_art.py`, in
 `crates/zrpg/assets/spells` and `assets/items`: the icons, four frames of
@@ -265,8 +270,9 @@ so you can dodge by ear. `cargo run -p zrpg --example sfx` writes them all to
 
 Press P (gamepad: Y) and the game plays for you: it hunts awake enemies
 while healthy, staggers wind-ups and backs out of blows it can't stop, and
-heads for the stairs when hurt. It picks itself up after dying. Press any move
-or attack to take over again; press P to hand back. The bot lives in
+heads for the stairs when hurt. It picks itself up after dying. Press any key
+that plays (a move, an attack, a spell, the bow or a potion) to take over
+again; press P to hand back. The bot lives in
 `zrpg_core::auto` and only issues the same commands a player can.
 
 ## Layout
