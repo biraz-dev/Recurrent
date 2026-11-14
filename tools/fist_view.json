@@ -1,0 +1,159 @@
+{
+ "about": "The rune gauntlets: first-person fist overlays made by tools/make_fist_view.py from frames of the owner's own generated video (art/generated/fists-video/, with provenance.json beside them). Each hand is its own overlay, so a canvas wider than 320 keeps each at its own lower corner: everything on the left sheets is drawn with its bottom-left corner at the canvas's bottom-left, everything on the right sheets bottom-right at bottom-right, and the sparks centred; on the 320 x 240 canvas all of them are drawn at the origin, and together they are the video's own picture. Both hand sheets list the same poses in the same order (cell 0 the hand at rest, 1-5 that hand's own jab, 6-10 the double punch), so an attack is one timeline of steps, each naming a cell of every layer. ms and contact are proposals for the game's tables (weapon_view.rs), checked against the timing rule in tools/weapon_view.json.",
+ "window": [160, 0, 1120, 720],
+ "window_about": "The video frames are 1280 x 720; this 4:3 part of them, a third of its size, is the 320 x 240 screen (each screen pixel the average of 3 x 3 video pixels). The fists land near its middle, as they do in the video's.",
+ "materials": {
+  "about": "The video's own hand and iron, for drawing them onto the sword kit's hand and sleeve (tools/weapon_view.json, shared_colours): the clear cases of each (Oklab gates: L, chroma C, hue in degrees) are averaged and moved onto the kit's means as tools/make_weapon_view.py does, one lightness curve for every colour and a shift of a and b near each material. skin: the bare forearms and knuckles, darker and duller under the video's torchlight than the kit's hand. sleeve: the dark iron of the gauntlets and the leather wrap's darks, the kit's charcoal sleeve's counterpart. The curve brings the skin up to the kit's hand and lifts the iron's mid-tones with it, so the gauntlets sit at the other weapons' brightness.",
+  "skin": {"L": [0.42, 1.0], "C": [0.035, 1.0], "hue": [38, 68], "soft": {"L": 0.1, "C": 0.015, "hue": 10}},
+  "sleeve": {"L": [0.12, 0.42], "C": [0.0, 0.03], "soft": {"L": 0.07, "C": 0.02}}
+ },
+ "keep_pieces_px": 30,
+ "pinhole_px": 16,
+ "fx": {
+  "about": "Effects are light, added over the scene and never lit by it: lightning and sparks. Stored with alpha = the brightest channel of the light and colour = light / alpha, so that colour x alpha (premultiplied) is exactly the light to add; drawn with plain alpha blending instead, they still read as a glow over a dark scene. gain brightens the light after the reduction to 320 x 240, where the video's thin arcs and sparks thin out; light under floor is dropped.",
+  "gain": 1.6,
+  "floor": 3
+ },
+ "hands": {
+  "left": {
+   "atlas": "crates/zrpg/assets/weapons/fists_left.png",
+   "anchor": "bottom-left",
+   "frames": [
+    {"name": "idle", "source": "art/generated/fists-video/hands/L001.png", "note": "at rest, low at the left: the fist turned in, the rune plate up"},
+    {"name": "jab_wind", "source": "art/generated/fists-video/hands/L015.png", "note": "the left fist rising off its rest"},
+    {"name": "jab_reach", "source": "art/generated/fists-video/hands/L017.png", "note": "reaching up and in, the bare forearm showing"},
+    {"name": "jab_contact", "source": "art/generated/fists-video/hands/L020.png", "note": "the jab landing just left of the screen centre, the forearm across the lower left"},
+    {"name": "jab_back", "source": "art/generated/fists-video/hands/L023.png", "note": "drawing back"},
+    {"name": "jab_low", "source": "art/generated/fists-video/hands/L025.png", "note": "nearly home"},
+    {"name": "guard", "source": "art/generated/fists-video/hands/L119.png", "note": "raised guard before the double punch: the fist upright, the knuckles to the front"},
+    {"name": "guard_in", "source": "art/generated/fists-video/hands/L147.png", "note": "the raised fist starting in toward the centre"},
+    {"name": "punch", "source": "art/generated/fists-video/hands/L167.png", "note": "both fists meeting at the centre: the left one's knuckles at the middle"},
+    {"name": "punch_back", "source": "art/generated/fists-video/hands/L170.png", "note": "the fists parting"},
+    {"name": "punch_low", "source": "art/generated/fists-video/hands/L172.png", "note": "settling back toward rest"}
+   ]
+  },
+  "right": {
+   "atlas": "crates/zrpg/assets/weapons/fists_right.png",
+   "anchor": "bottom-right",
+   "frames": [
+    {"name": "idle", "source": "art/generated/fists-video/hands/R001.png", "note": "at rest, low at the right, the knuckles turned in"},
+    {"name": "jab_wind", "source": "art/generated/fists-video/hands/R028.png", "note": "the right fist rising"},
+    {"name": "jab_reach", "source": "art/generated/fists-video/hands/R029.png", "note": "reaching in, the steel-plated forearm along the lower right"},
+    {"name": "jab_contact", "source": "art/generated/fists-video/hands/R031.png", "note": "the jab landing just right of the screen centre"},
+    {"name": "jab_back", "source": "art/generated/fists-video/hands/R033.png", "note": "drawing back"},
+    {"name": "jab_low", "source": "art/generated/fists-video/hands/R035.png", "note": "nearly home"},
+    {"name": "guard", "source": "art/generated/fists-video/hands/R119.png", "note": "raised guard"},
+    {"name": "guard_in", "source": "art/generated/fists-video/hands/R147.png", "note": "starting in"},
+    {"name": "punch", "source": "art/generated/fists-video/hands/R167.png", "note": "meeting the left fist at the centre"},
+    {"name": "punch_back", "source": "art/generated/fists-video/hands/R170.png", "note": "parting"},
+    {"name": "punch_low", "source": "art/generated/fists-video/hands/R172.png", "note": "settling back"}
+   ]
+  }
+ },
+ "effects": {
+  "left": {
+   "atlas": "crates/zrpg/assets/weapons/fists_left_fx.png",
+   "anchor": "bottom-left",
+   "about": "Lightning round the left forearm, the video's arcs left of its centre line.",
+   "frames": [
+    {"name": "arcs_guard", "source": "art/generated/fists-video/fx/light123.png", "half": "left", "note": "arcs round the raised forearm (5.08 s)"},
+    {"name": "arcs_in", "source": "art/generated/fists-video/fx/light146.png", "half": "left", "note": "the arcs thinning as the fists come in (6.04 s)"},
+    {"name": "arcs_punch", "source": "art/generated/fists-video/fx/light150.png", "half": "left", "note": "arcs flaring round the wrist as the fists meet (6.21 s)"},
+    {"name": "arcs_hold", "source": "art/generated/fists-video/fx/light155.png", "half": "left", "note": "6.42 s"},
+    {"name": "arcs_fade", "source": "art/generated/fists-video/fx/light160.png", "half": "left", "note": "6.63 s"},
+    {"name": "arcs_crackle_a", "source": "art/generated/fists-video/fx/light125.png", "half": "left", "note": "more arcs round the raised guard, for a crackling loop (5.17 s)"},
+    {"name": "arcs_crackle_b", "source": "art/generated/fists-video/fx/light128.png", "half": "left", "note": "5.29 s"},
+    {"name": "arcs_crackle_c", "source": "art/generated/fists-video/fx/light132.png", "half": "left", "note": "5.46 s"}
+   ]
+  },
+  "right": {
+   "atlas": "crates/zrpg/assets/weapons/fists_right_fx.png",
+   "anchor": "bottom-right",
+   "about": "Lightning round the right forearm, the video's arcs right of its centre line.",
+   "frames": [
+    {"name": "arcs_guard", "source": "art/generated/fists-video/fx/light123.png", "half": "right"},
+    {"name": "arcs_in", "source": "art/generated/fists-video/fx/light146.png", "half": "right"},
+    {"name": "arcs_punch", "source": "art/generated/fists-video/fx/light150.png", "half": "right"},
+    {"name": "arcs_hold", "source": "art/generated/fists-video/fx/light155.png", "half": "right"},
+    {"name": "arcs_fade", "source": "art/generated/fists-video/fx/light160.png", "half": "right"},
+    {"name": "arcs_crackle_a", "source": "art/generated/fists-video/fx/light125.png", "half": "right"},
+    {"name": "arcs_crackle_b", "source": "art/generated/fists-video/fx/light128.png", "half": "right"},
+    {"name": "arcs_crackle_c", "source": "art/generated/fists-video/fx/light132.png", "half": "right"}
+   ]
+  },
+  "sparks": {
+   "atlas": "crates/zrpg/assets/weapons/fists_sparks.png",
+   "anchor": "centre",
+   "about": "The spark burst, centred where a blow lands (a creature a square ahead stands there): a hit or stagger effect drawn over the scene, under the hands. Where the video's fists hid it the light is filled in from round about, at half strength.",
+   "frames": [
+    {"name": "ball", "source": "art/generated/fists-video/fx/spark200.png", "note": "a ball of sparks in an orange glow (8.29 s)"},
+    {"name": "burst", "source": "art/generated/fists-video/fx/spark201.png", "note": "bursting into a star (8.33 s)"},
+    {"name": "scatter", "source": "art/generated/fists-video/fx/spark203.png", "note": "flying apart (8.42 s)"},
+    {"name": "ring", "source": "art/generated/fists-video/fx/spark207.png", "note": "a shock ring opens (8.58 s)"},
+    {"name": "ring_wide", "source": "art/generated/fists-video/fx/spark209.png", "note": "8.67 s"},
+    {"name": "embers", "source": "art/generated/fists-video/fx/spark212.png", "note": "embers falling (8.79 s)"}
+   ]
+  }
+ },
+ "attacks": [
+  {
+   "name": "jab_left",
+   "about": "a straight left: up off its rest and in to just left of the centre, then back; the right fist stays at rest",
+   "steps": [
+    {"left": "jab_wind", "right": "idle", "ms": 50},
+    {"left": "jab_reach", "right": "idle", "ms": 50},
+    {"left": "jab_contact", "right": "idle", "ms": 70, "contact": true},
+    {"left": "jab_back", "right": "idle", "ms": 60},
+    {"left": "jab_low", "right": "idle", "ms": 60}
+   ]
+  },
+  {
+   "name": "jab_right",
+   "about": "a straight right, the same move mirrored; the left fist stays at rest",
+   "steps": [
+    {"left": "idle", "right": "jab_wind", "ms": 50},
+    {"left": "idle", "right": "jab_reach", "ms": 50},
+    {"left": "idle", "right": "jab_contact", "ms": 70, "contact": true},
+    {"left": "idle", "right": "jab_back", "ms": 60},
+    {"left": "idle", "right": "jab_low", "ms": 60}
+   ]
+  },
+  {
+   "name": "double_punch",
+   "about": "the heavy blow: both fists up into a guard crackling with lightning, then driven together into the centre, the arcs flaring, holding, fading as the fists part",
+   "steps": [
+    {"left": "guard", "right": "guard", "left_fx": "arcs_guard", "right_fx": "arcs_guard", "ms": 50},
+    {"left": "guard_in", "right": "guard_in", "left_fx": "arcs_in", "right_fx": "arcs_in", "ms": 50},
+    {"left": "punch", "right": "punch", "left_fx": "arcs_punch", "right_fx": "arcs_punch", "ms": 80, "contact": true},
+    {"left": "punch", "right": "punch", "left_fx": "arcs_hold", "right_fx": "arcs_hold", "ms": 60},
+    {"left": "punch_back", "right": "punch_back", "left_fx": "arcs_fade", "right_fx": "arcs_fade", "ms": 70},
+    {"left": "punch_low", "right": "punch_low", "ms": 70}
+   ]
+  }
+ ],
+ "overlays": [
+  {
+   "name": "hit_sparks",
+   "about": "the spark burst, for a blow that lands (or only a stagger): from the contact frame on, at the canvas centre, whatever the hands do",
+   "steps": [
+    {"sparks": "ball", "ms": 40},
+    {"sparks": "burst", "ms": 50},
+    {"sparks": "scatter", "ms": 60},
+    {"sparks": "ring", "ms": 70},
+    {"sparks": "ring_wide", "ms": 70},
+    {"sparks": "embers", "ms": 80}
+   ]
+  },
+  {
+   "name": "charged_guard",
+   "about": "a loop, if the gauntlets want a psionic state of their own: both fists up in the raised guard, lightning crackling round the forearms; it can lead into the double punch's second step",
+   "loop": true,
+   "steps": [
+    {"left": "guard", "right": "guard", "left_fx": "arcs_guard", "right_fx": "arcs_guard", "ms": 80},
+    {"left": "guard", "right": "guard", "left_fx": "arcs_crackle_a", "right_fx": "arcs_crackle_a", "ms": 80},
+    {"left": "guard", "right": "guard", "left_fx": "arcs_crackle_b", "right_fx": "arcs_crackle_b", "ms": 80},
+    {"left": "guard", "right": "guard", "left_fx": "arcs_crackle_c", "right_fx": "arcs_crackle_c", "ms": 80}
+   ]
+  }
+ ]
+}
