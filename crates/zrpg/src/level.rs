@@ -163,7 +163,7 @@ impl Dressing {
             // Burial vaults of dressed limestone: a carved panel here and
             // there, a little ivy where the damp comes through; nothing
             // grows from the floor.
-            Theme::Crypt => kit(0.1, 0.0, 0.08, 0.07, 0.0, 0.1),
+            Theme::Crypt => kit(0.1, 0.0, 0.12, 0.07, 0.0, 0.1),
             // Tunnels of teal rock, carved bone plaques on the walls but
             // none in the floors (pale under a lantern, one read as a
             // wooden hatch), little grows. No rib bone on the walls: its
@@ -231,11 +231,11 @@ const STYLES: [SkinStyle; 6] = [
         stairs: Role::Ground,
         gain: Gains {
             wall: 1.15,
-            ground: 1.0,
+            ground: 1.05,
             structure: 0.8,
-            detail: 0.72,
-            trim: 0.86,
-            ceiling: 1.1,
+            detail: 1.2,
+            trim: 0.95,
+            ceiling: 2.0,
             stairs: 1.05,
         },
         roughness: [0.88, 0.78, 0.85, 0.85],
@@ -455,6 +455,11 @@ struct Skin {
     /// The wax of a candle ledge's candles (the classic set has none; its
     /// slot holds a plain floor).
     wax: Handle<GradedMaterial>,
+    /// The wall's own stone where a candle stub burns in a recess
+    /// (`depth::Glow::Candle`): lit like the wall, and showing besides by
+    /// the candle's light, which its baked colours hold. (The classic set
+    /// has none; its slot holds a plain wall.)
+    candlelit: Handle<GradedMaterial>,
 }
 
 #[derive(Resource)]
@@ -683,6 +688,7 @@ fn classic_skin(
         inset: floors[0].clone(),
         vent: floors[0].clone(),
         wax: floors[0].clone(),
+        candlelit: walls[0].clone(),
         grate: ceiling.clone(),
         ceiling,
         stairs: make(&i.stairs, false),
@@ -709,6 +715,15 @@ const GRATE_GLOW: f32 = 5.0;
 /// luminance a pixel is all gap, above the next all bar.
 const GAP_DARK: f32 = 0.06;
 const GAP_LIGHT: f32 = 0.16;
+/// How much the stone inside a recess shows by the light of the candle
+/// stub burning in it, against its baked colours (`depth::add_recess`).
+const CANDLELIT: f32 = 0.9;
+/// ...and how much of the place's own light it takes besides, against
+/// the wall round it: its baked colours are the candle's light, far
+/// lighter than a wall's shade, and would turn the place's light to a
+/// pale glare.
+const CANDLELIT_FILL: f32 = 0.2;
+
 /// Candle wax: its colour under the place's lights, and how it glows
 /// under its own flame (linear; scaled down the candle by its baked shade).
 const WAX: Color = Color::srgb(0.86, 0.8, 0.66);
@@ -850,6 +865,15 @@ fn kit_skin(
     let (g, plain, dark) = (&style.gain, Affine2::IDENTITY, LinearRgba::BLACK);
     let grey = |k: f32| LinearRgba::rgb(k, k, k);
     let wall = surface(&tex[0], Role::Wall, g.wall, dark, per_cell(0));
+    // The place's own lights barely reach inside such a recess: what
+    // shows there is the candle's.
+    let candlelit = surface(
+        &tex[0],
+        Role::Wall,
+        g.wall * CANDLELIT_FILL,
+        grey(CANDLELIT),
+        per_cell(0),
+    );
     let ground = surface(
         &tex[1],
         Role::Ground,
@@ -967,6 +991,7 @@ fn kit_skin(
         vent,
         grate,
         wax,
+        candlelit,
     }
 }
 
@@ -1114,6 +1139,7 @@ fn rebuild_level(
                     (geo.vents, &skin.vent),
                     (geo.grates, &skin.grate),
                     (geo.wax, &skin.wax),
+                    (geo.candlelit, &skin.candlelit),
                 ]);
             for (builder, material) in parts {
                 if !builder.is_empty() {
@@ -1145,6 +1171,7 @@ fn rebuild_level(
             for (i, fixture) in geo.fixtures.iter().enumerate() {
                 lighting::spawn_fixture(parent, &torch_assets, &mut plain, fixture, i as f32 * 2.3);
             }
+            lighting::spawn_stub_flames(parent, &torch_assets, &mut plain, &geo.stubs);
         });
 }
 
@@ -1297,11 +1324,17 @@ struct LevelGeometry {
     windows: QuadBuilder,
     /// The wax of the candles on a candle ledge.
     wax: QuadBuilder,
+    /// The insides of the recesses a candle stub burns in: the wall's
+    /// stone, showing by the candle's light.
+    candlelit: QuadBuilder,
     /// The cold and warm lights at the backs of a stage's recesses
     /// (`depth.rs`); the embers in a fissure are in `vents`.
     glows: QuadBuilder,
     /// Every light on the floor, for `lighting.rs` to kindle.
     fixtures: Vec<Fixture>,
+    /// The wicks of the candle stubs left burning in a stage's recesses
+    /// (`depth::Glow::Candle`): flames, no lights of their own.
+    stubs: Vec<Vec3>,
 }
 
 /// What the dressing puts on one wall face (any but the stairs' arch).
@@ -1506,11 +1539,18 @@ impl LevelGeometry {
                         shade.wall(&mut geo.walls[face.kind], p, dir, face.kind < 2);
                         if let Some(recess) = recess(p, dir) {
                             let into = depth::RecessInto {
-                                wall: &mut geo.walls[face.kind],
+                                wall: if recess.glow == depth::Glow::Candle {
+                                    &mut geo.candlelit
+                                } else {
+                                    &mut geo.walls[face.kind]
+                                },
                                 glow: &mut geo.glows,
                                 ember: &mut geo.vents,
                             };
                             depth::add_recess(into, recess);
+                            for (foot, tall) in recess.stubs() {
+                                geo.add_stub(foot, tall);
+                            }
                         }
                     }
                     None => {
@@ -1546,7 +1586,7 @@ impl LevelGeometry {
         // The stage's ribs, pilasters and posts, in its own stone or timber.
         if let Some(bays) = bays {
             let into = match bays.surface() {
-                Surface::Wall | Surface::Ashlar => &mut geo.walls[0],
+                Surface::Wall => &mut geo.walls[0],
                 Surface::Timber => &mut geo.walls[2],
                 Surface::Trim => &mut geo.trims,
             };
@@ -1771,6 +1811,34 @@ impl LevelGeometry {
                 },
             );
         }
+    }
+
+    /// A stub of candle standing at `foot`, `tall`: a pad of spilt wax
+    /// and a short thick candle, glowing under its flame like a ledge's.
+    fn add_stub(&mut self, foot: Vec3, tall: f32) {
+        add_box(
+            &mut self.wax,
+            foot,
+            Vec2::splat(at::CANDLE_WIDTH * 1.1),
+            [foot.y, foot.y + 0.007],
+            BoxShade {
+                sides: [0.3, 0.34],
+                lid: Some(0.4),
+                base: None,
+            },
+        );
+        add_box(
+            &mut self.wax,
+            foot,
+            Vec2::splat(at::CANDLE_WIDTH * 0.6),
+            [foot.y, foot.y + tall],
+            BoxShade {
+                sides: [0.4, 1.0],
+                lid: Some(1.0),
+                base: None,
+            },
+        );
+        self.stubs.push(foot + Vec3::Y * tall);
     }
 
     /// The little shelf a crystal stands on, on the wall of `p` toward `dir`.
@@ -2395,7 +2463,7 @@ mod tests {
                     None,
                 );
                 let count = |g: &LevelGeometry| match bays.surface() {
-                    Surface::Wall | Surface::Ashlar => g.walls[0].positions.len(),
+                    Surface::Wall => g.walls[0].positions.len(),
                     Surface::Timber => g.walls[2].positions.len(),
                     Surface::Trim => g.trims.positions.len(),
                 };
@@ -2641,24 +2709,43 @@ mod tests {
                     .iter()
                     .filter(|f| f.kind == Kind::CandleLedge)
                     .count();
-                assert_eq!(geo.wax.is_empty(), ledges == 0, "{theme:?}: wax");
+                // The crypt's other wax is the stubs burning in its
+                // recesses: set into the wall, past the room's edge, each
+                // with a wick for a flame, and the stone round them drawn
+                // by their light.
+                let stubs = geo.stubs.len();
+                assert_eq!(geo.wax.is_empty(), ledges + stubs == 0, "{theme:?}: wax");
                 assert!(ledges == 0 || theme == Theme::Crypt, "{theme:?}: ledges");
+                assert!(stubs == 0 || theme == Theme::Crypt, "{theme:?}: stubs");
+                assert_eq!(geo.candlelit.is_empty(), stubs == 0, "{theme:?}");
+                let mut in_wall = 0;
                 for p in &geo.wax.positions {
+                    if !inside(p) {
+                        // A stub, in its recess: no deeper than a recess
+                        // goes, between its sill and its head.
+                        let deep = |c: f32| (0.7..1.0).contains(&c) || (11.0..11.3).contains(&c);
+                        assert!(deep(p[0]) || deep(p[2]), "stub at {p:?}");
+                        assert!((0.2..0.6).contains(&p[1]), "stub at {p:?}");
+                        in_wall += 1;
+                        continue;
+                    }
                     let reach = at::LEDGE_DEPTH + 1e-4;
                     let by_wall = |c: f32| c - 1.0 < reach || 11.0 - c < reach;
-                    assert!(inside(p) && (by_wall(p[0]) || by_wall(p[2])), "{p:?}");
+                    assert!(by_wall(p[0]) || by_wall(p[2]), "{p:?}");
                     let tallest = at::LEDGE_CANDLES.iter().map(|c| c.1).fold(0.0, f32::max);
                     assert!(
                         (at::LEDGE_TOP - 1e-5..=at::LEDGE_TOP + tallest + 1e-5).contains(&p[1]),
                         "wax at {p:?}"
                     );
                 }
+                assert_eq!(in_wall > 0, stubs > 0, "{theme:?}: stubs' wax");
                 crypt_ledges += ledges;
             }
             assert_eq!(crypt_ledges > 0, theme == Theme::Crypt, "{theme:?}: ledges");
             // Each stage builds its own fixtures, and only those: windows
             // end the haunted halls and are the fallen keep's accent; every
-            // stage holds sconces (torches, or the haunted halls' candles).
+            // stage holds sconces (torches, or the haunted halls' candles)
+            // but the crypt, whose light is all candles on ledges.
             let [vents, grates, windows, sconces] = built.map(|n| n > 0);
             assert_eq!(vents, theme == Theme::EmberDeep, "{theme:?}: vents");
             assert_eq!(grates, theme == Theme::Haunted, "{theme:?}: grates");
@@ -2667,7 +2754,7 @@ mod tests {
                 matches!(theme, Theme::Haunted | Theme::FallenKeep),
                 "{theme:?}: windows"
             );
-            assert!(sconces, "{theme:?}: sconces");
+            assert_eq!(sconces, theme != Theme::Crypt, "{theme:?}: sconces");
         }
     }
 
@@ -2925,14 +3012,14 @@ mod tests {
     }
 
     #[test]
-    fn the_crypts_members_are_cut_from_one_course() {
-        // The crypt's ribs, pilasters and posts show its ashlar with a
-        // course running along them. Whatever their width, they read
-        // rows of the wall's painting that lie inside one course: none
-        // is a bed joint, which would run down a pilaster as a dark line.
-        let wall = textures::embedded(KITS[Theme::Crypt as usize].textures[0]);
-        let (w, h) = (wall.width() as usize, wall.height() as usize);
-        let data = wall.data.as_ref().unwrap();
+    fn the_crypts_members_are_cut_clear_of_the_bed_joints() {
+        // The crypt's ribs, pilasters and posts, like its trims, show one
+        // band of its dressed stone running along them. Whatever their
+        // width, they read rows that lie inside one course: none is a bed
+        // joint, which would run down a pilaster as a dark line.
+        let stone = textures::embedded(KITS[Theme::Crypt as usize].textures[2]);
+        let (w, h) = (stone.width() as usize, stone.height() as usize);
+        let data = stone.data.as_ref().unwrap();
         let rows: Vec<f32> = (0..h)
             .map(|y| {
                 let row = &data[y * w * 4..(y + 1) * w * 4];
@@ -2945,12 +3032,13 @@ mod tests {
         let mut sorted = rows.clone();
         sorted.sort_by(f32::total_cmp);
         let (darkest, median) = (sorted[0], sorted[h / 2]);
-        // The painting does have bed joints: rows far darker than its stone.
+        // The stone does have bed joints: rows far darker than its blocks.
         assert!(darkest < median * 0.6, "{darkest} against {median}");
+        assert_eq!(depth::surface_of(Theme::Crypt), Surface::Trim);
         let mut read = std::collections::BTreeSet::new();
         for step in 0..=100 {
             let across = step as f32 * 0.005;
-            let [_, v] = Surface::Ashlar.uv(0.3, across);
+            let [_, v] = Surface::Trim.uv(0.3, across);
             let y = ((v * h as f32) as usize).min(h - 1);
             assert!(
                 rows[y] > median * 0.8,

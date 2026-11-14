@@ -593,15 +593,15 @@ pub fn motif(theme: Theme) -> Motif {
         Theme::Crypt => Motif {
             // Wax candles on stone ledges, a cluster to a room: each a
             // pool of warm light in the cold dark, bright on its own wall
-            // and gone within three cells.
-            key: spec(CandleLedge, WAX_CANDLE, 6800.0, 3.3, None),
-            // The crypt's torches burn the candles' colour, and only where
-            // the long lines end: everywhere else its light is candles, in
-            // clusters on the walls.
-            focal: torch(7000.0, 3.3),
+            // and its floor, and gone within four cells.
+            key: spec(CandleLedge, WAX_CANDLE, 14000.0, 4.0, None),
+            // Where the long lines end, a cluster as bright as a room's:
+            // the crypt has no torches, all its light is candles (the
+            // stubs left burning in its burial shelves too, `depth.rs`).
+            focal: spec(CandleLedge, WAX_CANDLE, 14000.0, 4.0, None),
             max_focal: MAX_FOCAL,
             accent: accent(GhostLight, GHOST, 1000.0, None),
-            fill: Some(spec(CandleLedge, WAX_CANDLE, 5000.0, 3.1, None)),
+            fill: Some(spec(CandleLedge, WAX_CANDLE, 9500.0, 3.6, None)),
             max_fill: MAX_LIGHTS,
             fill_corridors_only: false,
         },

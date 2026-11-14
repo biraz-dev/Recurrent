@@ -8,6 +8,11 @@
 // Bright pixels resist both, so a lit room down a corridor keeps its colour.
 // Low mist (blended) also fades out toward the eye.
 //
+// A place may also lay its light in steps: a pool of light then falls off
+// in bands, a few to each halving, that meet in an ordered dither on the
+// picture's own pixels, instead of a smooth gradient no brush would leave.
+// Only the light is stepped (light over paint), never the paint.
+//
 // Mirrors bevy_pbr's own `pbr.wgsl` fragment entry point; see
 // `atmosphere.rs` for the parameters.
 
@@ -35,6 +40,10 @@ struct DepthGrade {
     // z: desaturation at full distance (0..1), w: brightness at full distance.
     params: vec4<f32>,
     // rgb: the tint far-away colours drain toward (multiplied into the grey).
+    // w: how much of its light a wall or a ceiling right at the eye keeps
+    // (1: all of it): what stands beside you is in your own shadow, a dark
+    // frame round the view, and comes into the light over the first cell
+    // and a half.
     tint: vec4<f32>,
     // x: how far it has dissolved (0..1), y: the pixel grid it breaks up on,
     // z: the force of a blow landing (0..1, already fading), w: seconds since.
@@ -48,7 +57,9 @@ struct DepthGrade {
     shade: vec4<f32>,
     key: vec4<f32>,
     // Low mist: gone nearer the eye than x, whole from y on (y = 0: not
-    // mist). z and w are spare.
+    // mist). z: how many steps the light falls through as it halves (0: it
+    // is not stepped); w: the share of each step over which it is dithered
+    // into the next.
     air: vec4<f32>,
 }
 
@@ -70,6 +81,22 @@ fn impact(uv: vec2<f32>, force: f32, age: f32) -> vec3<f32> {
     let bent = clamp(uv - push + vec2<f32>(shudder, 0.0), vec2<f32>(0.004), vec2<f32>(0.996));
     // Only the spreading ring catches the light, not the point it starts.
     return vec3<f32>(bent, ring * force * smoothstep(0.03, 0.15, radius));
+}
+
+// The dark frame nearest the eye (`DepthGrade::tint.w`): darkest nearer
+// than x, gone from y on.
+const NEAR_FRAME: vec2<f32> = vec2<f32>(0.5, 1.9);
+
+// A 4 x 4 ordered dither: the threshold (0 to 1) of the picture's pixel at
+// `p`.
+fn bayer4(p: vec2<f32>) -> f32 {
+    let q = vec2<u32>(floor(p)) & vec2<u32>(3u);
+    let x = q.x;
+    let y = q.y;
+    // The 2 x 2 pattern (0 2 / 3 1), applied at two scales.
+    let a = ((x ^ y) & 1u) * 2u + (y & 1u);
+    let b = (((x >> 1u) ^ (y >> 1u)) & 1u) * 2u + ((y >> 1u) & 1u);
+    return (f32(a * 4u + b) + 0.5) / 16.0;
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> grade: DepthGrade;
@@ -134,7 +161,19 @@ fn fragment(
         // How lit this pixel is, against its own paint: albedo and baked
         // shading cancel out, so dark paint is never taken for shadow.
         let paint = max(dot(pbr_input.material.base_color.rgb, weights), 1e-3);
-        let illum = dot(out.color.rgb, weights) / paint;
+        var illum = dot(out.color.rgb, weights) / paint;
+        if (grade.air.z > 0.0) {
+            // The light in steps: each pixel takes the step below or the
+            // step above, by its place in the dither, near where they meet.
+            let e = log2(max(illum, 1e-4)) * grade.air.z;
+            let f = fract(e);
+            let half_w = max(grade.air.w * 0.5, 1e-3);
+            let up = smoothstep(0.5 - half_w, 0.5 + half_w, f);
+            let level = floor(e) + step(bayer4(in.position.xy), up);
+            let stepped = exp2(level / grade.air.z);
+            out.color = vec4<f32>(out.color.rgb * (stepped / max(illum, 1e-4)), out.color.a);
+            illum = stepped;
+        }
         let k = smoothstep(grade.surface.y, grade.surface.z, illum);
         let shade = mix(vec3<f32>(1.0), grade.shade.rgb, grade.shade.w);
         let key = mix(vec3<f32>(1.0), grade.key.rgb, grade.key.w);
@@ -144,6 +183,11 @@ fn fragment(
     }
 
     let d = distance(in.world_position.xyz, view.world_position.xyz);
+    // The frame nearest the eye stays dark: walls, members and the ceiling,
+    // never the floor you are about to step on.
+    let upward = smoothstep(0.3, 0.7, in.world_normal.y);
+    let framed = mix(mix(grade.tint.w, 1.0, upward), 1.0, smoothstep(NEAR_FRAME.x, NEAR_FRAME.y, d));
+    out.color = vec4<f32>(out.color.rgb * framed, out.color.a);
     let t = smoothstep(grade.params.x, grade.params.y, d);
     let luma = dot(out.color.rgb, weights);
     // Bright pixels resist the distance grade.

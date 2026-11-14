@@ -113,10 +113,6 @@ const SALT_DAMP: u64 = 150;
 pub(crate) enum Surface {
     /// The wall's own stone or rock.
     Wall,
-    /// The wall where it is coursed ashlar: one course of it runs along
-    /// the member, so the blocks' end joints cross it and no bed joint
-    /// runs down it.
-    Ashlar,
     /// The structure surface, where it is timber: grain along the member.
     Timber,
     /// The band the trims show: dressed stone, its mouldings along the
@@ -129,8 +125,6 @@ impl Surface {
     pub(crate) fn uv(self, along: f32, across: f32) -> [f32; 2] {
         match self {
             Surface::Wall => [along, 0.37 + across],
-            // The crypt's third course lies between V 0.4 and 0.6.
-            Surface::Ashlar => [along, 0.415 + across.min(0.165)],
             // The trims' band lies just under V 0.5 (see `level::add_trim`).
             Surface::Trim => [along, 0.5 - (across * 0.45).min(0.15)],
             // One plank of the oak, its iron straps crossing the member.
@@ -180,6 +174,11 @@ pub enum Glow {
     Ember,
     /// A warm light low in it, as from a lamp left burning.
     Warm,
+    /// A stub of candle burning on its sill (`level.rs` stands the candle
+    /// there and `lighting.rs` lights its flame): its light is on the
+    /// stone inside and round the recess, and nothing is painted on its
+    /// back.
+    Candle,
 }
 
 impl Glow {
@@ -191,6 +190,8 @@ impl Glow {
             Glow::Cold => Vec3::new(0.2, 0.42, 0.9),
             Glow::Ember => Vec3::new(1.3, 0.34, 0.06),
             Glow::Warm => Vec3::new(1.0, 0.5, 0.16),
+            // Paler than a lamp, as the crypt's wax burns.
+            Glow::Candle => Vec3::new(1.25, 0.8, 0.36),
         }
     }
 }
@@ -282,28 +283,38 @@ pub(crate) fn repeat(theme: Theme) -> i32 {
     style(theme).repeat
 }
 
+/// Which surface a stage's ribs, pilasters and posts are cut from.
+#[cfg(test)]
+pub(crate) fn surface_of(theme: Theme) -> Surface {
+    style(theme).surface
+}
+
 fn style(theme: Theme) -> Style {
     match theme {
-        // Dressed lavender limestone: round ribs, pilasters with capitals,
-        // burial shelves; moss low on the damp walls. Its members are built
-        // of the walls' own ashlar, block on block: a course of it runs
-        // along each, so its joints cross them.
+        // Dressed lavender limestone: round ribs on heavy pilasters with
+        // capitals, burial shelves, a stub of candle burning in most of
+        // them; moss low on the damp walls. Its members are cut from the
+        // dressed stone of its trims, fine-jointed and crisp: a rib or a
+        // pilaster is often the nearest thing in view, drawn large, and
+        // the ashlar's brushwork, enlarged, was a blur.
         Theme::Crypt => Style {
             form: Form::Round,
-            surface: Surface::Ashlar,
-            thick: [0.13, 0.12],
-            proud: [0.08, 0.08],
-            half: [0.07, 0.07],
+            surface: Surface::Trim,
+            thick: [0.16, 0.14],
+            proud: [0.1, 0.1],
+            half: [0.09, 0.09],
             capital: true,
-            post: 0.09,
+            post: 0.11,
             post_taper: 1.0,
             recess: RecessKind::Shelf,
-            recesses: 5,
+            recesses: MAX_RECESSES,
             recess_size: [0.34, 0.26, 0.52, 0.24],
-            glow: (0.0, Glow::None),
+            // A stub of candle left burning at the back of most shelves:
+            // the dead are still visited.
+            glow: (0.7, Glow::Candle),
             grime: (0.45, [0.78, 0.9, 0.74]),
             damp: 0.0,
-            ceiling: 0.6,
+            ceiling: 0.85,
             repeat: 2,
         },
         // Teal rock: rough ribs on lumps of it, rough shelves, wet floors.
@@ -469,6 +480,31 @@ pub struct Recess {
 }
 
 impl Recess {
+    /// Where the candle stubs of a recess lit by them stand (`Glow::Candle`;
+    /// none in any other): the foot of each on the sill, to one side and
+    /// well inside, and how tall it is. Which side is the cell's own.
+    pub fn stubs(&self) -> Vec<(Vec3, f32)> {
+        if self.glow != Glow::Candle {
+            return Vec::new();
+        }
+        let (f, r) = (grid_dir(self.dir), grid_dir(self.dir.right()));
+        let side = if (self.cell.x + self.cell.y) % 2 == 0 {
+            1.0
+        } else {
+            -1.0
+        };
+        let sill = cell_center(self.cell) + f * 0.5 + Vec3::Y * self.sill;
+        [(0.52, 0.5, 0.075), (0.3, 0.68, 0.04), (0.7, 0.72, 0.022)]
+            .into_iter()
+            .map(|(along, deep, tall)| {
+                (
+                    sill + r * side * self.half * along + f * self.depth * deep,
+                    tall,
+                )
+            })
+            .collect()
+    }
+
     /// The middle of its sill, half way into the wall: where something
     /// could stand in it.
     pub fn shelf(&self) -> Vec3 {
@@ -1454,6 +1490,13 @@ const EMBER_GLOW: [f32; 2] = [1.6, 0.5];
 const SPILL_REACH: f32 = 0.28;
 const SPILL_FLOOR: f32 = 0.6;
 const SPILL_INSIDE: [f32; 2] = [0.9, 2.2];
+/// The inside of a recess a candle stub burns in: how much of its plain
+/// shade the stone keeps (and its hue: the place's cold), the candle's
+/// light on it, and how much of that
+/// reaches the stone at the wall's face and at the back.
+const CANDLE_SHADE: [f32; 3] = [0.3, 0.33, 0.5];
+const CANDLE_LIGHT: [f32; 3] = [1.0, 0.56, 0.2];
+const CANDLE_INSIDE: [f32; 2] = [0.4, 1.8];
 /// No baked colour is lighter than this.
 pub(crate) const BAKE_MOST: f32 = 2.0;
 
@@ -1475,8 +1518,18 @@ pub(crate) fn add_recess(into: RecessInto, recess: &Recess) {
         Glow::None => (0.0, 0.0),
         Glow::Cold => (0.35, 1.0),
         Glow::Ember | Glow::Warm => (1.0, 0.3),
+        Glow::Candle => (1.0, 0.45),
     };
     let lit = |shade: f32, deep: bool, k: f32| {
+        if recess.glow == Glow::Candle {
+            // Its stone shows by the candle's own light as well as the
+            // place's (`level.rs` gives these faces a surface that does):
+            // dark stone, and the flame's colour over it, most at the
+            // back and low down, where the candle stands.
+            let near = CANDLE_INSIDE[usize::from(deep)] * k;
+            return (Vec3::from(CANDLE_SHADE) * shade + Vec3::from(CANDLE_LIGHT) * near)
+                .min(Vec3::splat(BAKE_MOST));
+        }
         let inside = SPILL_INSIDE[usize::from(deep)] * k;
         let base = if recess.glow == Glow::None {
             shade
@@ -1564,7 +1617,8 @@ pub(crate) fn add_recess(into: RecessInto, recess: &Recess) {
     }
     let whole = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
     let (glow, [foot, top], piece) = match recess.glow {
-        Glow::None => return,
+        // A candle's light is on the stone itself.
+        Glow::None | Glow::Candle => return,
         Glow::Cold => (into.glow, COLD_GLOW.map(Vec3::from), whole),
         Glow::Warm => (into.glow, WARM_GLOW.map(Vec3::from), whole),
         // A strip of the vent's cracked rock, as wide as the fissure.
@@ -2523,12 +2577,13 @@ mod tests {
         assert!(views * 3 >= total, "only {views} of {total} end a view");
         // Cold light behind the bars in the haunted halls and the fallen
         // keep, embers in the ember deep's fissures, a lamp's warmth in
-        // some of the tombs' niches, and nowhere else.
+        // some of the tombs' niches, candle stubs in most of the crypt's
+        // burial shelves, and nowhere else.
         for theme in Theme::ALL {
             let glows = glowing.get(&theme).copied().unwrap_or(0) > 0;
             let should = matches!(
                 theme,
-                Theme::Haunted | Theme::FallenKeep | Theme::EmberDeep | Theme::Tombs
+                Theme::Haunted | Theme::FallenKeep | Theme::EmberDeep | Theme::Tombs | Theme::Crypt
             );
             assert_eq!(glows, should, "{theme:?}");
         }
@@ -2672,6 +2727,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn candle_stubs_stand_inside_their_recesses() {
+        // A recess lit by candle stubs holds a few, each standing on its
+        // sill, inside its opening and clear of its jambs and its back,
+        // its wick below the head; no other recess holds any.
+        let mut lit = 0;
+        for case in cases() {
+            for r in &case.bays.recesses {
+                let stubs = r.stubs();
+                assert_eq!(stubs.is_empty(), r.glow != Glow::Candle, "{}", case.name());
+                assert!(r.glow != Glow::Candle || case.theme == Theme::Crypt);
+                let (f, right) = (grid_dir(r.dir), grid_dir(r.dir.right()));
+                let face = cell_center(r.cell) + f * 0.5;
+                for (foot, tall) in stubs {
+                    let (deep, along) = ((foot - face).dot(f), (foot - face).dot(right));
+                    assert!(deep > 0.05 && deep < r.depth - 0.03, "{deep} into {r:?}");
+                    assert!(along.abs() < r.half - 0.03, "{along} along {r:?}");
+                    assert!((foot.y - r.sill).abs() < 1e-5);
+                    assert!(
+                        tall > 0.0 && foot.y + tall + 0.08 < r.head,
+                        "{tall} in {r:?}"
+                    );
+                    lit += 1;
+                }
+            }
+        }
+        assert!(lit > 0, "no stubs anywhere");
     }
 
     #[test]

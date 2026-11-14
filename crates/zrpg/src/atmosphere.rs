@@ -287,13 +287,25 @@ impl Look {
             drain: [f32; 3],
             /// The hand torch's lumens.
             hand: f32,
+            /// The light laid in steps (`depth_grade.wgsl`): how many to
+            /// each halving, and the share of a step dithered into the
+            /// next. `SMOOTH`: not stepped.
+            steps: (f32, f32),
+            /// The hand torch's hood: its cone, and what it spills all
+            /// round.
+            hood: ((f32, f32), (f32, f32)),
+            /// How much of its light a surface right at the eye keeps
+            /// (`depth_grade.wgsl`): 1, all of it.
+            frame: f32,
         }
+        const SMOOTH: (f32, f32) = (0.0, 0.0);
+        const HOODED: ((f32, f32), (f32, f32)) = (HOOD, HOOD_SPILL);
         // Half the dungeon's torch: a weak, low fill under the stage's own
         // lights (`rig.rs`).
         const HAND: f32 = 3000.0;
         let air = match theme {
             // Candle clusters in cold stone dark. The fill is cold, a
-            // blue-violet, and more than twice any other stage's: where no
+            // blue-violet, and nearly twice any other stage's: where no
             // candle reaches, the pale limestone still shows block by
             // block, in the hue of its own shadow, and the dark between
             // two pools is a shape with stone in it. Against that a candle
@@ -301,18 +313,35 @@ impl Look {
             // orange light turns lavender stone to mud), and what it
             // touches goes to cream. The haze is a violet deeper than the
             // unlit stone. The hand torch burns the same pale flame, a
-            // little brighter than the other stages': a warm patch on the
-            // flags ahead of you in a corridor no candle lights.
+            // little brighter than the other stages' and more narrowly
+            // hooded: a warm patch on the flags ahead of you in a corridor
+            // no candle lights.
             Theme::Crypt => Air {
                 sky: [0.04, 0.042, 0.078],
                 density: 0.15,
                 ambient: [0.6, 0.68, 1.0],
-                brightness: 50.0,
+                brightness: 38.0,
                 torch: [1.0, 0.8, 0.56],
-                shade: [0.84, 0.93, 1.3, 0.55],
-                key: [1.12, 1.0, 0.86, 0.3],
+                shade: [0.8, 0.92, 1.36, 0.68],
+                key: [1.18, 1.0, 0.74, 0.5],
                 drain: [0.84, 0.9, 1.1],
-                hand: 3400.0,
+                hand: 3600.0,
+                // Its light is laid in steps, three to a halving: a
+                // candle's pool on the limestone is rings of cream, ochre
+                // and violet that meet in a dither, as painted, not a
+                // smooth bloom.
+                steps: (3.0, 0.5),
+                // A narrow hood and next to no spill: the hand torch
+                // lights the flags ahead and what stands on them, and the
+                // jambs, pilasters and walls right beside you stay in the
+                // cold fill, a dark frame round the candlelight beyond.
+                hood: ((0.3, 0.74), (130.0, 2.0)),
+                // What stands right beside you (a doorway's jambs, the
+                // pilaster you pass, the wall at your shoulder) keeps a
+                // quarter of its light: a dark frame of stone, in the cold
+                // of the fill, round the candlelight you are walking
+                // toward.
+                frame: 0.28,
             },
             // Teal rock and old bone: a dim fill that leans green (what
             // light there is down here has come a long way through wet
@@ -329,6 +358,9 @@ impl Look {
                 key: [1.15, 1.0, 0.8, 0.35],
                 drain: [0.8, 1.0, 1.08],
                 hand: HAND,
+                steps: SMOOTH,
+                hood: HOODED,
+                frame: 1.0,
             },
             // Ochre and gold: a maroon-umber fill and red-leaning shadows,
             // as the kit's concept has them; brazier light. The haze is
@@ -344,6 +376,9 @@ impl Look {
                 key: [1.1, 0.97, 0.78, 0.3],
                 drain: [1.05, 0.95, 0.75],
                 hand: HAND,
+                steps: SMOOTH,
+                hood: HOODED,
+                frame: 1.0,
             },
             // Basalt and lava: an ember-dark fill, near-neutral shadows
             // warmed a little, hot low fires.
@@ -357,6 +392,9 @@ impl Look {
                 key: [1.2, 0.92, 0.65, 0.4],
                 drain: [1.1, 0.8, 0.7],
                 hand: HAND,
+                steps: SMOOTH,
+                hood: HOODED,
+                frame: 1.0,
             },
             // Cold gothic halls: a blue fill; torches warmed from cyan so
             // the crimson damask doesn't turn grey.
@@ -370,6 +408,9 @@ impl Look {
                 key: [1.0, 1.0, 1.08, 0.15],
                 drain: [0.75, 0.9, 1.1],
                 hand: HAND,
+                steps: SMOOTH,
+                hood: HOODED,
+                frame: 1.0,
             },
             // Slate and oak: a neutral, faintly warm fill (the kit's shadows
             // are near neutral), amber lanterns; the cold is the windows'.
@@ -383,6 +424,9 @@ impl Look {
                 key: [1.15, 0.98, 0.76, 0.35],
                 drain: [0.95, 0.94, 0.95],
                 hand: HAND,
+                steps: SMOOTH,
+                hood: HOODED,
+                frame: 1.0,
             },
         };
         let d = Look::DUNGEON;
@@ -396,9 +440,10 @@ impl Look {
             },
             grade: DepthGradeUniform {
                 params: Vec4::new(1.2, 8.5, 0.7, 0.6),
-                tint: Vec3::from_array(air.drain).extend(1.0),
+                tint: Vec3::from_array(air.drain).extend(air.frame),
                 shade: Vec4::from_array(air.shade),
                 key: Vec4::from_array(air.key),
+                air: Vec4::new(0.0, 0.0, air.steps.0, air.steps.1),
                 ..d.grade
             },
             ambient_color: srgb(air.ambient),
@@ -416,8 +461,8 @@ impl Look {
                 lumens: air.hand,
                 range: 4.0,
                 held_at: HELD_AT_CHEST,
-                cone: Some(HOOD),
-                spill: HOOD_SPILL,
+                cone: Some(air.hood.0),
+                spill: air.hood.1,
             },
             ..d
         }
@@ -473,6 +518,8 @@ impl Look {
         look.grade.shade.w *= 0.35;
         look.grade.key.w *= 0.35;
         look.grade.surface.x = 1.0;
+        // Whatever comes right up to you is seen, not framed dark.
+        look.grade.tint.w = 1.0;
         look.graded(base)
     }
 }
@@ -633,6 +680,57 @@ mod tests {
     #[test]
     fn the_uniform_keeps_whole_rows() {
         assert_eq!(DepthGradeUniform::min_size().get(), 112);
+    }
+
+    #[test]
+    fn only_the_crypt_steps_its_light_and_frames_the_view() {
+        // The light laid in steps and the dark frame nearest the eye are
+        // the crypt's: every other look leaves both alone (no steps, all
+        // of its light kept), so it draws as it always did.
+        let crypt = Look::stage(Theme::Crypt).grade;
+        assert!((2.0..=4.0).contains(&crypt.air.z), "{} steps", crypt.air.z);
+        // The dither spans part of a step: flat bands between.
+        assert!(crypt.air.w > 0.0 && crypt.air.w < 1.0);
+        assert!(
+            (0.15..0.6).contains(&crypt.tint.w),
+            "frame {}",
+            crypt.tint.w
+        );
+        // It is not mist (which fades toward the eye).
+        assert_eq!(crypt.air.y, 0.0);
+        let mut others = vec![Look::DUNGEON, Look::RUINS, Look::SANCTUM, Look::DREAM];
+        others.extend(
+            Theme::ALL
+                .into_iter()
+                .filter(|&t| t != Theme::Crypt)
+                .map(Look::stage),
+        );
+        others.extend((0..crate::dream_pool::THEMES.len()).map(crate::dreamscape::theme_look));
+        for look in others {
+            assert_eq!(look.grade.air.z, 0.0, "{:?} steps its light", look.sky);
+            assert_eq!(look.grade.tint.w, 1.0, "{:?} frames its view", look.sky);
+        }
+        // Creatures and loot are never framed dark: what comes right up
+        // to you is seen.
+        let actor = Look::stage(Theme::Crypt).graded_actor(StandardMaterial::default());
+        assert_eq!(actor.extension.grade.tint.w, 1.0);
+    }
+
+    #[test]
+    fn the_crypts_torch_is_hooded_narrower() {
+        // Its cone lies inside the other stages', and it spills less: the
+        // walls beside you are the candles' to light.
+        let crypt = Look::stage(Theme::Crypt).hand_torch;
+        let other = Look::stage(Theme::Tombs).hand_torch;
+        let (cone, wide) = (crypt.cone.unwrap(), other.cone.unwrap());
+        assert!(cone.0 < cone.1 && cone.1 < wide.1 && cone.0 < wide.0);
+        assert!(crypt.spill.0 < other.spill.0);
+        for theme in Theme::ALL {
+            if theme != Theme::Crypt {
+                assert_eq!(Look::stage(theme).hand_torch.cone, other.cone);
+                assert_eq!(Look::stage(theme).hand_torch.spill, other.spill);
+            }
+        }
     }
 
     #[test]

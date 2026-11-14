@@ -63,6 +63,8 @@ const WINDOW_HALO_RADIUS: f32 = 0.25;
 const GHOST_HALO_RADIUS: f32 = 0.18;
 /// The halo texture's size, in pixels.
 const HALO_PX: u32 = 32;
+const STEPPED_PX: u32 = 20;
+const STEPPED_RINGS: u32 = 4;
 /// A hooded hand torch (`HandTorch::cone`) is aimed this far below where
 /// you look (radians): level, so a wall you face is lit as evenly above
 /// your eye as below it.
@@ -115,6 +117,9 @@ pub struct TorchAssets {
     /// A unit card, scaled to each halo's size.
     halo_mesh: Handle<Mesh>,
     halo_image: Handle<Image>,
+    /// The glow of a cluster of candles: the same falloff laid in a few
+    /// flat rings that meet in a dither, as painted.
+    halo_stepped: Handle<Image>,
     /// Plain torches' halo, in the place's torch colour.
     torch_halo: Handle<StandardMaterial>,
     /// A moonbeam's crossed cards (`level::shaft_mesh`) and the picture
@@ -249,6 +254,7 @@ fn load_assets(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let halo_image = images.add(halo_image());
+    let halo_stepped = images.add(stepped_halo_image());
     let torch_halo = materials.add(halo_material(&halo_image, TORCH_COLOR));
     let flame_images = Flames {
         warm: images.add(textures::embedded(env::FLAME)),
@@ -258,6 +264,7 @@ fn load_assets(
     commands.insert_resource(TorchAssets {
         halo_mesh: meshes.add(Rectangle::new(1.0, 1.0)),
         halo_image,
+        halo_stepped,
         torch_halo,
         flame_mesh: meshes.add(Rectangle::new(FLAME_SIZE.x, FLAME_SIZE.y)),
         flame_images,
@@ -381,6 +388,32 @@ fn halo_image() -> Image {
             let dy = (y as f32 + 0.5) / n as f32 * 2.0 - 1.0;
             let k = (1.0 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
             data.extend_from_slice(&[255, 255, 255, (k * k * 255.0) as u8]);
+        }
+    }
+    rgba_image(n, n, data)
+}
+
+/// A candle cluster's glow: the halo's falloff in `STEPPED_RINGS` flat
+/// rings, each pixel of the picture taking the ring inside or outside it
+/// by a 4 x 4 ordered dither where two meet. `STEPPED_PX` square: coarse,
+/// so its pixels are near the size of the picture's own.
+fn stepped_halo_image() -> Image {
+    const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+    let n = STEPPED_PX;
+    let mut data = Vec::with_capacity((n * n * 4) as usize);
+    for y in 0..n {
+        for x in 0..n {
+            let dx = (x as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+            let dy = (y as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+            let k = (1.0 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
+            let threshold = (BAYER[(y % 4) as usize][(x % 4) as usize] as f32 + 0.5) / 16.0;
+            let rings = STEPPED_RINGS as f32;
+            // Dithered over the middle half of each ring's edge.
+            let e = k * k * rings;
+            let up = ((e.fract() - 0.25) * 2.0).clamp(0.0, 1.0);
+            let level = e.floor() + if up > threshold { 1.0 } else { 0.0 };
+            let a = (level / rings).min(1.0);
+            data.extend_from_slice(&[255, 255, 255, (a * 255.0) as u8]);
         }
     }
     rgba_image(n, n, data)
@@ -741,6 +774,39 @@ fn parts(fixture: &Fixture) -> Vec<Part> {
     }
 }
 
+/// A candle stub's flame is this size against a torch's.
+const STUB_FLAME: f32 = 0.3;
+
+/// The flames of the candle stubs left burning in a stage's recesses, on
+/// their `wicks`: small wax-candle flames, each at its own pace, with no
+/// light of their own (their light on the stone is baked, `depth.rs`).
+pub fn spawn_stub_flames(
+    parent: &mut ChildSpawnerCommands,
+    assets: &TorchAssets,
+    materials: &mut Assets<StandardMaterial>,
+    wicks: &[Vec3],
+) {
+    if wicks.is_empty() {
+        return;
+    }
+    let material = materials.add(flame_material(&assets.flame_images, rig::WAX_CANDLE));
+    for (i, &wick) in wicks.iter().enumerate() {
+        let at = wick + Vec3::Y * rig::at::FLAME_BASE * STUB_FLAME;
+        parent.spawn((
+            Flame {
+                foot: wick,
+                phase: 1.7 * i as f32,
+                size: STUB_FLAME,
+                pace: 0.8 + 0.07 * (i % 5) as f32,
+                crackles: false,
+            },
+            Mesh3d(assets.flame_mesh.clone()),
+            MeshMaterial3d(material.clone()),
+            Transform::from_translation(at).with_scale(Vec3::splat(STUB_FLAME)),
+        ));
+    }
+}
+
 /// A fixture's flames, crystal, glow and light, as children of the level
 /// (its solid parts are the level's own geometry). `phase` sets it out of
 /// step with its neighbours.
@@ -759,7 +825,14 @@ pub fn spawn_fixture(
     } else {
         (
             materials.add(flame_material(&assets.flame_images, light.color)),
-            materials.add(halo_material(&assets.halo_image, light.color)),
+            materials.add(halo_material(
+                if fixture.kind == Kind::CandleLedge {
+                    &assets.halo_stepped
+                } else {
+                    &assets.halo_image
+                },
+                light.color,
+            )),
         )
     };
     let motion = match fixture.kind.motion() {
@@ -1160,6 +1233,32 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn a_candle_clusters_glow_is_a_few_flat_rings() {
+        // The stepped halo holds only its rings' levels (and nothing at
+        // its rim), the plain one a smooth falloff of many.
+        let levels = |image: &Image| -> std::collections::BTreeSet<u8> {
+            image
+                .data
+                .as_ref()
+                .unwrap()
+                .chunks_exact(4)
+                .map(|p| p[3])
+                .collect()
+        };
+        let stepped = levels(&stepped_halo_image());
+        assert!(stepped.len() <= STEPPED_RINGS as usize + 1, "{stepped:?}");
+        assert!(stepped.contains(&0) && stepped.len() >= 3);
+        assert!(levels(&halo_image()).len() > 30);
+        // Its corners are clear: a card's edge never shows.
+        let image = stepped_halo_image();
+        let data = image.data.as_ref().unwrap();
+        let n = STEPPED_PX as usize;
+        for (x, y) in [(0, 0), (n - 1, 0), (0, n - 1), (n - 1, n - 1), (n / 2, 0)] {
+            assert_eq!(data[(y * n + x) * 4 + 3], 0, "({x}, {y})");
+        }
     }
 
     #[test]
