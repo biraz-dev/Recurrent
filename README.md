@@ -379,6 +379,8 @@ python3 tools/make_dreamscape.py             # Dreamscape kit -> the Mindglass S
 python3 tools/make_patchwork.py              # Dreamscape kits -> the patchwork dreams
 python3 tools/make_stage_kits.py             # Dreamscape kits -> the six stages' skins + src/stage_kits.rs
 python3 tools/look_metrics.py BEFORE AFTER   # light and colour of lookbook shots, compared
+python3 tools/look_planes.py SHOT --near x,y,w,h --mid x,y,w,h --far x,y,w,h   # a view's near, middle and far planes
+python3 tools/make_props.py                  # painted prop sheets -> assets/props + src/prop_sheets.rs
 python3 tools/paint.py gen NAME --prompt-file P   # paint art with OpenAI's image models (keeps provenance)
 python3 tools/make_spell_art.py              # placeholder spell and potion art
 python3 tools/make_equipment_art.py          # placeholder equipment screen art
