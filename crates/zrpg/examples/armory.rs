@@ -34,8 +34,8 @@ const FROZEN: EnemyState = EnemyState::Recover { left: 1.0e9 };
 enum Action {
     /// Swing, playing this attack.
     Attack(&'static str),
-    /// The psionic blade swings.
-    Blade,
+    /// The psionic blade swings its last, playing this attack.
+    Blade(&'static str),
     Swap,
     Shoot,
     /// Nothing: a picture of the hands at rest.
@@ -177,9 +177,21 @@ fn takes(seed: u64) -> Vec<Take> {
             out.push(t);
         }
     }
-    out.push(take("blade-forehand", &crypt, Action::Blade, (-2, 40, 1)));
+    for name in ["forehand", "backhand", "chop", "thrust"] {
+        out.push(take(
+            &format!("blade-{name}"),
+            &crypt,
+            Action::Blade(name),
+            (-2, 40, 1),
+        ));
+    }
     // The blade forms over the scepter, swings, and the scepter is back.
-    let mut blade = take("blade-over-scepter", &crypt, Action::Blade, (-32, 40, 4));
+    let mut blade = take(
+        "blade-over-scepter",
+        &crypt,
+        Action::Blade("forehand"),
+        (-32, 40, 4),
+    );
     blade.scepter = true;
     out.push(blade);
     // Blows on a creature: a hit, a stagger, a kill; with each weapon.
@@ -296,8 +308,8 @@ fn play(
     // The psionic blade forms half a second before its last swing, which
     // it then swings; after that it is the core's to fade.
     match take.action {
-        Action::Blade if frame >= action - 30 && frame < action => p.blade = 1,
-        Action::Blade => {}
+        Action::Blade(_) if frame >= action - 30 && frame < action => p.blade = 1,
+        Action::Blade(_) => {}
         _ => p.blade = 0,
     }
     for e in run.enemies.iter_mut() {
@@ -317,12 +329,8 @@ fn play(
         run.player.attack_cooldown = 0.0;
         run.player.bow_cooldown = 0.0;
         match take.action {
-            Action::Attack(name) => {
+            Action::Attack(name) | Action::Blade(name) => {
                 hands.choose(name);
-                run.apply(Command::Attack, &mut out);
-            }
-            Action::Blade => {
-                hands.choose("forehand");
                 run.apply(Command::Attack, &mut out);
             }
             Action::Swap => run.apply(Command::Swap, &mut out),

@@ -20,7 +20,13 @@ Writes:
                                               with its steel turned to violet
                                               light and haloed; the hand is
                                               left as drawn
+    crates/zrpg/assets/weapons/sword_moves_psionic.png
+                                              the same for the sword's other
+                                              cuts (weapons/sword_moves.png)
     crates/zrpg/assets/items/health_potion.png 12x12 icon
+
+`make_spell_art.py PATH...` writes just the files named (relative to the
+repository).
 
 Requires Pillow.
 """
@@ -28,6 +34,7 @@ from __future__ import annotations
 
 import math
 import random
+import sys
 from pathlib import Path
 
 from PIL import Image
@@ -321,12 +328,13 @@ def barrage_icon() -> Image.Image:
     )
 
 
-def psionic_sword() -> Image.Image:
-    """The sword sheet with its steel made of violet light: grey, unsaturated
+def psionic_sword(sheet: str = "crates/zrpg/assets/sword.png") -> Image.Image:
+    """A sword sheet with its steel made of violet light: grey, unsaturated
     pixels (blade, guard, pommel) are recoloured by brightness along a
     violet ramp and made a little translucent, and a soft halo is grown
-    around them. Dark outlines and the warm hand are left alone."""
-    src = Image.open(ROOT / "crates/zrpg/assets/sword.png").convert("RGBA")
+    around them. Dark outlines, the charcoal sleeve and the warm hand are
+    left alone."""
+    src = Image.open(ROOT / sheet).convert("RGBA")
     w, h = src.size
     px = src.load()
     out = src.copy()
@@ -368,18 +376,25 @@ def main():
     SPELLS.mkdir(parents=True, exist_ok=True)
     ITEMS.mkdir(parents=True, exist_ok=True)
     out = {
-        SPELLS / "spark.png": spark_icon(),
-        SPELLS / "chain.png": chain_icon(),
-        SPELLS / "bolt.png": bolt_icon(),
-        SPELLS / "sparks.png": spark_particles(),
-        SPELLS / "lightning.png": lightning_strip(),
-        SPELLS / "blade.png": blade_icon(),
-        SPELLS / "hammer.png": hammer_icon(),
-        SPELLS / "barrage.png": barrage_icon(),
-        ROOT / "crates/zrpg/assets/sword_psionic.png": psionic_sword(),
-        ITEMS / "health_potion.png": health_potion(),
+        SPELLS / "spark.png": spark_icon,
+        SPELLS / "chain.png": chain_icon,
+        SPELLS / "bolt.png": bolt_icon,
+        SPELLS / "sparks.png": spark_particles,
+        SPELLS / "lightning.png": lightning_strip,
+        SPELLS / "blade.png": blade_icon,
+        SPELLS / "hammer.png": hammer_icon,
+        SPELLS / "barrage.png": barrage_icon,
+        ROOT / "crates/zrpg/assets/sword_psionic.png": psionic_sword,
+        ROOT / "crates/zrpg/assets/weapons/sword_moves_psionic.png": lambda: psionic_sword(
+            "crates/zrpg/assets/weapons/sword_moves.png"
+        ),
+        ITEMS / "health_potion.png": health_potion,
     }
-    for path, img in out.items():
+    only = sys.argv[1:]
+    for path, make in out.items():
+        if only and str(path.relative_to(ROOT)) not in only:
+            continue
+        img = make()
         img.save(path, optimize=True)
         print(path.relative_to(ROOT), img.size)
 

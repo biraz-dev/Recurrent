@@ -14,8 +14,8 @@
 //! The sword has four attacks (the kit's forehand, a rising backhand, an
 //! overhead chop and a thrust), the gilded scepter two (a smash and a
 //! sweep). Each swing plays the next of a sequence seeded by the run, never
-//! the same one twice running. The psionic blade swings the sword's frames
-//! that have violet light (the forehand), whatever is in hand.
+//! the same one twice running. The psionic blade swings the sword's cuts in
+//! violet light, whatever is in hand.
 //!
 //! The core lands a blow the instant Attack is pressed; the weapon is seen
 //! to land it a moment later, at its attack's contact frame. So what the
@@ -194,8 +194,8 @@ const THRUST: [(usize, f32); 4] = [(7, 0.09), (8, 0.06), (7, 0.08), (13, 0.06)];
 
 /// The sword: the kit's twelve overlays in a 4 x 3 sheet (from
 /// `art/kits/first-person-sword-v02`, copied by `tools/make_sword.py`),
-/// frame 0 held at rest, with the same sheet in violet light for the
-/// psionic blade (made by `tools/make_spell_art.py`); and three more cuts.
+/// frame 0 held at rest, and three more cuts; each sheet also in violet
+/// light for the psionic blade (made by `tools/make_spell_art.py`).
 pub const SWORD: Weapon = Weapon {
     name: "sword",
     sheets: &[
@@ -206,7 +206,7 @@ pub const SWORD: Weapon = Weapon {
         },
         Sheet {
             png: include_bytes!("../assets/weapons/sword_moves.png"),
-            psionic: None,
+            psionic: Some(include_bytes!("../assets/weapons/sword_moves_psionic.png")),
             grid: (4, 4),
         },
     ],
@@ -1271,12 +1271,17 @@ mod tests {
             weapon: 1,
             ..default()
         };
-        for _ in 0..10 {
+        let mut seen = Vec::new();
+        for _ in 0..40 {
             view.strike(true, 3, 0.5);
             let p = view.playing.expect("playing");
             assert_eq!(p.weapon, 0, "the blade is the sword's shape");
             assert!(SWORD.sheets[p.attack().sheet].psionic.is_some());
+            seen.push(p.attack);
         }
+        // Every cut has its violet frames, so the blade varies its blows too.
+        assert!((0..SWORD.attacks.len()).all(|a| seen.contains(&a)));
+        assert!(seen.windows(2).all(|w| w[0] != w[1]));
     }
 
     #[test]
