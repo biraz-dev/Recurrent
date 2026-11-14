@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- ZRPG's icon: a stone arch with light at the end of the way.
+       scripts/web-icons.js renders the PNG sizes from this file. -->
+  <defs>
+    <radialGradient id="glow" cx="32" cy="56" r="26" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffe7a1"/>
+      <stop offset="0.45" stop-color="#f2bf33"/>
+      <stop offset="1" stop-color="#3a2408"/>
+    </radialGradient>
+  </defs>
+  <rect id="ground" width="64" height="64" rx="12" fill="#0d0b08"/>
+  <path d="M23 53V34a9 9 0 0 1 18 0v19z" fill="url(#glow)"/>
+  <path d="M12 53V34a20 20 0 0 1 40 0v19H41V34a9 9 0 0 0-18 0v19z" fill="#c2a271"/>
+  <g stroke="#0d0b08" stroke-width="1.6" fill="none">
+    <path d="M24.6 28.8 15.6 22.5M30.1 25.2 27.8 14.4M33.9 25.2 36.2 14.4M39.4 28.8 48.4 22.5"/>
+    <path d="M12 34h11M41 34h11M12 43.5h11M41 43.5h11"/>
+    <path d="M17.5 34v9.5M46.5 34v9.5M20.5 43.5V53M43.5 43.5V53"/>
+  </g>
+  <path d="M8 53h48" stroke="#7a6446" stroke-width="2"/>
+</svg>
