@@ -136,8 +136,9 @@ pub const HERO_BEST_LEFT: f32 = -15.0 * PI / 180.0;
 /// face (the angle between the line to it and its wall, plus its turn):
 /// no sliver.
 pub const HERO_TURNED: f32 = 28.0 * PI / 180.0;
-/// What stands with it keeps left of this bearing within
-/// [`HERO_FAR`] cells, where your blade does not cover it.
+/// What stands with it keeps left of this bearing, where your blade does
+/// not cover it (the blade covers the lower right of the frame, near or
+/// far).
 pub const BLADE_CLEAR: f32 = 16.0 * PI / 180.0;
 /// And all of it this far inside the frame's edge.
 pub const COMPANY_EDGE: f32 = 3.0 * PI / 180.0;
@@ -2344,14 +2345,14 @@ impl Planner<'_> {
                 }
                 // What stands is seen with the chief piece: all of it
                 // well inside its view, not hidden behind it, and not so
-                // near on the right that your blade covers it.
+                // far right that your blade covers it.
                 let stands = upright && !c.order.hang;
                 if stands && let Some((cell, facing)) = view {
                     let (far, bearing) = me.shows(cell, facing, c.at())?;
                     let half = (c.size.x * 0.5 / far).atan();
                     if me.behind_hero(cell, facing, c)
                         || bearing.abs() + half > HALF_FRAME - COMPANY_EDGE
-                        || (bearing > BLADE_CLEAR && far < HERO_FAR + EYE_BACK)
+                        || bearing > BLADE_CLEAR
                     {
                         return None;
                     }
@@ -4218,7 +4219,7 @@ mod tests {
                             case.name
                         );
                         assert!(
-                            p.hero || bearing <= BLADE_CLEAR || far >= HERO_FAR + EYE_BACK,
+                            p.hero || bearing <= BLADE_CLEAR,
                             "{}: {p:?} under the blade",
                             case.name
                         );
