@@ -105,12 +105,14 @@ COURSE_SHIFTS = (0, 53, 108, 27, 81)
 # One palette for the three painted surfaces.
 PALETTE = 32
 # How much of its painted chroma each surface keeps (OKLab), how much
-# further each stone's own value is pushed from the middle one, and a gain
-# in linear light.
+# further each stone's own value is pushed from the middle one, a gain in
+# linear light, and whether its joints are widened by a texel (the floor's:
+# seen at a slant and far off, a joint one texel wide is lost between the
+# slabs, and the floor goes smooth).
 GRADE = {
-    "wall": (0.62, 1.1, 1.0),
-    "ground": (0.6, 1.2, 0.86),
-    "ceiling": (0.62, 0.9, 0.8),
+    "wall": (0.62, 1.1, 1.0, False),
+    "ground": (0.6, 1.7, 0.86, True),
+    "ceiling": (0.62, 0.9, 0.8, False),
 }
 # A stone's own value is its lightness blurred over this many texels (three
 # passes of a box this wide, wrapping).
@@ -252,12 +254,18 @@ def blurred(l: np.ndarray, width: int) -> np.ndarray:
     return l
 
 
-def grade(a: np.ndarray, chroma: float, apart: float, gain: float) -> np.ndarray:
+def grade(a: np.ndarray, chroma: float, apart: float, gain: float, widen: bool) -> np.ndarray:
     """Draw the chroma in, set stone off from stone, cut the joints and
     their edges, and scale the light."""
     lab = to_oklab(a)
     l = lab[..., 0]
     joint = l < blurred(l, 5) - JOINT
+    if widen:
+        # A texel more of each joint, toward the lower right: it takes the
+        # joint's own darkness.
+        more = (np.roll(joint, 1, 0) | np.roll(joint, 1, 1)) & ~joint
+        l = np.where(more, np.minimum(l, np.minimum(np.roll(l, 1, 0), np.roll(l, 1, 1))), l)
+        joint = joint | more
     # Each stone's own value: the blur of the stone alone (no joints).
     stone = blurred(np.where(joint, 0.0, l), STONE) / np.maximum(blurred((~joint).astype(float), STONE), 1e-6)
     l = l + (stone - np.median(stone)) * apart
