@@ -5,7 +5,7 @@
 ZRPG is an open-source, minimalist, first-person dungeon crawler roguelike in
 the spirit of Dungeon Hack, Lands of Lore, Eye of the Beholder and Anvil of
 Dawn: grid movement, 90° turns, real-time combat, and an endless seeded labyrinth.
-Pick it up, play a floor, put it down.
+Pick it up, play an area, put it down.
 
 ![A zombie shambles down a sandstone corridor (seed 7)](docs/screenshot.png)
 
@@ -181,8 +181,8 @@ arrows are placeholder art from `tools/make_archery_art.py`.
 
 ## Dreams
 
-The run passes through dreams: floor 2, and one between every two stages
-(floors 7, 12, 17...). Each is built from Bodai's Dreamscape modular kits
+The run passes through dreams: the first just past the ruins, and one
+between every two stages after that. Each is built from Bodai's Dreamscape modular kits
 (`art/kits/dreamscape-modular-v1`, 54 themes plus the sandstone; read
 `MODULAR_ASSET_HANDOFF.md`, then extract with
 `python3 tools/extract_dreamscape_assets.py --with-sources`).

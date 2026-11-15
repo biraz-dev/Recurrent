@@ -202,9 +202,9 @@ fn load(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     });
 }
 
-/// The two sheets over every walkable cell of `floor` but the stairs'
-/// (where the floor falls away, the mist thins out to nothing at the
-/// cell's edge). Where the air gathers round the vents (`Air::gathers`),
+/// The two sheets over every walkable cell of `floor` but the way on's
+/// (where the passage goes on into the rock, the mist thins out to
+/// nothing at the cell's edge). Where the air gathers round the vents (`Air::gathers`),
 /// `vents` are their places.
 fn sheets(floor: &Floor, air: &Air, vents: &[Vec3]) -> QuadBuilder {
     debug_assert!(air.heights.iter().all(|&y| y <= MIST_TOP));
@@ -212,7 +212,7 @@ fn sheets(floor: &Floor, air: &Air, vents: &[Vec3]) -> QuadBuilder {
     let mut b = QuadBuilder::default();
     let open = |p: GridPos| map.is_walkable(p) && p != floor.stairs;
     // Whole where every cell round a grid point holds mist or is rock;
-    // nothing at the stairs' edge; thinner away from the vents, where it
+    // nothing at the way on's edge; thinner away from the vents, where it
     // gathers round them.
     let thick = |x: i32, z: i32| {
         let by_stairs = [(x - 1, z - 1), (x, z - 1), (x - 1, z), (x, z)]
@@ -411,7 +411,7 @@ mod tests {
         let air = Air::of(Theme::EmberDeep).unwrap();
         let (_, _, least) = air.gathers.unwrap();
         // With no vent anywhere it is at its thinnest all over (but for
-        // the stairs' edge, where it is gone).
+        // the way on's edge, where it is gone).
         let none = sheets(&floor, &air, &[]);
         assert!(
             none.colors
@@ -458,7 +458,7 @@ mod tests {
                 assert!(n[1] > 0.99, "a sheet faces up");
                 assert!(p[1] > 0.0 && p[1] <= MIST_TOP);
                 let q = Vec3::new(p[0], 0.0, p[2]);
-                // Over floor, never past the stairs' edge; gone at it.
+                // Over floor, never past the way on's edge; gone at it.
                 let off = (q - stairs).abs();
                 assert!(
                     off.x >= 0.5 - 1e-5 || off.z >= 0.5 - 1e-5,
