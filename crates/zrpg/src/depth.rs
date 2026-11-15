@@ -12,7 +12,7 @@
 //!   light beyond them they show as bands stepping away, and lit from
 //!   your side as stone with an edge. Each is heavy where nothing walks
 //!   and slight where something does: it springs low from its wall (a
-//!   haunch, a stack of corbels, a braced end, long fangs), has risen
+//!   haunch, a chamfered corbel, a braced end, long fangs), has risen
 //!   close under the ceiling by the lane's edge, and crosses the lane as
 //!   a shallow band. A room's beam comes down again between one lane and
 //!   the next, to a pendant.
@@ -188,8 +188,8 @@ enum Form {
     /// Slender ribs on thin pilasters, that spring from lower down and meet
     /// in a point under the ceiling.
     Pointed,
-    /// Stone slabs on battered piers, carried out over the lane on three
-    /// corbels at each wall.
+    /// Stone slabs on battered piers, carried out over the lane on one
+    /// deep corbel at each wall, its face cut back in a long chamfer.
     Lintel,
     /// Rough rock, uneven, sagging to the walls.
     Rough,
@@ -461,11 +461,14 @@ fn style(theme: Theme) -> Style {
             niche_candles: false,
             grate_spill: 0.0,
         },
-        // Ochre stone: heavy lintels on battered piers, offering niches,
-        // half of them lit from within; sand-dark low on the walls.
+        // Sandstone: heavy lintels on battered piers, offering niches,
+        // half of them lit from within; sand-dark low on the walls. Its
+        // members are its dressed stone (`Surface::Dressed`), the walls'
+        // own sandstone tooled into blocks: a pier is drums, a lintel
+        // blocks whose end joints cross it.
         Theme::Tombs => Style {
             form: Form::Lintel,
-            surface: Surface::Wall,
+            surface: Surface::Dressed,
             // Slabs: what they have lost in depth over the lane they have
             // in breadth.
             thick: [0.24, 0.17],
@@ -476,14 +479,29 @@ fn style(theme: Theme) -> Style {
             post_taper: 0.7,
             recess: RecessKind::Niche,
             recesses: 6,
-            recess_size: [0.17, 0.3, 0.74, 0.2],
-            glow: (0.5, Glow::Warm),
+            // Its sill and head on the walls' bed joints (0.383 and
+            // 0.6875, tools/make_tombs_stage.py's `COURSES`): cut from the
+            // courses, never across a block.
+            recess_size: [0.17, 0.383, 0.6875, 0.2],
+            // Half the niches hold a few stubs of votive wax still
+            // burning: a small lit place at the end of a dark hall, the
+            // stone inside drawn by the flames' own light, never a lit
+            // board at the back.
+            glow: (0.5, Glow::Candle),
             warm: 0.0,
             lancet_spill: 0.0,
             grime: (0.35, [0.86, 0.76, 0.62]),
             damp: 0.0,
             ceiling: 0.6,
-            paintings: Paintings::CELL,
+            // Its own walls, flags and ceiling slabs, two cells each
+            // before they repeat; its steps show all of the flags'.
+            paintings: Paintings {
+                wall: 2,
+                ground: 2,
+                ceiling: 2,
+                by_place: false,
+                steps: 2,
+            },
             votives: 0,
             flame_bake: 0.0,
             rib_soffit: RIB_UNDER,
@@ -761,19 +779,11 @@ impl Rib {
                 // knee brace under it, `add_rib`), and cut away to a
                 // shallow tie over the lane.
                 Form::Timber => shaped(&[(0.0, 0.0), (0.09, 0.0), (WALL_REACH, 1.0)], CLEAR_MIDDLE),
-                // Three corbels step out from the pier to carry a slab.
-                Form::Lintel => shaped(
-                    &[
-                        (0.0, 0.0),
-                        (0.06, 0.0),
-                        (0.068, 0.36),
-                        (0.126, 0.36),
-                        (0.134, 0.7),
-                        (0.192, 0.7),
-                        (WALL_REACH, 1.0),
-                    ],
-                    CLEAR_MIDDLE,
-                ),
+                // One deep corbel steps out from the pier to carry the
+                // slab, its face cut back in a long chamfer: a few large
+                // planes (a stack of small steps, each with its own lit
+                // edge and joint, read as rubble at the game's size).
+                Form::Lintel => shaped(&[(0.0, 0.0), (0.1, 0.0), (WALL_REACH, 1.0)], CLEAR_MIDDLE),
                 // A quarter round at each wall, and a flat crown between.
                 Form::Round => shaped(
                     &[
@@ -3992,10 +4002,10 @@ mod tests {
         // Their ground's painting spans two cells each way and is laid by
         // its place on the floor: a floor's UVs are its place (its material
         // shows a cell's worth of the painting per unit), and a step shows
-        // as much of it as a cell of floor does. The crypt's paintings are
-        // two cells each, stepped through from cell to cell, its steps
-        // showing all of its flags' painting; every other stage's are a
-        // cell's.
+        // as much of it as a cell of floor does. The crypt's and the tombs'
+        // paintings are two cells each, stepped through from cell to cell,
+        // their steps showing all of their flags' painting; every other
+        // stage's are a cell's.
         for theme in Theme::ALL {
             let p = paintings(theme);
             let want = match theme {
@@ -4004,7 +4014,7 @@ mod tests {
                     by_place: true,
                     ..Paintings::CELL
                 },
-                Theme::Crypt => Paintings {
+                Theme::Crypt | Theme::Tombs => Paintings {
                     wall: 2,
                     ground: 2,
                     ceiling: 2,
@@ -4308,6 +4318,55 @@ mod tests {
     }
 
     #[test]
+    fn the_tombs_niches_are_cut_on_their_walls_courses() {
+        // The tombs' wall (tools/make_tombs_stage.py) is laid in courses:
+        // its bed joints are whole rows darker than any course's face, at
+        // the cornice's soffit (0.86) and the skirting's top (0.085), and
+        // between them at an offering niche's head and sill, so a niche is
+        // cut from the courses, never across a block. A row covers the
+        // heights from its foot to its head; a bed's foot is where an
+        // opening's edge lies.
+        let kit = &crate::stage_kits::KITS[Theme::Tombs as usize];
+        let image = crate::textures::embedded(kit.textures[0]);
+        let (w, h) = (image.width() as usize, image.height() as usize);
+        let data = image.data.expect("decoded image has data");
+        let row: Vec<f32> = (0..h)
+            .map(|y| {
+                (0..w)
+                    .map(|x| {
+                        let p = &data[(y * w + x) * 4..];
+                        0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32
+                    })
+                    .sum::<f32>()
+                    / w as f32
+            })
+            .collect();
+        let mut sorted = row.clone();
+        sorted.sort_by(f32::total_cmp);
+        let median = sorted[h / 2];
+        let beds: Vec<usize> = (0..h).filter(|&y| row[y] < 0.6 * median).collect();
+        let foot = |y: usize| 1.0 - (y + 1) as f32 / h as f32;
+        let bed_at = |height: f32| {
+            beds.iter()
+                .any(|&y| (foot(y) - height).abs() < 0.5 / h as f32)
+        };
+        let covers = |height: f32| {
+            beds.iter()
+                .any(|&y| (foot(y)..=foot(y) + 1.0 / h as f32).contains(&height))
+        };
+        assert!(covers(0.86) && covers(0.085), "beds at {beds:?}");
+        let [_, sill, head, _] = style(Theme::Tombs).recess_size;
+        assert!(
+            bed_at(sill) && bed_at(head),
+            "{sill}, {head}: beds at {beds:?}"
+        );
+        // Between the cornice and the skirting, three courses and no
+        // more: nothing else there is as dark as a joint, row on row.
+        let shown = |y: &&usize| (0.07..=0.87).contains(&foot(**y));
+        assert_eq!(beds.iter().filter(shown).count(), 4, "{beds:?}");
+    }
+
+    #[test]
     fn candle_stubs_stand_inside_their_recesses() {
         // A recess lit by candle stubs holds a few, each standing on its
         // sill, inside its opening and clear of its jambs and its back,
@@ -4317,7 +4376,9 @@ mod tests {
             for r in &case.bays.recesses {
                 let stubs = r.stubs();
                 assert_eq!(stubs.is_empty(), r.glow != Glow::Candle, "{}", case.name());
-                assert!(r.glow != Glow::Candle || case.theme == Theme::Crypt);
+                assert!(
+                    r.glow != Glow::Candle || matches!(case.theme, Theme::Crypt | Theme::Tombs)
+                );
                 let (f, right) = (grid_dir(r.dir), grid_dir(r.dir.right()));
                 let face = cell_center(r.cell) + f * 0.5;
                 for (foot, tall) in stubs {

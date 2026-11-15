@@ -232,8 +232,12 @@ impl Dressing {
             // long grain read as timber, a wall of it as a lining of
             // boards, however pale.
             Theme::Catacombs => kit(0.15, 0.0, 0.0, 0.05, 0.03, 0.1),
-            // Sealed royal tombs: gilded panels, well lit.
-            Theme::Tombs => kit(0.3, 0.08, 0.15, 0.03, 0.02, 0.16),
+            // Sealed royal tombs: a carved panel set into the coursed
+            // sandstone here and there; no faces of another stone (a wall
+            // is one coursing, end to end), and nothing set into the
+            // terracotta floor (a slab of the walls' sandstone there was
+            // a patch of another colour on it).
+            Theme::Tombs => kit(0.2, 0.0, 0.0, 0.03, 0.02, 0.16),
             // Hot, cracked depths: bare, many fires.
             Theme::EmberDeep => kit(0.12, 0.15, 0.0, 0.0, 0.0, 0.18),
             // Cold gothic halls, swept and still: crimson damask hung on
@@ -391,25 +395,33 @@ const STYLES: [SkinStyle; 6] = [
         foliage: Color::srgb(0.9, 0.88, 0.7),
         drawn: Drawn::Nothing,
     },
-    // Tombs: ochre glyph ashlar, terracotta flags, gilded panels.
+    // Tombs: great coursed blocks of sandstone, terracotta flags, slabs
+    // laid across overhead (its ceiling is its own, `StageKit::ceiling`),
+    // a carved panel edged in worn gilt; all drawn for it
+    // (tools/make_tombs_stage.py). The steps are the floor's flags. The
+    // trims, lintels and piers are its dressed stone, brought to the
+    // walls' own value: a member is the wall's stone, a joint apart, never
+    // a band of another shade.
     SkinStyle {
         ceiling: Role::Wall,
-        stairs: Role::Structure,
+        stairs: Role::Ground,
         gain: Gains {
-            wall: 0.71,
-            ground: 0.62,
-            structure: 0.95,
-            detail: 0.76,
-            inset: 0.76,
-            trim: 1.03,
-            ceiling: 0.6,
-            stairs: 0.98,
+            wall: 1.0,
+            ground: 1.0,
+            structure: 1.2,
+            // Its panel is a cell of the wall with the slab set into it,
+            // at the wall's own gain (nothing is set into its floor).
+            detail: 1.0,
+            inset: 1.0,
+            trim: 1.2,
+            ceiling: 1.3,
+            stairs: 1.0,
         },
-        roughness: [0.9, 0.92, 0.88, 0.8],
-        saturation: [0.75, 0.75, 0.85, 1.0],
+        roughness: [0.9, 0.85, 0.88, 0.85],
+        saturation: [0.85; 4],
         ground_glow: 0.0,
         foliage: Color::srgb(0.95, 0.9, 0.7),
-        drawn: Drawn::Nothing,
+        drawn: Drawn::All,
     },
     // EmberDeep: basalt over glowing lava paving, a pumice ceiling,
     // rust-crust stairs that never glow.
@@ -3484,7 +3496,10 @@ mod tests {
                     "{theme:?}: rings"
                 );
                 assert!(ledges == 0 || theme == Theme::Crypt, "{theme:?}: ledges");
-                assert!(stubs == 0 || theme == Theme::Crypt, "{theme:?}: stubs");
+                assert!(
+                    stubs == 0 || matches!(theme, Theme::Crypt | Theme::Tombs),
+                    "{theme:?}: stubs"
+                );
                 // What shows by candlelight: the stone round the stubs, and
                 // a ring's iron.
                 assert_eq!(
@@ -4006,7 +4021,7 @@ mod tests {
             // theirs from the kit's four.
             assert_eq!(
                 kit.ceiling.is_some(),
-                matches!(theme, Theme::Crypt | Theme::Haunted),
+                matches!(theme, Theme::Crypt | Theme::Haunted | Theme::Tombs),
                 "{}: ceiling",
                 kit.id
             );
