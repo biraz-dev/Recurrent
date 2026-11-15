@@ -30,8 +30,12 @@
 //! The rune gauntlets are drawn otherwise (`fist_view.rs`): two hands, each
 //! its own layer of cells as wide as the widest canvas, centred, with its
 //! own rest; their light (the runes, the lightning, the sparks) is added to
-//! the picture, not painted over it. Their blows follow the core's runes,
-//! not a sequence: the left jab, the right, then the heavy double punch.
+//! the picture, not painted over it, over the vignette too, each cut drawn
+//! by one of the materials made for it as they load ([`FistLights`]).
+//! Their blows are the core's, not a sequence: jabs that change hands
+//! every time, and the heavy double punch once both runes are lit. A hand
+//! settles back in the pose it last swung in, then in its rest's, its fist
+//! on one path, even when the next blow cuts its own short.
 //! What a blow did shows at its contact frame, as for every weapon: the
 //! rune it lights (or the runes going out), and sparks where it lands, a
 //! short burst for a hit and the whole burst for a stagger or a kill, which
@@ -384,11 +388,12 @@ pub const BOW: Weapon = Weapon {
 /// The gauntlets' blows, as `tools/fist_view.json` times them: each a
 /// timeline of `fist_view::STEPS` with contact at 100 ms, on the sword's
 /// beat. A jab: up off its rest, in across the centre, back and home; the
-/// other hand stays at rest.
+/// other hand stays at rest. Its contact step is short, so the hit-stop is
+/// its hold: a snap, not a pose.
 const JAB_LEFT: [(usize, f32); 6] = [
     (0, 0.05),
     (1, 0.05),
-    (2, 0.07),
+    (2, 0.04),
     (3, 0.06),
     (4, 0.06),
     (5, 0.05),
@@ -396,24 +401,25 @@ const JAB_LEFT: [(usize, f32); 6] = [
 const JAB_RIGHT: [(usize, f32); 6] = [
     (6, 0.05),
     (7, 0.05),
-    (8, 0.07),
+    (8, 0.04),
     (9, 0.06),
     (10, 0.06),
     (11, 0.05),
 ];
 /// The heavy: both fists up in a guard crackling with lightning, in,
-/// flying together and meeting at the centre in a flash, the arcs flaring
-/// and holding, then parting and down. Its weight is spent after contact:
-/// the next blow comes later (`zrpg_core::fists`), and the hands settle
-/// back to rest just as it is allowed.
-const DOUBLE_PUNCH: [(usize, f32); 7] = [
+/// flying together and meeting at the centre in a flash, the deep pose
+/// held about 0.1 s with its hit-stop (the heavy always staggers), then
+/// parting with the arcs still round them and settling low and slow. Its
+/// weight is spent in that recovery: the next blow comes later
+/// (`zrpg_core::fists`), and the hands come back to rest just as it is
+/// allowed.
+const DOUBLE_PUNCH: [(usize, f32); 6] = [
     (12, 0.04),
     (13, 0.03),
     (14, 0.03),
-    (15, 0.08),
-    (16, 0.06),
-    (17, 0.07),
-    (18, 0.07),
+    (15, 0.02),
+    (16, 0.08),
+    (17, 0.19),
 ];
 
 /// The rune gauntlets (`fist_view.rs`): attacks in the order of
@@ -515,6 +521,11 @@ const RUNE_FLASH: f32 = 0.8;
 const RUNE_FLASH_SECS: f32 = 0.15;
 /// How bright a lit rune is drawn (its light as made).
 const RUNE_GAIN: f32 = 1.0;
+/// The brightnesses a rune is drawn at, lighting, flashing and going out:
+/// stepped, so each is a material made once (see [`FistLights`]).
+const RUNE_LEVELS: [f32; 7] = [0.2, 0.4, 0.6, 0.8, RUNE_GAIN, 1.4, RUNE_GAIN + RUNE_FLASH];
+/// How many steps the charged guard's bolts take toward the runes' cyan.
+const CYAN_STEPS: usize = 4;
 /// A lightning fist's blow flares this long from contact.
 const FLARE_SECS: f32 = 0.12;
 /// The sparks land within this many pixels of the contact point, either
@@ -811,11 +822,19 @@ impl WeaponView {
         self.dropped = 0.0;
         self.sparks = None;
         self.flare = None;
-        // A hand that throws this blow leaves from where it is; the other
-        // goes on settling.
+        // A hand that throws this blow leaves from where it is; one that
+        // was swinging in the blow cut short and does not throw this one
+        // settles back from the pose it had reached (as from a blow's last
+        // pose), so it never leaps; the other goes on settling.
+        let cut = self
+            .playing
+            .filter(|p| WEAPONS[p.weapon].hands && p.weapon == self.weapon)
+            .and_then(|p| p.frame().map(|step| (p.attack, step)));
         for side in [LEFT, RIGHT] {
             if hands && fist_view::SWINGS[attack][side] {
                 self.settle_from[side] = None;
+            } else if let Some((_, step)) = cut.filter(|c| fist_view::SWINGS[c.0][side]) {
+                self.settle_from[side] = Some(fist_view::STEPS[step].hands[side]);
             }
         }
         self.playing = Some(Playing {
@@ -1468,22 +1487,23 @@ enum FistLayer {
 }
 
 /// Where the hands are on the canvas this frame, so the HUD can make way
-/// for them (`hud.rs`).
+/// for them (`hud.rs`): each layer's painted pixels, its frame, its corner,
+/// and whether it is one of the gauntlets' hands.
 #[derive(Resource, Default)]
-pub struct Reach(Vec<(Arc<Mask>, usize, IVec2)>);
+pub struct Reach(Vec<(Arc<Mask>, usize, IVec2, bool)>);
 
 impl Reach {
-    /// How many canvas pixels in `rect` the hands cover.
-    pub fn covers(&self, rect: Rect) -> u32 {
+    /// How many canvas pixels in `rect` the hands cover; the gauntlets'
+    /// too, or (`gauntlets` false) only the other weapons'.
+    pub fn covers(&self, rect: Rect, gauntlets: bool) -> u32 {
         let (min, max) = (rect.min.floor().as_ivec2(), rect.max.ceil().as_ivec2());
         let mut n = 0;
         for y in min.y..max.y {
             for x in min.x..max.x {
                 let p = IVec2::new(x, y);
-                let held = self
-                    .0
-                    .iter()
-                    .any(|(mask, frame, at)| mask.painted(*frame, p - *at));
+                let held = self.0.iter().any(|(mask, frame, at, fists)| {
+                    (gauntlets || !fists) && mask.painted(*frame, p - *at)
+                });
                 n += u32::from(held);
             }
         }
@@ -1559,6 +1579,7 @@ fn spawn(
         return;
     };
     let hands = fist_view::load(&mut images, &mut layouts);
+    let made = FistLights::make(&hands, &mut lights);
     let sheets = Sheets {
         weapons: WEAPONS
             .iter()
@@ -1596,11 +1617,12 @@ fn spawn(
         ))
         .with_children(|root| {
             // Beneath every other piece of the HUD, with the psionic blade
-            // and then the vignette just above it.
+            // and then the vignette (`hud.rs`, -2) just above it, and the
+            // gauntlets' light over that.
             for (overlay, z) in [
-                (Overlay::Steel, -3),
-                (Overlay::Bow, -3),
-                (Overlay::Psionic, -2),
+                (Overlay::Steel, -4),
+                (Overlay::Bow, -4),
+                (Overlay::Psionic, -3),
             ] {
                 root.spawn((
                     overlay,
@@ -1625,31 +1647,31 @@ fn spawn(
                         },
                     ),
                     unplaced.clone(),
-                    GlobalZIndex(-3),
+                    GlobalZIndex(-4),
                     Visibility::Hidden,
                 ));
             }
-            let mut light = |layer: FistLayer, sheet: &Handle<Image>| {
-                let material = lights.add(FistLight {
-                    light: Default::default(),
-                    sheet: sheet.clone(),
-                });
+            // The light is drawn over the vignette: the runes, the lightning
+            // and the sparks shine, and the dark corners never dim them.
+            let mut light = |layer: FistLayer, made: &[Vec<Handle<FistLight>>]| {
+                let first = made.iter().flatten().next().cloned().unwrap_or_default();
                 root.spawn((
                     layer,
-                    MaterialNode(material),
+                    MaterialNode(first),
                     unplaced.clone(),
-                    GlobalZIndex(-2),
+                    GlobalZIndex(-1),
                     Visibility::Hidden,
                 ));
             };
             for side in [LEFT, RIGHT] {
-                light(FistLayer::Rune(side), &hands.runes[side].image);
-                light(FistLayer::Bolts(side), &hands.bolts[side].image);
+                light(FistLayer::Rune(side), &made.runes[side]);
+                light(FistLayer::Bolts(side), &made.bolts[side]);
             }
-            light(FistLayer::Sparks, &hands.sparks.image);
+            light(FistLayer::Sparks, &made.sparks);
         });
     commands.insert_resource(sheets);
     commands.insert_resource(hands);
+    commands.insert_resource(made);
 }
 
 /// T (pad RT) changes weapons (the sword, the scepter, the gauntlets and
@@ -1917,7 +1939,9 @@ fn carry(
             node.top = top;
         }
         if shown == Visibility::Inherited && color.alpha() > 0.05 {
-            reach.0.push((art.mask.clone(), pose.frame, at.as_ivec2()));
+            reach
+                .0
+                .push((art.mask.clone(), pose.frame, at.as_ivec2(), false));
         }
     }
 }
@@ -1945,6 +1969,10 @@ enum Tint {
 }
 
 impl Tint {
+    /// Every tint a lightning cell is drawn in: as made, violet, and each
+    /// step toward cyan (see [`Tint::index`]).
+    const COUNT: usize = 2 + CYAN_STEPS;
+
     /// How the light shader draws it (`fist_light.wgsl`): the gain (each
     /// channel at its own brightness, and how far it is recoloured) and
     /// the white and hue it is recoloured to.
@@ -1955,14 +1983,110 @@ impl Tint {
             Tint::Cyan(k) => (AS_MADE.with_w(k.clamp(0.0, 1.0)), fist_view::cyan()),
         }
     }
+
+    /// Which of the materials made for a lightning cell draws it: as made,
+    /// violet, or the step toward cyan at or just past `k`.
+    fn index(self) -> usize {
+        match self {
+            Tint::AsMade => 0,
+            Tint::Violet => 1,
+            Tint::Cyan(k) if k <= 0.0 => 0,
+            Tint::Cyan(k) => 1 + ((k.min(1.0) * CYAN_STEPS as f32).ceil() as usize).max(1),
+        }
+    }
+
+    /// The tint each of those materials is made in.
+    fn of_index(i: usize) -> Tint {
+        match i {
+            0 => Tint::AsMade,
+            1 => Tint::Violet,
+            k => Tint::Cyan((k - 1) as f32 / CYAN_STEPS as f32),
+        }
+    }
+}
+
+/// Which of [`RUNE_LEVELS`] draws a rune `light` bright: the nearest.
+fn rune_level(light: f32) -> usize {
+    (0..RUNE_LEVELS.len())
+        .min_by(|&a, &b| {
+            (RUNE_LEVELS[a] - light)
+                .abs()
+                .total_cmp(&(RUNE_LEVELS[b] - light).abs())
+        })
+        .unwrap_or(0)
+}
+
+/// The gauntlets' light, every way it is drawn, made once as they load: a
+/// material for each cut of each light sheet in each brightness or tint it
+/// takes, so a layer changes by taking another's handle. (Rewriting a
+/// material's light would have the renderer make its buffer and bind group
+/// again, every frame the runes fade or the guard crackles.)
+#[derive(Resource)]
+struct FistLights {
+    /// Per hand and hand cell: its rune at each of [`RUNE_LEVELS`].
+    runes: [Vec<Vec<Handle<FistLight>>>; 2],
+    /// Per hand and lightning cell: in each tint ([`Tint::index`]).
+    bolts: [Vec<Vec<Handle<FistLight>>>; 2],
+    /// Per spark cell, as made.
+    sparks: Vec<Vec<Handle<FistLight>>>,
+}
+
+impl FistLights {
+    fn make(art: &HandArt, lights: &mut Assets<FistLight>) -> FistLights {
+        // For every cell of a packed sheet, one material per way it is drawn
+        // (none for a cell with nothing on it).
+        let mut sheet = |packed: &fist_view::Packed, ways: &[(Vec4, (Vec4, Vec4))]| {
+            (0..packed.cuts.len())
+                .map(|cell| {
+                    let Some((uv, _)) = packed.uv(cell) else {
+                        return Vec::new();
+                    };
+                    ways.iter()
+                        .map(|&(gain, (white, hue))| {
+                            lights.add(FistLight {
+                                light: fist_view::LightUniform {
+                                    cut: uv,
+                                    gain,
+                                    white,
+                                    hue,
+                                },
+                                sheet: packed.image.clone(),
+                            })
+                        })
+                        .collect()
+                })
+                .collect()
+        };
+        let (made, colours) = Tint::AsMade.light();
+        let runes: Vec<_> = RUNE_LEVELS
+            .iter()
+            .map(|&k| ((made.truncate() * k).extend(made.w), colours))
+            .collect();
+        let tints: Vec<_> = (0..Tint::COUNT)
+            .map(|i| Tint::of_index(i).light())
+            .collect();
+        FistLights {
+            runes: [
+                sheet(&art.runes[LEFT], &runes),
+                sheet(&art.runes[RIGHT], &runes),
+            ],
+            bolts: [
+                sheet(&art.bolts[LEFT], &tints),
+                sheet(&art.bolts[RIGHT], &tints),
+            ],
+            sparks: sheet(&art.sparks, &[Tint::AsMade.light()]),
+        }
+    }
 }
 
 impl WeaponView {
-    /// The gauntlets' `side` hand at `t` seconds (the breath's clock).
-    fn hand_pose(&self, side: usize, t: f32) -> HandPose {
-        use fist_view::{FISTS, GUARD, REST, pose};
+    /// The gauntlets' `side` hand at `t` seconds (the breath's clock), on a
+    /// canvas whose resting hands rise `lift` pixels (`fist_view::rest_lift`).
+    fn hand_pose(&self, side: usize, t: f32, lift: f32) -> HandPose {
+        use fist_view::{BOLT_HAND, FISTS, GUARD, REST, pose};
         let settled = ease(self.hands_rest[side]);
         let sway = self.sway(t + if side == RIGHT { RIGHT_HAND_LAG } else { 0.0 }) * settled;
+        let lift = Vec2::Y * lift;
         let swinging = self
             .playing
             .filter(|p| p.weapon == self.weapon && WEAPONS[p.weapon].hands)
@@ -1976,7 +2100,7 @@ impl WeaponView {
                 GUARD[side]
             } else {
                 REST[side]
-            };
+            } + lift;
             // A lightning fist's jab flares violet as it lands: the double
             // punch's arcs round the wrist, flaring then holding, moved
             // onto this fist.
@@ -1987,7 +2111,9 @@ impl WeaponView {
                     let beat = usize::from(f >= FLARE_SECS / 2.0);
                     [fist_view::bolt::ARCS_PUNCH, fist_view::bolt::ARCS_HOLD][beat]
                 });
-            let shift = FISTS[side][cell as usize] - FISTS[side][pose::PUNCH as usize];
+            let shift = flare.map_or(Vec2::ZERO, |b| {
+                FISTS[side][cell as usize] - FISTS[side][BOLT_HAND[b as usize] as usize]
+            });
             return HandPose {
                 cell,
                 // A lightning fist's arcs go out with the state.
@@ -1998,27 +2124,31 @@ impl WeaponView {
                     Tint::AsMade
                 },
                 offset: rest * settled + sway,
-                bolts_shift: if flare.is_some() { shift } else { Vec2::ZERO },
+                bolts_shift: shift,
             };
         }
         // At rest: low at its side, or risen into the charged guard; the
         // cell changes halfway, the fist kept where it was.
-        let cell = if self.guard >= 0.5 {
+        let rest_cell = if self.guard >= 0.5 {
             pose::GUARD
         } else {
             pose::IDLE
         };
-        let low = FISTS[side][pose::IDLE as usize] + REST[side];
-        let up = FISTS[side][pose::GUARD as usize] + GUARD[side];
-        let rest = low.lerp(up, ease(self.guard)) - FISTS[side][cell as usize];
-        // Settling back from a blow: from where its last pose left the
-        // fist (into the guard, as lightning fists, that is a long way).
-        let from = self.settle_from[side].map_or(Vec2::ZERO, |last| {
-            FISTS[side][last as usize] - FISTS[side][cell as usize]
+        let low = FISTS[side][pose::IDLE as usize] + REST[side] + lift;
+        let up = FISTS[side][pose::GUARD as usize] + GUARD[side] + lift;
+        let target = low.lerp(up, ease(self.guard));
+        // Settling back from a blow, or from one cut short by the next:
+        // the fist goes from where its last pose left it (into the guard,
+        // as lightning fists, that is a long way), in that pose for the
+        // first half of the way, then in the rest's; never above where
+        // either was painted (on 240 rows), so no forearm's end shows.
+        let from = self.settle_from[side].filter(|_| settled < 1.0);
+        let fist = from.map_or(target, |last| {
+            FISTS[side][last as usize].lerp(target, settled)
         });
+        let cell = from.filter(|_| settled < 0.5).unwrap_or(rest_cell);
         let bolts = (self.charged && cell == pose::GUARD)
-            .then(|| fist_view::charged_bolts(self.charge_t)[side])
-            .flatten();
+            .then(|| fist_view::charged_bolts(self.charge_t)[side]);
         // A lit rune shows in its hand's crackle.
         let glow = self.rune_glow[side];
         HandPose {
@@ -2029,7 +2159,7 @@ impl WeaponView {
             } else {
                 Tint::AsMade
             },
-            offset: from.lerp(rest, settled) + sway,
+            offset: fist - FISTS[side][cell as usize] + sway,
             bolts_shift: Vec2::ZERO,
         }
     }
@@ -2037,8 +2167,9 @@ impl WeaponView {
 
 /// The gauntlets: each hand at its pose, lit by the place as every weapon
 /// is; over them, as light, each hand's rune (as bright as the string has
-/// it), its lightning, and the last blow's sparks; and where the hands
-/// are, for the HUD.
+/// it), its lightning, and the last blow's sparks, each drawn by one of the
+/// materials made for it ([`FistLights`]); and where the hands are, for the
+/// HUD (which keeps the vitals whole for them: `hud.rs`).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn carry_hands(
     time: Res<Time>,
@@ -2047,19 +2178,19 @@ fn carry_hands(
     hold: crate::Hold,
     map: Res<crate::automap::MapMode>,
     art: Option<Res<HandArt>>,
+    made: Option<Res<FistLights>>,
     view: Res<WeaponView>,
     mut reach: ResMut<Reach>,
     cams: Query<&AmbientLight, With<PlayerCamera>>,
     mut layers: Query<(
         &FistLayer,
         Option<&mut ImageNode>,
-        Option<&MaterialNode<FistLight>>,
+        Option<&mut MaterialNode<FistLight>>,
         &mut Node,
         &mut Visibility,
     )>,
-    mut lights: ResMut<Assets<FistLight>>,
 ) {
-    let Some(art) = art else {
+    let (Some(art), Some(made)) = (art, made) else {
         return;
     };
     let t = time.elapsed_secs();
@@ -2072,46 +2203,52 @@ fn carry_hands(
     let able = run.player.is_alive() && !busy && WEAPONS[view.weapon].hands;
     let size = Vec2::new(canvas.width as f32, canvas.height as f32);
     let origin = fist_view::cell_origin(size);
+    let lift = fist_view::rest_lift(size);
     let down = art.drop * view.put_down();
-    let poses = [LEFT, RIGHT].map(|side| view.hand_pose(side, t));
+    let poses = [LEFT, RIGHT].map(|side| view.hand_pose(side, t, lift));
     // Each hand's cell corner on the canvas.
     let corner = |side: usize| (origin + poses[side].offset + Vec2::Y * down).round();
     let runes = view.rune_light();
+    // The material made for a light cell drawn this way, if it shows.
+    let pick = |all: &Vec<Vec<Handle<FistLight>>>, cell: usize, way: usize| {
+        all.get(cell).and_then(|ways| ways.get(way)).cloned()
+    };
 
     for (layer, image, material, mut node, mut visibility) in &mut layers {
         // What this layer draws: the cut of its sheet, where its cell's
-        // corner goes, and (for light) how.
+        // corner goes, and (for light) the material that draws it.
         let drawn = match *layer {
             FistLayer::Hand(side) => {
                 let cell = poses[side].cell as usize;
                 art.hands[side].cuts[cell].map(|cut| (cut, corner(side), None))
             }
-            FistLayer::Rune(side) => (runes[side] > 0.001)
-                .then(|| art.runes[side].uv(poses[side].cell as usize))
-                .flatten()
-                .map(|(uv, cut)| {
-                    // As made, as bright as the string has it.
-                    let (gain, colours) = Tint::AsMade.light();
-                    let gain = (gain.truncate() * runes[side]).extend(gain.w);
-                    (cut, corner(side), Some((uv, (gain, colours))))
-                }),
+            FistLayer::Rune(side) => {
+                // As made, as bright as the string has it.
+                let cell = poses[side].cell as usize;
+                (runes[side] > 0.001)
+                    .then(|| art.runes[side].uv(cell))
+                    .flatten()
+                    .zip(pick(&made.runes[side], cell, rune_level(runes[side])))
+                    .map(|((_, cut), light)| (cut, corner(side), Some(light)))
+            }
             FistLayer::Bolts(side) => {
                 let pose = poses[side];
                 pose.bolts
-                    .and_then(|b| art.bolts[side].uv(b as usize))
-                    .map(|(uv, cut)| {
+                    .and_then(|b| art.bolts[side].uv(b as usize).map(|uv| (b, uv)))
+                    .and_then(|(b, (_, cut))| {
+                        let light = pick(&made.bolts[side], b as usize, pose.tint.index())?;
                         let at = (corner(side) + pose.bolts_shift).round();
-                        (cut, at, Some((uv, pose.tint.light())))
+                        Some((cut, at, Some(light)))
                     })
             }
             FistLayer::Sparks => view
                 .sparks
                 .and_then(|b| fist_view::spark_at(b.t, b.stagger).map(|cell| (b, cell)))
-                .and_then(|(b, cell)| art.sparks.uv(cell as usize).map(|uv| (b, uv)))
-                .map(|(b, (uv, cut))| {
+                .and_then(|(b, cell)| {
+                    let (_, cut) = art.sparks.uv(cell as usize)?;
+                    let light = pick(&made.sparks, cell as usize, 0)?;
                     let half = fist_view::SPARK_CELL.as_vec2() / 2.0;
-                    let at = (origin + b.at - half).round();
-                    (cut, at, Some((uv, Tint::AsMade.light())))
+                    Some((cut, (origin + b.at - half).round(), Some(light)))
                 }),
         };
         let want = match drawn {
@@ -2147,20 +2284,15 @@ fn carry_hands(
             if image.color != tint {
                 image.color = tint;
             }
-            reach.0.push((art.masks[side].clone(), cell, at.as_ivec2()));
+            reach
+                .0
+                .push((art.masks[side].clone(), cell, at.as_ivec2(), true));
         }
-        if let (Some((uv, (gain, (white, hue)))), Some(material)) = (light, material) {
-            let want = fist_view::LightUniform {
-                cut: uv,
-                gain,
-                white,
-                hue,
-            };
-            if lights.get(&material.0).is_some_and(|m| m.light != want)
-                && let Some(mut m) = lights.get_mut(&material.0)
-            {
-                m.light = want;
-            }
+        // Another light: another of the materials made, never one changed.
+        if let (Some(light), Some(mut material)) = (light, material)
+            && material.0 != light
+        {
+            material.0 = light;
         }
     }
 }
@@ -2868,9 +3000,16 @@ mod tests {
         let mask = Arc::new(Mask::of_grid(&image, sheet.grid));
         // The kit's draw-back at the first canvas: its fist high at the
         // right, its point near the top.
-        let reach = Reach(vec![(mask, 1, IVec2::ZERO)]);
-        assert!(reach.covers(Rect::new(290.0, 180.0, 318.0, 200.0)) > 100);
-        assert_eq!(reach.covers(Rect::new(0.0, 0.0, 100.0, 100.0)), 0);
+        let reach = Reach(vec![(mask.clone(), 1, IVec2::ZERO, false)]);
+        let hand = Rect::new(290.0, 180.0, 318.0, 200.0);
+        assert!(reach.covers(hand, true) > 100);
+        assert_eq!(reach.covers(Rect::new(0.0, 0.0, 100.0, 100.0), true), 0);
+        // A row that keeps whole over the gauntlets (the vitals) asks
+        // without them: the other weapons still count, the hands do not.
+        assert_eq!(reach.covers(hand, false), reach.covers(hand, true));
+        let fists = Reach(vec![(mask, 1, IVec2::ZERO, true)]);
+        assert!(fists.covers(hand, true) > 100);
+        assert_eq!(fists.covers(hand, false), 0);
     }
 
     #[test]
@@ -3085,7 +3224,7 @@ mod tests {
                     view.charged = true;
                     view.guard = 1.0;
                 }
-                let mut events = punch(blow, true, blow.runes_after(), false);
+                let mut events = punch(blow, true, blow.runes_after(0), false);
                 for e in &mut events {
                     if let Event::Punched { charged: c, .. } = e {
                         *c = charged;
@@ -3096,7 +3235,7 @@ mod tests {
                 for _ in 0..60 {
                     let ended = view.playing.is_none();
                     for side in [LEFT, RIGHT] {
-                        let pose = view.hand_pose(side, 0.0);
+                        let pose = view.hand_pose(side, 0.0, 0.0);
                         let fist = fist_view::FISTS[side][pose.cell as usize] + pose.offset;
                         if let (true, Some(was)) = (ended, last[side]) {
                             worst = worst.max(was.distance(fist));
@@ -3162,7 +3301,7 @@ mod tests {
         }
         let mut seen = std::collections::HashSet::new();
         for k in 0..60 {
-            let pose = view.hand_pose(LEFT, k as f32 / 60.0);
+            let pose = view.hand_pose(LEFT, k as f32 / 60.0, 0.0);
             assert_eq!(pose.cell, pose::GUARD);
             assert_eq!(
                 pose.tint,
@@ -3174,7 +3313,7 @@ mod tests {
         }
         assert!(seen.len() >= 4, "{seen:?}");
         // Settled in the guard: where the guard rests.
-        let pose = view.hand_pose(RIGHT, 0.0);
+        let pose = view.hand_pose(RIGHT, 0.0, 0.0);
         assert!(
             (pose.offset - fist_view::GUARD[RIGHT]).length() < 3.5,
             "{pose:?}"
@@ -3182,15 +3321,15 @@ mod tests {
         // A lit rune, its plate turned away, shows in its hand's crackle.
         view.runes = 1;
         play(&mut view, 0.1, 1, &mut shown);
-        assert_eq!(view.hand_pose(LEFT, 0.0).tint, Tint::Cyan(1.0));
-        assert_eq!(view.hand_pose(RIGHT, 0.0).tint, Tint::AsMade);
+        assert_eq!(view.hand_pose(LEFT, 0.0, 0.0).tint, Tint::Cyan(1.0));
+        assert_eq!(view.hand_pose(RIGHT, 0.0, 0.0).tint, Tint::AsMade);
         // The state ends: every bolt goes out at once.
         view.charged = false;
-        assert_eq!(view.hand_pose(LEFT, 0.0).bolts, None);
-        assert_eq!(view.hand_pose(RIGHT, 0.0).bolts, None);
+        assert_eq!(view.hand_pose(LEFT, 0.0, 0.0).bolts, None);
+        assert_eq!(view.hand_pose(RIGHT, 0.0, 0.0).bolts, None);
         // At rest again, low at the sides.
         view.guard = 0.0;
-        let pose = view.hand_pose(LEFT, 0.0);
+        let pose = view.hand_pose(LEFT, 0.0, 0.0);
         assert_eq!(pose.cell, pose::IDLE);
         assert!(
             (pose.offset - fist_view::REST[LEFT]).length() < 3.5,
@@ -3232,6 +3371,195 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Every whole offset the breath and the walking bob take a resting
+    /// hand to from `rest`: across either way, down only.
+    fn swayed(rest: Vec2) -> Vec<IVec2> {
+        let sway = Vec2::new(SWAY_PX.0 + BOB_PX.0, SWAY_PX.1 + BOB_PX.1);
+        let (lo, hi) = (
+            (rest + Vec2::new(-sway.x, 0.0)).round().as_ivec2(),
+            (rest + sway).round().as_ivec2(),
+        );
+        (lo.x..=hi.x)
+            .flat_map(|x| (lo.y..=hi.y).map(move |y| IVec2::new(x, y)))
+            .collect()
+    }
+
+    #[test]
+    fn the_resting_runes_are_whole_on_every_canvas() {
+        // The runes are the string's count: at rest, with the breath and
+        // the walking bob at their lowest, every pixel of both is in view
+        // on every canvas a window can get (on 216 rows too, where the
+        // cells are centred up and down), but a tiny window's below
+        // REST_ROWS, which has room for them and the HUD's columns both.
+        use fist_view::{REST, REST_ROWS, pose};
+        let runes =
+            [LEFT, RIGHT].map(|side| fist_view::lit_pixels(true, side, pose::IDLE as usize, 1));
+        assert!(runes.iter().all(|r| r.len() > 50));
+        let mut checked = 0;
+        for c in crate::screen::every_canvas() {
+            let size = Vec2::new(c.width as f32, c.height as f32);
+            if size.y < REST_ROWS {
+                continue;
+            }
+            let origin = fist_view::cell_origin(size) + Vec2::Y * fist_view::rest_lift(size);
+            for side in [LEFT, RIGHT] {
+                for offset in swayed(REST[side]) {
+                    let at = origin.as_ivec2() + offset;
+                    let out = runes[side]
+                        .iter()
+                        .map(|&p| p + at)
+                        .filter(|p| {
+                            p.x < 0 || p.y < 0 || p.x >= c.width as i32 || p.y >= c.height as i32
+                        })
+                        .count();
+                    assert_eq!(out, 0, "{side} on {}x{} at {offset}", c.width, c.height);
+                }
+            }
+            checked += 1;
+        }
+        assert!(checked > 1000, "{checked}");
+    }
+
+    #[test]
+    fn lightning_fists_crackle_where_they_are_seen() {
+        // In the charged guard every beat of the loop lights each fist with
+        // bolts, or at least the glow they leave on the iron, above the
+        // bottom 20 rows and inside the canvas, on every canvas (but a tiny
+        // window's, below REST_ROWS): the crackle (and the cyan of a lit
+        // rune's hand) is always in view.
+        use fist_view::{CHARGED, GUARD, REST_ROWS, bolt};
+        let cells: Vec<Vec<Vec<IVec2>>> = [LEFT, RIGHT]
+            .iter()
+            .map(|&side| {
+                (0..bolt::COUNT)
+                    .map(|b| fist_view::lit_pixels(false, side, b, 40))
+                    .collect()
+            })
+            .collect();
+        let mut fewest = usize::MAX;
+        for c in crate::screen::every_canvas() {
+            let size = Vec2::new(c.width as f32, c.height as f32);
+            if size.y < REST_ROWS {
+                continue;
+            }
+            let origin = fist_view::cell_origin(size) + Vec2::Y * fist_view::rest_lift(size);
+            let (w, h) = (c.width as i32, c.height as i32 - 20);
+            for (bolts, _) in CHARGED {
+                for side in [LEFT, RIGHT] {
+                    for offset in swayed(GUARD[side]) {
+                        let at = origin.as_ivec2() + offset;
+                        let seen = cells[side][bolts[side] as usize]
+                            .iter()
+                            .map(|&p| p + at)
+                            .filter(|p| p.x >= 0 && p.y >= 0 && p.x < w && p.y < h)
+                            .count();
+                        fewest = fewest.min(seen);
+                        assert!(
+                            seen >= 25,
+                            "{side} {} on {}x{}: {seen} px in view",
+                            bolts[side],
+                            c.width,
+                            c.height
+                        );
+                    }
+                }
+            }
+        }
+        std::println!("the charged guard: at least {fewest} px of light in view a fist");
+    }
+
+    #[test]
+    fn quick_jabs_never_make_a_fist_leap() {
+        // Quick Hands at its most brings the next jab before the last is
+        // over: the hand cut short stays in the pose it had reached, where
+        // it was, and settles back from there as from a jab's last pose,
+        // its fist moving a little each frame, never leaping to its rest.
+        let quick = zrpg_core::fists::tuning::JAB_COOLDOWN * 0.6;
+        let (mut view, mut shown) = gauntlets();
+        let dt = 1.0 / 60.0;
+        let mut last = [None::<Vec2>; 2];
+        let mut was = [false; 2];
+        let (mut worst, mut cuts) = (0.0f32, 0);
+        let (mut t, mut next, mut blows) = (0.0f32, 0.0f32, 0);
+        while t < 2.5 {
+            let events = if t >= next {
+                next += quick;
+                blows += 1;
+                let blow = if blows % 2 == 1 {
+                    Blow::LeftJab
+                } else {
+                    Blow::RightJab
+                };
+                punch(blow, true, 1, false)
+            } else {
+                Vec::new()
+            };
+            view.take_in(&events, dt, 0, 1, quick, &mut shown);
+            for side in [LEFT, RIGHT] {
+                let swings = view.hand_swings(side);
+                let pose = view.hand_pose(side, 0.0, 0.0);
+                let fist = fist_view::FISTS[side][pose.cell as usize] + pose.offset;
+                if was[side] && !swings && view.playing.is_some() {
+                    // Just cut short: in the pose it was cut in, at its
+                    // painted place, not at its rest.
+                    cuts += 1;
+                    assert_eq!(Some(pose.cell), view.settle_from[side], "{t}");
+                    assert!(pose.offset.length() < 2.0, "{t}: {pose:?}");
+                } else if let (false, Some(prev)) = (swings, last[side]) {
+                    // Settling or at rest: a little each frame (the settle
+                    // takes 150 ms, however far it has to go).
+                    worst = worst.max(prev.distance(fist));
+                }
+                last[side] = Some(fist);
+                was[side] = swings;
+            }
+            t += dt;
+        }
+        assert!(cuts >= 5, "{cuts} jabs cut short");
+        assert!(worst < 18.0, "a {worst:.1} px leap");
+    }
+
+    #[test]
+    fn the_light_is_made_once_for_every_way_it_is_drawn() {
+        // Every rune brightness a string gives, and every step of the
+        // guard's turn to cyan, is drawn by a material made as the
+        // gauntlets load, near enough the light asked for.
+        for k in 0..=180 {
+            let light = k as f32 / 100.0;
+            let level = RUNE_LEVELS[rune_level(light)];
+            assert!((level - light).abs() <= 0.2 + 1e-6, "{light}: {level}");
+        }
+        assert_eq!(RUNE_LEVELS[rune_level(RUNE_GAIN)], RUNE_GAIN);
+        for k in 1..=100 {
+            let k = k as f32 / 100.0;
+            let Tint::Cyan(made) = Tint::of_index(Tint::Cyan(k).index()) else {
+                panic!("{k}: not cyan");
+            };
+            assert!(
+                made >= k - 1e-6 && made - k < 1.0 / CYAN_STEPS as f32 + 1e-6,
+                "{k}: {made}"
+            );
+        }
+        for tint in [Tint::AsMade, Tint::Violet] {
+            assert_eq!(Tint::of_index(tint.index()), tint);
+        }
+        assert!((0..Tint::COUNT).all(|i| Tint::of_index(i).index() == i));
+        // One for every lit cell and every way: none made on the fly.
+        let art = hand_art();
+        let mut lights = Assets::<FistLight>::default();
+        let made = FistLights::make(&art, &mut lights);
+        let cells = |p: &fist_view::Packed| p.cuts.iter().flatten().count();
+        let want = 2 * cells(&art.runes[LEFT]).max(cells(&art.runes[RIGHT])) * RUNE_LEVELS.len();
+        let runes: usize = made.runes.iter().flatten().map(Vec::len).sum();
+        assert!(runes <= want && runes >= RUNE_LEVELS.len() * 20, "{runes}");
+        let bolts: usize = made.bolts.iter().flatten().map(Vec::len).sum();
+        assert_eq!(
+            bolts,
+            (cells(&art.bolts[LEFT]) + cells(&art.bolts[RIGHT])) * Tint::COUNT
+        );
+        assert_eq!(lights.len(), runes + bolts + cells(&art.sparks));
     }
 
     #[test]

@@ -15,9 +15,10 @@
 //! sanctum on floor 2, 2 interludes), version 8 the equipment (what each
 //! slot holds and the spare weapon, so a changed weapon stays changed),
 //! version 9 every weapon carried (the gauntlets came, so there can be two)
-//! and the gauntlets' runes lit; older saves still load, with what they lack
-//! left empty (a full starting quiver, and no dreams, so their floors keep
-//! their numbers, and no runes lit) or as a new run has it (the starting
+//! and the gauntlets' string (the runes lit, and the hand that jabs next);
+//! older saves still load, with what they lack left empty (a full starting
+//! quiver, and no dreams, so their floors keep their numbers, and no runes
+//! lit, the left to jab first) or as a new run has it (the starting
 //! kit; a version 8 run keeps its weapon and its spare, and carries the
 //! gauntlets as every run now does).
 
@@ -27,6 +28,7 @@ use crate::archery::{Flight, Missile, tuning as arrow_tuning};
 use crate::dungeon::{Dreams, Floor};
 use crate::enemy::{Enemy, EnemyKind, EnemyState};
 use crate::equipment::{Equipment, Gear, Slot};
+use crate::fists::Hand;
 use crate::game::{Drop, Game, Player};
 use crate::grid::{Facing, GridPos};
 use crate::items::{Bag, Item};
@@ -48,6 +50,9 @@ const V3_ITEMS: usize = 6;
 /// weapons are carried and a byte for each, and the runes lit (in version 8,
 /// one byte for the spare, which may be nothing).
 const NO_GEAR: u8 = 0xFF;
+/// The gauntlets' string, the last byte of a version 9 save: the runes lit,
+/// with this bit set when the right hand jabs next.
+const RIGHT_JABS_NEXT: u8 = 0x10;
 const MAGIC_V2: &[u8; 4] = b"ZRS2";
 const MAGIC_V1: &[u8; 4] = b"ZRS1";
 
@@ -134,7 +139,11 @@ impl Game {
         let carried: Vec<u8> = kit.carried().map(|g| g.index() as u8).collect();
         w.push(carried.len() as u8);
         w.extend(carried);
-        w.push(self.player.runes);
+        let hand = match self.player.hand {
+            Hand::Left => 0,
+            Hand::Right => RIGHT_JABS_NEXT,
+        };
+        w.push(self.player.runes | hand);
         w
     }
 
@@ -199,6 +208,7 @@ impl Game {
             bow_cooldown: 0.0,
             blade: 0,
             runes: 0,
+            hand: Hand::Left,
             spell_cooldowns: [0.0; crate::spells::Spell::ALL.len()],
             regen: r.f32()?,
         };
@@ -313,9 +323,14 @@ impl Game {
             game.player.equipment = r.equipment(version)?;
         }
         if version >= 9 {
-            game.player.runes = r.u8()?;
-            if game.player.runes > crate::fists::RUNES {
+            let string = r.u8()?;
+            let runes = string & !RIGHT_JABS_NEXT;
+            if runes > crate::fists::RUNES {
                 return None;
+            }
+            game.player.runes = runes;
+            if string & RIGHT_JABS_NEXT != 0 {
+                game.player.hand = Hand::Right;
             }
         }
         (r.at == bytes.len()).then_some(game)
@@ -612,6 +627,7 @@ mod tests {
 
     #[test]
     fn the_gauntlets_runes_survive_a_save() {
+        use crate::fists::Blow;
         let mut g = played(14, 3000);
         g.player.equipment.wear(Gear::Gauntlets);
         g.player.equipment.carry(Gear::Sword);
@@ -619,8 +635,21 @@ mod tests {
         let back = Game::load(&g.save()).expect("loads");
         assert_eq!(back.player.weapon(), Some(Gear::Gauntlets));
         assert_eq!(back.player.runes, 2);
-        assert_eq!(back.player.next_blow(), Some(crate::fists::Blow::Heavy));
+        assert_eq!(back.player.next_blow(), Some(Blow::Heavy));
         assert_eq!(back.player, g.player);
+        // And whose turn it is to jab: a string resumed with the right to
+        // throw goes on with the right.
+        for (runes, hand, blow) in [
+            (0, Hand::Right, Blow::RightJab),
+            (1, Hand::Right, Blow::RightJab),
+            (1, Hand::Left, Blow::LeftJab),
+        ] {
+            g.player.runes = runes;
+            g.player.hand = hand;
+            let back = Game::load(&g.save()).expect("loads");
+            assert_eq!(back.player, g.player);
+            assert_eq!(back.player.next_blow(), Some(blow));
+        }
     }
 
     #[test]
@@ -685,7 +714,8 @@ mod tests {
         };
         // The torch in the right hand, a quiver carried, gear that doesn't
         // exist, nothing named as carried, the sword in hand and carried,
-        // more weapons carried than there is gear, more runes than two.
+        // more weapons carried than there is gear, more runes than two (with
+        // either hand to jab next), a bit the string does not use.
         assert!(edit(right_hand, Gear::Torch.index() as u8).is_none());
         assert!(edit(first, Gear::Quiver.index() as u8).is_none());
         assert!(edit(first, Gear::ALL.len() as u8).is_none());
@@ -693,6 +723,10 @@ mod tests {
         assert!(edit(first, Gear::Sword.index() as u8).is_none());
         assert!(edit(count, 200).is_none());
         assert!(edit(runes, crate::fists::RUNES + 1).is_none());
+        assert!(edit(runes, (crate::fists::RUNES + 1) | RIGHT_JABS_NEXT).is_none());
+        assert!(edit(runes, 0x20).is_none());
+        let right = edit(runes, RIGHT_JABS_NEXT | 1).expect("the right to jab loads");
+        assert_eq!((right.player.runes, right.player.hand), (1, Hand::Right));
         // Nothing in hand is fine.
         let empty = edit(right_hand, NO_GEAR).expect("empty-handed loads");
         assert_eq!(empty.player.weapon(), None);

@@ -15,10 +15,13 @@
 //!
 //! Each hand rests lower and further out than painted, by its own offset
 //! ([`REST`]); in the psionic state both rise into a raised guard instead
-//! ([`GUARD`]), crackling with violet lightning in a shuffled loop
-//! ([`CHARGED`]). The hands are lit by the place, as every weapon is. The
-//! runes, the lightning and the sparks are light: [`FistLight`] adds them to
-//! the picture (colour times alpha, in linear light), never tinted.
+//! ([`GUARD`]), crackling with violet lightning round the fists in a
+//! shuffled loop ([`CHARGED`]). On a canvas shorter than the cells the
+//! resting hands keep the bottom edge they have on 240 rows ([`rest_lift`]),
+//! while a blow still lands on the centre. The hands are lit by the place,
+//! as every weapon is. The runes, the lightning and the sparks are light:
+//! [`FistLight`] adds them to the picture (colour times alpha, in linear
+//! light), never tinted, over the vignette as well as the hands.
 //!
 //! To keep the textures small (phones, the browser), each cell is cut to
 //! what it shows and the cuts are packed into sheets of their own as they
@@ -135,8 +138,8 @@ const fn both(cell: u8, arcs: u8) -> Step {
 
 /// Every step of the gauntlets' attacks, as their timelines (in
 /// `weapon_view.rs`) number them: the left jab 0-5, the right jab 6-11,
-/// the double punch 12-18. A hand that does not swing shows its rest.
-pub const STEPS: [Step; 19] = {
+/// the double punch 12-17. A hand that does not swing shows its rest.
+pub const STEPS: [Step; 18] = {
     use pose::*;
     [
         hands(JAB_WIND, IDLE),
@@ -155,9 +158,17 @@ pub const STEPS: [Step; 19] = {
         hands(GUARD_IN, GUARD_IN),
         both(CLOSE, bolt::ARCS_CLOSE),
         both(PUNCH, bolt::ARCS_PUNCH),
-        both(PUNCH, bolt::ARCS_HOLD),
-        hands(PUNCH_BACK, PUNCH_BACK),
+        both(PUNCH_BACK, bolt::ARCS_HOLD),
         hands(PUNCH_LOW, PUNCH_LOW),
+    ]
+};
+
+/// The hand cell each lightning cell was drawn round: drawn over another
+/// cell (a lightning fist's flare), it moves with the fist.
+pub const BOLT_HAND: [u8; bolt::COUNT] = {
+    use pose::*;
+    [
+        GUARD, CLOSE, PUNCH, PUNCH_BACK, GUARD, GUARD, GUARD, GUARD, GUARD, GUARD, GUARD, GUARD,
     ]
 };
 
@@ -171,13 +182,13 @@ pub const SWINGS: [[bool; 2]; 3] = [[true, false], [false, true], [true, true]];
 pub const CONTACT: [Vec2; 3] = [
     Vec2::new(304.0, 127.0),
     Vec2::new(292.0, 129.0),
-    Vec2::new(289.0, 161.0),
+    Vec2::new(289.0, 131.0),
 ];
 
 /// How far right and down of where it was painted each hand rests, in
 /// canvas pixels: low and out at its side, the fist and its rune in view,
 /// clear of the HUD's columns.
-pub const REST: [Vec2; 2] = [Vec2::new(-18.0, 58.0), Vec2::new(18.0, 58.0)];
+pub const REST: [Vec2; 2] = [Vec2::new(-18.0, 58.0), Vec2::new(18.0, 57.0)];
 /// And in the psionic state, the raised guard's: in a little and down, so
 /// the fists crackle low in view and keep clear of the HUD too (by 2 px
 /// at least, on every canvas, swaying, as the rest does).
@@ -197,9 +208,9 @@ pub const FISTS: [[Vec2; pose::COUNT]; 2] = [
         Vec2::new(195.8, 130.8),
         Vec2::new(209.8, 136.8),
         Vec2::new(248.2, 156.8),
-        Vec2::new(268.2, 153.8),
-        Vec2::new(253.2, 161.2),
-        Vec2::new(236.5, 165.2),
+        Vec2::new(268.2, 123.8),
+        Vec2::new(253.2, 140.2),
+        Vec2::new(236.5, 157.2),
     ],
     [
         Vec2::new(354.8, 160.2),
@@ -212,35 +223,37 @@ pub const FISTS: [[Vec2; pose::COUNT]; 2] = [
         Vec2::new(380.8, 132.8),
         Vec2::new(361.5, 136.8),
         Vec2::new(328.2, 156.8),
-        Vec2::new(313.2, 153.8),
-        Vec2::new(321.5, 162.8),
-        Vec2::new(346.5, 166.8),
+        Vec2::new(313.2, 123.8),
+        Vec2::new(321.5, 141.8),
+        Vec2::new(346.5, 158.8),
     ],
 ];
 
 /// The charged guard: both hands in the raised guard, each with lightning
-/// from different frames in a shuffled order with uneven holds, dim and
-/// dark beats among them, so it never visibly repeats: (each hand's
-/// bolts, seconds).
-pub const CHARGED: [([Option<u8>; 2], f32); 11] = {
+/// round the fist from different frames in a shuffled order with uneven
+/// holds, dim beats (the glow on the iron) among them, so it never visibly
+/// repeats and neither hand is ever dark (a hand whose rune is lit
+/// crackles in the rune's cyan, so the string shows in the guard too):
+/// (each hand's bolts, seconds).
+pub const CHARGED: [([u8; 2], f32); 11] = {
     use bolt::*;
     [
-        ([Some(PSI_D), Some(PSI_B)], 0.06),
-        ([Some(PSI_B), Some(PSI_DIM)], 0.04),
-        ([None, Some(PSI_F)], 0.05),
-        ([Some(PSI_F), Some(PSI_A)], 0.09),
-        ([Some(PSI_DIM), None], 0.04),
-        ([Some(PSI_A), Some(PSI_E)], 0.04),
-        ([Some(PSI_E), Some(PSI_C)], 0.07),
-        ([None, Some(PSI_DIM)], 0.04),
-        ([Some(PSI_C), Some(PSI_G)], 0.11),
-        ([Some(PSI_G), None], 0.05),
-        ([Some(PSI_DIM), Some(PSI_D)], 0.06),
+        ([PSI_D, PSI_B], 0.06),
+        ([PSI_B, PSI_DIM], 0.04),
+        ([PSI_DIM, PSI_F], 0.05),
+        ([PSI_F, PSI_A], 0.09),
+        ([PSI_DIM, PSI_DIM], 0.04),
+        ([PSI_A, PSI_E], 0.04),
+        ([PSI_E, PSI_C], 0.07),
+        ([PSI_DIM, PSI_DIM], 0.04),
+        ([PSI_C, PSI_G], 0.11),
+        ([PSI_G, PSI_DIM], 0.05),
+        ([PSI_DIM, PSI_D], 0.06),
     ]
 };
 
 /// The charged guard's bolts `t` seconds into its loop.
-pub fn charged_bolts(t: f32) -> [Option<u8>; 2] {
+pub fn charged_bolts(t: f32) -> [u8; 2] {
     let round: f32 = CHARGED.iter().map(|s| s.1).sum();
     let mut t = t.rem_euclid(round);
     for &(bolts, secs) in &CHARGED {
@@ -281,6 +294,28 @@ pub fn spark_at(t: f32, stagger: bool) -> Option<u8> {
         end += secs;
         (t >= 0.0 && t < end).then_some(cell)
     })
+}
+
+/// The fewest rows the resting hands keep to the bottom edge on. A canvas
+/// shorter still (a tiny window) has no room for them and the HUD's
+/// columns both: they rest as on a canvas this tall, clear of the columns,
+/// their runes partly below the edge.
+pub const REST_ROWS: f32 = 192.0;
+
+/// How far the resting hands (low at the sides, or in the guard) rise on
+/// a canvas `canvas` pixels in size, from where [`cell_origin`] puts their
+/// cells: on a canvas shorter than the cells, which centres them up and
+/// down (so a blow lands on the centre), as far as it takes to bring them
+/// back to the bottom edge, so they keep the distance from it they have on
+/// 240 rows and their runes stay in view (down to [`REST_ROWS`]). Elsewhere
+/// none.
+pub fn rest_lift(canvas: Vec2) -> f32 {
+    let cell = CELL.as_vec2();
+    if canvas.y < cell.y {
+        (canvas.y.max(REST_ROWS) - cell.y) - cell_origin(canvas).y
+    } else {
+        0.0
+    }
 }
 
 /// Where a cell's top-left corner goes on a canvas `canvas` pixels in size:
@@ -722,6 +757,29 @@ pub fn load(images: &mut Assets<Image>, layouts: &mut Assets<TextureAtlasLayout>
     }
 }
 
+/// The pixels of light cell `cell` of a hand's rune sheet (`runes`) or
+/// lightning sheet, at least `min` bright (their alpha), in cell pixels:
+/// for tests.
+#[cfg(test)]
+pub(crate) fn lit_pixels(runes: bool, side: usize, cell: usize, min: u8) -> Vec<IVec2> {
+    let png = if runes {
+        RUNE_PNG[side]
+    } else {
+        BOLT_PNG[side]
+    };
+    let image = textures::embedded_linear(png);
+    let px = cell_pixels(&image, CELL, COLUMNS, cell);
+    let mut out = Vec::new();
+    for y in 0..CELL.y as i32 {
+        for x in 0..CELL.x as i32 {
+            if px[((y * CELL.x as i32 + x) * 4 + 3) as usize] >= min {
+                out.push(IVec2::new(x, y));
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -730,25 +788,31 @@ mod tests {
     fn the_tables_name_cells_that_exist() {
         for step in STEPS {
             assert!(step.hands.iter().all(|&c| (c as usize) < pose::COUNT));
-            // The double punch's own arcs: cyan, as made.
-            assert!(step.bolts.iter().flatten().all(|&b| b < bolt::PSI_A));
+            // The double punch's own arcs: cyan, as made, drawn round the
+            // cell they were made for.
+            for (side, bolt) in step.bolts.iter().enumerate() {
+                if let Some(&b) = bolt.as_ref() {
+                    assert!(b < bolt::PSI_A);
+                    assert_eq!(BOLT_HAND[b as usize], step.hands[side]);
+                }
+            }
         }
         for (bolts, secs) in CHARGED {
             assert!(
                 bolts
                     .iter()
-                    .flatten()
                     .all(|&b| (bolt::PSI_A..bolt::COUNT as u8).contains(&b))
             );
             // Each held long enough to be seen, never every frame.
             assert!((0.04..=0.12).contains(&secs), "{secs}");
         }
-        // The loop never shows the same bolts twice running on a hand.
+        // The loop never shows the same bolts twice running on a hand,
+        // except the dim beat (the glow alone).
         for side in [LEFT, RIGHT] {
-            let seq: Vec<Option<u8>> = CHARGED.iter().map(|s| s.0[side]).collect();
+            let seq: Vec<u8> = CHARGED.iter().map(|s| s.0[side]).collect();
             for w in 0..seq.len() {
                 let next = seq[(w + 1) % seq.len()];
-                assert!(seq[w].is_none() || seq[w] != next, "{side}: {seq:?}");
+                assert!(seq[w] == bolt::PSI_DIM || seq[w] != next, "{side}: {seq:?}");
             }
         }
         assert_eq!(charged_bolts(0.0), CHARGED[0].0);
@@ -766,6 +830,29 @@ mod tests {
         assert_eq!(spark_at(0.151, false), None);
         assert_eq!(spark_at(0.34, true), Some(spark::EMBERS));
         assert_eq!(spark_at(0.36, true), None);
+    }
+
+    #[test]
+    fn the_resting_hands_keep_to_the_bottom_on_a_short_canvas() {
+        for (canvas, lift) in [
+            (Vec2::new(320.0, 240.0), 0.0),
+            (Vec2::new(360.0, 270.0), 0.0),
+            (Vec2::new(384.0, 216.0), -12.0),
+            (Vec2::new(480.0, 216.0), -12.0),
+            (Vec2::new(400.0, 226.0), -7.0),
+            (Vec2::new(398.0, 192.0), -24.0),
+        ] {
+            assert_eq!(rest_lift(canvas), lift, "{canvas}");
+            // The rest's corner is where a cell at the bottom would be.
+            let rest = cell_origin(canvas).y + rest_lift(canvas);
+            assert_eq!(rest, (canvas.y - CELL.y as f32).min(cell_origin(canvas).y));
+        }
+        // A tiny window's: as on REST_ROWS rows.
+        let tiny = Vec2::new(320.0, 162.0);
+        assert_eq!(
+            cell_origin(tiny).y + rest_lift(tiny),
+            REST_ROWS - CELL.y as f32
+        );
     }
 
     #[test]
@@ -841,6 +928,6 @@ mod tests {
             (CELL.x + CARRY) as i32
         );
         // Out of view from the guard, the highest of the rests.
-        assert!(art.drop > 100.0 && art.drop < 120.0, "{}", art.drop);
+        assert!(art.drop > 90.0 && art.drop < 130.0, "{}", art.drop);
     }
 }

@@ -57,7 +57,9 @@ See [docs/PLATFORMS.md](docs/PLATFORMS.md) for web and Android details and
 | Controls card | H / F1            |                      |
 | Full screen (desktop) | F11       |                      |
 
-Hold a direction to keep walking; hold Attack to keep swinging. Let go and
+Hold a direction to keep walking; hold Attack to keep swinging at whatever
+stands in front of you (with nothing there it waits; a fresh press still
+swings at the air). Let go and
 the walk glides to a stop on the cell ahead, or on the one after if you let
 go just before reaching a cell. Taps move one cell and are buffered when
 made mid-step. The world holds still while the full map, the

@@ -61,22 +61,30 @@ pixels of the hand cells).
 
 Per hand frame: downscale the cut by area (each pixel the premultiplied
 mean of 3 x 3 video pixels), cut the alpha at one half, tidy (keep the
-hand's pieces, drop nubs, fill pinholes). Then made to look drawn, not
-filmed, as the kit's weapons are:
-  - materials, from Oklab: skin (warm and saturated), leather (warm and
-    dark), the rest the gauntlet's iron; the rune (cyan in the cut) apart.
-    Skin near the fist is the fingers, kept as the kit's hand; skin further
-    off is the bare forearm, repainted as the kit's charcoal sleeve, so the
-    arms are the same with every weapon;
-  - a few flat tones per material (iron 5, leather 3, fingers 3, sleeve 3:
-    the kit's own hand and sleeve colours), each picked by lightness, the
-    lightness first averaged over each pixel's 3 x 3 within its material;
-  - the speckle cleaned: a 3 x 3 majority within each material (twice),
-    then any pixel unlike all four of its neighbours takes theirs;
-  - 1 px highlight strips where the iron's edges catch the light, in the
-    palette's brightest steel: rims along the top and left edges of the
-    lighter plates (toward the light), and the video's most prominent
-    bright ridges;
+hand's pieces, drop nubs, fill pinholes) and smooth the silhouette (closed,
+then opened, by a disk: no notches or nubs, a steady outline). Then drawn,
+not filmed, as the kit's weapons are: the video gives the shapes and where
+the parts lie, the shading comes from their form under the kit's key light
+(from the upper left), not from the video's grain:
+  - materials, from Oklab: skin (warm and saturated); skin near the fist is
+    the fingers, kept as the kit's hand, and skin further off the bare
+    forearm, repainted as the kit's charcoal sleeve, so the arms are the
+    same with every weapon; the rune (cyan in the cut) apart;
+  - the gauntlet in parts along the forearm, measured from the fist toward
+    the elbow (the rune's own axis where it shows, else the arm's): the
+    knuckle guard, the rune plate (the length of the rune and a margin),
+    a narrow cuff, then the leather wraps;
+  - the knuckle guard shaded by its own shape (each edge lit as it faces
+    the light, a few pixels in) with a little of the video's lightness, in
+    three tones, its studs (the video's brightest facets on it) in the
+    lightest with their shadow under them; the plate lit along its upper
+    side and darker below its middle; the cuff in two; the wraps as bands
+    across the arm, slanting, each a light upper edge, the strap and a
+    dark gap, the arm's lower side a tone darker: warm, dark leather;
+  - no tone patch under a few pixels (each takes the tone round it);
+  - a dark seam where one part meets the next, and one specular edge on
+    each iron part, its upper-left boundary, in the palette's brightest
+    steel;
   - raised as the frame asks (the double punch's clash, onto a creature's
     middle), each forearm carried on to the cell's edges;
   - a 1 px outline of the kit's darkest colour round the silhouette;
@@ -171,6 +179,9 @@ HUD_ABILITIES_TALL = 6 * HUD_WELL + 5 + 3 + HUD_WELL
 SWAY_X = 1.6 + 2.5
 SWAY_Y = 1.4 + 4.0
 LIFT_MS, SETTLE_MS = 40, 150
+# The fewest rows the resting hands keep to the bottom edge on (fist_view.rs,
+# REST_ROWS): on a shorter canvas they rest as on one this tall.
+REST_ROWS = 192
 
 
 # --- Canvases ----------------------------------------------------------------------
@@ -428,8 +439,9 @@ def tidy(solid: np.ndarray, keep_px: int, hole_px: int) -> tuple[np.ndarray, int
 
 # --- Hands ----------------------------------------------------------------------------------
 
-# Material codes on a hand cell.
+# Material codes on a hand cell; and the gauntlet's parts.
 CLEAR, IRON, LEATHER, FINGERS, SLEEVE, RUNE = 0, 1, 2, 3, 4, 5
+GUARD_PART, PLATE, CUFF, WRAPS = 10, 11, 12, 13
 MATERIAL_NAMES = {IRON: "iron", LEATHER: "leather", FINGERS: "fingers", SLEEVE: "sleeve"}
 
 
@@ -456,9 +468,10 @@ class Style:
         self.thresholds: dict = {}
 
     def fit(self, cells: list) -> None:
-        """Lightness thresholds per material from every cell's pixels, so each
-        tone is used by about as many pixels as the manifest's shares say."""
-        for mat in (IRON, LEATHER, FINGERS, SLEEVE):
+        """Lightness thresholds for the skin materials from every cell's
+        pixels, so each tone is used by about as many pixels as the
+        manifest's shares say."""
+        for mat in (FINGERS, SLEEVE):
             Ls = np.concatenate([c["L"][c["mat"] == mat] for c in cells])
             shares = self.gates["shares"][MATERIAL_NAMES[mat]]
             assert len(shares) == len(self.tones[mat]), f"material {mat}: {len(shares)} shares for {len(self.tones[mat])} tones"
@@ -493,32 +506,91 @@ def classify(rgb: np.ndarray, solid: np.ndarray, rune: np.ndarray, fist: tuple, 
     return mat, L
 
 
-def smooth_within(L: np.ndarray, mat: np.ndarray, skip: np.ndarray, radius: int = 1) -> np.ndarray:
-    """Lightness averaged over each pixel's (2 radius + 1)^2 of the same
-    material (the video's photographic grain out before the tones are
-    picked); `skip` pixels (the rune's) lend nothing and take their
-    neighbours' mean."""
-    total = np.zeros_like(L)
-    count = np.zeros_like(L)
-    for dx, dy in ((dx, dy) for dy in range(-radius, radius + 1) for dx in range(-radius, radius + 1)):
-        same = (shifted(mat, dx, dy, CLEAR) == mat) & ~shifted(skip, dx, dy, True)
-        total += np.where(same, shifted(L, dx, dy, 0.0), 0)
-        count += same
-    out = np.where(count > 0, total / np.maximum(count, 1), L)
-    # The rune's pixels: carried in from round about until all are filled.
-    todo = skip & (count == 0)
-    for _ in range(8):
-        if not todo.any():
-            break
-        t2, c2 = np.zeros_like(L), np.zeros_like(L)
-        for dx, dy in N8:
-            ok = ~shifted(todo, dx, dy, True) & (shifted(mat, dx, dy, CLEAR) == mat)
-            t2 += np.where(ok, shifted(out, dx, dy, 0.0), 0)
-            c2 += ok
-        fill = todo & (c2 > 0)
-        out[fill] = t2[fill] / c2[fill]
-        todo &= ~fill
+def disk(radius: int) -> list:
+    return [(dx, dy) for dy in range(-radius, radius + 1) for dx in range(-radius, radius + 1) if dx * dx + dy * dy <= radius * radius + radius]
+
+
+def erode(m: np.ndarray, steps) -> np.ndarray:
+    out = m.copy()
+    for dx, dy in steps:
+        out &= shifted(m, dx, dy, False)
     return out
+
+
+def smooth_silhouette(solid: np.ndarray, radius: int) -> np.ndarray:
+    """Closed, then opened, by a disk: notches filled and nubs cut, so the
+    outline runs steady. Beyond the cell counts as clear."""
+    d = disk(radius)
+    closed = erode(grow(solid, d), d)
+    return grow(erode(closed, d), d)
+
+
+def mean_within(v: np.ndarray, sel: np.ndarray, radius: int) -> np.ndarray:
+    """v averaged over sel round each pixel (a box blur, twice, within sel)."""
+    w = blur(sel.astype(float), radius, 2)
+    total = blur(np.where(sel, v, 0.0), radius, 2)
+    return np.where(w > 1e-6, total / np.maximum(w, 1e-6), v)
+
+
+def facing(sel: np.ndarray, light: tuple, depth: int) -> np.ndarray:
+    """How each pixel of sel faces the light, from its shape alone: near the
+    edge, +1 where the edge faces the light and -1 where it faces away,
+    fading to 0 `depth` px in."""
+    lx, ly = light
+    n = math.hypot(lx, ly)
+    lx, ly = lx / n, ly / n
+    gx, gy = np.zeros(sel.shape), np.zeros(sel.shape)
+    for dy in range(-2, 3):
+        for dx in range(-2, 3):
+            if dx or dy:
+                clear = ~shifted(sel, dx, dy, False)
+                gx += clear * dx
+                gy += clear * dy
+    toward = (gx * lx + gy * ly) / (np.hypot(gx, gy) + 1e-6)
+    out = np.zeros(sel.shape)
+    cur = sel.copy()
+    for d in range(depth):
+        inner = erode(cur, N4)
+        ring = cur & ~inner
+        out += np.where(ring, toward * (1.0 - d / depth), 0)
+        cur = inner
+    return out
+
+
+def merge_patches(tone: np.ndarray, sel: np.ndarray, min_px: int, n: int) -> np.ndarray:
+    """Tone patches of sel (4-connected, one tone) under min_px take the
+    commonest tone round them."""
+    out = tone.copy()
+    for _ in range(3):
+        changed = False
+        for k in range(n):
+            lab, count = labels(sel & (out == k), False)
+            if not count:
+                continue
+            sizes = np.bincount(lab.ravel())
+            for i in np.nonzero(sizes[1:] < min_px)[0] + 1:
+                m = lab == i
+                ring = grow(m, N4) & ~m & sel
+                around = out[ring]
+                around = around[around != k]
+                if len(around):
+                    out[m] = np.bincount(around, minlength=n).argmax()
+                    changed = True
+        if not changed:
+            break
+    return out
+
+
+def arm_axis(solid: np.ndarray, fist: tuple) -> np.ndarray:
+    """From the fist toward the elbow: to the middle of the arm's far
+    pixels."""
+    ys, xs = np.nonzero(solid)
+    d = np.hypot(xs - fist[0], ys - fist[1])
+    far = d > 60
+    if far.sum() < 50:
+        far = d > np.quantile(d, 0.7)
+    v = np.array([xs[far].mean() - fist[0], ys[far].mean() - fist[1]])
+    return v / np.hypot(*v)
 
 
 def majority(values: np.ndarray, valid: np.ndarray, n: int) -> np.ndarray:
@@ -535,33 +607,6 @@ def majority(values: np.ndarray, valid: np.ndarray, n: int) -> np.ndarray:
     return np.where((own == counts.max(axis=0)) & (values >= 0), values, best)
 
 
-def clean_tones(mat: np.ndarray, tone: np.ndarray) -> np.ndarray:
-    """Within each material: a 3 x 3 majority of tones, then a pixel unlike
-    all four of its neighbours (of its material) takes their commonest."""
-    out = tone.copy()
-    for m in (IRON, LEATHER, FINGERS, SLEEVE):
-        sel = mat == m
-        if not sel.any():
-            continue
-        t = np.where(sel, out, -1)
-        t = majority(t, sel, 8)
-        lone = sel.copy()
-        for dx, dy in N4:
-            nb = shifted(t, dx, dy, -1)
-            lone &= (nb == -1) | (nb != t)
-        has = sum((shifted(t, dx, dy, -1) >= 0).astype(np.int32) for dx, dy in N4) >= 2
-        lone &= has
-        if lone.any():
-            counts = np.zeros((8,) + t.shape, np.int32)
-            for dx, dy in N4:
-                nb = shifted(t, dx, dy, -1)
-                for k in range(8):
-                    counts[k] += nb == k
-            t = np.where(lone, counts.argmax(axis=0), t)
-        out = np.where(sel, t, out)
-    return out
-
-
 def clean_materials(mat: np.ndarray) -> np.ndarray:
     """Specks of a material inside another (a lone leather pixel in the
     iron) take their neighbours' material; the rune and the clear stay."""
@@ -569,35 +614,6 @@ def clean_materials(mat: np.ndarray) -> np.ndarray:
     m = np.where(solid, mat, -1)
     m = majority(m, solid, 6)
     return np.where(solid, m, mat)
-
-
-def ridges(L: np.ndarray, iron: np.ndarray, floor: float, prominence: float, min_px: int) -> np.ndarray:
-    """Thin bright lines on the iron: brighter than both neighbours across
-    them, above `floor`, in pieces of at least min_px."""
-    up, down = shifted(L, 0, -1, 0.0), shifted(L, 0, 1, 0.0)
-    left, right = shifted(L, -1, 0, 0.0), shifted(L, 1, 0, 0.0)
-    ridge = ((L - np.maximum(up, down) >= prominence) | (L - np.maximum(left, right) >= prominence)) & (L >= floor) & iron
-    lab, n = labels(ridge, True)
-    if n:
-        sizes = np.bincount(lab.ravel())
-        ridge &= sizes[lab] >= min_px
-    return ridge
-
-
-def rims(tone: np.ndarray, mat: np.ndarray, iron: np.ndarray, spec: dict) -> np.ndarray:
-    """Where a plate's edge catches the light: an iron pixel of one of the
-    top tones whose neighbour above or to the left (toward the light) is
-    much darker iron or not iron at all; in strips of at least min_px."""
-    top = iron & (tone >= spec["from_tone"])
-    edge = np.zeros_like(top)
-    for dx, dy in ((0, -1), (-1, 0)):
-        nb_t = shifted(tone, dx, dy, -1)
-        nb_iron = shifted(mat, dx, dy, CLEAR) == IRON
-        edge |= top & ((nb_iron & (nb_t <= tone - spec["drop"])) | ~nb_iron)
-    lab, n = labels(edge, True)
-    if n:
-        edge &= np.bincount(lab.ravel())[lab] >= spec["min_px"]
-    return edge
 
 
 def extend_arms(img: np.ndarray, mat: np.ndarray, lay: Layout, rise: int) -> tuple[np.ndarray, np.ndarray, list]:
@@ -945,11 +961,14 @@ class Composer:
         centred on the contact point. Light added in linear light."""
         h, w = bg.shape[:2]
         ox, oy = cell_origin(self.lay.cell, (w, h))
+        # On a canvas shorter than the cells the resting hands keep to its
+        # bottom edge (the engine's rest_lift).
+        lift = np.array([0.0, (max(h, REST_ROWS) - self.lay.cell[1]) - oy if h < self.lay.cell[1] else 0.0])
         lin = to_linear(bg)
         add = np.zeros_like(lin)
         for side in SIDES:
             name = step.get(side, "idle")
-            off = np.round(self.rest[side] * ease(settled[side])).astype(int)
+            off = np.round((self.rest[side] + lift) * ease(settled[side])).astype(int)
             x, y = ox + off[0], oy + off[1]
             cell = self.art[side][name]
             self._paste(lin, cell, x, y, tint)
@@ -1070,9 +1089,105 @@ def kit_colours(wcfg: dict) -> tuple[list, list]:
     return out[0], out[1]
 
 
+def parts_of(mat: np.ndarray, solid: np.ndarray, fist: tuple, place, spec: dict, lay: Layout) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The gauntlet in parts along the forearm (see the top): each pixel's
+    part (or its material where it is skin), and how far it lies from the
+    fist toward the elbow and across the arm (downward on screen)."""
+    h, w = mat.shape
+    yy, xx = np.mgrid[:h, :w]
+    if place is not None:
+        c, u1, _, a1, _ = place
+        back = -u1
+        centre = np.array(lay.to_cell(c[0], c[1]))
+        at = float(np.dot(centre - np.array(fist), back))
+        reach = a1 / lay.k
+        before, after = spec["plate_margin"]
+        plate = (at - reach - before, at + reach + after)
+    else:
+        back = arm_axis(solid, fist)
+        plate = tuple(spec["no_rune_plate"])
+    across = np.array([-back[1], back[0]])
+    if across[1] < 0:
+        across = -across
+    along = (xx - fist[0]) * back[0] + (yy - fist[1]) * back[1]
+    side = (xx - fist[0]) * across[0] + (yy - fist[1]) * across[1]
+    gauntlet = solid & ((mat == IRON) | (mat == LEATHER))
+    part = np.where(gauntlet, WRAPS, mat)
+    part[gauntlet & (along < plate[1] + spec["cuff_px"])] = CUFF
+    part[gauntlet & (along < plate[1])] = PLATE
+    part[gauntlet & (along < plate[0])] = GUARD_PART
+    return part, along, side
+
+
+def shade_parts(part: np.ndarray, L: np.ndarray, along: np.ndarray, side: np.ndarray, rune_px: np.ndarray,
+                style: Style, spec: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Each part's tones (see the top): the tone of every pixel (-1 where
+    none), the specular edges and the seams."""
+    tone = np.full(part.shape, -1)
+    light = tuple(spec["light"])
+    sel = part == GUARD_PART
+    if sel.any():
+        g = spec["guard"]
+        Lg = mean_within(L, sel & ~rune_px, 2)
+        lo, hi = np.quantile(Lg[sel], [0.1, 0.95])
+        video = np.clip((Lg - lo) / max(hi - lo, 1e-6), 0, 1)
+        form = 0.5 + 0.5 * np.clip(facing(sel, light, g["depth"]) * 1.5, -1, 1)
+        v = g["video"] * video + (1 - g["video"]) * form
+        tone[sel] = (np.digitize(v, g["steps"]) + 1)[sel]
+        Lf = mean_within(L, sel, 1)
+        stud = sel & (Lf >= np.quantile(Lf[sel], g["studs_quantile"]))
+        lab, n = labels(stud, False)
+        if n:
+            stud &= np.bincount(lab.ravel())[lab] >= g["stud_px"]
+        under = sel & ~stud & (shifted(stud, 1, 1, False) | shifted(stud, 0, 1, False))
+        tone[stud] = len(style.tones[IRON]) - 1
+        tone[under] = 1
+    sel = part == PLATE
+    if sel.any():
+        mid = float(np.median(side[sel]))
+        tone[sel] = np.where(side < mid - 2, 3, np.where(side < mid + 3, 2, 1))[sel]
+    sel = part == CUFF
+    if sel.any():
+        tone[sel] = np.where(side < float(np.median(side[sel])), 2, 1)[sel]
+    sel = part == WRAPS
+    if sel.any():
+        wr = spec["wraps"]
+        start = float(along[sel].min())
+        phase = np.mod(along - start + wr["slant"] * side, wr["period"])
+        edge, band, gap = wr["edge"], wr["edge"] + wr["band"], wr["edge"] + wr["band"] + wr["gap"]
+        t = np.where(phase < edge, 3, np.where(phase < band, 2, np.where(phase < gap, 1, 0)))
+        lower = side > float(np.quantile(side[sel], wr["shadow_quantile"]))
+        tone[sel] = np.where(lower, np.maximum(t - 1, 0), t)[sel]
+    for m in (FINGERS, SLEEVE):
+        sel = part == m
+        if sel.any():
+            tone[sel] = np.searchsorted(style.thresholds[m], mean_within(L, sel, 1)[sel])
+    for m, key, n in ((GUARD_PART, "iron", len(style.tones[IRON])), (WRAPS, "leather", len(style.tones[LEATHER])),
+                      (FINGERS, "fingers", len(style.tones[FINGERS])), (SLEEVE, "sleeve", len(style.tones[SLEEVE]))):
+        sel = part == m
+        if sel.any():
+            tone = np.where(sel, merge_patches(np.where(sel, tone, 0), sel, spec["min_patch"][key], n), tone)
+    # A seam where one part meets the next; one specular edge on each iron
+    # part, along its boundary toward the light.
+    seams = np.zeros(part.shape, bool)
+    for a, b in ((GUARD_PART, PLATE), (PLATE, CUFF), (CUFF, WRAPS)):
+        seams |= (part == a) & grow(part == b, N4)
+    lx, ly = (1 if light[0] < 0 else -1), (1 if light[1] < 0 else -1)
+    specular = np.zeros(part.shape, bool)
+    for m in (GUARD_PART, PLATE, CUFF):
+        sel = part == m
+        e = sel & (tone >= 2) & (~shifted(sel, 0, ly, False) | ~shifted(sel, lx, 0, False)) & ~seams & ~rune_px
+        lab, n = labels(e, True)
+        if n:
+            e &= np.bincount(lab.ravel())[lab] >= spec["specular_min_px"]
+        specular |= e
+    return tone, specular, seams
+
+
 def make_hands(cfg: dict, lay: Layout, style: Style) -> tuple[dict, dict, dict]:
     """Every hand cell: (solid RGBA, glow light RGBA), and notes."""
     st = cfg["style"]
+    spec = st["parts"]
     cut = round(255 * cfg["alpha_cut"])
     work = {}
     for side in SIDES:
@@ -1081,38 +1196,34 @@ def make_hands(cfg: dict, lay: Layout, style: Style) -> tuple[dict, dict, dict]:
             small = lay.downscale(src)
             solid = small[..., 3] * 255 >= cut
             solid, dropped, holes = tidy(solid, cfg["keep_pieces_px"], cfg["pinhole_px"])
+            solid = smooth_silhouette(solid, st["silhouette_radius"])
+            solid, more, _ = tidy(solid, cfg["keep_pieces_px"], cfg["pinhole_px"])
+            dropped += more
             rune = (lay.area(is_cyan(src[..., :3]) & (src[..., 3] > 127)) >= st["rune_share"]) & solid
             fist = lay.to_cell(*f["fist"])
             mat, L = classify(small[..., :3], solid, rune, fist, st["materials"])
             mat = clean_materials(mat)
-            work[(side, f["name"])] = dict(src=src, solid=solid, mat=mat, L=L, fist=fist, frame=f,
+            place = rune_place(src, f["fist"], cfg["rune"]["min_px"]) if f.get("rune", True) else None
+            work[(side, f["name"])] = dict(src=src, solid=solid, mat=mat, L=L, fist=fist, frame=f, place=place,
                                            notes=[f"dropped {dropped}, filled {holes}"] if dropped or holes else [])
     style.fit(list(work.values()))
     hands, glows, info = {s: {} for s in SIDES}, {s: {} for s in SIDES}, {}
-    hl = st["highlights"]
-    iron_all = np.concatenate([w["L"][w["mat"] == IRON] for w in work.values()])
-    floor = float(np.quantile(iron_all, hl["floor_quantile"]))
     for (side, name), w in work.items():
         f, mat, L = w["frame"], w["mat"], w["L"]
-        # The rune's own pixels are iron: they take the tones round them.
+        # The rune's own pixels are the plate's: they take the tones round
+        # them, and the glyph is drawn over them as light.
         rune_px = mat == RUNE
         mat = np.where(rune_px, IRON, mat)
-        Ls = smooth_within(L, mat, rune_px, st["smooth_radius"])
-        tone = np.full(mat.shape, -1)
-        for m in (IRON, LEATHER, FINGERS, SLEEVE):
-            sel = mat == m
-            tone[sel] = np.searchsorted(style.thresholds[m], Ls[sel])
-        tone = clean_tones(mat, clean_tones(mat, tone))
+        part, along, across = parts_of(mat, w["solid"], w["fist"], w["place"], spec, lay)
+        tone, specular, seams = shade_parts(part, L, along, across, rune_px, style, spec)
         img = np.zeros(mat.shape + (3,), np.uint8)
-        for m in (IRON, LEATHER, FINGERS, SLEEVE):
+        for codes, m in (((GUARD_PART, PLATE, CUFF), IRON), ((WRAPS,), LEATHER), ((FINGERS,), FINGERS), ((SLEEVE,), SLEEVE)):
             pal = np.array(style.tones[m], np.uint8)
-            sel = mat == m
+            sel = np.isin(part, codes)
             img[sel] = pal[np.clip(tone[sel], 0, len(pal) - 1)]
-        iron = (mat == IRON) & ~grow(rune_px)
-        hi = ridges(L, iron, floor, hl["prominence"], hl["min_px"]) if hl.get("prominence") else np.zeros_like(iron)
-        if hl.get("rims"):
-            hi |= rims(tone, mat, iron, hl["rims"])
-        img[hi] = style.highlight
+        img[seams] = style.tones[IRON][0]
+        img[specular] = style.highlight
+        mat = np.where(np.isin(part, (GUARD_PART, PLATE, CUFF)), IRON, np.where(part == WRAPS, LEATHER, mat))
         # Raise, carry the arms on, outline.
         rise = f.get("raise", 0)
         if rise:
@@ -1126,16 +1237,14 @@ def make_hands(cfg: dict, lay: Layout, style: Style) -> tuple[dict, dict, dict]:
         hands[side][name] = rgba
         # The rune, as light, over the iron inside the outline.
         glow = np.zeros(mat.shape + (3,))
-        place = None
-        if f.get("rune", True):
-            place = rune_place(w["src"], f["fist"], cfg["rune"]["min_px"])
+        place = w["place"]
         if place is not None:
             core = draw_glyph(cfg["rune"], place, lay, rise, mat.shape)
             glow = glow_light(core, solid & ~edge, cfg["rune"]["light"])
             under = grow(core, N4) & solid & ~edge
             rgba[under, :3] = style.rune_iron
         glows[side][name] = light_rgba(glow)
-        info[(side, name)] = dict(notes=w["notes"] + arm_notes, highlight_px=int(hi.sum()), rune=place is not None,
+        info[(side, name)] = dict(notes=w["notes"] + arm_notes, highlight_px=int(specular.sum()), rune=place is not None,
                                   solid=solid, edge=edge, fist=w["fist"], rise=rise)
     return hands, glows, info
 
@@ -1365,29 +1474,35 @@ def check(cfg: dict, wcfg: dict, lay: Layout, art: dict, info: dict, names: dict
             assert middle > 150, f"{seq['name']} on {w}x{h}: {middle} px in the middle"
             at = report["contact"][seq["name"]] + np.array([ox, oy])
             out.append(f"{seq['name']} {middle} px mid, lands {at[0] - cx:+.0f}")
-        # At rest: the HUD's columns, the footprint, the runes.
+        # At rest: the HUD's columns, the footprint, the runes. On a canvas
+        # shorter than the cells the resting hands keep to its bottom edge
+        # (rest_lift in fist_view.rs), as on 240 rows.
         rows_ = hud_rows(w, h)
         worst, near = 0, 999
         cover = np.zeros((h, w), bool)
-        runes = 0
+        runes, runes_out = 0, 0
+        roy = max(h, REST_ROWS) - lay.cell[1] if h < lay.cell[1] else oy
         for side in SIDES:
             ys, xs = np.nonzero(info[(side, "idle")]["solid"])
             gy, gx = np.nonzero(art[f"{side}_glow"]["idle"][..., 3] > 0)
             for sx in (-SWAY_X, 0.0, SWAY_X):
                 for sy in (0.0, SWAY_Y):
                     off = np.round(rest[side] + (sx, sy)).astype(int)
-                    X, Y = xs + ox + off[0], ys + oy + off[1]
+                    X, Y = xs + ox + off[0], ys + roy + off[1]
                     for _, x0, y0, x1, y1 in rows_:
                         worst = max(worst, int(((X >= x0) & (X < x1) & (Y >= y0) & (Y < y1)).sum()))
                         # How close it comes (Chebyshev distance), for the record.
                         dx = np.maximum(np.maximum(x0 - X, X - (x1 - 1)), 0)
                         dy = np.maximum(np.maximum(y0 - Y, Y - (y1 - 1)), 0)
                         near = min(near, int(np.maximum(dx, dy).min()))
+                    # Every rune pixel in view, however the hand sways.
+                    GX, GY = gx + ox + off[0], gy + roy + off[1]
+                    runes_out = max(runes_out, int((~((GX >= 0) & (GX < w) & (GY >= 0) & (GY < h))).sum()))
             off = np.round(rest[side]).astype(int)
-            X, Y = xs + ox + off[0], ys + oy + off[1]
+            X, Y = xs + ox + off[0], ys + roy + off[1]
             ok = (X >= 0) & (X < w) & (Y >= 0) & (Y < h)
             cover[Y[ok], X[ok]] = True
-            GX, GY = gx + ox + off[0], gy + oy + off[1]
+            GX, GY = gx + ox + off[0], gy + roy + off[1]
             runes += int(((GX >= 0) & (GX < w) & (GY >= 0) & (GY < h)).sum())
         assert worst == 0, f"{w}x{h}: the hands at rest reach a HUD column ({worst} px)"
         share = cover.sum() / (w * h)
@@ -1395,6 +1510,7 @@ def check(cfg: dict, wcfg: dict, lay: Layout, art: dict, info: dict, names: dict
         assert share <= cfg["rest_checks"]["max_share"], f"{w}x{h}: at rest the hands cover {share:.1%}"
         assert top >= h / 2 + cfg["rest_checks"]["below_centre_px"], f"{w}x{h}: at rest the hands reach row {top}"
         assert runes >= cfg["rest_checks"]["rune_px"], f"{w}x{h}: at rest {runes} rune pixels show"
+        assert runes_out == 0, f"{w}x{h}: at rest, swaying, {runes_out} rune pixels leave the canvas"
         out.append(f"rest {share:.1%} from row {top}, runes {runes} px, HUD clear by {near} px")
         print(f"  {w}x{h}: " + "; ".join(out))
 

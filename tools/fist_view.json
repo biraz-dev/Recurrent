@@ -7,33 +7,42 @@
  "keep_pieces_px": 30,
  "pinhole_px": 16,
  "rest": {
-  "about": "How far right and down of where it was painted each hand's idle cell rests, in canvas pixels: low and out at its side, the fist and rune plate in view, clear of the HUD's columns. The engine eases a swinging hand from here to its painted place in 40 ms and back in 150 ms; the glow and lightning of a hand follow it.",
+  "about": "How far right and down of where it was painted each hand's idle cell rests, in canvas pixels: low and out at its side, the fist and its whole rune plate in view (with the sway and the walking bob at their lowest), clear of the HUD's columns. On a canvas shorter than the cells, which the engine centres up and down, it rests as far from the bottom edge as on 240 rows (fist_view.rs, rest_lift). The engine eases a swinging hand from here to its painted place in 40 ms and back in 150 ms; the glow and lightning of a hand follow it.",
   "left": [-18, 58],
-  "right": [18, 58]
+  "right": [18, 57]
  },
  "rest_checks": {
   "max_share": 0.1,
   "below_centre_px": 30,
   "rune_px": 4,
-  "about": "at rest, on every canvas: at most this share of the canvas covered, nothing above this many rows below the centre, at least this many rune pixels in view; and a jab's last frame within home_px (its fist's tip) of the rest pose, so ending on it is no jump",
+  "about": "at rest, on every canvas: at most this share of the canvas covered, nothing above this many rows below the centre, at least this many rune pixels in view and none out of it with the sway and the bob at their lowest; and a jab's last frame within home_px (its fist's tip) of the rest pose, so ending on it is no jump",
   "home_px": 20
  },
  "style": {
-  "about": "Drawn, not filmed. Materials from Oklab (C chroma, hue in degrees): skin is warm and saturated, and skin in shadow (weak_C, weak_L) where it joins it, leather warm and dark, the rest the gauntlet's iron; skin within fingers_within cell px of the frame's fist point is fingers (the kit's hand), and so is warm shadow there (finger_C, finger_L), elsewhere the bare forearm, drawn as the kit's charcoal sleeve. Each material takes a few flat tones by its lightness (first averaged over smooth_radius round each pixel, within the material: the video's grain out), each tone used by about its share (shares) of that material's pixels over all frames. Iron runs warm-dark to cool-light; the highlight is kept for where the iron's edges catch the light: rims (an iron pixel of tone from_tone or brighter whose neighbour above or to the left, toward the light, is drop tones darker or not iron) and the video's most prominent bright ridges (brighter than both neighbours across them by prominence, above the floor_quantile of the iron's lightness), in strips of min_px or more. The outline is the kit's darkest colour (the scepter's). rune_share: a cell pixel is the rune's when this share of its video pixels is cyan.",
+  "about": "Drawn, not filmed: the video gives the shapes and where the parts lie, the shading comes from their form under the kit's key light (light, toward the upper left), never from the video's grain. Materials from Oklab (C chroma, hue in degrees): skin is warm and saturated, and skin in shadow (weak_C, weak_L) where it joins it; skin within fingers_within cell px of the frame's fist point is fingers (the kit's hand), and so is warm shadow there (finger_C, finger_L); elsewhere the bare forearm, drawn as the kit's charcoal sleeve, each in the tones its shares say. The silhouette is closed and opened by a disk of silhouette_radius px (a steady outline). The rest is the gauntlet, in parts by how far a pixel lies from the fist toward the elbow (along the rune's axis where it shows, else the arm's): the knuckle guard; the rune plate, from plate_margin[0] px before the rune to plate_margin[1] px after it (no_rune_plate where none shows); a cuff of cuff_px; then the wraps. The guard takes its tones from its shape (facing: each edge lit as it faces the light, depth px in) with video of the video's lightness, three of iron's tones at steps, its studs (the video's brightest facets on it, studs_quantile and up, in pieces of stud_px) in the lightest, shadowed under; the plate is lit along its upper side and darker below its middle; the cuff in two; the wraps are bands across the arm (period px along it, slanting by slant per px across), each a light edge, the strap (band px) and a dark gap, the arm's lower side (below shadow_quantile) a tone darker. No tone patch is smaller than min_patch px. A seam of iron's darkest where one part meets the next, and one specular edge (the highlight) along each iron part's boundary toward the light, in runs of specular_min_px. The outline is the kit's darkest colour (the scepter's). rune_share: a cell pixel is the rune's when this share of its video pixels is cyan.",
   "materials": {
    "skin": {"C": 0.042, "hue": [25, 80], "L": 0.4, "weak_C": 0.026, "weak_L": 0.3, "finger_C": 0.03, "finger_L": 0.28},
    "leather": {"C": 0.022, "hue": [20, 90], "L": 0.45},
    "fingers_within": 20,
-   "shares": {"iron": [0.2, 0.26, 0.25, 0.19, 0.1], "leather": [0.35, 0.4, 0.25], "fingers": [0.3, 0.4, 0.3], "sleeve": [0.35, 0.4, 0.25]}
+   "shares": {"fingers": [0.3, 0.4, 0.3], "sleeve": [0.35, 0.4, 0.25]}
   },
-  "iron": {"L": [0.17, 0.25, 0.34, 0.46, 0.62], "a": -0.002, "b": -0.004, "b_per_L": -0.02},
-  "leather": {"L": [0.21, 0.29, 0.38], "a": 0.016, "b": 0.024},
+  "iron": {"L": [0.17, 0.27, 0.38, 0.5, 0.64], "a": -0.002, "b": -0.004, "b_per_L": -0.02},
+  "leather": {"L": [0.19, 0.26, 0.33, 0.42], "a": 0.0175, "b": 0.0265, "a_per_L": 0.01, "b_per_L": 0.016},
   "fingers_from_kit_hand": [1, 3, 5],
   "highlight": {"lab": [0.84, -0.004, -0.012]},
-  "highlights": {"prominence": 0.06, "min_px": 4, "floor_quantile": 0.8, "rims": {"from_tone": 3, "drop": 2, "min_px": 3}},
   "outline": [7, 6, 6],
   "rune_share": 0.3,
-  "smooth_radius": 1
+  "silhouette_radius": 1,
+  "parts": {
+   "light": [-1, -1],
+   "plate_margin": [3, 4],
+   "no_rune_plate": [18, 40],
+   "cuff_px": 3,
+   "guard": {"video": 0.2, "depth": 4, "steps": [0.36, 0.62], "studs_quantile": 0.88, "stud_px": 6},
+   "wraps": {"period": 8, "slant": 0.25, "edge": 1, "band": 4, "gap": 1, "shadow_quantile": 0.6},
+   "min_patch": {"iron": 10, "leather": 4, "fingers": 5, "sleeve": 14},
+   "specular_min_px": 3
+  }
  },
  "rune": {
   "about": "One glyph for every frame: a bolt and a fork, read along the forearm from the wrist (x 0) to the knuckles, drawn 1 px wide with a white-cyan core and a 1 px halo, on the iron where the video drew its rune (the moments of the cut's cyan: centre, main axis toward the fist, spread along and across). The right hand's is the left's mirror image, as the video's are. Frames with less than min_px cyan video pixels (the turned guard) have none.",
@@ -88,17 +97,17 @@
      "name": "punch",
      "source": "art/generated/fists-video/hands/L167.png",
      "fist": [580, 515],
-     "raise": 18,
-     "note": "both fists meeting at the centre, raised onto a creature's middle"
+     "raise": 48,
+     "note": "both fists meeting at the centre, raised onto a creature's middle (rows 128-135 of 240, where one a square ahead is widest)"
     },
     {
      "name": "punch_back",
      "source": "art/generated/fists-video/hands/L170.png",
      "fist": [535, 510],
-     "raise": 9,
+     "raise": 30,
      "note": "the fists parting, on the way down"
     },
-    {"name": "punch_low", "source": "art/generated/fists-video/hands/L172.png", "fist": [485, 495], "note": "settling back"}
+    {"name": "punch_low", "source": "art/generated/fists-video/hands/L172.png", "fist": [485, 495], "raise": 8, "note": "settling back, low"}
    ]
   },
   "right": {
@@ -129,11 +138,11 @@
      "name": "punch",
      "source": "art/generated/fists-video/hands/R167.png",
      "fist": [715, 515],
-     "raise": 18,
+     "raise": 48,
      "note": "meeting the left fist at the centre, raised"
     },
-    {"name": "punch_back", "source": "art/generated/fists-video/hands/R170.png", "fist": [740, 515], "raise": 9, "note": "parting"},
-    {"name": "punch_low", "source": "art/generated/fists-video/hands/R172.png", "fist": [815, 500], "note": "settling back"}
+    {"name": "punch_back", "source": "art/generated/fists-video/hands/R170.png", "fist": [740, 515], "raise": 30, "note": "parting"},
+    {"name": "punch_low", "source": "art/generated/fists-video/hands/R172.png", "fist": [815, 500], "raise": 8, "note": "settling back, low"}
    ]
   }
  },
@@ -159,25 +168,25 @@
      "flash": "meet",
      "note": "flaring round the wrists as the fists meet (6.21 s), and the flash"
     },
-    {"name": "arcs_hold", "arcs": 155, "carry": [2, 3], "hand": "punch", "note": "held (6.42 s)"},
+    {"name": "arcs_hold", "arcs": 155, "carry": [-43, -2], "hand": "punch_back", "note": "held as the fists part (6.42 s), carried onto them"},
     {
      "name": "psi_a",
      "arcs": 137,
-     "carry": [-1, -10],
+     "carry": [140, -135],
      "hand": "guard",
      "colour": "violet",
-     "note": "the charged guard's loop, from frames 137-145 of the raised guard"
+     "note": "the charged guard's loop, from frames 137-145 of the raised guard, each frame's bolts carried up the forearm from the wrist onto the fist, where they show above the guard's low rest"
     },
-    {"name": "psi_b", "arcs": 139, "carry": [0, -5], "hand": "guard", "colour": "violet"},
-    {"name": "psi_c", "arcs": 140, "carry": [0, -3], "hand": "guard", "colour": "violet"},
-    {"name": "psi_d", "arcs": 142, "hand": "guard", "colour": "violet"},
-    {"name": "psi_e", "arcs": 143, "carry": [0, 1], "hand": "guard", "colour": "violet"},
-    {"name": "psi_f", "arcs": 144, "carry": [0, 1], "hand": "guard", "colour": "violet"},
-    {"name": "psi_g", "arcs": 145, "carry": [0, 1], "hand": "guard", "colour": "violet"},
+    {"name": "psi_b", "arcs": 139, "carry": [130, -201], "hand": "guard", "colour": "violet"},
+    {"name": "psi_c", "arcs": 140, "carry": [131, -221], "hand": "guard", "colour": "violet"},
+    {"name": "psi_d", "arcs": 142, "carry": [65, -199], "hand": "guard", "colour": "violet"},
+    {"name": "psi_e", "arcs": 143, "carry": [56, -133], "hand": "guard", "colour": "violet"},
+    {"name": "psi_f", "arcs": 144, "carry": [100, -159], "hand": "guard", "colour": "violet"},
+    {"name": "psi_g", "arcs": 145, "carry": [119, -141], "hand": "guard", "colour": "violet"},
     {
      "name": "psi_dim",
      "arcs": 139,
-     "carry": [0, -5],
+     "carry": [130, -201],
      "hand": "guard",
      "colour": "violet",
      "bolts": false,
@@ -191,15 +200,15 @@
     {"name": "arcs_guard", "arcs": 142, "hand": "guard"},
     {"name": "arcs_close", "arcs": 148, "hand": "close"},
     {"name": "arcs_punch", "arcs": 150, "carry": [5, -5], "hand": "punch", "flash": "meet"},
-    {"name": "arcs_hold", "arcs": 155, "carry": [-1, 4], "hand": "punch"},
-    {"name": "psi_a", "arcs": 137, "carry": [3, -14], "hand": "guard", "colour": "violet"},
-    {"name": "psi_b", "arcs": 139, "carry": [0, -7], "hand": "guard", "colour": "violet"},
-    {"name": "psi_c", "arcs": 140, "carry": [0, -5], "hand": "guard", "colour": "violet"},
-    {"name": "psi_d", "arcs": 142, "hand": "guard", "colour": "violet"},
-    {"name": "psi_e", "arcs": 143, "carry": [0, 2], "hand": "guard", "colour": "violet"},
-    {"name": "psi_f", "arcs": 144, "carry": [0, 4], "hand": "guard", "colour": "violet"},
-    {"name": "psi_g", "arcs": 145, "carry": [0, 4], "hand": "guard", "colour": "violet"},
-    {"name": "psi_dim", "arcs": 139, "carry": [0, -7], "hand": "guard", "colour": "violet", "bolts": false}
+    {"name": "arcs_hold", "arcs": 155, "carry": [24, 4], "hand": "punch_back"},
+    {"name": "psi_a", "arcs": 137, "carry": [-119, -110], "hand": "guard", "colour": "violet"},
+    {"name": "psi_b", "arcs": 139, "carry": [-50, -8], "hand": "guard", "colour": "violet"},
+    {"name": "psi_c", "arcs": 140, "carry": [-50, -49], "hand": "guard", "colour": "violet"},
+    {"name": "psi_d", "arcs": 142, "carry": [-95, -100], "hand": "guard", "colour": "violet"},
+    {"name": "psi_e", "arcs": 143, "carry": [-116, -144], "hand": "guard", "colour": "violet"},
+    {"name": "psi_f", "arcs": 144, "carry": [-103, -151], "hand": "guard", "colour": "violet"},
+    {"name": "psi_g", "arcs": 145, "carry": [-137, -156], "hand": "guard", "colour": "violet"},
+    {"name": "psi_dim", "arcs": 139, "carry": [-50, -8], "hand": "guard", "colour": "violet", "bolts": false}
    ]
   },
   "touch": 3,
@@ -243,13 +252,13 @@
  "attacks": [
   {
    "name": "jab_left",
-   "about": "a straight left: up off its rest, in across the centre, then back; the right fist stays at rest",
+   "about": "a straight left: up off its rest, in across the centre, then back; the right fist stays at rest. The contact step is short: the hit-stop is its hold",
    "swings": ["left"],
    "way": [1, -0.3],
    "steps": [
     {"left": "jab_wind", "right": "idle", "ms": 50},
     {"left": "jab_reach", "right": "idle", "ms": 50},
-    {"left": "jab_contact", "right": "idle", "ms": 70, "contact": true},
+    {"left": "jab_contact", "right": "idle", "ms": 40, "contact": true},
     {"left": "jab_back", "right": "idle", "ms": 60},
     {"left": "jab_low", "right": "idle", "ms": 60},
     {"left": "jab_home", "right": "idle", "ms": 50}
@@ -263,7 +272,7 @@
    "steps": [
     {"left": "idle", "right": "jab_wind", "ms": 50},
     {"left": "idle", "right": "jab_reach", "ms": 50},
-    {"left": "idle", "right": "jab_contact", "ms": 70, "contact": true},
+    {"left": "idle", "right": "jab_contact", "ms": 40, "contact": true},
     {"left": "idle", "right": "jab_back", "ms": 60},
     {"left": "idle", "right": "jab_low", "ms": 60},
     {"left": "idle", "right": "jab_home", "ms": 50}
@@ -271,16 +280,15 @@
   },
   {
    "name": "double_punch",
-   "about": "the heavy blow: both fists up in a guard crackling with lightning, in, flying together and meeting at the centre in a flash, the arcs flaring and holding, then parting and down",
+   "about": "the heavy blow: both fists up in a guard crackling with lightning, in, flying together and meeting at the centre in a flash, held about 0.1 s with the hit-stop (the heavy always staggers), then parting with the arcs still round them and settling low and slow: its weight is spent in the recovery, the next blow comes later",
    "swings": ["left", "right"],
    "steps": [
     {"left": "guard", "right": "guard", "left_fx": "arcs_guard", "right_fx": "arcs_guard", "ms": 40},
     {"left": "guard_in", "right": "guard_in", "ms": 30},
     {"left": "close", "right": "close", "left_fx": "arcs_close", "right_fx": "arcs_close", "ms": 30},
-    {"left": "punch", "right": "punch", "left_fx": "arcs_punch", "right_fx": "arcs_punch", "ms": 80, "contact": true},
-    {"left": "punch", "right": "punch", "left_fx": "arcs_hold", "right_fx": "arcs_hold", "ms": 60},
-    {"left": "punch_back", "right": "punch_back", "ms": 70},
-    {"left": "punch_low", "right": "punch_low", "ms": 70}
+    {"left": "punch", "right": "punch", "left_fx": "arcs_punch", "right_fx": "arcs_punch", "ms": 20, "contact": true},
+    {"left": "punch_back", "right": "punch_back", "left_fx": "arcs_hold", "right_fx": "arcs_hold", "ms": 80},
+    {"left": "punch_low", "right": "punch_low", "ms": 190}
    ]
   }
  ],
@@ -308,20 +316,20 @@
   },
   {
    "name": "charged_guard",
-   "about": "a loop for the gauntlets' psionic state: both fists up in the raised guard, violet lightning crackling round them, each hand's bolts from different frames in a shuffled order with uneven holds, dim and dark beats among them, so it never visibly repeats; it can lead into the double punch's second step",
+   "about": "a loop for the gauntlets' psionic state: both fists up in the raised guard, violet lightning crackling round them, each hand's bolts from different frames in a shuffled order with uneven holds, dim beats (the glow on the iron) among them, so it never visibly repeats and neither hand is ever dark (a hand whose rune is lit crackles in its cyan: the string shows in the guard); it can lead into the double punch's second step",
    "loop": true,
    "swings": ["left", "right"],
    "steps": [
     {"left": "guard", "right": "guard", "left_fx": "psi_d", "right_fx": "psi_b", "ms": 60},
     {"left": "guard", "right": "guard", "left_fx": "psi_b", "right_fx": "psi_dim", "ms": 40},
-    {"left": "guard", "right": "guard", "right_fx": "psi_f", "ms": 50},
+    {"left": "guard", "right": "guard", "left_fx": "psi_dim", "right_fx": "psi_f", "ms": 50},
     {"left": "guard", "right": "guard", "left_fx": "psi_f", "right_fx": "psi_a", "ms": 90},
-    {"left": "guard", "right": "guard", "left_fx": "psi_dim", "ms": 40},
+    {"left": "guard", "right": "guard", "left_fx": "psi_dim", "right_fx": "psi_dim", "ms": 40},
     {"left": "guard", "right": "guard", "left_fx": "psi_a", "right_fx": "psi_e", "ms": 40},
     {"left": "guard", "right": "guard", "left_fx": "psi_e", "right_fx": "psi_c", "ms": 70},
-    {"left": "guard", "right": "guard", "right_fx": "psi_dim", "ms": 40},
+    {"left": "guard", "right": "guard", "left_fx": "psi_dim", "right_fx": "psi_dim", "ms": 40},
     {"left": "guard", "right": "guard", "left_fx": "psi_c", "right_fx": "psi_g", "ms": 110},
-    {"left": "guard", "right": "guard", "left_fx": "psi_g", "ms": 50},
+    {"left": "guard", "right": "guard", "left_fx": "psi_g", "right_fx": "psi_dim", "ms": 50},
     {"left": "guard", "right": "guard", "left_fx": "psi_dim", "right_fx": "psi_d", "ms": 60}
    ]
   }
@@ -333,8 +341,8 @@
  "engine": {
   "about": "What weapon_view.rs and fist_view.rs do to draw the gauntlets; the tool checks the art against these, and the game's tests check the drawing (every blow at the centre and no forearm's end showing on every canvas, the resting hands clear of the HUD).",
   "placing": "Every hand, glow and lightning cell is drawn centred across the canvas at its bottom (centred up and down on a canvas shorter than 240), as cell_origin in the tool: never through survey() or corner(), and loaded without PAD. Nothing is anchored at a corner and nothing moves in; the cells are as wide as the widest canvas.",
-  "rest": "Each hand has its own rest offset (rest: left, right), eased like Weapon.rest (40 ms lift, 150 ms settle) with the sway and bob on top; a hand that does not swing stays at rest; a hand's glow and lightning follow its offset.",
-  "light": "The glow, lightning and sparks sheets are light: draw them adding colour x alpha (a UiMaterial with additive blending; an ImageNode only alpha-blends), never through PLACE_TINT, over the hands; the solid sheets are tinted like every weapon. The glow sheet's cell i belongs to hand cell i.",
+  "rest": "Each hand has its own rest offset (rest: left, right), eased like Weapon.rest (40 ms lift, 150 ms settle) with the sway and bob on top; a hand that does not swing stays at rest; a hand's glow and lightning follow its offset. On a canvas shorter than the cells (centred up and down there, so a blow lands on the centre) the resting hands and the guard keep to its bottom edge as on 240 rows, down to 192 rows (rest_lift). A hand settles back in the pose it last swung in for the first half of the way, then in its rest's, the fist moving on one path; a blow cut short by the next (Quick Hands) settles the same way from the pose it had reached.",
+  "light": "The glow, lightning and sparks sheets are light: draw them adding colour x alpha (a UiMaterial with additive blending; an ImageNode only alpha-blends), never through PLACE_TINT, over the hands and over the HUD's vignette, so the dark corners never dim the runes; the solid sheets are tinted like every weapon. The glow sheet's cell i belongs to hand cell i. Every cut is drawn by a material made once as the sheets load, one for each brightness a rune takes (stepped) and each tint a bolt takes, and a layer changes by taking another's handle: rewriting a material would rebuild its buffer and bind group.",
   "sparks": "A sparks cell is drawn with its centre on the attack's contact point (printed by the tool, in hand-cell pixels) from the contact frame on: hit_sparks (150 ms) for a blow that lands, stagger_sparks (350 ms) for a stagger or a kill; both are over by 450 ms after the press, inside the 500 ms cooldown. Quick Hands brings the next swing sooner and the engine's quickening (pace) only shortens an attack's own timeline, so the overlay should end on the next Swung event, or play at the attack's pace.",
   "tests_to_port": "When wired, port the tool's checks as tests beside every_blow_lands_at_the_centre_on_any_canvas and the_ability_column_ends_above_the_blade: each attack's contact cells (both hands for the double punch) cross the canvas's middle 80 columns on every canvas; at rest, with the sway and bob at their widest, neither hand covers a row of the HUD's left column (gauges, gold, level, belt, weapon) or the abilities on any canvas."
  }

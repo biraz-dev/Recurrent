@@ -826,6 +826,7 @@ fn show(
             run.player.equipment.wear(Gear::Gauntlets);
             run.player.equipment.carry(Gear::Sword);
             run.player.runes = 0;
+            run.player.hand = zrpg_core::fists::Hand::Left;
         }
         run.player.blade = if f.charged { 5 } else { 0 };
         // Nothing dies (or levels up) here: only the blows are looked at.

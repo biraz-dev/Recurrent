@@ -10,7 +10,7 @@ use crate::archery::{Flight, Missile, tuning as arrow_tuning};
 use crate::dungeon::{Floor, GenParams, Place};
 use crate::enemy::{Enemy, EnemyId, EnemyKind, EnemyState, tuning as enemy_tuning};
 use crate::equipment::{Equipment, Gear, Slot};
-use crate::fists::{self, Blow, Met};
+use crate::fists::{self, Blow, Hand, Met};
 use crate::grid::{Facing, GridPos, Step, Turn};
 use crate::items::{Bag, Item, tuning as item_tuning};
 use crate::map::Tile;
@@ -303,6 +303,9 @@ pub struct Player {
     /// The gauntlets' runes lit (0 to `fists::RUNES`): blows that connected
     /// in a row, since the last miss or heavy (see `fists.rs`).
     pub runes: u8,
+    /// The hand that throws the gauntlets' next jab: they take turns, hit
+    /// or miss, and the left starts again after the heavy.
+    pub hand: Hand,
     /// Seconds until each spell can be cast again, in `Spell::ALL` order.
     pub spell_cooldowns: [f32; Spell::ALL.len()],
     /// Seconds towards the next Health from Regeneration.
@@ -329,6 +332,7 @@ impl Player {
             bow_cooldown: 0.0,
             blade: 0,
             runes: 0,
+            hand: Hand::Left,
             spell_cooldowns: [0.0; Spell::ALL.len()],
             regen: 0.0,
         }
@@ -350,9 +354,10 @@ impl Player {
     }
 
     /// The gauntlets' next blow, if they are in hand (lightning fists in the
-    /// psionic state): it follows the runes lit.
+    /// psionic state): the heavy with both runes lit, else the next hand's
+    /// jab.
     pub fn next_blow(&self) -> Option<Blow> {
-        (self.weapon() == Some(Gear::Gauntlets)).then(|| Blow::with(self.runes))
+        (self.weapon() == Some(Gear::Gauntlets)).then(|| Blow::with(self.hand, self.runes))
     }
 
     pub fn attack_cost(&self) -> f32 {
@@ -661,6 +666,16 @@ impl Game {
         self.enemies.iter().find(|e| e.pos == p)
     }
 
+    /// Which creature a swing now would strike (its place in `enemies`):
+    /// the one in the cell you face, unless a parapet stands between.
+    pub fn foe_in_reach(&self) -> Option<usize> {
+        let (from, target) = (self.player.pos, self.player.pos + self.player.facing);
+        if !self.floor.map.within_reach(from, target) {
+            return None;
+        }
+        self.enemies.iter().position(|e| e.pos == target)
+    }
+
     /// Can something at `from` step `dir` (walkable, edge open, unoccupied)?
     fn is_open(&self, from: GridPos, dir: Facing) -> bool {
         self.floor.map.can_step(from, dir) && self.enemy_at(from + dir).is_none()
@@ -715,8 +730,10 @@ impl Game {
         if !p.equipment.swap_weapons() {
             return;
         }
-        // Put away, the gauntlets' runes go out.
+        // Put away, the gauntlets' runes go out, and the next string starts
+        // from the left.
         p.runes = 0;
+        p.hand = Hand::Left;
         p.attack_cooldown = p.attack_cooldown.max(tuning::SWAP_SECS);
         if let Some(weapon) = p.weapon() {
             out.push(Event::Swapped { weapon });
@@ -736,26 +753,25 @@ impl Game {
         if !psionic {
             p.energy -= p.attack_cost();
         }
-        // The gauntlets' blow, as the runes have it.
+        // The gauntlets' blow, as the runes and the hands have it.
         let blow = p.next_blow();
         p.attack_cooldown = p.attack_cooldown_secs();
         let (low, high) = p.swing_damage();
         let heft = p.swing_stagger();
+        // The next jab is the other hand's, whatever this one meets.
+        let runes_before = p.runes;
+        if let Some(blow) = blow {
+            p.hand = blow.next_hand();
+        }
         // Every swing wears the blade, hit or miss.
         p.blade = p.blade.saturating_sub(1);
         let fades = psionic && p.blade == 0;
         let crushing = p.stacks(Perk::CrushingBlow) as u32 * perk_tuning::CRUSHING_PERCENT;
-        let (facing, target) = (p.facing, p.pos + p.facing);
-        // A parapet between you and it is out of reach.
-        let reachable = self.floor.map.within_reach(p.pos, target);
+        let facing = p.facing;
         // Nothing to step into there: a fist meets stone.
         let wall = !self.floor.map.can_step(p.pos, facing);
 
-        let Some(i) = self
-            .enemies
-            .iter()
-            .position(|e| e.pos == target && reachable)
-        else {
+        let Some(i) = self.foe_in_reach() else {
             out.push(Event::Swung { hit: None });
             if let Some(blow) = blow {
                 // Connecting with nothing puts the runes out.
@@ -786,7 +802,7 @@ impl Game {
             self.knock_back(i, facing, out);
         }
         if let Some(blow) = blow {
-            let runes = blow.runes_after();
+            let runes = blow.runes_after(runes_before);
             self.player.runes = runes;
             out.push(Event::Punched {
                 blow,
@@ -1796,6 +1812,48 @@ mod tests {
     }
 
     #[test]
+    fn jabs_change_hands_whatever_they_meet() {
+        // Two whiffs in a row: a left jab and then a right one, and the
+        // runes stay dark.
+        let mut g = with_the_gauntlets(2);
+        g.enemies.clear();
+        let first = punched(&throw(&mut g));
+        let second = punched(&throw(&mut g));
+        assert_eq!(first, Some((Blow::LeftJab, Met::Air, 0, false)));
+        assert_eq!(second, Some((Blow::RightJab, Met::Air, 0, false)));
+        assert_eq!(g.player.runes, 0);
+        // Into a wall too: knuckles on stone, a hand at a time.
+        g.player.facing = Facing::North;
+        let third = punched(&throw(&mut g));
+        assert_eq!(third, Some((Blow::LeftJab, Met::Wall, 0, false)));
+        // The creature back after a whiff: the right lands and lights the
+        // left rune (the runes count the string), the left lights the
+        // right one, the heavy lands and the left starts again.
+        let mut g = with_the_gauntlets(2);
+        let creature = g.enemies.clone();
+        g.enemies.clear();
+        throw(&mut g);
+        g.enemies = creature;
+        let mut string = Vec::new();
+        for _ in 0..4 {
+            let (blow, met, runes, _) = punched(&throw(&mut g)).expect("punched");
+            assert_eq!(met, Met::Creature);
+            string.push((blow, runes));
+            g.enemies[0].pos = GridPos::new(2, 1);
+        }
+        use Blow::*;
+        assert_eq!(
+            string,
+            [(RightJab, 1), (LeftJab, 2), (Heavy, 0), (LeftJab, 1)]
+        );
+        // Put away and taken up again: the left first.
+        let mut out = Vec::new();
+        assert_eq!(g.player.hand, Hand::Right);
+        g.apply(Command::Swap, &mut out);
+        assert_eq!((g.player.runes, g.player.hand), (0, Hand::Left));
+    }
+
+    #[test]
     fn the_heavy_staggers_and_knocks_the_creature_back() {
         let mut g = with_the_gauntlets(2);
         g.enemies[0].state = EnemyState::Chasing;
@@ -1819,9 +1877,11 @@ mod tests {
                 left: enemy_tuning::STAGGER + fists::tuning::HEAVY_STAGGER
             }
         );
-        // Shoved a cell back, after the blow and before the runes go out.
+        // Shoved a cell back, after the blow and before the runes go out:
+        // out of reach until you step in (a held Attack waits for it).
         let (from, to) = (GridPos::new(2, 1), GridPos::new(3, 1));
         assert_eq!(g.enemies[0].pos, to);
+        assert_eq!(g.foe_in_reach(), None);
         let shove = out
             .iter()
             .position(|e| *e == Event::KnockedBack { id: 7, from, to })
@@ -1833,6 +1893,7 @@ mod tests {
         assert!(hurt < Some(shove) && Some(shove) < runes);
         // A jab never shoves.
         g.player.pos = from;
+        assert_eq!(g.foe_in_reach(), Some(0));
         let out = throw(&mut g);
         assert!(
             out.iter()
@@ -1884,12 +1945,20 @@ mod tests {
 
     /// Damage a second dealt to the creature a cell ahead over `secs`,
     /// blows thrown as soon as allowed, Chi never short.
-    fn damage_a_second(mut g: Game, secs: f32) -> f32 {
+    fn damage_a_second(g: Game, secs: f32) -> f32 {
+        damage_a_second_with(g, secs, true)
+    }
+
+    /// The same, with Chi refilled every frame or (`refill` false) as the
+    /// game has it: spent on every blow, coming back at its own pace.
+    fn damage_a_second_with(mut g: Game, secs: f32, refill: bool) -> f32 {
         let mut out = Vec::new();
         let (mut dealt, mut t) = (0, 0.0);
         let charged = g.player.blade > 0;
         while t < secs {
-            g.player.energy = g.player.max_energy;
+            if refill {
+                g.player.energy = g.player.max_energy;
+            }
             g.player.hp = g.player.max_hp;
             if charged {
                 // The spell kept up: lightning fists or the blade all along.
@@ -1952,6 +2021,99 @@ mod tests {
         assert!(
             (jab - fists::tuning::JAB_COOLDOWN * 0.6).abs() < 1e-5,
             "{jab}"
+        );
+    }
+
+    #[test]
+    fn the_gauntlets_keep_the_swords_pace_as_chi_runs_short() {
+        // Chi as the game has it: 10 of it, spent on every blow, two a
+        // second back. Within a few seconds both weapons wait on it, and
+        // then the damage a point of Chi buys is what counts: within 15% of
+        // each other with Keen Edge at every level (its point on every blow
+        // favours the weapon that throws more), and with Light Blade too.
+        let with = |mut g: Game, weapon: Gear, perks: &[(Perk, u8)]| {
+            g.player.equipment.wear(weapon);
+            for &(perk, n) in perks {
+                for _ in 0..n {
+                    g.player.perks.add(perk);
+                }
+            }
+            damage_a_second_with(g, 120.0, false)
+        };
+        let mut worst = 0.0f32;
+        for perks in [
+            &[][..],
+            &[(Perk::KeenEdge, 1)][..],
+            &[(Perk::KeenEdge, 3)][..],
+            &[(Perk::KeenEdge, 5)][..],
+            &[(Perk::LightBlade, 4)][..],
+            &[
+                (Perk::KeenEdge, 5),
+                (Perk::LightBlade, 4),
+                (Perk::QuickHands, 4),
+            ][..],
+        ] {
+            let fists = with(with_the_gauntlets(2), Gear::Gauntlets, perks);
+            let sword = with(with_the_gauntlets(2), Gear::Sword, perks);
+            let ratio = fists / sword;
+            std::println!(
+                "{perks:?}: gauntlets {fists:.2}, sword {sword:.2} a second ({ratio:.3})"
+            );
+            assert!(
+                (ratio - 1.0).abs() <= 0.15,
+                "{perks:?}: gauntlets {fists:.2} a second, the sword {sword:.2}"
+            );
+            worst = worst.max((ratio - 1.0).abs());
+        }
+        assert!(worst > 0.0);
+    }
+
+    #[test]
+    fn short_fights_come_out_about_even() {
+        // How long a fight lasts, from the first blow to the kill, against
+        // a creature with the Health of each kind there is (7 to 16), blows
+        // thrown as soon as allowed with Chi as the game has it, the
+        // creature staying where the blows land (after a shove you step in
+        // while the heavy recovers). A fight that ends on or before the
+        // heavy never pays its recovery, so the gauntlets win some and lose
+        // some; over every kind, with no ability taken, they come out within
+        // 15% of the sword.
+        let fight = |weapon: Gear, hp: i32, seed: u64| {
+            let mut g = with_the_gauntlets(2);
+            g.player.equipment.wear(weapon);
+            g.rng = Rng::new(mix64(seed));
+            g.enemies[0].hp = hp;
+            let mut out = Vec::new();
+            let (mut t, mut first) = (0.0f32, None);
+            while !g.enemies.is_empty() && t < 30.0 {
+                if g.player.can_attack() {
+                    first.get_or_insert(t);
+                    g.apply(Command::Attack, &mut out);
+                }
+                if let Some(e) = g.enemies.first_mut() {
+                    e.pos = GridPos::new(2, 1);
+                    e.state = EnemyState::Recover { left: 1.0e6 };
+                }
+                g.tick(DT, &mut out);
+                out.clear();
+                t += DT;
+            }
+            t - first.unwrap_or(0.0)
+        };
+        let (mut fists, mut sword) = (0.0f32, 0.0f32);
+        for kind in EnemyKind::ALL {
+            let hp = kind.stats().max_hp;
+            let n = 60;
+            let mean = |weapon| (0..n).map(|seed| fight(weapon, hp, seed)).sum::<f32>() / n as f32;
+            let (f, s) = (mean(Gear::Gauntlets), mean(Gear::Sword));
+            std::println!("{kind:?} ({hp} Health): gauntlets {f:.2} s, sword {s:.2} s");
+            fists += f;
+            sword += s;
+        }
+        std::println!("every kind: gauntlets {fists:.2} s, sword {sword:.2} s");
+        assert!(
+            (fists / sword - 1.0).abs() <= 0.15,
+            "gauntlets {fists:.2} s against the sword's {sword:.2} s"
         );
     }
 

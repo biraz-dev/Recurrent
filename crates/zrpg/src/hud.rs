@@ -13,7 +13,9 @@
 //! and the AUTO label sit on small plates of the same frame material as the
 //! wells, so they read over sunlit stone and sky. Each row of the columns
 //! makes way for the weapon: while a swing (or the bow) passes over it, it
-//! fades, so the weapon is seen in front of it, not cut by it. Also here:
+//! fades, so the weapon is seen in front of it, not cut by it; the vitals
+//! (Health and Chi) stay whole over the gauntlets, whose left arm sweeps
+//! through the column on every left jab and heavy. Also here:
 //! the vignette, the hurt flash, the floor banner, the fade between floors,
 //! the AUTO label and the death screen. All of it is drawn into the canvas,
 //! so it gets the same chunky pixels as the world. The weapon in hand is
@@ -207,6 +209,10 @@ pub(crate) struct MakesWay {
     shown: f32,
     /// Whether its pieces' colours have been noted ([`Unfaded`]).
     noted: bool,
+    /// The vitals (Health and Chi): they stay whole over the gauntlets,
+    /// whose left arm runs through the body column on every left jab and
+    /// every heavy, so making way would keep them faint through a fight.
+    vital: bool,
 }
 
 impl Default for MakesWay {
@@ -214,6 +220,16 @@ impl Default for MakesWay {
         MakesWay {
             shown: 1.0,
             noted: false,
+            vital: false,
+        }
+    }
+}
+
+impl MakesWay {
+    fn vital() -> Self {
+        MakesWay {
+            vital: true,
+            ..default()
         }
     }
 }
@@ -389,9 +405,10 @@ pub(crate) fn spawn_hud(
         .spawn((full(), UiTargetCamera(cam)))
         .with_children(|root| {
             // Darkened corners draw the eye down the corridor; the HUD sits
-            // on top, the weapon beneath. Stretched over the canvas, so the
-            // falloff follows its shape. ZRPG_VIGNETTE=0 hides them, to
-            // measure the light alone.
+            // on top, the weapon beneath, the gauntlets' light (runes,
+            // lightning, sparks) over them (`weapon_view.rs`). Stretched over
+            // the canvas, so the falloff follows its shape. ZRPG_VIGNETTE=0
+            // hides them, to measure the light alone.
             let shown = if std::env::var("ZRPG_VIGNETTE").is_ok_and(|v| v == "0") {
                 Visibility::Hidden
             } else {
@@ -405,7 +422,7 @@ pub(crate) fn spawn_hud(
                     ..ImageNode::new(vignette)
                 },
                 full(),
-                GlobalZIndex(-1),
+                GlobalZIndex(-2),
                 shown,
             ));
             // Beneath the columns, so a blow never hides them.
@@ -508,9 +525,10 @@ pub(crate) fn spawn_hud(
                         ));
                         gold.spawn((GoldLabel, tiny("0", INK)));
                     });
-                // Health and Chi, side by side.
+                // Health and Chi, side by side, kept whole over the
+                // gauntlets.
                 body.spawn((
-                    MakesWay::default(),
+                    MakesWay::vital(),
                     Node {
                         column_gap: px(GAUGE_GAP),
                         ..default()
@@ -1009,7 +1027,7 @@ fn make_way(
         }
         let rect = Rect::from_center_size(at.translation, node.size);
         let before = way.shown;
-        way.shown = if reach.covers(rect) > 0 {
+        way.shown = if reach.covers(rect, !way.vital) > 0 {
             MADE_WAY
         } else {
             (way.shown + dt / COME_BACK_SECS * (1.0 - MADE_WAY)).min(1.0)
@@ -1144,7 +1162,9 @@ mod tests {
         let clear = IVec2::splat(2);
         for c in &canvases {
             let size = Vec2::new(c.width as f32, c.height as f32);
-            let origin = crate::fist_view::cell_origin(size).as_ivec2();
+            // Resting, the hands keep to the bottom edge (`rest_lift`).
+            let lift = Vec2::Y * crate::fist_view::rest_lift(size);
+            let origin = (crate::fist_view::cell_origin(size) + lift).as_ivec2();
             for (name, rect) in rows(c) {
                 let (min, max) = (
                     rect.min.floor().as_ivec2() - clear,
