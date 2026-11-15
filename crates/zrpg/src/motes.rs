@@ -234,7 +234,7 @@ impl LitDust {
     fn of(kind: Kind) -> Option<LitDust> {
         match kind {
             Kind::MoonGrate => Some(LitDust {
-                count: 14,
+                count: 26,
                 color: [1.0, 1.2, 1.6],
                 top: WALL_HEIGHT - 0.06,
                 bottom: 0.04,
@@ -251,6 +251,7 @@ impl LitDust {
             | Kind::Candles
             | Kind::CandleLedge
             | Kind::CandleRing
+            | Kind::Candelabrum
             | Kind::Brazier
             | Kind::LavaVent
             | Kind::ColdWindow
@@ -563,7 +564,10 @@ mod tests {
                 assert!(!matches!(kind, Kind::MoonGrate | Kind::CeilingLantern));
                 continue;
             };
-            assert!(dust.count > 0 && dust.count <= 16, "{kind:?}");
+            // A few specks; a moonbeam (the haunted halls' one great light)
+            // glitters with more.
+            let most = if kind == Kind::MoonGrate { 28 } else { 16 };
+            assert!(dust.count > 0 && dust.count <= most, "{kind:?}");
             assert!(dust.bottom > 0.0 && dust.top < WALL_HEIGHT && dust.bottom < dust.top);
             // Inside the light's own cone, all the way down.
             let fixture_top = match kind {

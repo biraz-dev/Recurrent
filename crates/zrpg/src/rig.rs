@@ -139,6 +139,22 @@ pub mod at {
     /// own wall is lit at a slant: the stonework shows, and the hot spot
     /// spreads instead of burning white behind the flame.
     pub const TORCH_STANDOFF: f32 = 0.25;
+    /// The haunted halls' wall candelabrum (`Kind::Candelabrum`): a card
+    /// this wide and tall (40 texels each way, as the walls are drawn), its
+    /// foot (the backplate's) this high on the wall, leaning out from there
+    /// to stand this far from the stone at its top, so its candles hold
+    /// their flames clear of the wall. Its three wicks stand this far along
+    /// the wall from its middle and this high over its foot (left, middle,
+    /// right: the middle tallest, the right burnt low); its picture is
+    /// drawn to match (tools/make_haunted_stage.py, `candelabrum`). Its
+    /// light stands only this far in front of its flames, so the stone
+    /// round it is lit hot and falls away in rings.
+    pub const CANDELABRUM_SIZE: [f32; 2] = [0.3125, 0.3125];
+    pub const CANDELABRUM_BOTTOM: f32 = 0.36;
+    pub const CANDELABRUM_LEAN: f32 = 0.09;
+    pub const CANDELABRUM_WICKS: [[f32; 2]; 3] =
+        [[-0.0938, 0.2422], [0.0, 0.2891], [0.0938, 0.2266]];
+    pub const CANDELABRUM_STANDOFF: f32 = 0.08;
     /// A brazier stands this far from its cell's centre along both axes, in
     /// the corner: outside the 0.6-wide lane you walk down. Its fire box is
     /// this wide and tall; its light burns above it, toward the room, far
@@ -187,6 +203,13 @@ pub mod at {
     pub const WINDOW_MIDDLE: f32 = 0.55;
     pub const WINDOW_LIGHT_OUT: f32 = 0.25;
     pub const WINDOW_DIP: f32 = 0.7;
+    /// The haunted halls' windows are lancets (`level::Dressing`): wider
+    /// and taller than a slit, from just over the skirting to just under
+    /// the crown, the bright focal point a hall's view ends on.
+    /// Their light, halo and glow stand where a window's do.
+    pub const LANCET_WIDTH: f32 = 0.46;
+    pub const LANCET_HEIGHT: f32 = 0.76;
+    pub const LANCET_MIDDLE: f32 = 0.47;
     /// A ghost light hovers this far out from its wall, at this height,
     /// close to the stone (never in the lane you walk down); its light
     /// stands this far out.
@@ -281,6 +304,9 @@ pub enum Kind {
     Candles,
     /// Wax candles of uneven heights on a stone ledge on the wall.
     CandleLedge,
+    /// A wrought-iron candelabrum on the wall, three candles on its arms
+    /// (the haunted halls').
+    Candelabrum,
     /// A fire box standing in the corner of a room.
     Brazier,
     /// Cracked rock glowing with lava, set into the floor.
@@ -311,10 +337,11 @@ enum Mounting {
 
 impl Kind {
     #[cfg(test)]
-    pub const ALL: [Kind; 11] = [
+    pub const ALL: [Kind; 12] = [
         Kind::WallTorch,
         Kind::Candles,
         Kind::CandleLedge,
+        Kind::Candelabrum,
         Kind::Brazier,
         Kind::LavaVent,
         Kind::CeilingLantern,
@@ -330,6 +357,7 @@ impl Kind {
             Kind::WallTorch
             | Kind::Candles
             | Kind::CandleLedge
+            | Kind::Candelabrum
             | Kind::ColdWindow
             | Kind::GhostLight
             | Kind::Crystal => Mounting::Wall,
@@ -356,6 +384,7 @@ impl Kind {
             Kind::WallTorch
             | Kind::Candles
             | Kind::CandleLedge
+            | Kind::Candelabrum
             | Kind::Brazier
             | Kind::CeilingLantern
             | Kind::CandleRing => Motion::Flicker,
@@ -512,6 +541,8 @@ impl Fixture {
                 c + f() * (0.5 - at::LEDGE_CANDLES_OUT)
                     + up(at::LEDGE_TOP + tall + at::FLAME_BASE * size)
             }
+            // A candelabrum: its middle candle's flame, as if full size.
+            Kind::Candelabrum => wicks(self.cell, self.wall())[1] + up(at::FLAME_BASE),
             Kind::ColdWindow => c + f() * (0.5 - DECAL_OFFSET) + up(at::WINDOW_MIDDLE),
             Kind::GhostLight => c + f() * (0.5 - at::WISP_OUT) + up(at::WISP_HEIGHT),
             Kind::Crystal => {
@@ -538,6 +569,7 @@ impl Fixture {
         match self.kind {
             Kind::WallTorch | Kind::Candles => out(at::FLAME_OUT + at::TORCH_STANDOFF),
             Kind::CandleLedge => out(at::LEDGE_CANDLES_OUT + at::TORCH_STANDOFF),
+            Kind::Candelabrum => out(at::FLAME_OUT + at::CANDELABRUM_STANDOFF),
             Kind::ColdWindow => out(at::WINDOW_LIGHT_OUT),
             Kind::GhostLight => out(at::WISP_LIGHT_OUT),
             Kind::Crystal => out(at::CRYSTAL_LIGHT_OUT),
@@ -564,6 +596,7 @@ impl Fixture {
             Kind::WallTorch
             | Kind::Candles
             | Kind::CandleLedge
+            | Kind::Candelabrum
             | Kind::Brazier
             | Kind::LavaVent
             | Kind::CeilingLantern
@@ -579,6 +612,18 @@ impl Fixture {
 /// centre `c` (a hair in front of the wall, so it never flickers).
 pub fn sconce_foot(c: Vec3, f: Vec3) -> Vec3 {
     c + f * (0.5 - DECAL_OFFSET * 2.0) + Vec3::Y * SCONCE_BOTTOM
+}
+
+/// Where the wicks of a candelabrum on the wall of `cell` toward `dir`
+/// stand (left, middle, right, as you face the wall): the feet of their
+/// flames, `at::FLAME_OUT` from the stone.
+pub fn wicks(cell: GridPos, dir: Facing) -> [Vec3; 3] {
+    let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
+    let wall = cell_center(cell) + f * (0.5 - DECAL_OFFSET * 2.0);
+    at::CANDELABRUM_WICKS.map(|[along, up]| {
+        let out = at::CANDELABRUM_LEAN * up / at::CANDELABRUM_SIZE[1];
+        wall - f * out + r * along + Vec3::Y * (at::CANDELABRUM_BOTTOM + up)
+    })
 }
 
 /// The floor point in the corner between the walls along `dir` and its
@@ -638,10 +683,18 @@ const LANTERN_CONE: Cone = Cone {
     outer: 0.95,
     inner: 0.45,
 };
-/// Moonlight falls in a narrower shaft...
+/// Moonlight falls in a shaft, its pool on the floor about two cells
+/// across: whole in its middle and falling away to its rim in rings (the
+/// haunted halls lay their light in steps), a pool with dark round it...
 const MOON_CONE: Cone = Cone {
-    outer: 0.5,
-    inner: 0.2,
+    outer: 0.62,
+    inner: 0.24,
+};
+/// ...and through the haunted halls' lancets in a wide wedge, which
+/// reaches the jambs of a corridor's end as well as its floor.
+const LANCET_CONE: Cone = Cone {
+    outer: 0.8,
+    inner: 0.4,
 };
 /// ...and through a window, in a wedge down into the room.
 const WINDOW_CONE: Cone = Cone {
@@ -658,10 +711,11 @@ const WINDOW_CONE: Cone = Cone {
 /// the plan's lumens and reach `ACCENT_RANGE`. The fill is wall torches in
 /// the place's torch colour, or the stage's own light again (candle
 /// clusters in the crypt, lanterns down the fallen keep's corridors, lava
-/// vents in the ember deep's, narrow windows down the haunted halls').
-/// Where the way down takes one of the focal lights (its fill is no flame
-/// on a wall), a floor may hold more of them, so the long lines still end
-/// on a light. Lumens are at the source (see `HAZE_GAIN`).
+/// vents in the ember deep's), or in the haunted halls a few candles, their
+/// only warmth besides the accent. Where the way down takes one of the
+/// focal lights (its fill is no flame on a wall), a floor may hold more of
+/// them, so the long lines still end on a light; so may the haunted halls,
+/// whose lancets end the halls. Lumens are at the source (see `HAZE_GAIN`).
 pub fn motif(theme: Theme) -> Motif {
     let spec = |kind, color, lumens, range, cone| Spec {
         kind,
@@ -747,16 +801,22 @@ pub fn motif(theme: Theme) -> Motif {
             }
         }
         Theme::Haunted => Motif {
-            key: spec(MoonGrate, MOON, 7000.0, 2.0, Some(MOON_CONE)),
-            // Tall windows full of moon end the halls.
-            focal: spec(ColdWindow, MOON, 4000.0, 2.4, Some(WINDOW_CONE)),
+            // A bright pool under each grate, near white where it lands.
+            key: spec(MoonGrate, MOON, 14000.0, 2.8, Some(MOON_CONE)),
+            // Tall lancets full of moon end the halls, and light the floor
+            // and the jambs before them: the lit end you walk toward.
+            focal: spec(ColdWindow, MOON, 10000.0, 3.0, Some(LANCET_CONE)),
             max_focal: MAX_FOCAL + 1,
-            accent: accent(Candles, CANDLE, 1500.0, None),
-            // Narrower, dimmer windows down the long halls: a wedge of
-            // moon across the floor between two stretches of dark.
-            fill: Some(spec(ColdWindow, MOON, 1800.0, 2.2, Some(WINDOW_CONE))),
-            max_fill: 3,
-            fill_corridors_only: true,
+            accent: accent(Candelabrum, CANDLE, 1800.0, None),
+            // Here and there a candelabrum left burning on the wall, down
+            // the long halls and in the rooms: its stone lit hot round it
+            // and falling away in rings, a warm pool on the flags below,
+            // between stretches of cold dark, the halls' warmth (with the
+            // candles that burn without a light of their own,
+            // `depth::Bays::votives`).
+            fill: Some(spec(Candelabrum, CANDLE, 4200.0, 3.0, None)),
+            max_fill: 4,
+            fill_corridors_only: false,
         },
         Theme::FallenKeep => {
             let lantern = spec(CeilingLantern, CANDLE, 8000.0, 2.0, Some(LANTERN_CONE));
@@ -1240,7 +1300,7 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme) -> Vec<Fixture> {
         Some(fill)
             if matches!(
                 fill.kind,
-                Kind::WallTorch | Kind::Candles | Kind::CandleLedge
+                Kind::WallTorch | Kind::Candles | Kind::CandleLedge | Kind::Candelabrum
             ) =>
         {
             (fill, Role::Fill)
@@ -1848,8 +1908,14 @@ mod tests {
                 );
             }
             // Every other light is in the stage's key temperature: no other
-            // fixture burns the accent's colour.
+            // fixture burns the accent's colour. The haunted halls' fill is
+            // the one exception: a few candelabra, the accent's warm colour,
+            // the halls' only warmth (`motif`); their keys and focal lights
+            // are the moon's, never warm.
             for f in rig.iter().filter(|f| f.role != Role::Accent) {
+                if theme == Theme::Haunted && f.role == Role::Fill {
+                    continue;
+                }
                 assert_ne!(f.light.color, accent.color, "run {run} depth {depth}");
             }
         }
@@ -1918,20 +1984,20 @@ mod tests {
     }
 
     #[test]
-    fn the_haunted_halls_windows_and_the_ember_deeps_torches() {
+    fn the_haunted_halls_candles_and_the_ember_deeps_torches() {
         let (mut ember_torches, mut ember_floors) = (0, 0);
         for (run, depth, floor, rig) in floors() {
-            let map = &floor.map;
-            let rooms = rooms(map);
-            let in_room = |p: GridPos| rooms.iter().any(|r| r.contains(&p));
             match floor.stage.unwrap().theme {
-                // The haunted halls' fill is dim windows, in corridors only.
+                // The haunted halls' fill is candelabra on the walls,
+                // dimmer than the lancets that end the halls, and few.
                 Theme::Haunted => {
-                    for f in rig.iter().filter(|f| f.role == Role::Fill) {
-                        assert_eq!(f.kind, Kind::ColdWindow);
-                        assert!(!in_room(f.cell), "run {run} depth {depth}: {f:?}");
+                    let fill: Vec<&Fixture> = rig.iter().filter(|f| f.role == Role::Fill).collect();
+                    assert!(fill.len() <= motif(Theme::Haunted).max_fill);
+                    for f in fill {
+                        assert_eq!(f.kind, Kind::Candelabrum, "run {run} depth {depth}: {f:?}");
+                        assert!(matches!(f.mount, Mount::Wall(_)));
                         let focal = motif(Theme::Haunted).focal;
-                        assert!(f.light.lumens < focal.lumens * 0.5);
+                        assert!(f.light.lumens < focal.lumens);
                     }
                 }
                 // The ember deep's long lines end on torches: more than

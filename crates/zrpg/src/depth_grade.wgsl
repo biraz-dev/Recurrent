@@ -70,6 +70,16 @@ struct DepthGrade {
     // (`tint.w`) turns to the shade's hue (0: not at all). w: the most
     // light that frame shows, however much falls on it (0: no limit).
     light: vec4<f32>,
+    // The darks fall to black: x the light about which they start to (0:
+    // they do not). yzw: the colour (linear) of the light baked into a
+    // surface's vertices (their alpha above 1: a flame's glow on the stone
+    // round it), laid on the paint like any light (zero: none is).
+    ink: vec4<f32>,
+    // How far the dark frame nearest the eye (`tint.w`) reaches: darkest
+    // nearer than x, gone from y on. Each place that frames its view has
+    // its own: in the haunted halls the walls of the cell you stand in and
+    // half the next are its dark near plane. z, w: spare.
+    reach: vec4<f32>,
 }
 
 // Where on a sprite blows land, in its quad's UVs: about the chest.
@@ -94,10 +104,6 @@ fn impact(uv: vec2<f32>, force: f32, age: f32) -> vec3<f32> {
     // Only the spreading ring catches the light, not the point it starts.
     return vec3<f32>(bent, ring * force * smoothstep(0.03, 0.15, radius));
 }
-
-// The dark frame nearest the eye (`DepthGrade::tint.w`): darkest nearer
-// than x, gone from y on.
-const NEAR_FRAME: vec2<f32> = vec2<f32>(0.4, 1.15);
 
 // A 4 x 4 ordered dither: the threshold (0 to 1) of the picture's pixel at
 // `p`.
@@ -235,6 +241,13 @@ fn fragment(
     let weights = vec3<f32>(0.2126, 0.7152, 0.0722);
     if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
         out.color = apply_pbr_lighting(pbr_input);
+#ifdef VERTEX_COLORS
+        // Light baked into the surface (`ink.yzw`): it falls on the paint as
+        // any light does, so its joints stay dark, and it is stepped with
+        // the rest below.
+        let baked = max(in.color.a - 1.0, 0.0) * grade.ink.yzw;
+        out.color = vec4<f32>(out.color.rgb + pbr_input.material.base_color.rgb * baked, out.color.a);
+#endif
         // How lit this pixel is, against its own paint: albedo and baked
         // shading cancel out, so dark paint is never taken for shadow.
         let paint = max(dot(pbr_input.material.base_color.rgb, weights), 1e-3);
@@ -264,7 +277,7 @@ fn fragment(
     // never the floor you are about to step on.
     if (grade.tint.w < 1.0 || grade.light.w > 0.0) {
         let upward = smoothstep(0.3, 0.7, in.world_normal.y);
-        let framing = (1.0 - upward) * (1.0 - smoothstep(NEAR_FRAME.x, NEAR_FRAME.y, d));
+        let framing = (1.0 - upward) * (1.0 - smoothstep(grade.reach.x, grade.reach.y, d));
         let frame_luma = dot(out.color.rgb, weights);
         // How much of its light it keeps: `tint.w` of it, and however
         // much falls on it (the hand torch, a hand's breadth away) never
@@ -289,6 +302,13 @@ fn fragment(
     let td = t * (1.0 - grade.surface.w * smoothstep(0.25, 0.9, luma));
     let drained = mix(out.color.rgb, vec3<f32>(luma) * grade.tint.rgb, td * grade.params.z);
     out.color = vec4<f32>(drained * mix(1.0, grade.params.w, td), out.color.a);
+    // The darks fall to black (`ink.x`): a surface keeps l / (l + x) of its
+    // light l, so a joint in the cold fill goes to ink while the faces
+    // either side of it keep theirs, and what is lit keeps nearly all.
+    if (grade.ink.x > 0.0) {
+        let l = max(dot(out.color.rgb, weights), 0.0);
+        out.color = vec4<f32>(out.color.rgb * (l / (l + grade.ink.x)), out.color.a);
+    }
     out.color = vec4<f32>(out.color.rgb + vec3<f32>(0.7, 0.85, 1.0) * 1.6 * dream_glow, out.color.a);
     // The shockwave catches the light a little as it passes: on a creature,
     // on its paint more than on its outlines.

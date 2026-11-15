@@ -115,6 +115,13 @@ const HOOD: (f32, f32) = (0.42, 1.05);
 /// What the hooded torch spills all round: a sixth of its light, reaching
 /// the walls and the ceiling of your own cell and the next.
 const HOOD_SPILL: (f32, f32) = (500.0, 2.4);
+/// Creatures keep about a third of a place's split tone and their own
+/// colours, so warm sprites stay warm against cooled walls...
+const ACTOR: (f32, f32) = (0.35, 1.0);
+/// ...but in the haunted halls they take most of it, their colours a
+/// little drained, so a pale ghost is pale in the halls' own cold light
+/// and not a warm sticker on it.
+const HAUNTED_ACTOR: (f32, f32) = (0.9, 0.72);
 
 /// Everything about how a place looks at a distance, and how it is lit
 /// when no torch is near.
@@ -137,6 +144,14 @@ pub struct Look {
     /// tightly: the higher the exponent, the smaller the glow.
     pub sun_glow: Color,
     pub sun_glow_exponent: f32,
+    /// How creatures take the place's light ([`Look::graded_actor`]): the
+    /// share of its split tone they keep, and their albedo saturation (1
+    /// as painted).
+    pub actor: (f32, f32),
+    /// Its members (its ribs, pilasters and door frames, and the trims cut
+    /// from the same stone) are framed harder than its walls
+    /// ([`DepthGrade::frame_harder`]): the crypt's are.
+    pub frames_members: bool,
 }
 
 impl Look {
@@ -154,6 +169,8 @@ impl Look {
             key: NO_TINT,
             air: Vec4::ZERO,
             light: Vec4::ZERO,
+            ink: Vec4::ZERO,
+            reach: Vec4::ZERO,
         },
         ambient_color: crate::lighting::AMBIENT_COLOR,
         ambient_brightness: 30.0,
@@ -169,6 +186,8 @@ impl Look {
         },
         sun_glow: Color::NONE,
         sun_glow_exponent: 8.0,
+        actor: ACTOR,
+        frames_members: false,
     };
 
     /// Sunlit sandstone: the far court fades into a golden haze that glows
@@ -186,6 +205,8 @@ impl Look {
             key: NO_TINT,
             air: Vec4::ZERO,
             light: Vec4::ZERO,
+            ink: Vec4::ZERO,
+            reach: Vec4::ZERO,
         },
         // Daylight bounced from the sunlit court fills the roofed corridor:
         // there is no torch here, so the fill carries the shade.
@@ -210,6 +231,8 @@ impl Look {
         // show at eye level.
         sun_glow: Color::srgb(1.0, 0.85, 0.6),
         sun_glow_exponent: 6.0,
+        actor: ACTOR,
+        frames_members: false,
     };
 
     /// The Mindglass Sanctum: violet dusk indoors. Its crystals give most
@@ -228,6 +251,8 @@ impl Look {
             key: NO_TINT,
             air: Vec4::ZERO,
             light: Vec4::ZERO,
+            ink: Vec4::ZERO,
+            reach: Vec4::ZERO,
         },
         ambient_color: Color::srgb(0.72, 0.62, 0.98),
         ambient_brightness: 30.0,
@@ -244,6 +269,8 @@ impl Look {
         },
         sun_glow: Color::NONE,
         sun_glow_exponent: 8.0,
+        actor: ACTOR,
+        frames_members: false,
     };
 
     /// The patchwork dreams start from the sanctum's look, a little less
@@ -270,16 +297,22 @@ impl Look {
     /// fades into, and a split tone (shade for what the light barely
     /// reaches, key for what it lights). The stone stages' fills are neutral
     /// or warm-dark and their shadows neutral to warm, leaning as each kit's
-    /// own concept does; only the haunted halls are cool, since a cool fill
-    /// cools every shadow. The cold comes from the rig's accents instead
-    /// (`rig.rs`), a small share of the view. Fill levels are as before. The
-    /// haze is no thicker than it must be to hide the far plane (thicker in
-    /// the haunted halls), so a light at the end of a long line still lights
-    /// its wall, not just its flame. In the damp stages (the haunted halls,
-    /// the catacombs) it is a little paler than the unlit dark, so the far
-    /// end of an unlit hall stands off from the ribs and pilasters before
-    /// it; in the dry ones the far plane is lost in a dark of another hue
-    /// than the near shade.
+    /// own concept does; only the crypt and the haunted halls are cool,
+    /// since a cool fill cools every shadow. The cold comes from the rig's
+    /// accents instead (`rig.rs`), a small share of the view. Fill levels are
+    /// as before, but for the crypt's, nearly twice the others' (its pale
+    /// stone shows block by block between the candles), and the haunted
+    /// halls', a little brighter and inked (their darks fall toward black,
+    /// `Air::ink`). The haze is no thicker than it must be to hide the far
+    /// plane, so a light at the end of a long line still lights its wall,
+    /// not just its flame. In the damp stages (the haunted halls, the
+    /// catacombs) it is a little paler than the unlit dark, so the far end
+    /// of an unlit hall stands off from the ribs and pilasters before it (in
+    /// the haunted halls, a moonlit air the far plane is seen through); in
+    /// the dry ones the far plane is lost in a dark of another hue than the
+    /// near shade. Two stages paint their light as well: the crypt and the
+    /// haunted halls lay it in steps and frame the view in a dark near
+    /// frame (`Air::steps`, `Air::frame`).
     pub(crate) fn stage(theme: Theme) -> Look {
         struct Air {
             sky: [f32; 3],
@@ -290,28 +323,61 @@ impl Look {
             shade: [f32; 4],
             key: [f32; 4],
             drain: [f32; 3],
-            /// The hand torch's lumens.
-            hand: f32,
+            /// How much of its colour distance drains (0 to 1).
+            drained: f32,
+            /// The hand torch: its lumens and reach...
+            hand: (f32, f32),
+            /// ...and its hood: its cone, and what it spills all round.
+            hood: ((f32, f32), (f32, f32)),
             /// The light laid in steps (`depth_grade.wgsl`): how many to
             /// each halving, and the share of a step dithered into the
             /// next. `SMOOTH`: not stepped.
             steps: (f32, f32),
-            /// The hand torch's hood: its cone, and what it spills all
-            /// round.
-            hood: ((f32, f32), (f32, f32)),
-            /// How much of its light a surface right at the eye keeps
-            /// (`depth_grade.wgsl`): 1, all of it; how far what it keeps
-            /// turns to the shade's hue (0: not at all); and the most
-            /// light it shows, however much falls on it (0: no limit).
-            frame: f32,
-            frame_hue: f32,
-            frame_most: f32,
+            /// The dark frame nearest the eye (`depth_grade.wgsl`).
+            /// `NO_FRAME`: none.
+            frame: Frame,
+            /// The darks fall toward black (`DepthGradeUniform::ink`): the
+            /// light about which they start to (0: they do not)...
+            ink: f32,
+            /// ...and the light baked round the flames on its walls
+            /// (`depth::Shade`, in each vertex's alpha above 1) burns this
+            /// colour (none: none is baked).
+            baked: Option<Color>,
+            /// How its creatures take its light (`Look::actor`).
+            actor: (f32, f32),
+        }
+        /// What stands right beside you (a doorway's jambs, the pilaster
+        /// you pass, the wall at your shoulder), where a place frames its
+        /// view (`depth_grade.wgsl`):
+        struct Frame {
+            /// how much of its light it keeps (1: all of it, no frame)...
+            keep: f32,
+            /// ...how far what it keeps turns to the shade's hue (0: not
+            /// at all)...
+            hue: f32,
+            /// ...the most light it shows, however much falls on it (0: no
+            /// limit)...
+            most: f32,
+            /// ...darkest nearer the eye than the first, gone from the
+            /// second on (world units)...
+            reach: (f32, f32),
+            /// ...and whether the place's members are framed harder still
+            /// (`Look::frames_members`).
+            members: bool,
         }
         const SMOOTH: (f32, f32) = (0.0, 0.0);
         const HOODED: ((f32, f32), (f32, f32)) = (HOOD, HOOD_SPILL);
+        const NO_FRAME: Frame = Frame {
+            keep: 1.0,
+            hue: 0.0,
+            most: 0.0,
+            reach: (0.0, 0.0),
+            members: false,
+        };
         // Half the dungeon's torch: a weak, low fill under the stage's own
         // lights (`rig.rs`).
-        const HAND: f32 = 3000.0;
+        const HAND: (f32, f32) = (3000.0, 4.0);
+        const DRAINED: f32 = 0.7;
         let air = match theme {
             // Candle clusters in cold stone dark. The fill is cold, a
             // blue-violet, and nearly twice any other stage's: where no
@@ -334,17 +400,18 @@ impl Look {
                 shade: [0.8, 0.92, 1.36, 0.68],
                 key: [1.18, 1.0, 0.74, 0.5],
                 drain: [0.84, 0.9, 1.1],
-                hand: 3600.0,
-                // Its light is laid in steps, three to a halving: a
-                // candle's pool on the limestone is rings of cream, ochre
-                // and violet that meet in a dither, as painted, not a
-                // smooth bloom.
-                steps: (3.0, 0.5),
+                drained: DRAINED,
+                hand: (3600.0, 4.0),
                 // A narrow hood and next to no spill: the hand torch
                 // lights the flags ahead and what stands on them, and the
                 // jambs, pilasters and walls right beside you stay in the
                 // cold fill, a dark frame round the candlelight beyond.
                 hood: ((0.3, 0.74), (130.0, 2.0)),
+                // Its light is laid in steps, three to a halving: a
+                // candle's pool on the limestone is rings of cream, ochre
+                // and violet that meet in a dither, as painted, not a
+                // smooth bloom.
+                steps: (3.0, 0.5),
                 // What stands right beside you (a doorway's jambs, the
                 // pilaster you pass, the wall at your shoulder) keeps a
                 // half of its light, turned to the cold of the fill, and
@@ -353,10 +420,18 @@ impl Look {
                 // brightest and brownest thing in view; cut to a fifth
                 // of its light, a frame the torch missed was a black
                 // shape with no stone in it): a dark frame of stone round
-                // the candlelight you are walking toward.
-                frame: 0.6,
-                frame_hue: 0.75,
-                frame_most: 0.12,
+                // the candlelight you are walking toward, over the cell
+                // you stand in. Its members are framed harder still.
+                frame: Frame {
+                    keep: 0.6,
+                    hue: 0.75,
+                    most: 0.12,
+                    reach: (0.4, 1.15),
+                    members: true,
+                },
+                ink: 0.0,
+                baked: None,
+                actor: ACTOR,
             },
             // Teal rock and old bone: a dim fill that leans green (what
             // light there is down here has come a long way through wet
@@ -372,12 +447,14 @@ impl Look {
                 shade: [1.02, 1.0, 0.97, 0.35],
                 key: [1.15, 1.0, 0.8, 0.35],
                 drain: [0.8, 1.0, 1.08],
+                drained: DRAINED,
                 hand: HAND,
-                steps: SMOOTH,
                 hood: HOODED,
-                frame: 1.0,
-                frame_hue: 0.0,
-                frame_most: 0.0,
+                steps: SMOOTH,
+                frame: NO_FRAME,
+                ink: 0.0,
+                baked: None,
+                actor: ACTOR,
             },
             // Ochre and gold: a maroon-umber fill and red-leaning shadows,
             // as the kit's concept has them; brazier light. The haze is
@@ -392,12 +469,14 @@ impl Look {
                 shade: [1.15, 0.95, 0.85, 0.45],
                 key: [1.1, 0.97, 0.78, 0.3],
                 drain: [1.05, 0.95, 0.75],
+                drained: DRAINED,
                 hand: HAND,
-                steps: SMOOTH,
                 hood: HOODED,
-                frame: 1.0,
-                frame_hue: 0.0,
-                frame_most: 0.0,
+                steps: SMOOTH,
+                frame: NO_FRAME,
+                ink: 0.0,
+                baked: None,
+                actor: ACTOR,
             },
             // Basalt and lava: an ember-dark fill, near-neutral shadows
             // warmed a little, hot low fires.
@@ -410,30 +489,72 @@ impl Look {
                 shade: [1.08, 0.98, 0.9, 0.45],
                 key: [1.2, 0.92, 0.65, 0.4],
                 drain: [1.1, 0.8, 0.7],
+                drained: DRAINED,
                 hand: HAND,
-                steps: SMOOTH,
                 hood: HOODED,
-                frame: 1.0,
-                frame_hue: 0.0,
-                frame_most: 0.0,
+                steps: SMOOTH,
+                frame: NO_FRAME,
+                ink: 0.0,
+                baked: None,
+                actor: ACTOR,
             },
-            // Cold gothic halls: a blue fill; torches warmed from cyan so
-            // the crimson damask doesn't turn grey.
+            // Cold gothic halls by night: a violet-blue fill that shows the
+            // stone block by block in the dark between the moon's pools
+            // (the ink takes its joints to black); shadows that turn
+            // indigo, light that stays silver; a night-blue haze a shade
+            // paler than the unlit stone, the far plane. The torch in your
+            // hand burns a pale cold silver, as the moon does, so the
+            // halls' one warmth is their candles.
             Theme::Haunted => Air {
-                sky: [0.05, 0.062, 0.115],
-                density: 0.19,
-                ambient: [0.55, 0.62, 0.95],
-                brightness: 22.0,
-                torch: [0.75, 0.92, 1.0],
-                shade: [0.85, 0.95, 1.3, 0.5],
-                key: [1.0, 1.0, 1.08, 0.15],
-                drain: [0.75, 0.9, 1.1],
-                hand: HAND,
-                steps: SMOOTH,
+                sky: [0.12, 0.135, 0.2],
+                density: 0.2,
+                ambient: [0.66, 0.68, 0.84],
+                brightness: 28.0,
+                torch: [0.82, 0.9, 1.0],
+                shade: [0.92, 0.92, 1.14, 0.45],
+                key: [1.0, 1.0, 1.04, 0.15],
+                drain: [0.8, 0.86, 1.06],
+                // Distance drains less of their colour than other places':
+                // their one saturated colour, the crimson of a hanging at
+                // the far end of a hall, is still red there and not a dull
+                // brown.
+                drained: 0.45,
+                // Their rooms are wide and their fill dim: the torch in
+                // your hand throws a little further, enough to show the
+                // marble a few slabs ahead.
+                hand: (4200.0, 4.6),
                 hood: HOODED,
-                frame: 1.0,
-                frame_hue: 0.0,
-                frame_most: 0.0,
+                // Their light is laid in steps, two to a halving, dithered
+                // where two meet, so a moon pool on the marble is rings of
+                // silver, grey and indigo and a candle's on the stone rings
+                // of cream and ochre, as a painter lays them, never a
+                // smooth bloom.
+                steps: (2.0, 0.4),
+                // What stands right beside you (a pilaster you pass, the
+                // jambs of a doorway, the wall at your shoulder) is their
+                // dark near frame: it keeps this much of its light, turned
+                // this far to the shade's indigo, and shows no more than a
+                // stone in shadow does, however near the torch in your
+                // hand: a frame of stone you look past, at the light in the
+                // middle of the view. The walls of the cell you stand in
+                // and half the next are its dark near plane.
+                frame: Frame {
+                    keep: 0.65,
+                    hue: 0.45,
+                    most: 0.14,
+                    reach: (0.4, 1.5),
+                    members: false,
+                },
+                // Their darks fall toward black: a joint in the cold fill
+                // goes to ink while the faces either side of it keep about
+                // half their light, and what the moon or a candle lights
+                // keeps nearly all of it, so the values run from black to
+                // near white.
+                ink: 0.004,
+                // The light they bake round the flames on their walls
+                // burns the candles' colour; no other place bakes any.
+                baked: Some(crate::rig::CANDLE),
+                actor: HAUNTED_ACTOR,
             },
             // Slate and oak: a neutral, faintly warm fill (the kit's shadows
             // are near neutral), amber lanterns; the cold is the windows'.
@@ -446,16 +567,20 @@ impl Look {
                 shade: [1.05, 1.0, 0.94, 0.4],
                 key: [1.15, 0.98, 0.76, 0.35],
                 drain: [0.95, 0.94, 0.95],
+                drained: DRAINED,
                 hand: HAND,
-                steps: SMOOTH,
                 hood: HOODED,
-                frame: 1.0,
-                frame_hue: 0.0,
-                frame_most: 0.0,
+                steps: SMOOTH,
+                frame: NO_FRAME,
+                ink: 0.0,
+                baked: None,
+                actor: ACTOR,
             },
         };
         let d = Look::DUNGEON;
         let srgb = |c: [f32; 3]| Color::srgb(c[0], c[1], c[2]);
+        let baked = air.baked.map_or(LinearRgba::BLACK, |c| c.to_linear());
+        let frame = &air.frame;
         Look {
             sky: srgb(air.sky),
             // With a density of 0.15 or more, the haze lets under 4% through
@@ -464,12 +589,14 @@ impl Look {
                 density: air.density,
             },
             grade: DepthGradeUniform {
-                params: Vec4::new(1.2, 8.5, 0.7, 0.6),
-                tint: Vec3::from_array(air.drain).extend(air.frame),
+                params: Vec4::new(1.2, 8.5, air.drained, 0.6),
+                tint: Vec3::from_array(air.drain).extend(frame.keep),
                 shade: Vec4::from_array(air.shade),
                 key: Vec4::from_array(air.key),
                 air: Vec4::ZERO,
-                light: Vec4::new(air.steps.0, air.steps.1, air.frame_hue, air.frame_most),
+                light: Vec4::new(air.steps.0, air.steps.1, frame.hue, frame.most),
+                ink: Vec4::new(air.ink, baked.red, baked.green, baked.blue),
+                reach: Vec4::new(frame.reach.0, frame.reach.1, 0.0, 0.0),
                 ..d.grade
             },
             ambient_color: srgb(air.ambient),
@@ -484,12 +611,14 @@ impl Look {
             // their stone. The near walls are the dim frame a long view is
             // seen through, never a black one.
             hand_torch: HandTorch {
-                lumens: air.hand,
-                range: 4.0,
+                lumens: air.hand.0,
+                range: air.hand.1,
                 held_at: HELD_AT_CHEST,
                 cone: Some(air.hood.0),
                 spill: air.hood.1,
             },
+            actor: air.actor,
+            frames_members: frame.members,
             ..d
         }
     }
@@ -536,18 +665,20 @@ impl Look {
         }
     }
 
-    /// For creatures: the split tone at about a third of its strength and
-    /// colours as painted, so warm sprites stay warm against cooled walls.
+    /// For creatures: the split tone at the place's share of its strength
+    /// and their colours as saturated as it has them (`Look::actor`).
     pub fn graded_actor(&self, base: StandardMaterial) -> GradedMaterial {
         let mut look = self.clone();
-        look.grade.shade.w *= 0.35;
-        look.grade.key.w *= 0.35;
-        look.grade.surface.x = 1.0;
+        let (tone, saturation) = self.actor;
+        look.grade.shade.w *= tone;
+        look.grade.key.w *= tone;
+        look.grade.surface.x = saturation;
         // Whatever comes right up to you is seen, not framed dark, and
         // in its own colours.
         look.grade.tint.w = 1.0;
         look.grade.light.z = 0.0;
         look.grade.light.w = 0.0;
+        look.grade.ink = Vec4::ZERO;
         look.graded(base)
     }
 }
@@ -621,7 +752,11 @@ pub(crate) fn apply_look(
 pub struct DepthGradeUniform {
     /// near, far, desaturation, brightness at far.
     params: Vec4,
-    /// rgb: tint of the drained colour.
+    /// rgb: tint of the drained colour. w: how much of its light a wall or
+    /// a ceiling right at the eye keeps (1: all of it, as everywhere but
+    /// the crypt and the haunted halls): what stands beside you is a dark
+    /// frame round the view, and comes into the light over the first cell
+    /// (`reach`).
     tint: Vec4,
     /// Dissolving like a dream: x is how far gone (0 whole, 1 vanished), y
     /// the size of the pixel grid it breaks up on. A blow landing: z its
@@ -644,11 +779,22 @@ pub struct DepthGradeUniform {
     /// glow, as everywhere else; 1: its darks stay dark).
     air: Vec4,
     /// The light laid in steps: x how many it falls through as it halves
-    /// (0: smooth, as everywhere but the crypt), y the share of each step
-    /// that is dithered into the next. z: how far the dark frame nearest
-    /// the eye (`tint.w`) turns to the shade's hue. w: the most light that
-    /// frame shows (0: no limit).
+    /// (0: smooth, as everywhere but the crypt and the haunted halls), y
+    /// the share of each step that is dithered into the next. z: how far
+    /// the dark frame nearest the eye (`tint.w`) turns to the shade's hue.
+    /// w: the most light that frame shows (0: no limit).
     light: Vec4,
+    /// The darks fall to black: x is the light (linear, as lit) about which
+    /// they start to (0: they do not, as everywhere but the haunted halls);
+    /// a surface lit `x` keeps half of it, one lit far more keeps nearly
+    /// all. y, z, w: the colour (linear) of the light baked into a surface's
+    /// vertices (their alpha above 1: a flame's glow on the stone round it,
+    /// `depth::Shade`), laid on the paint like any light (zero: none is).
+    ink: Vec4,
+    /// How far the dark frame nearest the eye (`tint.w`) reaches, each
+    /// place that frames its view its own way: darkest nearer than x, gone
+    /// from y on (world units). z, w: spare.
+    reach: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -682,11 +828,12 @@ impl DepthGrade {
 
     /// A place's members (its ribs, pilasters and door frames, and the
     /// trims cut from the same stone) are framed harder than its walls,
-    /// where the place frames its view at all (`depth_grade.wgsl`; the
-    /// crypt's): the nearest of them keep half as much light again, show
-    /// no more than a wall in shadow does, and are wholly in the shade's
-    /// hue. A wall beside you is a lit surface with a carving on it; a
-    /// door frame a hand's breadth away is what you look past.
+    /// where the place frames its view at all (`depth_grade.wgsl`) and
+    /// frames them so (`Look::frames_members`: the crypt's): the nearest
+    /// of them keep half as much light again, show no more than a wall in
+    /// shadow does, and are wholly in the shade's hue. A wall beside you
+    /// is a lit surface with a carving on it; a door frame a hand's
+    /// breadth away is what you look past.
     pub fn frame_harder(&mut self) {
         if self.grade.light.w > 0.0 {
             self.grade.tint.w *= 0.8;
@@ -750,53 +897,91 @@ mod tests {
 
     #[test]
     fn the_uniform_keeps_whole_rows() {
-        assert_eq!(DepthGradeUniform::min_size().get(), 128);
+        // Ten rows of four floats: WebGL2 takes a uniform in whole rows.
+        assert_eq!(DepthGradeUniform::min_size().get(), 160);
     }
 
     #[test]
-    fn only_the_crypt_steps_its_light_and_frames_the_view() {
+    fn only_the_crypt_and_the_haunted_halls_step_their_light_and_frame_the_view() {
         // The light laid in steps and the dark frame nearest the eye are
-        // the crypt's: every other look leaves both alone (no steps, all
-        // of its light kept), so it draws as it always did.
+        // the crypt's and the haunted halls', each in its own measure; the
+        // darks that fall to black are the haunted halls' alone: every
+        // other look leaves them all alone (no steps, all of its light
+        // kept), so it draws as it always did.
         let crypt = Look::stage(Theme::Crypt).grade;
+        let haunted = Look::stage(Theme::Haunted).grade;
         assert!(
             (2.0..=4.0).contains(&crypt.light.x),
             "{} steps",
             crypt.light.x
         );
-        // The dither spans part of a step: flat bands between.
-        assert!(crypt.light.y > 0.0 && crypt.light.y < 1.0);
+        assert!(
+            (1.0..=4.0).contains(&haunted.light.x),
+            "{} steps",
+            haunted.light.x
+        );
+        for g in [crypt, haunted] {
+            // The dither spans part of a step: flat bands between.
+            assert!(g.light.y > 0.0 && g.light.y < 1.0);
+            // A dark frame that shows no more than a dim wall does, over
+            // the cell you stand in (WGSL's smoothstep wants its edges in
+            // order).
+            assert!(g.light.w > 0.0);
+            assert!(
+                0.0 < g.reach.x && g.reach.x < g.reach.y && g.reach.y <= 1.5,
+                "{:?}",
+                g.reach
+            );
+            // It is not mist (which fades toward the eye).
+            assert_eq!(g.air.y, 0.0);
+        }
         // A dark frame, but one with its stone still in it.
         assert!(
             (0.15..0.75).contains(&crypt.tint.w),
             "frame {}",
             crypt.tint.w
         );
-        // It is not mist (which fades toward the eye).
-        assert_eq!(crypt.air.y, 0.0);
+        assert!((0.3..1.0).contains(&haunted.tint.w), "{}", haunted.tint.w);
+        assert!(haunted.ink.x > 0.0 && haunted.ink.x < 0.02);
+        assert_eq!(crypt.ink, Vec4::ZERO);
         let mut others = vec![Look::DUNGEON, Look::RUINS, Look::SANCTUM, Look::DREAM];
         others.extend(
             Theme::ALL
                 .into_iter()
-                .filter(|&t| t != Theme::Crypt)
+                .filter(|&t| !matches!(t, Theme::Crypt | Theme::Haunted))
                 .map(Look::stage),
         );
         others.extend((0..crate::dream_pool::THEMES.len()).map(crate::dreamscape::theme_look));
         for look in others {
-            assert_eq!(look.grade.light.x, 0.0, "{:?} steps its light", look.sky);
-            assert_eq!(look.grade.tint.w, 1.0, "{:?} frames its view", look.sky);
-            assert_eq!(look.grade.light.z, 0.0, "{:?} tints its frame", look.sky);
-            assert_eq!(look.grade.light.w, 0.0, "{:?} limits its frame", look.sky);
+            let g = look.grade;
+            assert_eq!(g.light, Vec4::ZERO, "{:?} steps its light", look.sky);
+            assert_eq!(g.ink, Vec4::ZERO, "{:?} inks its darks", look.sky);
+            assert_eq!(g.tint.w, 1.0, "{:?} frames its view", look.sky);
+            assert!(!look.frames_members, "{:?} frames its members", look.sky);
         }
-        // Creatures and loot are never framed dark: what comes right up
-        // to you is seen.
-        let actor = Look::stage(Theme::Crypt).graded_actor(StandardMaterial::default());
-        assert_eq!(actor.extension.grade.tint.w, 1.0);
-        assert_eq!(actor.extension.grade.light.z, 0.0);
-        assert_eq!(actor.extension.grade.light.w, 0.0);
-        assert!(crypt.light.w > 0.0);
-        // Members are framed harder, where a place frames at all.
+        // Distance drains less of the haunted halls' colour than of the
+        // other stages', so their crimson holds at the end of a hall.
+        for theme in Theme::ALL {
+            let drained = Look::stage(theme).grade.params.z;
+            if theme == Theme::Haunted {
+                assert!(drained < 0.7 && drained > 0.2, "{drained}");
+            } else {
+                assert_eq!(drained, 0.7, "{theme:?}");
+            }
+        }
+        // Creatures and loot are never framed dark or inked: what comes
+        // right up to you is seen, in its own colours.
+        for theme in [Theme::Crypt, Theme::Haunted] {
+            let actor = Look::stage(theme).graded_actor(StandardMaterial::default());
+            let g = actor.extension.grade;
+            assert_eq!((g.tint.w, g.light.z, g.light.w), (1.0, 0.0, 0.0));
+            assert_eq!(g.ink, Vec4::ZERO);
+        }
+        // Members are framed harder where a place frames them so: the
+        // crypt's. The haunted halls' are framed as their walls are.
         let look = Look::stage(Theme::Crypt);
+        assert!(look.frames_members);
+        assert!(!Look::stage(Theme::Haunted).frames_members);
         let mut member = look.graded(StandardMaterial::default()).extension;
         let wall = member.frame();
         member.frame_harder();
@@ -828,6 +1013,36 @@ mod tests {
                 assert_eq!(Look::stage(theme).hand_torch.spill, other.spill);
             }
         }
+    }
+
+    #[test]
+    fn only_the_haunted_halls_bake_candlelight_and_cool_their_creatures() {
+        // The light baked round the flames on the haunted halls' walls is
+        // the candles' colour; no other look bakes any. Their creatures
+        // take most of the place's split tone, a little drained; every
+        // other place's keep about a third of it and their own colours.
+        let haunted = Look::stage(Theme::Haunted);
+        let bake = haunted.grade.ink.yzw();
+        let candle = crate::rig::CANDLE.to_linear();
+        assert!((bake - Vec3::new(candle.red, candle.green, candle.blue)).length() < 1e-6);
+        assert!(bake.x > bake.y && bake.y > bake.z, "warm: {bake:?}");
+        assert_eq!(haunted.actor, HAUNTED_ACTOR);
+        assert!(HAUNTED_ACTOR.0 > ACTOR.0 && HAUNTED_ACTOR.1 < 1.0);
+        for look in every_look() {
+            if look.sky == haunted.sky {
+                continue;
+            }
+            assert_eq!(
+                look.grade.ink.yzw(),
+                Vec3::ZERO,
+                "{:?} bakes light",
+                look.sky
+            );
+            assert_eq!(look.actor, ACTOR, "{:?}", look.sky);
+        }
+        let actor = haunted.graded_actor(StandardMaterial::default());
+        let g = actor.extension.grade;
+        assert!((g.surface.x - HAUNTED_ACTOR.1).abs() < 1e-6);
     }
 
     #[test]

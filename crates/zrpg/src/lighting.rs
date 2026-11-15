@@ -46,9 +46,11 @@ const CRYSTAL_SIZE: Vec2 = Vec2::new(rig::at::CRYSTAL_HEIGHT * 2.0 / 3.0, rig::a
 const CRYSTAL_HDR: f32 = 3.0;
 /// Window glass: the night sky, bright and cold.
 const WINDOW_HDR: f32 = 3.5;
+/// A lancet's leaded glass is drawn this many times over its picture.
+const LANCET_HDR: f32 = 3.0;
 /// A moonbeam's strength where it leaves its grate (it fades to nothing at
 /// the floor)...
-const SHAFT_STRENGTH: f32 = 0.3;
+const SHAFT_STRENGTH: f32 = 0.4;
 /// ...and how near you come before it fades out (from the first distance
 /// to the second, across the ground from its axis): standing under a beam,
 /// or beside it, it would veil the whole view.
@@ -78,6 +80,10 @@ const CANDLE_TALL: f32 = 0.62;
 const CANDLE_LOW: f32 = 0.42;
 const CANDLES_APART: f32 = 0.026;
 const CANDLE_SUNK: f32 = 0.012;
+/// A candelabrum's flames (left, middle, right): each this size against a
+/// torch's and dancing at this pace against fire's; and its glow this wide.
+const CANDELABRUM_FLAMES: [(f32, f32); 3] = [(0.62, 1.15), (0.72, 1.0), (0.52, 1.4)];
+const CANDELABRUM_HALO: f32 = 0.2;
 
 pub struct LightingPlugin;
 
@@ -498,6 +504,23 @@ pub fn window_material() -> StandardMaterial {
     }
 }
 
+/// A lancet's leaded glass (the haunted halls' windows): its own picture,
+/// moonlit panes and a few coloured ones between dark leads, unlit and
+/// drawn `LANCET_HDR` times over, so its palest glass tonemaps to
+/// near-white and its coloured panes glow deep; outside its pointed head
+/// it is cut away. Outside the fog, like a flame.
+pub fn lancet_material(image: Handle<Image>) -> StandardMaterial {
+    StandardMaterial {
+        base_color: Color::LinearRgba(LinearRgba::rgb(LANCET_HDR, LANCET_HDR, LANCET_HDR)),
+        base_color_texture: Some(image),
+        unlit: true,
+        fog_enabled: false,
+        alpha_mode: AlphaMode::Mask(0.5),
+        cull_mode: None,
+        ..default()
+    }
+}
+
 /// A moonbeam: additive, soft at both sides (its picture) and fading
 /// toward the floor (its mesh's alpha). It stays in the fog, whose dark
 /// haze takes far beams away. Each has its own, faded as you near it.
@@ -518,19 +541,46 @@ fn shaft_color(k: f32) -> Color {
     Color::LinearRgba(c.with_alpha(1.0))
 }
 
-/// Across a beam of light: nothing at either side, full in the middle.
-/// White, with the light in its alpha.
+/// Across a beam of light: nothing at either side, full in the middle, in
+/// four flat steps, with rays down it (a few texels a third brighter, where
+/// the dust is thickest) and darker gaps between them; and down it, from
+/// the grate to the floor, falling away in four steps that meet in an
+/// ordered dither (`BEAM_DOWN`): laid in bands of placed texels, as a
+/// painter lays a beam, never an airbrushed fade. White, with the light in
+/// its alpha.
 fn beam_image() -> Image {
-    let n = 32;
-    let row: Vec<u8> = (0..n)
-        .flat_map(|x| {
+    let n = 32usize;
+    let ray = |x: usize| match x {
+        8 | 9 | 20 | 21 => 1.35,
+        13 | 18 => 0.7,
+        15 | 16 => 1.15,
+        _ => 1.0,
+    };
+    let data = (0..n * n)
+        .flat_map(|i| {
+            let (x, y) = (i % n, i / n);
             let u = (x as f32 + 0.5) / n as f32;
-            let k = (1.0 - (u * 2.0 - 1.0).abs()).powf(1.5);
-            [255, 255, 255, (k * 255.0) as u8]
+            let k = (1.0 - (u * 2.0 - 1.0).abs()).powf(1.2);
+            let across = (k * 4.0).ceil() / 4.0 * smoothstep(0.0, 0.08, k) * ray(x);
+            // Down the beam: which step, dithered into the next over the
+            // last quarter of each.
+            let f = (y as f32 + 0.5) / n as f32 * BEAM_DOWN.len() as f32;
+            let (mut step, frac) = (f.floor() as usize, f.fract());
+            let threshold = (BEAM_DITHER[y % 4][x % 4] as f32 + 0.5) / 16.0;
+            if frac > 0.75 && (frac - 0.75) * 4.0 > threshold {
+                step += 1;
+            }
+            let down = BEAM_DOWN.get(step).copied().unwrap_or(0.0);
+            [255, 255, 255, (across * down * 204.0).min(255.0) as u8]
         })
         .collect();
-    rgba_image(n, 2, row.repeat(2))
+    rgba_image(n as u32, n as u32, data)
 }
+
+/// A moonbeam's light down its length, from the grate to the floor: four
+/// steps (`beam_image`), dithered where they meet by this 4 x 4 order.
+const BEAM_DOWN: [f32; 4] = [1.0, 0.68, 0.42, 0.2];
+const BEAM_DITHER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
 /// A halo of `radius` around `at`, in `color`, moving as its light does:
 /// for lights other than wall torches (whose halo follows the place's torch
@@ -760,6 +810,12 @@ fn parts(fixture: &Fixture) -> Vec<Part> {
             parts.push(halo(at - Vec3::Y * 0.03, 0.18));
             parts
         }
+        Kind::Candelabrum => {
+            let Mount::Wall(dir) = fixture.mount else {
+                return Vec::new();
+            };
+            candelabrum_parts(rig::wicks(fixture.cell, dir))
+        }
         Kind::Brazier => vec![flame(at, 1.5, 0.9, true), halo(at + Vec3::Y * 0.04, 0.28)],
         Kind::CandleRing => {
             // A flame on each candle of the ring, each at its own pace,
@@ -796,36 +852,177 @@ fn parts(fixture: &Fixture) -> Vec<Part> {
     }
 }
 
-/// A candle stub's flame is this size against a torch's.
-const STUB_FLAME: f32 = 0.3;
+/// A candelabrum's flames, one on each of its `wicks` (their feet; left,
+/// middle, right): the middle tallest, the right burnt low and quickest,
+/// each dancing at its own pace; and its glow round the middle one.
+fn candelabrum_parts(wicks: [Vec3; 3]) -> Vec<Part> {
+    let mut parts: Vec<Part> = wicks
+        .into_iter()
+        .zip(CANDELABRUM_FLAMES)
+        .enumerate()
+        .map(|(i, (foot, (size, pace)))| Part::Flame {
+            at: foot + Vec3::Y * rig::at::FLAME_BASE * size,
+            size,
+            pace,
+            crackles: i == 0,
+        })
+        .collect();
+    parts.push(Part::Halo {
+        at: wicks[1] + Vec3::Y * rig::at::FLAME_BASE * CANDELABRUM_FLAMES[1].0,
+        radius: CANDELABRUM_HALO,
+    });
+    parts
+}
 
-/// The flames of the candle stubs left burning in a stage's recesses, on
-/// their `wicks`: small wax-candle flames, each at its own pace, with no
-/// light of their own (their light on the stone is baked, `depth.rs`).
-pub fn spawn_stub_flames(
+/// The candles that burn with no light of their own
+/// (`depth::Bays::votives`): a candelabrum's flames and glow on each wall
+/// they stand on (the wall of a cell toward a side), the stone round them
+/// baked with their light (`depth::Shade`), so they cost none of the
+/// rig's lights.
+pub fn spawn_votives(
     parent: &mut ChildSpawnerCommands,
     assets: &TorchAssets,
     materials: &mut Assets<StandardMaterial>,
-    wicks: &[Vec3],
+    walls: &[(zrpg_core::GridPos, zrpg_core::Facing)],
 ) {
-    if wicks.is_empty() {
+    if walls.is_empty() {
         return;
     }
-    let material = materials.add(flame_material(&assets.flame_images, rig::WAX_CANDLE));
-    for (i, &wick) in wicks.iter().enumerate() {
-        let at = wick + Vec3::Y * rig::at::FLAME_BASE * STUB_FLAME;
+    let flame = materials.add(flame_material(&assets.flame_images, rig::CANDLE));
+    let glow = materials.add(halo_material(&assets.halo_image, rig::CANDLE));
+    for (i, &(cell, dir)) in walls.iter().enumerate() {
+        let phase = 0.9 + i as f32 * 3.7;
+        // Its glow keeps clear of its wall, as a wall fixture's does.
+        let beside = |at: Vec3| -> Walls {
+            let f = grid_dir(dir);
+            [Some((-f, 0.5 - (at - cell_center(cell)).dot(f))), None]
+        };
+        for part in candelabrum_parts(rig::wicks(cell, dir)) {
+            match part {
+                Part::Flame {
+                    at,
+                    size,
+                    pace,
+                    crackles,
+                } => {
+                    parent.spawn((
+                        Flame {
+                            foot: at - Vec3::Y * rig::at::FLAME_BASE * size,
+                            phase,
+                            size,
+                            pace,
+                            crackles,
+                        },
+                        Mesh3d(assets.flame_mesh.clone()),
+                        MeshMaterial3d(flame.clone()),
+                        Transform::from_translation(at).with_scale(Vec3::splat(size)),
+                    ));
+                }
+                Part::Halo { at, radius } => {
+                    let halo = Halo {
+                        at,
+                        radius,
+                        phase,
+                        motion: Motion::Flicker,
+                        walls: beside(at),
+                    };
+                    spawn_halo_card(parent, assets, glow.clone(), halo);
+                }
+                Part::Crystal { .. } | Part::Shaft { .. } => {}
+            }
+        }
+    }
+}
+
+/// The small flames that burn with no light of their own, so they cost
+/// none of the rig's lights (whatever light they give is baked into the
+/// stone round them, `depth.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Small {
+    /// A lamp left burning beyond one of the haunted halls' warm grates
+    /// (`depth::Recess::lamp`; the stone round the grate is baked warm,
+    /// `depth::Glow::Warm`), or at the foot of their stairs: a small flame
+    /// and its glow.
+    Lamp,
+    /// A stub of candle on a sill of their blind arcades' niches
+    /// (`depth::Bays::niche_flames`): smaller than a lamp, quicker.
+    NicheStub,
+    /// A stub of wax candle left burning in one of the crypt's burial
+    /// shelves (`depth::Recess::stubs`): smaller still, its light on the
+    /// stone round it and no glow.
+    ShelfStub,
+}
+
+impl Small {
+    /// Its flame's size against a torch's, and the radius of its glow
+    /// (none: it has none).
+    pub const fn size(self) -> (f32, Option<f32>) {
+        match self {
+            Small::Lamp => (0.55, Some(0.13)),
+            Small::NicheStub => (0.42, Some(0.1)),
+            Small::ShelfStub => (0.3, None),
+        }
+    }
+
+    /// The colour it burns: the crypt's wax pale, the haunted halls'
+    /// candles warmer.
+    fn color(self) -> Color {
+        match self {
+            Small::Lamp | Small::NicheStub => rig::CANDLE,
+            Small::ShelfStub => rig::WAX_CANDLE,
+        }
+    }
+
+    /// The `i`th one's phase and pace (each at its own).
+    fn dance(self, i: usize) -> (f32, f32) {
+        match self {
+            Small::Lamp => (1.7 + i as f32 * 2.9, 1.1),
+            Small::NicheStub => (1.7 + i as f32 * 2.9, 1.4),
+            Small::ShelfStub => (1.7 * i as f32, 0.8 + 0.07 * (i % 5) as f32),
+        }
+    }
+}
+
+/// Small flames of `kind`, with no light of their own, standing on their
+/// `feet` (the wicks they burn on).
+pub fn spawn_small_flames(
+    parent: &mut ChildSpawnerCommands,
+    assets: &TorchAssets,
+    materials: &mut Assets<StandardMaterial>,
+    feet: &[Vec3],
+    kind: Small,
+) {
+    if feet.is_empty() {
+        return;
+    }
+    let (size, halo) = kind.size();
+    let flame = materials.add(flame_material(&assets.flame_images, kind.color()));
+    let glow = halo.map(|_| materials.add(halo_material(&assets.halo_image, kind.color())));
+    for (i, &foot) in feet.iter().enumerate() {
+        let (phase, pace) = kind.dance(i);
+        let at = foot + Vec3::Y * rig::at::FLAME_BASE * size;
         parent.spawn((
             Flame {
-                foot: wick,
-                phase: 1.7 * i as f32,
-                size: STUB_FLAME,
-                pace: 0.8 + 0.07 * (i % 5) as f32,
+                foot,
+                phase,
+                size,
+                pace,
                 crackles: false,
             },
             Mesh3d(assets.flame_mesh.clone()),
-            MeshMaterial3d(material.clone()),
-            Transform::from_translation(at).with_scale(Vec3::splat(STUB_FLAME)),
+            MeshMaterial3d(flame.clone()),
+            Transform::from_translation(at).with_scale(Vec3::splat(size)),
         ));
+        if let (Some(radius), Some(glow)) = (halo, &glow) {
+            let halo = Halo {
+                at,
+                radius,
+                phase,
+                motion: Motion::Flicker,
+                walls: [None; 2],
+            };
+            spawn_halo_card(parent, assets, glow.clone(), halo);
+        }
     }
 }
 
