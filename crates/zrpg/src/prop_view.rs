@@ -83,11 +83,46 @@ pub const HUNG_GAIN: f32 = 0.7;
 /// classes keep none: they are shapes before a light.
 pub const CARD_FILL: f32 = 0.5;
 /// What is pale by nature (bone, wax, straw, sand, paper, pale cloth, the
-/// dust on a web) sits at most this many times as bright as the stone it
-/// rests on; every other piece at most 1.15 times. A piece is told apart
-/// by its shape and its own colour in the light that falls on it, never
-/// by a light of its own.
+/// dust on a web: [`PALE`], [`DUST`]) sits at most this many times as
+/// bright as the stone it rests on; every other piece at most
+/// [`PROP_MOST`] times. A piece is told apart by its shape and its own
+/// colour in the light that falls on it, never by a light of its own.
 pub const PALE_MOST: f32 = 1.3;
+pub const PROP_MOST: f32 = 1.15;
+/// The stages' pieces that are pale by nature, by name (bone, wax, straw,
+/// sand, pale cloth), held to [`PALE_MOST`] where a sheet is painted into
+/// its stone ([`INTO_STONE`]).
+pub const PALE: &[&str] = &[
+    "bone_scatter",
+    "skull_scatter",
+    "skull_pile",
+    "candles",
+    "skull_candle",
+    "bone_heap",
+    "ribcage",
+    "beast_skull",
+    "sand_drift",
+    "sand_drift_edge",
+    "straw",
+    "straw_heap",
+    "fallen_candle",
+    "dust_sheet",
+];
+/// The places whose sheet is painted into its stone when it is loaded
+/// ([`into_stone`]): the crypt's. Its lavender paint read mauve-pink
+/// against its warm-lit walls, so a bier close by was a cutout pasted on
+/// them, and its plaques and wax stood a step or more above the stone.
+/// Each piece now takes its stage's stone's hue and chroma for its own
+/// lightness (its carving and modelling stay), keeps a little of its own
+/// colour ([`OWN_COLOUR`], [`OWN_LEAN`]), and is brought down whole to
+/// its rule ([`PROP_MOST`], [`PALE_MOST`]) where it stood above it. (What
+/// stands in such a place is seated too: `props.rs`.)
+pub const INTO_STONE: &[&str] = &["crypt"];
+/// A piece painted into its stone keeps this share of its pixels' own
+/// departures from its mean colour, and its hue leans at most this far
+/// from the stone's toward its own.
+pub const OWN_COLOUR: f32 = 0.25;
+pub const OWN_LEAN: f32 = 12.0 * PI / 180.0;
 /// What is painted as dust when its sheet is loaded ([`dust`]): a
 /// cobweb. Its art is a dark violet web, its brightest threads ten times
 /// its darkest paint: lit as its wall it was a stain in the corner, and
@@ -275,8 +310,12 @@ pub struct Order {
     /// its own frame: bottom left, bottom right, top right, top left, left
     /// and right as it faces you unmirrored. For a piece that should take
     /// the shade of where it is, as the stone there does (a cobweb in the
-    /// dark of its corner).
+    /// dark of its corner, a bier at a wall's foot).
     pub shade: [f32; 4],
+    /// It stands in a strip of its own shade along its foot, as a fixed
+    /// flat does (a card that may turn only a little: a slab at a wall's
+    /// foot, whose pool of shade reaches only its middle).
+    pub strip: bool,
     /// Which arrangement it belongs to, for whoever counts them.
     pub group: u8,
 }
@@ -304,6 +343,7 @@ impl Order {
             shadow_most: SHADOW_MOST,
             ground: false,
             shade: [1.0; 4],
+            strip: false,
             group: 0,
         }
     }
@@ -585,7 +625,9 @@ fn quad_of(order: &Order, art: &PropArt, sheet: UVec2) -> Quad {
             [left, right, up(right), up(left)]
         }
     };
-    let foot = if order.form == Form::Flat && !order.hang {
+    // (A flat baked as the wall behind it is has that wall's shade at its
+    // foot already.)
+    let foot = if order.form == Form::Flat && !order.hang && order.shade == [1.0; 4] {
         FLAT_FOOT_SHADE
     } else {
         1.0
@@ -804,12 +846,13 @@ fn lay_out(orders: &[Order]) -> Layout {
                 up(shadow.tip - side * shadow.half.1),
             ]);
         }
-        if order.form == Form::Flat
+        if (order.form == Form::Flat || order.strip)
             && !order.hang
             && art.kind == Kind::Standing
             && order.style == Style::Graded
         {
-            // A fixed flat stands in a strip of its own shade.
+            // A fixed flat stands in a strip of its own shade, and so does
+            // a slab that turns only a little.
             let turn = Quat::from_rotation_y(order.home);
             let (across, front) = (turn * Vec3::X, turn * Vec3::Z);
             let half = across * art.size[0] * order.scale * STRIP_WIDTH * 0.5;
@@ -966,16 +1009,35 @@ fn rects(sheet: &PropSheet) -> Vec<(URect, bool)> {
         .collect()
 }
 
-/// A sheet's picture, with its mips: as painted, but for what is painted
-/// as dust ([`DUST`]) on the walls of its stage.
+/// A sheet's picture, with its mips ([`painted`]).
 fn sheet_image(sheet: &PropSheet) -> Image {
+    textures::prop_mipmaps(painted(sheet), &rects(sheet))
+}
+
+/// A sheet's paint as it is drawn: as painted, but for what is painted as
+/// dust ([`DUST`]) on the walls of its stage, and on a sheet painted into
+/// its stone ([`INTO_STONE`]) every other piece, into its wall's stone or
+/// (floor art) its ground's.
+fn painted(sheet: &PropSheet) -> Image {
     let mut image = textures::embedded(sheet.png);
     if let Some(stone) = stone_light(sheet.place) {
         for art in sheet.props.iter().filter(|a| DUST.contains(&a.name)) {
             dust(&mut image, art, stone * WEB_LIFT);
         }
     }
-    textures::prop_mipmaps(image, &rects(sheet))
+    if INTO_STONE.contains(&sheet.place) {
+        for art in sheet.props.iter().filter(|a| !DUST.contains(&a.name)) {
+            if let Some(stone) = stone_paint(sheet.place, art.kind == Kind::Floor) {
+                let most = if PALE.contains(&art.name) {
+                    PALE_MOST
+                } else {
+                    PROP_MOST
+                };
+                into_stone(&mut image, art, stone, most);
+            }
+        }
+    }
+    image
 }
 
 /// The stage whose props a sheet holds, if it is a stage's.
@@ -1004,6 +1066,86 @@ fn stone_light(place: &str) -> Option<f32> {
         .map(|p| Color::srgb_u8(p[0], p[1], p[2]).to_linear().luminance())
         .collect();
     Some(lights.iter().sum::<f32>() / lights.len().max(1) as f32)
+}
+
+/// The mean colour (linear) of the paint of the walls of `place`'s stage,
+/// or of its ground (`floor`), if it is a stage: what a piece painted into
+/// its stone ([`into_stone`]) takes its colour and value from (both are
+/// drawn at the same gain: the walls' for what stands, the ground's for
+/// floor art).
+fn stone_paint(place: &str, floor: bool) -> Option<Vec3> {
+    let kit = &KITS[stage_of(place)? as usize];
+    let stone = textures::embedded(kit.textures[usize::from(floor)]);
+    let paints: Vec<Vec3> = stone
+        .data
+        .as_ref()
+        .expect("decoded image has data")
+        .chunks_exact(4)
+        .filter(|p| p[3] >= 128)
+        .map(|p| {
+            let c = Color::srgb_u8(p[0], p[1], p[2]).to_linear();
+            Vec3::new(c.red, c.green, c.blue)
+        })
+        .collect();
+    Some(paints.iter().sum::<Vec3>() / paints.len().max(1) as f32)
+}
+
+/// Paint `art` in `image` into the stone it stands by ([`INTO_STONE`]):
+/// `stone` the mean colour (linear) of that stone's paint, and the piece
+/// at most `most` times as bright. In Oklab, each painted pixel keeps its
+/// own lightness (all of them brought down by one factor where the piece's
+/// mean light was more than `most` times its stone's, so its modelling
+/// stays), takes the stone's chroma for that lightness in the stone's hue
+/// (leaning at most [`OWN_LEAN`] toward its own mean's), and keeps
+/// [`OWN_COLOUR`] of its own departure from its mean colour: lit by the
+/// same light, it reads as the stone round it does, a little of its own
+/// colour in it.
+fn into_stone(image: &mut Image, art: &PropArt, stone: Vec3, most: f32) {
+    let width = image.width() as usize;
+    let data = image.data.as_mut().expect("decoded image has data");
+    let [x, y, w, h] = art.rect.map(|v| v as usize);
+    let linear = |p: &[u8]| Color::srgb_u8(p[0], p[1], p[2]).to_linear();
+    let painted: Vec<usize> = (y..y + h)
+        .flat_map(|py| (x..x + w).map(move |px| (py * width + px) * 4))
+        .filter(|&i| data[i + 3] > 0)
+        .collect();
+    let opaque: Vec<Vec3> = painted
+        .iter()
+        .filter(|&&i| data[i + 3] >= 128)
+        .map(|&i| {
+            let c = linear(&data[i..i + 3]);
+            Vec3::new(c.red, c.green, c.blue)
+        })
+        .collect();
+    if opaque.is_empty() {
+        return;
+    }
+    let mean = opaque.iter().sum::<Vec3>() / opaque.len() as f32;
+    let rgb = |v: Vec3| LinearRgba::rgb(v.x, v.y, v.z);
+    // Linear light scaled by `k` scales all three of Oklab's by its cube
+    // root.
+    let k = (most * rgb(stone).luminance() / rgb(mean).luminance().max(1e-6))
+        .min(1.0)
+        .cbrt();
+    let (host, own) = (Oklaba::from(rgb(stone)), Oklaba::from(rgb(mean)));
+    let host_hue = host.b.atan2(host.a);
+    let hue = host_hue + wrap(own.b.atan2(own.a) - host_hue).clamp(-OWN_LEAN, OWN_LEAN);
+    let per_light = host.a.hypot(host.b) / host.lightness.max(1e-6);
+    for i in painted {
+        let p = Oklaba::from(linear(&data[i..i + 3]));
+        let lightness = p.lightness * k;
+        let chroma = per_light * lightness;
+        let c = LinearRgba::from(Oklaba::new(
+            lightness,
+            chroma * hue.cos() + OWN_COLOUR * (p.a - own.a) * k,
+            chroma * hue.sin() + OWN_COLOUR * (p.b - own.b) * k,
+            1.0,
+        ));
+        let srgb = Color::linear_rgb(c.red.max(0.0), c.green.max(0.0), c.blue.max(0.0))
+            .to_srgba()
+            .to_u8_array();
+        data[i..i + 3].copy_from_slice(&srgb[..3]);
+    }
 }
 
 /// Paint `art` in `image` as dust on a web ([`DUST`]), its brightest
@@ -1713,13 +1855,17 @@ mod tests {
                 .expect("a mesh")
                 .1
         };
-        // The coffin: 0.8 wide and 0.52 high from the floor at its place,
+        // The coffin: 0.6 wide and 0.38 high from the floor at its place,
         // its foot baked dark, its top as painted.
         let flats = mesh(Paint::Cut(Class::Flat));
         let coffin: Vec<Vec3> = flats.positions[..4].iter().map(|&p| p.into()).collect();
         let at = orders[0].at;
-        assert!(coffin[0].distance(at - Vec3::X * 0.4) < 1e-6);
-        assert!(coffin[2].distance(at + Vec3::new(0.4, 0.52, 0.0)) < 1e-6);
+        assert_eq!(
+            art("crypt", "coffin").expect("the coffin").size,
+            [0.6, 0.38]
+        );
+        assert!(coffin[0].distance(at - Vec3::X * 0.3) < 1e-6);
+        assert!(coffin[2].distance(at + Vec3::new(0.3, 0.38, 0.0)) < 1e-6);
         assert_eq!(flats.colors[0][0], FLAT_FOOT_SHADE);
         assert_eq!(flats.colors[2][0], 1.0);
         // Its normals fan out: the left corner's lean left, the right
@@ -1775,6 +1921,52 @@ mod tests {
             as_painted.uvs[1],
             [(x + w) / size.x as f32, (y + h) / size.y as f32]
         );
+    }
+
+    #[test]
+    fn a_seated_piece_keeps_its_walls_shade_and_a_slab_its_strip() {
+        let at = Vec3::new(4.5, 0.0, 2.1);
+        let seat = [0.5, 0.5, 0.82, 0.82];
+        let slab = Order {
+            ground: true,
+            shade: seat,
+            strip: true,
+            ..Order::new("crypt", "coffin", Form::Card { swing: 0.2 }, at)
+        };
+        let card = Order {
+            ground: true,
+            ..Order::new(
+                "crypt",
+                "urn_plinth",
+                Form::Card { swing: 0.5 },
+                at + Vec3::X,
+            )
+        };
+        let flat = Order {
+            class: Class::Flat,
+            shade: seat,
+            ..Order::new("crypt", "grave_slab", Form::Flat, at - Vec3::X)
+        };
+        // The slab turns, but stands in a strip of its shade as a flat
+        // does; a card of its own has only its pool.
+        let layout = lay_out(&[slab.clone(), card]);
+        assert_eq!(layout.shade.positions.len(), 4);
+        assert_eq!(layout.pieces[0].quad.shade, seat);
+        assert_eq!(layout.pieces[1].quad.shade, [1.0; 4]);
+        assert!(layout.pieces.iter().all(|p| p.shade.is_some()));
+        // A flat baked as its wall is is not darkened at its foot again.
+        let art = art("crypt", "grave_slab").expect("a slab");
+        let size = sheet_size(sheet("crypt").expect("the sheet"));
+        assert_eq!(quad_of(&flat, art, size).shade, seat);
+        let plain = Order {
+            shade: [1.0; 4],
+            ..flat
+        };
+        assert_eq!(
+            quad_of(&plain, art, size).shade,
+            [FLAT_FOOT_SHADE, FLAT_FOOT_SHADE, 1.0, 1.0]
+        );
+        assert!(!Order::new("crypt", "coffin", Form::Flat, at).strip);
     }
 
     #[test]
@@ -1945,8 +2137,9 @@ mod tests {
                 "{place}: {middle} on {stone}"
             );
         }
-        // Nothing else is repainted.
-        for sheet in &SHEETS {
+        // Nothing else is repainted, but on a sheet painted into its stone
+        // (`every_piece_of_the_crypt_is_painted_into_its_stone`).
+        for sheet in SHEETS.iter().filter(|s| !INTO_STONE.contains(&s.place)) {
             let (painted, loaded) = (textures::embedded(sheet.png), sheet_image(sheet));
             for art in sheet.props.iter().filter(|a| !DUST.contains(&a.name)) {
                 assert_eq!(
@@ -1958,6 +2151,88 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn every_piece_of_the_crypt_is_painted_into_its_stone() {
+        assert_eq!(INTO_STONE, ["crypt"]);
+        // The pale list names pieces that are on the stages' sheets.
+        for name in PALE {
+            assert!(
+                SHEETS
+                    .iter()
+                    .filter(|s| stage_of(s.place).is_some())
+                    .any(|s| s.props.iter().any(|a| a.name == *name)),
+                "{name} is on no stage's sheet"
+            );
+        }
+        let place = "crypt";
+        let theme = Theme::Crypt;
+        let sheet = sheet(place).expect("the sheet");
+        let (before, after) = (textures::embedded(sheet.png), painted(sheet));
+        let rgb = |v: Vec3| LinearRgba::rgb(v.x, v.y, v.z);
+        // Each piece's mean colour (linear) and how many texels it has.
+        let mean = |image: &Image, rect: [u32; 4]| {
+            let [x, y, w, h] = rect;
+            let data = image.data.as_ref().expect("data");
+            let texels: Vec<Vec3> = (y..y + h)
+                .flat_map(|py| (x..x + w).map(move |px| ((py * image.width() + px) * 4) as usize))
+                .filter(|&i| data[i + 3] >= 128)
+                .map(|i| {
+                    let c = Color::srgb_u8(data[i], data[i + 1], data[i + 2]).to_linear();
+                    Vec3::new(c.red, c.green, c.blue)
+                })
+                .collect();
+            (
+                texels.iter().sum::<Vec3>() / texels.len() as f32,
+                texels.len(),
+            )
+        };
+        // Under the stage's torch, the hue (Oklab, degrees) and chroma of a
+        // paint.
+        let torch = Look::stage(theme).torch.to_linear();
+        let lit = |v: Vec3| {
+            let c = Oklaba::from(rgb(v * Vec3::new(torch.red, torch.green, torch.blue)));
+            (c.b.atan2(c.a).to_degrees(), c.a.hypot(c.b))
+        };
+        let mut darkened = 0;
+        for art in sheet.props.iter().filter(|a| !DUST.contains(&a.name)) {
+            let name = format!("{place}/{}", art.name);
+            let floor = art.kind == Kind::Floor;
+            let stone = stone_paint(place, floor).expect("a stage");
+            let (was, n) = mean(&before, art.rect);
+            let (now, m) = mean(&after, art.rect);
+            assert_eq!(n, m, "{name}: its outline is kept");
+            // No brighter than its rule against the stone it rests on (the
+            // pieces already darker keep their value), drawn at that
+            // stone's gain.
+            let most = if PALE.contains(&art.name) {
+                PALE_MOST
+            } else {
+                PROP_MOST
+            };
+            let ratio = rgb(now).luminance() / rgb(stone).luminance();
+            assert!(ratio <= most + 0.02, "{name}: {ratio} its stone's light");
+            let held = (rgb(was).luminance() / rgb(stone).luminance()).min(most);
+            assert!(
+                (ratio / held - 1.0).abs() < 0.04,
+                "{name}: {ratio} for {held}"
+            );
+            darkened += usize::from(rgb(now).luminance() < rgb(was).luminance() * 0.95);
+            // In its stone's hue under the stage's torch.
+            let ((hue, chroma), (stone_hue, stone_chroma)) = (lit(now), lit(stone));
+            let gap = (hue - stone_hue + 540.0).rem_euclid(360.0) - 180.0;
+            assert!(gap.abs() <= 15.0, "{name}: {hue} on {stone_hue}");
+            assert!(
+                chroma <= stone_chroma * 1.6,
+                "{name}: {chroma} on {stone_chroma}"
+            );
+        }
+        // The wax, the plaque and the slab stood above their stone.
+        assert!(darkened >= 3, "{darkened} darkened");
+        // Floor art takes its ground's stone, the rest its wall's.
+        assert_ne!(stone_paint(place, true), stone_paint(place, false));
+        assert_eq!(stone_paint("ruins", false), None);
     }
 
     #[test]

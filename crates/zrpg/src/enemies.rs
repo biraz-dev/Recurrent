@@ -1541,10 +1541,14 @@ mod tests {
             "{hanging} hanging pieces in {themes:?}; the nearest a creature's middle comes to one: \
              {nearest:.3}"
         );
-        // Every stage still hangs its dark shapes, so this never passes by
-        // hanging nothing.
+        // Every stage but the crypt, which hangs nothing (`props.rs`), still
+        // hangs its dark shapes, so this never passes by hanging nothing.
+        let hangs = |t: Theme| t != Theme::Crypt;
         assert!(
-            themes.len() == Theme::ALL.len() && hanging >= 200,
+            Theme::ALL
+                .into_iter()
+                .all(|t| themes.contains(&t) == hangs(t))
+                && hanging >= 200,
             "{hanging} in {themes:?}"
         );
     }

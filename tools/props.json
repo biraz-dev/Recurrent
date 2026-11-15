@@ -65,7 +65,7 @@
   {"place": "tombs", "name": "reed_basket", "kind": "standing", "source": "tombs-extra", "pick": [1304, 838], "size": [0.4, 0.35]},
   {"place": "tombs", "name": "hanging_lamp", "kind": "hanging", "source": "tombs-extra", "pick": [487, 340], "size": [0.33, 0.5]},
   {"place": "tombs", "name": "hanging_roots", "kind": "hanging", "source": "tombs-extra", "pick": [1009, 196], "size": [0.36, 0.55]},
-  {"place": "crypt", "name": "coffin", "kind": "standing", "source": "crypt-front", "pick": [291, 313], "size": [0.8, 0.52]},
+  {"place": "crypt", "name": "coffin", "kind": "standing", "source": "crypt-front", "pick": [291, 313], "size": [0.6, 0.38]},
   {"place": "crypt", "name": "skull_pile", "kind": "standing", "source": "crypt-front", "pick": [837, 357], "size": [0.6, 0.3]},
   {"place": "crypt", "name": "candles", "kind": "standing", "source": "crypt-front", "pick": [1308, 348], "size": [0.35, 0.34]},
   {"place": "crypt", "name": "skull_candle", "kind": "standing", "source": "crypt-front", "pick": [1356, 795], "size": [0.21, 0.26]},

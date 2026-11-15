@@ -9,7 +9,7 @@
 //! (the shortest way from the start to the stairs), not scattered:
 //!
 //! - one **signature** arrangement a floor, at one of its lights (each
-//!   stage its own: an offering by a brazier, a bier under candles, a far
+//!   stage its own: an offering by a brazier, a bier in candlelight, a far
 //!   glow of fungus, a parlour under the moon, a store under a lantern,
 //!   teeth of basalt round a lava vent), where a cell of your way, facing
 //!   the way you walk, has its chief piece in frame from a cell and a
@@ -17,12 +17,13 @@
 //!   wall: face on), and out of the first view if another light will do.
 //!   It is whole or it goes to the next light: its chief piece where the
 //!   light falls on the floor (under a cone of light, inside the cone),
-//!   nothing green within a cell of it, and its small lit piece by it
-//!   (candles, a jar by the table, a candelabra by the shaft, a seam of
-//!   lava at the columns' foot). The chief piece is drawn as the stone it
-//!   stands by is: it stands out by standing in its light, never by a
-//!   gain of its own. No piece wears a halo: one that should seem to shine
-//!   stands at a light of the rig;
+//!   nothing green within a cell of it, and its small lit piece by it,
+//!   where it has one (a jar by the table, a candelabra by the shaft, a
+//!   seam of lava at the columns' foot; the crypt's bier needs none). The
+//!   chief piece is drawn as the stone it stands by is: it stands out by
+//!   standing in its light, never by a gain of its own, and never under a
+//!   sconce it would reach ([`UNDER_HOST`]). No piece wears a halo: one
+//!   that should seem to shine stands at a light of the rig;
 //! - one lived-in **vignette** by the middle of your way: at a wall's
 //!   foot or in a corner, in the light and as near it as there is a place
 //!   for, looked at left of the middle of its view (where neither your
@@ -36,7 +37,8 @@
 //!   by side, each at least a cell and a half before the light, so they
 //!   stand against it;
 //! - one dark hanger near the **start**, between you and the first light,
-//!   where no row frames that view already;
+//!   where no row frames that view already (the crypt hangs nothing, and
+//!   has no rows);
 //! - a **find** by the floor's accent light (a grave slab by the crypt's
 //!   ghost light, a shield and a stool by the keep's cold window, fungus
 //!   and a cairn at the catacombs' crystal), well away from the
@@ -65,6 +67,12 @@
 //! a light nothing is dark, and within a cell of a flame nothing hangs.
 //! What stands in an arrangement or a row throws one shadow away from its
 //! light (`prop_view::thrown`).
+//!
+//! Where a stage's props are painted into its stone (`prop_view::INTO_STONE`:
+//! the crypt's), what stands at a wall's foot or in a corner is also seated
+//! there: baked as the wall behind it is at its foot and at its top
+//! (`Planner::seat`), a wide piece in a strip of its own shade, and its
+//! ends kept clear of the skirting of a wall beside it ([`SKIRTING_CLEAR`]).
 //!
 //! `ZRPG_PROPS=0` leaves every floor bare, for a picture of the place
 //! before its props.
@@ -134,9 +142,18 @@ pub const DECAL_LOW: f32 = 0.12;
 pub const DECAL_HIGH: f32 = 0.88;
 /// A standing piece no taller than this may stand under a sconce; a
 /// signature's chief piece no taller than [`UNDER_HOST`] under the one it
-/// is set at.
+/// is set at (a bier under its candles): a hand below the sconce's foot,
+/// so its bracket never meets the piece's top (the crypt's bier stood
+/// half a hand above it, and from along the wall the torch's handle ran
+/// into its lid).
 pub const UNDER_SCONCE: f32 = 0.37;
-pub const UNDER_HOST: f32 = 0.55;
+pub const UNDER_HOST: f32 = 0.38;
+/// Where a stage's pieces are seated (the module's head): an end of a
+/// piece at a wall's foot keeps this far from a wall beside it, clear of
+/// that wall's skirting, which stands 3.5 cm out (a candlestick laid along
+/// a wall had its end sunk into the next wall's skirting, as if seen
+/// through it).
+pub const SKIRTING_CLEAR: f32 = 0.06;
 /// No point of a floor decal lies this near a cell's middle.
 pub const FLOOR_CLEAR: f32 = 0.13;
 /// A view reaches this far, and half this wide (the frame's half-angle).
@@ -595,16 +612,17 @@ struct Find {
 /// A stage's props: its sheet, the light its signature is set at and the
 /// signature's parts (the chief piece first), what its rows are made of
 /// (on vertices, left then right, and hanging by a wall), what hangs near
-/// the start, its vignette (the chief piece first), its loose things,
-/// what the walls of its long corridors wear, what spins in the corners
-/// of its dead ends, what glows in the floor of your way, and its find.
+/// the start (if anything does), its vignette (the chief piece first), its
+/// loose things, what the walls of its long corridors wear, what spins in
+/// the corners of its dead ends, what glows in the floor of your way, and
+/// its find.
 struct Cast {
     place: &'static str,
     host: (rig::Kind, rig::Role),
     signature: &'static [Part],
     row_vertex: &'static [&'static str],
     row_side: &'static [&'static str],
-    start: Part,
+    start: Option<Part>,
     vignette: &'static [Part],
     loose: &'static [Part],
     wall: Option<Part>,
@@ -640,7 +658,7 @@ const TOMBS: Cast = Cast {
     ],
     row_vertex: &["hanging_lamp"],
     row_side: &[],
-    start: part(&["hanging_lamp"], &[Vertex]).frame(),
+    start: Some(part(&["hanging_lamp"], &[Vertex]).frame()),
     vignette: &[
         part(&["reed_basket", "broken_urn"], &[Corner, Foot]).listed(),
         part(&["leaning_urn"], &[Foot, Corner]),
@@ -656,33 +674,34 @@ const TOMBS: Cast = Cast {
     find: None,
 };
 
+/// The crypt is furnished quietly: few pieces, seated in its stone and
+/// painted into it (`prop_view::INTO_STONE`). Its rooms looked better bare
+/// than with what stood apart from the stone: a chain by the first view,
+/// near black on a lit corner (a dark sticker); unlit candles by the bier,
+/// pale spikes beside a lit sconce; a wreathed plaque on the wall, a label;
+/// a knocked-over candlestick, so low that the floor's mist veiled half of
+/// it, with a scatter of skull and flakes, a decal. Those are gone, and
+/// with the chain everything else that hangs (the rows) and the iron rings
+/// on the corridors' walls.
 const CRYPT: Cast = Cast {
     place: "crypt",
     host: (rig::Kind::Candles, rig::Role::Key),
-    // (The bier is a coffin, never a pile of skulls: skulls lie only as
-    // remains, a few on the floor.)
-    signature: &[
-        part(&["coffin"], &[Foot, Corner]),
-        part(&["candles"], &[Foot, Corner, Vertex]).needed(),
-        part(&["plaque_wreath"], &[Face]),
-        part(&["urn_plinth"], &[Corner, Foot]),
-        part(&["cobweb"], &[Web]),
-    ],
-    row_vertex: &["chain_shackle"],
-    row_side: &["chain_shackle"],
-    start: part(&["chain_shackle"], &[Hang, Vertex]).frame(),
-    // (A candlestick knocked over, not a skull dressed as one; where it is
-    // too long to lie by a light, candles burnt down.)
-    vignette: &[
-        part(&["fallen_candlestick", "candles"], &[Corner, Foot]).listed(),
-        part(&["skull_scatter"], &[FLOOR]),
-    ],
+    // A bier alone in its light, at a wall's foot (across a corner its
+    // ends would sink into both skirtings), and dust. (The bier is a
+    // coffin, never a pile of skulls: skulls lie only as remains, a few on
+    // the floor.)
+    signature: &[part(&["coffin"], &[Foot]), part(&["cobweb"], &[Web])],
+    row_vertex: &[],
+    row_side: &[],
+    start: None,
+    // An urn left at a wall's foot, standing well out of the mist.
+    vignette: &[part(&["urn_plinth"], &[Foot])],
     loose: &[
         part(&["bone_scatter"], &[FLOOR]),
         part(&["cobweb"], &[Web]),
         part(&["cracked_slab"], &[FLOOR]),
     ],
-    wall: Some(part(&["wall_ring"], &[Face])),
+    wall: None,
     web: Some(part(&["cobweb"], &[Web])),
     seam: None,
     find: Some(Find {
@@ -706,7 +725,7 @@ const CATACOMBS: Cast = Cast {
     ],
     row_vertex: &["stalagmite_tall", "stalagmite_short"],
     row_side: &["stalactite_long"],
-    start: part(&["stalactite_long"], &[Hang, Vertex]).frame(),
+    start: Some(part(&["stalactite_long"], &[Hang, Vertex]).frame()),
     vignette: &[
         part(&["cairn"], &[Corner, Foot]),
         part(&["lantern_rope"], &[Foot, Corner]).needed(),
@@ -742,7 +761,7 @@ const HAUNTED: Cast = Cast {
     ],
     row_vertex: &["candelabra"],
     row_side: &["censer"],
-    start: part(&["censer"], &[Hang, Vertex]).frame(),
+    start: Some(part(&["censer"], &[Hang, Vertex]).frame()),
     vignette: &[
         part(&["side_table_teacup"], &[Corner, Foot]),
         part(&["footprints"], &[FLOOR]),
@@ -771,7 +790,7 @@ const KEEP: Cast = Cast {
     ],
     row_vertex: &["chain_hook", "hanging_lantern"],
     row_side: &["chain_hook", "hanging_lantern"],
-    start: part(&["chain_hook"], &[Hang, Vertex]).frame(),
+    start: Some(part(&["chain_hook"], &[Hang, Vertex]).frame()),
     vignette: &[
         part(&["barrel_tankard", "stool_bowl"], &[Corner, Foot]).listed(),
         part(&["stool_bowl"], &[Foot, Corner]),
@@ -813,7 +832,7 @@ const EMBER: Cast = Cast {
     ],
     row_vertex: &["broken_columns", "stalactite_thin"],
     row_side: &["stalactite_thin"],
-    start: part(&["stalactite_thin"], &[Hang, Vertex]).frame(),
+    start: Some(part(&["stalactite_thin"], &[Hang, Vertex]).frame()),
     vignette: &[
         part(&["kettle_tripod", "pickaxe_rock"], &[Corner, Foot]).listed(),
         part(&["crust_seam_small"], &[FLOOR]).glow(KETTLE_GLOW),
@@ -1335,6 +1354,26 @@ impl Planner<'_> {
         self.taken.ferns.iter().any(|&(c, d, _)| c == q && d == dir)
     }
 
+    /// Whether this stage seats what stands at its walls' feet and in its
+    /// corners (the module's head): where its props are painted into its
+    /// stone.
+    fn seats(&self) -> bool {
+        prop_view::INTO_STONE.contains(&self.cast.place)
+    }
+
+    /// How a piece `h` tall, standing at a wall's foot or in a corner, is
+    /// baked at its corners (`prop_view::Order::shade`): where the stage
+    /// seats its pieces, as the wall behind it is at its foot and at its
+    /// top (`depth::wall_up`), so its foot sits in the same shade the stone
+    /// does where it meets the floor; elsewhere, as lit.
+    fn seat(&self, h: f32) -> [f32; 4] {
+        if !self.seats() {
+            return [1.0; 4];
+        }
+        let (foot, top) = (depth::wall_up(0.0), depth::wall_up(h));
+        [foot, foot, top, top]
+    }
+
     /// The sconce on the wall of `q` toward `dir`, if that is what its
     /// light is.
     fn sconce(&self, q: GridPos, dir: Facing) -> bool {
@@ -1477,6 +1516,7 @@ impl Planner<'_> {
                                 home,
                                 ground: !hang,
                                 class: if card { Class::Lit } else { Class::Flat },
+                                shade: if hang { [1.0; 4] } else { self.seat(h) },
                                 ..Order::new(place, name, form, up(c, base))
                             },
                             spot,
@@ -1773,6 +1813,14 @@ impl Planner<'_> {
         {
             return None;
         }
+        // Where the stage seats its pieces, its ends keep clear of the
+        // skirting of a wall beside it (turned, they only draw in).
+        let skirted =
+            |side: Facing, reach: f32| !self.walk(q + side) && reach > 0.5 - SKIRTING_CLEAR + 1e-4;
+        if self.seats() && (skirted(dir.right(), along + half) || skirted(dir.left(), half - along))
+        {
+            return None;
+        }
         let c = mid(q) + dir2(dir) * (0.5 - FOOT_OUT) + dir2(dir.right()) * along;
         let home = yaw_of(-dir2(dir));
         let swings: &[f32] = if w >= WIDE {
@@ -1791,6 +1839,11 @@ impl Planner<'_> {
                 home,
                 ground: !fixed,
                 class: if fixed { Class::Flat } else { Class::Lit },
+                shade: self.seat(h),
+                // A seated slab stands in a strip of its own shade, as a
+                // fixed flat does: its contact pool reaches only its
+                // middle.
+                strip: self.seats() && w >= WIDE,
                 ..Order::new(
                     self.cast.place,
                     name,
@@ -2569,7 +2622,9 @@ impl Planner<'_> {
         }) {
             return;
         }
-        let part = self.cast.start;
+        let Some(part) = self.cast.start else {
+            return;
+        };
         let eye = mid(start) - dir2(facing) * EYE_BACK;
         // The nearest light far enough beyond the hanger, in the same
         // view.
@@ -3985,17 +4040,12 @@ mod tests {
             hung += check(&case.name, &case.floor, &case.rig, &case.props);
         }
         assert!(hung >= 300, "{hung} hanging pieces");
+        // (That chain is gone: the crypt hangs nothing at all.)
         let (floor, seed) = lookbook_floor(11, 5, 80);
-        let theme = floor.stage.expect("a stage").theme;
-        let rig = rig::plan(&floor, seed, theme);
+        assert_eq!(floor.stage.expect("a stage").theme, Theme::Crypt);
         let props = plan_floor(&floor, seed).expect("a stage floor");
-        assert!(props.of(Role::Row).count() > 0, "{}", props.census());
-        check(
-            "run 11's crypt as the lookbook walks it",
-            &floor,
-            &rig,
-            &props,
-        );
+        assert!(!props.pieces.is_empty(), "{}", props.census());
+        assert!(!props.pieces.iter().any(Piece::hangs), "{}", props.census());
     }
 
     #[test]
@@ -4321,10 +4371,15 @@ mod tests {
             "hanging pieces: {:?}",
             Theme::ALL.map(|t| (t, hung[t as usize]))
         );
-        // Every stage still hangs its dark shapes.
+        // Every stage still hangs its dark shapes, but the crypt, which
+        // hangs nothing (`the_crypt_is_furnished_quietly`).
         for theme in Theme::ALL {
             let n = hung[theme as usize];
-            assert!(n >= 20, "{theme:?}: {n} hanging pieces");
+            if theme == Theme::Crypt {
+                assert_eq!(n, 0, "{theme:?}: {n} hanging pieces");
+            } else {
+                assert!(n >= 20, "{theme:?}: {n} hanging pieces");
+            }
         }
         // The widest that fits by a wall and on a vertex.
         const {
@@ -4656,10 +4711,7 @@ mod tests {
             }
         }
         assert_eq!(cast(Theme::Crypt).signature[0].names, ["coffin"]);
-        assert_eq!(
-            cast(Theme::Crypt).vignette[0].names,
-            ["fallen_candlestick", "candles"]
-        );
+        assert_eq!(cast(Theme::Crypt).vignette[0].names, ["urn_plinth"]);
         // Wherever a cast has a skull, it lies on the floor, as remains.
         for theme in Theme::ALL {
             let cast = cast(theme);
@@ -4668,7 +4720,7 @@ mod tests {
                 .iter()
                 .chain(cast.vignette)
                 .chain(cast.loose)
-                .chain([&cast.start])
+                .chain(&cast.start)
                 .chain(&cast.wall)
                 .chain(&cast.web)
                 .chain(&cast.seam)
@@ -5421,7 +5473,7 @@ mod tests {
                 .iter()
                 .chain(cast.vignette)
                 .chain(cast.loose)
-                .chain([&cast.start])
+                .chain(&cast.start)
                 .chain(&cast.wall)
                 .chain(&cast.web)
                 .chain(&cast.seam)
@@ -5511,14 +5563,28 @@ mod tests {
                     "{name}"
                 );
                 assert_eq!(p.order.scale, 1.0, "{name}");
-                // A cobweb, and only a cobweb, is baked as the corner of
-                // the wall it hangs in is (and it is lit as the walls are).
+                // A cobweb is baked as the corner of the wall it hangs in
+                // is (and it is lit as the walls are); where a stage seats
+                // its pieces, what stands at a wall's foot or in a corner
+                // as the wall behind it is at its foot and its top, and a
+                // slab at a wall's foot stands in a strip of its shade.
+                // Nothing else is baked.
+                let seats = prop_view::INTO_STONE.contains(&p.order.place);
+                let standing = matches!(p.spot, Spot::Foot | Spot::Corner) && !p.hangs();
                 if p.spot == Spot::Web {
                     assert_eq!(p.order.class, Class::Lit, "{name}");
                     assert_eq!(p.order.shade, web_shade(p.size.y), "{name}");
+                } else if seats && standing {
+                    let (foot, top) = (depth::wall_up(0.0), depth::wall_up(p.size.y));
+                    assert_eq!(p.order.shade, [foot, foot, top, top], "{name}");
                 } else {
                     assert_eq!(p.order.shade, [1.0; 4], "{name}");
                 }
+                assert_eq!(
+                    p.order.strip,
+                    seats && p.spot == Spot::Foot && w >= WIDE,
+                    "{name}"
+                );
             }
         }
     }
@@ -5536,6 +5602,72 @@ mod tests {
         );
         assert_eq!((br, tr), (bl, tl));
         assert!(tl < bl, "{tl} {bl}");
+    }
+
+    #[test]
+    fn the_crypt_is_furnished_quietly() {
+        // Nothing hangs in the crypt (a chain by its first view read as a
+        // dark sticker on lit stone), and of what read as laid over its
+        // stone (unlit candles, a wreathed plaque, iron rings, a candlestick
+        // half veiled by the mist, a skull with its flakes in the vignette)
+        // nothing is left but bones and a skull on the floor as remains, by
+        // its graves.
+        let gone = [
+            "chain_shackle",
+            "candles",
+            "plaque_wreath",
+            "wall_ring",
+            "fallen_candlestick",
+        ];
+        let (mut crypts, mut pieces, mut biers, mut vignettes) = (0, 0, 0, 0);
+        for case in cases().iter().filter(|c| c.theme == Theme::Crypt) {
+            crypts += 1;
+            let (map, name) = (&case.floor.map, &case.name);
+            assert!(case.props.rows.is_empty(), "{name}");
+            for p in &case.props.pieces {
+                pieces += 1;
+                assert!(!p.hangs(), "{name}: {p:?}");
+                assert!(!matches!(p.role, Role::Row | Role::Start), "{name}: {p:?}");
+                assert!(!gone.contains(&p.order.name), "{name}: {p:?}");
+                assert!(
+                    p.order.name != "skull_scatter" || p.role == Role::Find,
+                    "{name}: {p:?}"
+                );
+                biers += usize::from(p.hero);
+                if p.role == Role::Vignette {
+                    vignettes += 1;
+                    assert_eq!(p.spot, Spot::Foot, "{name}: {p:?}");
+                }
+                // What stands at a wall's foot keeps its ends clear of
+                // the skirting of a wall beside it.
+                if p.spot == Spot::Foot {
+                    let dir = p.wall.expect("a wall");
+                    let along = (p.at() - mid(p.cell)).dot(dir2(dir.right()));
+                    let half = p.size.x * 0.5;
+                    for (side, reach) in [(dir.right(), along + half), (dir.left(), half - along)] {
+                        assert!(
+                            map.is_walkable(p.cell + side) || reach <= 0.5 - SKIRTING_CLEAR + 1e-4,
+                            "{name}: {p:?} reaches the skirting"
+                        );
+                    }
+                }
+            }
+        }
+        println!("{crypts} crypt floors: {pieces} pieces, {biers} biers, {vignettes} vignettes");
+        assert!(biers * 10 >= crypts * 8, "{biers} biers on {crypts} floors");
+        assert!(
+            vignettes * 2 >= crypts,
+            "{vignettes} vignettes on {crypts} floors"
+        );
+        // A chief piece stays a hand below the foot of a sconce it stands
+        // under, and the bier, a sarcophagus of a man's size, fits there.
+        const { assert!(UNDER_HOST + 0.04 <= level::SCONCE_BOTTOM + 1e-6) };
+        let bier = prop_view::art("crypt", "coffin").expect("the bier");
+        assert!(
+            bier.size[1] <= UNDER_HOST && bier.size[0] >= WIDE,
+            "{:?}",
+            bier.size
+        );
     }
 
     #[test]
