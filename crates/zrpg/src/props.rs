@@ -173,6 +173,13 @@ pub const HERO_BEST_LEFT: f32 = -15.0 * PI / 180.0;
 /// face (the angle between the line to it and its wall, plus its turn):
 /// no sliver.
 pub const HERO_TURNED: f32 = 28.0 * PI / 180.0;
+/// Where a stage seats its pieces (the module's head), a wide one at a
+/// wall's foot shows at least this much of its face from your way: a
+/// seated slab is a box painted face on, and seen at 28 degrees (its 12
+/// degree turn and 16 of the view's) the crypt's bier was a flat card at a
+/// slant, its lid sheared into the wall. (It is seen from your way on
+/// fewer floors so: 12 of the 80 test floors, from 16 or more.)
+pub const SEATED_WIDE_TURNED: f32 = 40.0 * PI / 180.0;
 /// What stands with it keeps left of this bearing, where your blade does
 /// not cover it (the blade covers the lower right of the frame, near or
 /// far).
@@ -2193,14 +2200,20 @@ impl Planner<'_> {
 
     /// Whether a piece at a wall's foot shows as a sliver from your way:
     /// from a cell of it within two cells, looking any way (you may turn
-    /// back), in view and turned less than [`HERO_TURNED`] toward the eye.
-    /// A wide piece never stands where it would: walking along its wall you
-    /// would see a slab end on.
+    /// back), in view and turned less than [`HERO_TURNED`] toward the eye
+    /// ([`SEATED_WIDE_TURNED`] where the stage seats its pieces). A wide
+    /// piece never stands where it would: walking along its wall you would
+    /// see a slab end on.
     fn sliver_from_way(&self, cand: &Cand) -> bool {
+        let least = if self.seats() {
+            SEATED_WIDE_TURNED
+        } else {
+            HERO_TURNED
+        };
         self.path.iter().any(|&cell| {
             chebyshev(cell, cand.cell) <= 2
                 && Facing::ALL.into_iter().any(|facing| {
-                    Self::turned(cand, cell, facing) < HERO_TURNED
+                    Self::turned(cand, cell, facing) < least
                         && self.shows(cell, facing, cand.at()).is_some()
                 })
         })
@@ -5222,7 +5235,10 @@ mod tests {
         // stages' chief pieces: its light is rings over its rooms' middles
         // and ledges that end its long views, too low for a bier to stand
         // under, so it stands face on to your way only where a room's far
-        // wall is lit. It has its own measure; the other stages keep theirs.
+        // wall is lit; and, a seated slab, it is seen only nearly face on
+        // (`SEATED_WIDE_TURNED`: seen along its wall, most of the biers
+        // seen were flat cards at a slant). It has its own measure; the
+        // other stages keep theirs.
         let crypt = by_theme[Theme::Crypt as usize][1];
         let crypt_n = n / Theme::ALL.len();
         assert!(
@@ -5232,7 +5248,7 @@ mod tests {
             n - crypt_n
         );
         assert!(
-            share(crypt, crypt_n) >= 0.2,
+            share(crypt, crypt_n) >= 0.14,
             "the crypt's biers seen: {crypt} of {crypt_n}"
         );
         assert!(share(whole, signed) >= 0.8, "whole: {whole} of {signed}");
@@ -5472,8 +5488,15 @@ mod tests {
                     let eye = mid(cell) - dir2(facing) * EYE_BACK;
                     let ray = (p.at() - eye).normalize();
                     let turned = (ray.dot(wall).abs().asin() + p.swing()).min(FRAC_PI_2);
+                    // A seated slab (the crypt's bier) shows more of its
+                    // face still.
+                    let least = if prop_view::INTO_STONE.contains(&p.order.place) {
+                        SEATED_WIDE_TURNED
+                    } else {
+                        HERO_TURNED
+                    };
                     assert!(
-                        turned >= HERO_TURNED - 1e-4,
+                        turned >= least - 1e-4,
                         "{}: {p:?} is a sliver from {cell:?} looking {facing:?}",
                         case.name
                     );
