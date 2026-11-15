@@ -46,9 +46,11 @@ const CRYSTAL_SIZE: Vec2 = Vec2::new(rig::at::CRYSTAL_HEIGHT * 2.0 / 3.0, rig::a
 const CRYSTAL_HDR: f32 = 3.0;
 /// Window glass: the night sky, bright and cold.
 const WINDOW_HDR: f32 = 3.5;
+/// A lancet's leaded glass is drawn this many times over its picture.
+const LANCET_HDR: f32 = 3.0;
 /// A moonbeam's strength where it leaves its grate (it fades to nothing at
 /// the floor)...
-const SHAFT_STRENGTH: f32 = 0.3;
+const SHAFT_STRENGTH: f32 = 0.4;
 /// ...and how near you come before it fades out (from the first distance
 /// to the second, across the ground from its axis): standing under a beam,
 /// or beside it, it would veil the whole view.
@@ -76,6 +78,10 @@ const CANDLE_TALL: f32 = 0.62;
 const CANDLE_LOW: f32 = 0.42;
 const CANDLES_APART: f32 = 0.026;
 const CANDLE_SUNK: f32 = 0.012;
+/// A lamp beyond a warm grate: its flame this size against a torch's, and
+/// its glow this wide.
+const LAMP_FLAME: f32 = 0.55;
+const LAMP_HALO: f32 = 0.13;
 
 pub struct LightingPlugin;
 
@@ -465,6 +471,23 @@ pub fn window_material() -> StandardMaterial {
     }
 }
 
+/// A lancet's leaded glass (the haunted halls' windows): its own picture,
+/// moonlit panes and a few coloured ones between dark leads, unlit and
+/// drawn `LANCET_HDR` times over, so its palest glass tonemaps to
+/// near-white and its coloured panes glow deep; outside its pointed head
+/// it is cut away. Outside the fog, like a flame.
+pub fn lancet_material(image: Handle<Image>) -> StandardMaterial {
+    StandardMaterial {
+        base_color: Color::LinearRgba(LinearRgba::rgb(LANCET_HDR, LANCET_HDR, LANCET_HDR)),
+        base_color_texture: Some(image),
+        unlit: true,
+        fog_enabled: false,
+        alpha_mode: AlphaMode::Mask(0.5),
+        cull_mode: None,
+        ..default()
+    }
+}
+
 /// A moonbeam: additive, soft at both sides (its picture) and fading
 /// toward the floor (its mesh's alpha). It stays in the fog, whose dark
 /// haze takes far beams away. Each has its own, faded as you near it.
@@ -485,15 +508,19 @@ fn shaft_color(k: f32) -> Color {
     Color::LinearRgba(c.with_alpha(1.0))
 }
 
-/// Across a beam of light: nothing at either side, full in the middle.
-/// White, with the light in its alpha.
+/// Across a beam of light: nothing at either side, full in the middle, in
+/// four flat steps (as a painter lays a beam: bands, not a blur), with two
+/// brighter rays down it where the dust is thickest. White, with the light
+/// in its alpha.
 fn beam_image() -> Image {
     let n = 32;
     let row: Vec<u8> = (0..n)
         .flat_map(|x| {
             let u = (x as f32 + 0.5) / n as f32;
-            let k = (1.0 - (u * 2.0 - 1.0).abs()).powf(1.5);
-            [255, 255, 255, (k * 255.0) as u8]
+            let k = (1.0 - (u * 2.0 - 1.0).abs()).powf(1.2);
+            let stepped = (k * 4.0).ceil() / 4.0 * smoothstep(0.0, 0.08, k);
+            let ray = if x == 11 || x == 19 { 1.25 } else { 1.0 };
+            [255, 255, 255, (stepped * ray * 204.0).min(255.0) as u8]
         })
         .collect();
     rgba_image(n, 2, row.repeat(2))
@@ -708,6 +735,48 @@ fn parts(fixture: &Fixture) -> Vec<Part> {
         Kind::MoonGrate => vec![Part::Shaft {
             at: cell_center(fixture.cell),
         }],
+    }
+}
+
+/// The lamps left burning beyond the haunted halls' warm grates
+/// (`depth::Recess::lamp`, each the foot of its flame): a small flame and
+/// its glow behind the bars, with no light of their own (the stone round
+/// the grate is baked warm, `depth::Glow::Warm`), so they cost none of the
+/// rig's lights.
+pub fn spawn_lamps(
+    parent: &mut ChildSpawnerCommands,
+    assets: &TorchAssets,
+    materials: &mut Assets<StandardMaterial>,
+    feet: &[Vec3],
+) {
+    if feet.is_empty() {
+        return;
+    }
+    let flame = materials.add(flame_material(&assets.flame_images, rig::CANDLE));
+    let glow = materials.add(halo_material(&assets.halo_image, rig::CANDLE));
+    for (i, &foot) in feet.iter().enumerate() {
+        let phase = 1.7 + i as f32 * 2.9;
+        let at = foot + Vec3::Y * rig::at::FLAME_BASE * LAMP_FLAME;
+        parent.spawn((
+            Flame {
+                foot,
+                phase,
+                size: LAMP_FLAME,
+                pace: 1.1,
+                crackles: false,
+            },
+            Mesh3d(assets.flame_mesh.clone()),
+            MeshMaterial3d(flame.clone()),
+            Transform::from_translation(at).with_scale(Vec3::splat(LAMP_FLAME)),
+        ));
+        let halo = Halo {
+            at,
+            radius: LAMP_HALO,
+            phase,
+            motion: Motion::Flicker,
+            walls: [None; 2],
+        };
+        spawn_halo_card(parent, assets, glow.clone(), halo);
     }
 }
 

@@ -21,8 +21,10 @@
 //! - **Recesses** are set into a few whole stretches of wall: niches (some
 //!   lit warm from within, as by a lamp left burning), burial shelves,
 //!   barred grates (some with a faint cold light behind the bars, as if
-//!   there were space beyond), fissures with embers just inside the rock.
-//!   What glows also tints the stone round it and the floor at its foot.
+//!   there were space beyond; in the haunted halls some warm, a lamp still
+//!   burning in a room beyond), fissures with embers just inside the rock.
+//!   What glows also tints the stone round it and the floor at its foot;
+//!   so does a haunted hall's lancet the stone round it.
 //! - **Baked shade** ([`Shade`]): the floor, ceiling and walls of a stage
 //!   are cut finer than a quad a cell, and every vertex is darkened where
 //!   surfaces meet (wall feet, room corners, the ceiling's edge, behind
@@ -121,6 +123,7 @@ const SALT_HUE: u64 = 131;
 const SALT_GRIME: u64 = 132;
 const SALT_GRIME_EDGE: u64 = 138;
 const SALT_DAMP: u64 = 150;
+const SALT_RECESS_WARM: u64 = 170;
 
 /// Which of a stage's surfaces its ribs, pilasters and posts are cut from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -231,6 +234,15 @@ struct Style {
     recess_size: [f32; 4],
     /// The share of recesses that glow, and how.
     glow: (f32, Glow),
+    /// Of the recesses that glow, the share that glow warm instead, as from
+    /// a lamp left burning beyond them (the haunted halls' grates: some give
+    /// on the night, some on a lit room).
+    warm: f32,
+    /// How strongly the stone round a lancet (the haunted halls' windows,
+    /// `rig::at::LANCET_WIDTH` and the rest) is baked with its cold light,
+    /// as the dust in the air before the glass glows (0: not at all; the
+    /// stage's windows are then not lancets).
+    lancet_spill: f32,
     /// How much of some walls' feet is grimed (the share of faces), and its
     /// tint.
     grime: (f32, [f32; 3]),
@@ -301,6 +313,8 @@ fn style(theme: Theme) -> Style {
             recesses: 5,
             recess_size: [0.34, 0.26, 0.52, 0.24],
             glow: (0.0, Glow::None),
+            warm: 0.0,
+            lancet_spill: 0.0,
             grime: (0.45, [0.78, 0.9, 0.74]),
             damp: 0.0,
             ceiling: 0.6,
@@ -319,6 +333,8 @@ fn style(theme: Theme) -> Style {
             recesses: 5,
             recess_size: [0.3, 0.22, 0.46, 0.22],
             glow: (0.0, Glow::None),
+            warm: 0.0,
+            lancet_spill: 0.0,
             grime: (0.5, [0.7, 0.82, 0.84]),
             damp: 0.16,
             ceiling: 0.6,
@@ -340,6 +356,8 @@ fn style(theme: Theme) -> Style {
             recesses: 6,
             recess_size: [0.17, 0.3, 0.74, 0.2],
             glow: (0.5, Glow::Warm),
+            warm: 0.0,
+            lancet_spill: 0.0,
             grime: (0.35, [0.86, 0.76, 0.62]),
             damp: 0.0,
             ceiling: 0.6,
@@ -361,12 +379,15 @@ fn style(theme: Theme) -> Style {
             recesses: MAX_RECESSES,
             recess_size: [0.11, 0.06, 0.78, 0.05],
             glow: (1.0, Glow::Ember),
+            warm: 0.0,
+            lancet_spill: 0.0,
             grime: (0.5, [0.62, 0.56, 0.55]),
             damp: 0.0,
             ceiling: 0.6,
         },
         // Silver-blue ashlar: pointed ribs on tall pilasters, barred
-        // grates with the night beyond; damp flags.
+        // grates with the night beyond or a lamp-lit room, the stone round
+        // the lancets lit by them; damp flags.
         Theme::Haunted => Style {
             form: Form::Pointed,
             surface: Surface::Trim,
@@ -379,7 +400,11 @@ fn style(theme: Theme) -> Style {
             recess: RecessKind::Grate,
             recesses: 5,
             recess_size: [0.17, 0.36, 0.8, 0.16],
-            glow: (0.6, Glow::Cold),
+            // Most grates glow; of those, half give on the moonlit night,
+            // half on a room where a lamp still burns.
+            glow: (0.75, Glow::Cold),
+            warm: 0.5,
+            lancet_spill: 1.0,
             grime: (0.4, [0.7, 0.78, 0.92]),
             damp: 0.12,
             ceiling: 0.6,
@@ -398,6 +423,8 @@ fn style(theme: Theme) -> Style {
             recesses: 5,
             recess_size: [0.2, 0.42, 0.78, 0.16],
             glow: (0.5, Glow::Cold),
+            warm: 0.0,
+            lancet_spill: 0.0,
             grime: (0.4, [0.76, 0.86, 0.68]),
             damp: 0.0,
             // Its planks are its best surface.
@@ -469,6 +496,19 @@ impl Recess {
     /// could stand in it.
     pub fn shelf(&self) -> Vec3 {
         cell_center(self.cell) + grid_dir(self.dir) * (0.5 + self.depth * 0.5) + Vec3::Y * self.sill
+    }
+
+    /// A barred grate with a warm glow gives on a room where a lamp still
+    /// burns: where its flame stands (its foot), low behind the bars and
+    /// off to one side. `None` for any other recess.
+    pub fn lamp(&self) -> Option<Vec3> {
+        (self.kind == RecessKind::Grate && self.glow == Glow::Warm).then(|| {
+            let (f, r) = (grid_dir(self.dir), grid_dir(self.dir.right()));
+            cell_center(self.cell)
+                + f * (0.5 + self.depth * 0.7)
+                + r * self.half * 0.35
+                + Vec3::Y * (self.sill + 0.02)
+        })
     }
 }
 
@@ -962,7 +1002,11 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
         }
         let lit = seen && style.glow.0 > 0.0;
         let glow = if lit || roll(seed, cell, SALT_RECESS_LIT + dir as u64) < style.glow.0 {
-            style.glow.1
+            if roll(seed, cell, SALT_RECESS_WARM + dir as u64) < style.warm {
+                Glow::Warm
+            } else {
+                style.glow.1
+            }
         } else {
             Glow::None
         };
@@ -1701,6 +1745,11 @@ const GRIME_TOP: (f32, f32) = (0.12, 0.42);
 /// A damp patch: how dark at its heart, and its radius (least and most).
 const DAMP_DARK: f32 = 0.6;
 const DAMP_RADIUS: (f32, f32) = (0.24, 0.4);
+/// A lancet's cold light on the stone round it (a tint over the baked
+/// light, at its strongest, `Style::lancet_spill` times), and how far it
+/// reaches from the glass.
+const LANCET_SPILL: [f32; 3] = [0.3, 0.5, 1.0];
+const LANCET_REACH: f32 = 0.3;
 
 /// Soot above a flame: all the way up from `from`, within `radius` across
 /// the ground of `at`.
@@ -1723,6 +1772,9 @@ pub(crate) struct Shade<'a> {
     damp: Vec<(Vec3, f32)>,
     /// The cells a lantern hangs in: their ceilings are coffered.
     coffers: Vec<GridPos>,
+    /// The walls a lancet is set in (where the stage bakes their light on
+    /// the stone round them, `Style::lancet_spill`).
+    lancets: Vec<(GridPos, Facing)>,
 }
 
 impl<'a> Shade<'a> {
@@ -1771,6 +1823,14 @@ impl<'a> Shade<'a> {
             .filter(|f| f.kind == Kind::CeilingLantern)
             .map(|f| f.cell)
             .collect();
+        let lancets = rig
+            .iter()
+            .filter(|_| style.lancet_spill > 0.0)
+            .filter_map(|f| match (f.kind, f.mount) {
+                (Kind::ColdWindow, Mount::Wall(dir)) => Some((f.cell, dir)),
+                _ => None,
+            })
+            .collect();
         Some(Shade {
             map,
             bays,
@@ -1779,6 +1839,7 @@ impl<'a> Shade<'a> {
             soot,
             damp,
             coffers,
+            lancets,
         })
     }
 
@@ -2104,6 +2165,16 @@ impl<'a> Shade<'a> {
         let left = cell_center(p) + f * 0.5 - r * 0.5;
         let ends = wall_ends(self.map, p, dir);
         let recess = self.bays.recess(p, dir);
+        // A lancet in this wall: its glass, as (half its width, its foot,
+        // its head).
+        let lancet = self.lancets.contains(&(p, dir)).then(|| {
+            let (w, h, mid) = (
+                rig::at::LANCET_WIDTH,
+                rig::at::LANCET_HEIGHT,
+                rig::at::LANCET_MIDDLE,
+            );
+            (w * 0.5, mid - h * 0.5, mid + h * 0.5)
+        });
         let sooty = self
             .soot
             .iter()
@@ -2182,6 +2253,20 @@ impl<'a> Shade<'a> {
                 };
                 x.glow.spill() * k * (1.0 - smoothstep(0.0, 1.0, d))
             });
+            // The cold light of a lancet on the stone round it, strongest
+            // about its head.
+            let spill = spill
+                + lancet.map_or(Vec3::ZERO, |(half, foot, head)| {
+                    let across = ((u - 0.5).abs() - half).max(0.0) / LANCET_REACH;
+                    let below = (foot - y).max(0.0) / LANCET_REACH;
+                    let above = (y - head).max(0.0) / LANCET_REACH;
+                    let d = Vec2::new(across, below.max(above)).length();
+                    let k = 0.55 + 0.45 * smoothstep(foot, head, y);
+                    Vec3::from(LANCET_SPILL)
+                        * self.style.lancet_spill
+                        * k
+                        * (1.0 - smoothstep(0.0, 1.0, d))
+                });
             (drift * tint * light * (Vec3::ONE + spill))
                 .min(Vec3::splat(BAKE_MOST))
                 .extend(1.0)
@@ -2199,6 +2284,16 @@ impl<'a> Shade<'a> {
         if let Some(x) = recess {
             across.extend([0.5 - x.half, 0.5 + x.half]);
             up.extend([x.sill, x.head]);
+        }
+        // Round a lancet, enough cuts for its glow to have a shape.
+        if let Some((half, foot, head)) = lancet {
+            across.extend([
+                0.5 - half - LANCET_REACH * 0.5,
+                0.5 - half,
+                0.5 + half,
+                0.5 + half + LANCET_REACH * 0.5,
+            ]);
+            up.extend([foot - LANCET_REACH * 0.5, foot, head]);
         }
         // Cuts too close together merge; a recess's own edges are kept
         // exactly (its sides across, its sill and head up), so the hole in
@@ -2397,13 +2492,20 @@ mod tests {
                 let (lo, hi) = around(Vec3::splat(rig::at::VENT_SIZE * 0.5));
                 (lo.with_y(0.0), hi.with_y(0.1))
             }
+            // A slit and its sill and lintel, or a haunted hall's lancet
+            // and its sill: whichever reaches further.
             Kind::ColdWindow => {
-                let half = rig::at::WINDOW_WIDTH * 0.5 + 0.04;
+                use rig::at::{
+                    LANCET_HEIGHT, LANCET_MIDDLE, LANCET_WIDTH, WINDOW_HEIGHT, WINDOW_MIDDLE,
+                    WINDOW_WIDTH,
+                };
+                let half = WINDOW_WIDTH.max(LANCET_WIDTH) * 0.5 + 0.04;
                 let (lo, hi) = around(Vec3::splat(half));
-                (
-                    lo.with_y(at.y - rig::at::WINDOW_HEIGHT * 0.5 - 0.04),
-                    hi.with_y(at.y + rig::at::WINDOW_HEIGHT * 0.5 + 0.04),
-                )
+                let foot =
+                    (WINDOW_MIDDLE - WINDOW_HEIGHT * 0.5).min(LANCET_MIDDLE - LANCET_HEIGHT * 0.5);
+                let head =
+                    (WINDOW_MIDDLE + WINDOW_HEIGHT * 0.5).max(LANCET_MIDDLE + LANCET_HEIGHT * 0.5);
+                (lo.with_y(foot - 0.04), hi.with_y(head + 0.04))
             }
             Kind::GhostLight => around(Vec3::splat(0.1)),
             Kind::Crystal => {
@@ -2779,6 +2881,65 @@ mod tests {
     }
 
     #[test]
+    fn the_haunted_halls_grates_hold_lamps_and_their_lancets_light_the_stone() {
+        // Only the haunted halls have grates that glow warm, and lancets
+        // whose light is baked on the stone round them.
+        for theme in Theme::ALL {
+            let s = style(theme);
+            assert_eq!(s.warm > 0.0, theme == Theme::Haunted, "{theme:?}");
+            assert_eq!(s.lancet_spill > 0.0, theme == Theme::Haunted, "{theme:?}");
+        }
+        let (mut warm, mut cold, mut lit) = (0, 0, 0);
+        for case in cases().filter(|c| c.theme == Theme::Haunted) {
+            for r in &case.bays.recesses {
+                match (r.glow, r.lamp()) {
+                    // A warm grate's lamp stands behind its bars, on its
+                    // sill, inside its opening.
+                    (Glow::Warm, Some(foot)) => {
+                        warm += 1;
+                        let (f, side) = (grid_dir(r.dir), grid_dir(r.dir.right()));
+                        let face = cell_center(r.cell) + f * 0.5;
+                        let deep = (foot - face).dot(f);
+                        assert!(deep > BAR_SET && deep < r.depth, "{}: {r:?}", case.name());
+                        assert!((foot - face).dot(side).abs() < r.half);
+                        assert!(foot.y > r.sill && foot.y < r.head, "{}", case.name());
+                    }
+                    (Glow::Warm, None) => panic!("{}: a warm grate, no lamp", case.name()),
+                    (_, Some(_)) => panic!("{}: a lamp in {r:?}", case.name()),
+                    (glow, None) => cold += usize::from(glow == Glow::Cold),
+                }
+            }
+            // The wall a lancet is set in is baked bluer than it would be
+            // without it.
+            let Some(window) = case
+                .rig
+                .iter()
+                .find(|f| f.kind == Kind::ColdWindow && matches!(f.mount, Mount::Wall(_)))
+            else {
+                continue;
+            };
+            let Mount::Wall(dir) = window.mount else {
+                unreachable!()
+            };
+            let blue = |rig: &[Fixture]| {
+                let shade = Shade::new(&case.floor.map, &case.bays, case.seed, rig).unwrap();
+                let mut wall = QuadBuilder::default();
+                shade.wall(&mut wall, window.cell, dir);
+                wall.colors
+                    .iter()
+                    .map(|c| c[2] - c[0])
+                    .fold(f32::MIN, f32::max)
+            };
+            let without: Vec<Fixture> = case.rig.iter().filter(|f| *f != window).copied().collect();
+            let (with, bare) = (blue(&case.rig), blue(&without));
+            assert!(with > bare + 0.2, "{}: {with} against {bare}", case.name());
+            lit += 1;
+        }
+        assert!(warm > 0 && cold > 0, "{warm} warm and {cold} cold grates");
+        assert!(lit > 0, "no lancet on any haunted floor");
+    }
+
+    #[test]
     fn recesses_are_few_and_on_plain_whole_walls() {
         let mut glowing: HashMap<Theme, usize> = HashMap::new();
         let (mut total, mut views) = (0, 0);
@@ -2805,7 +2966,10 @@ mod tests {
                 assert!(r.sill > 0.0 && r.head < HEAD_ROOM && r.sill < r.head);
                 assert!(!case.bays.wall_clear(r.cell, r.dir, 0.0, 0.0));
                 if r.glow != Glow::None {
-                    assert_eq!(r.glow, style.glow.1);
+                    // The stage's own glow, or a warm one where it has a
+                    // warm share (the haunted halls' lamp-lit grates).
+                    let warm = style.warm > 0.0 && r.glow == Glow::Warm;
+                    assert!(r.glow == style.glow.1 || warm, "{}: {r:?}", case.name());
                     *glowing.entry(case.theme).or_default() += 1;
                 }
                 // One that ends a long straight view glows, where the

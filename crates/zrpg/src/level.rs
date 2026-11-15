@@ -128,6 +128,9 @@ pub struct Dressing {
     /// Carved panels only on a whole stretch of wall (both trim ends flush),
     /// never where a torch might hang, and without vines over them.
     panels_mid_wall: bool,
+    /// Windows are lancets of leaded glass (the haunted halls'), drawn by
+    /// their own picture, not a plain slit crossed by mullions.
+    lancets: bool,
 }
 
 impl Dressing {
@@ -142,6 +145,7 @@ impl Dressing {
         torch: TORCH,
         inset: 0.0,
         panels_mid_wall: false,
+        lancets: false,
     };
 
     /// A stage's mix, for its painted kit: carved stands for the kit's
@@ -158,6 +162,7 @@ impl Dressing {
             torch,
             inset,
             panels_mid_wall: true,
+            lancets: false,
         };
         match theme {
             // Damp burial vaults: frieze panels, ferns and vines.
@@ -172,8 +177,14 @@ impl Dressing {
             Theme::Tombs => kit(0.3, 0.08, 0.15, 0.03, 0.02, 0.16),
             // Hot, cracked depths: bare, many fires.
             Theme::EmberDeep => kit(0.12, 0.15, 0.0, 0.0, 0.0, 0.18),
-            // Cold gothic halls, not a jungle.
-            Theme::Haunted => kit(0.25, 0.1, 0.25, 0.15, 0.08, 0.06),
+            // Cold gothic halls, swept and still: crimson damask hung on
+            // the walls and laid as rugs, a blind arcade here and there,
+            // lancet windows, and nothing green (red cloth is the one
+            // colour).
+            Theme::Haunted => Dressing {
+                lancets: true,
+                ..kit(0.3, 0.12, 0.3, 0.0, 0.0, 0.06)
+            },
             // A buried fortress: iron-banded oak, torches on the walls.
             Theme::FallenKeep => kit(0.2, 0.15, 0.15, 0.1, 0.04, 0.15),
         }
@@ -299,22 +310,27 @@ const STYLES: [SkinStyle; 6] = [
         ground_glow: 0.5,
         foliage: Color::WHITE,
     },
-    // Haunted: silver-blue ashlar, grid tiles polished enough that the
-    // moonlight pools streak across them, gothic tracery, crimson damask
-    // panels.
+    // Haunted: silver-blue ashlar, marble slabs polished enough that the
+    // moonlight pools streak across them, a blind arcade of lancets,
+    // crimson damask, and overhead a ribbed vault painted night blue and
+    // sown with gilt stars (its ceiling is its own, `StageKit::ceiling`);
+    // all drawn for it (tools/make_haunted_stage.py). The steps are the
+    // floor's slabs; the trims, ribs and pilasters the arcade's moulded
+    // band, a shade under the walls, so the nearest of them frame the
+    // view.
     SkinStyle {
         ceiling: Role::Wall,
-        stairs: Role::Structure,
+        stairs: Role::Ground,
         gain: Gains {
-            wall: 0.92,
-            ground: 0.66,
-            structure: 0.97,
-            detail: 1.5,
-            trim: 1.05,
-            ceiling: 0.62,
-            stairs: 1.01,
+            wall: 0.95,
+            ground: 0.8,
+            structure: 1.0,
+            detail: 1.3,
+            trim: 0.85,
+            ceiling: 2.8,
+            stairs: 0.9,
         },
-        roughness: [0.85, 0.4, 0.8, 0.95],
+        roughness: [0.85, 0.35, 0.8, 0.95],
         saturation: [1.0; 4],
         ground_glow: 0.0,
         foliage: Color::srgb(0.72, 0.85, 0.82),
@@ -462,6 +478,9 @@ struct LevelMaterials {
     stages: [Skin; 6],
     /// Window slits: night sky, unlit, cold and bright.
     window: Handle<StandardMaterial>,
+    /// The haunted halls' lancets: leaded glass with the moon behind it
+    /// (`Dressing::lancets`).
+    lancet: Handle<StandardMaterial>,
     /// What glows at the back of a stage's recesses (`depth.rs`): plain
     /// light in its mesh's colours, added over the stone behind it, and in
     /// the haze like the stone round it.
@@ -651,6 +670,9 @@ fn load_materials(
         classic_dream,
         stages,
         window: plain.add(lighting::window_material()),
+        lancet: plain.add(lighting::lancet_material(
+            images.add(textures::cutout_image(stage_kits::LANCET)),
+        )),
         glow: plain.add(StandardMaterial {
             base_color: Color::WHITE,
             unlit: true,
@@ -791,6 +813,11 @@ fn kit_skin(
     // Walls and grounds tile; structure and detail are panels.
     let tex: [Handle<Image>; 4] =
         core::array::from_fn(|r| images.add(textures::kit_image(kit.textures[r], r < 2)));
+    // A ceiling painted for the stage (it tiles, a bay to a cell), or one
+    // cut from its kit.
+    let own_ceiling = kit
+        .ceiling
+        .map(|png| images.add(textures::kit_image(png, true)));
     let arch_image = images.add(textures::kit_image_of(
         doorway_cut(textures::embedded(kit.arch)),
         false,
@@ -836,7 +863,7 @@ fn kit_skin(
     };
     let trim = surface(&tex[trim_role as usize], trim_role, g.trim, dark, band);
     let ceiling = surface(
-        &tex[style.ceiling as usize],
+        own_ceiling.as_ref().unwrap_or(&tex[style.ceiling as usize]),
         style.ceiling,
         g.ceiling,
         dark,
@@ -1074,11 +1101,17 @@ fn rebuild_level(
                     ));
                 }
             }
-            // Window glass makes its own light: unlit.
+            // Window glass makes its own light: unlit. Lancets wear their
+            // own leaded glass.
             if !geo.windows.is_empty() {
+                let glass = if geo.lancets {
+                    &mats.lancet
+                } else {
+                    &mats.window
+                };
                 parent.spawn((
                     Mesh3d(meshes.add(geo.windows.into_mesh())),
-                    MeshMaterial3d(mats.window.clone()),
+                    MeshMaterial3d(glass.clone()),
                 ));
             }
             if !geo.glows.is_empty() {
@@ -1096,6 +1129,7 @@ fn rebuild_level(
             for (i, fixture) in geo.fixtures.iter().enumerate() {
                 lighting::spawn_fixture(parent, &torch_assets, &mut plain, fixture, i as f32 * 2.3);
             }
+            lighting::spawn_lamps(parent, &torch_assets, &mut plain, &geo.lamps);
         });
 }
 
@@ -1246,11 +1280,17 @@ struct LevelGeometry {
     vents: QuadBuilder,
     grates: QuadBuilder,
     windows: QuadBuilder,
+    /// Its windows are lancets (`Dressing::lancets`): one picture of
+    /// leaded glass each, no mullion quads.
+    lancets: bool,
     /// The cold and warm lights at the backs of a stage's recesses
     /// (`depth.rs`); the embers in a fissure are in `vents`.
     glows: QuadBuilder,
     /// Every light on the floor, for `lighting.rs` to kindle.
     fixtures: Vec<Fixture>,
+    /// The flames of the lamps left burning beyond warm grates (their
+    /// feet; `depth::Recess::lamp`): flames, no lights of their own.
+    lamps: Vec<Vec3>,
 }
 
 /// What the dressing puts on one wall face (any but the stairs' arch).
@@ -1342,7 +1382,10 @@ impl LevelGeometry {
         rig: Option<&[Fixture]>,
         bays: Option<&Bays>,
     ) -> Self {
-        let mut geo = LevelGeometry::default();
+        let mut geo = LevelGeometry {
+            lancets: d.lancets,
+            ..default()
+        };
         let h = WALL_HEIGHT;
         let mut torch_spots: Vec<(f32, GridPos, Facing)> = Vec::new();
         // Vines keep off a wall that holds a fixture; ferns and floor panels
@@ -1460,6 +1503,7 @@ impl LevelGeometry {
                                 ember: &mut geo.vents,
                             };
                             depth::add_recess(into, recess);
+                            geo.lamps.extend(recess.lamp());
                         }
                     }
                     None => {
@@ -1669,16 +1713,25 @@ impl LevelGeometry {
 
     /// A slit of night sky in the wall of `p` toward `dir`, crossed by
     /// mullions, on a stone sill under a lintel. The glass is brightest at
-    /// the top.
+    /// the top. A lancet (`Dressing::lancets`) is larger, and its leads and
+    /// its pointed head are its picture's.
     fn add_window(&mut self, p: GridPos, dir: Facing) {
         let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
         let wall = cell_center(p) + f * (0.5 - DECAL_OFFSET);
-        let (bottom, top) = (
-            at::WINDOW_MIDDLE - at::WINDOW_HEIGHT * 0.5,
-            at::WINDOW_MIDDLE + at::WINDOW_HEIGHT * 0.5,
-        );
-        let half = r * at::WINDOW_WIDTH * 0.5;
+        let (width, height, middle) = if self.lancets {
+            (at::LANCET_WIDTH, at::LANCET_HEIGHT, at::LANCET_MIDDLE)
+        } else {
+            (at::WINDOW_WIDTH, at::WINDOW_HEIGHT, at::WINDOW_MIDDLE)
+        };
+        let (bottom, top) = (middle - height * 0.5, middle + height * 0.5);
+        let half = r * width * 0.5;
         let y = |h: f32| Vec3::Y * h;
+        // A lancet's picture is its own light, brightest in its head.
+        let glow = if self.lancets {
+            [0.85, 0.85, 1.0, 1.0]
+        } else {
+            [0.7, 0.7, 1.0, 1.0]
+        };
         self.windows.quad_shaded(
             [
                 wall - half + y(bottom),
@@ -1687,33 +1740,37 @@ impl LevelGeometry {
                 wall - half + y(top),
             ],
             UV,
-            [0.7, 0.7, 1.0, 1.0],
+            glow,
         );
-        // Mullions: dark iron in front of the glass, one up and one across.
+        // Mullions: dark iron in front of the glass, one up and one across
+        // (a lancet's leads are in its picture).
         let bar = wall - f * DECAL_OFFSET;
         let (thin, dark) = (r * MULLION * 0.5, 0.06);
-        self.windows.quad(
-            [
-                bar - thin + y(bottom),
-                bar + thin + y(bottom),
-                bar + thin + y(top),
-                bar - thin + y(top),
-            ],
-            dark,
-        );
-        let cross = at::WINDOW_MIDDLE + at::WINDOW_HEIGHT * 0.12;
-        self.windows.quad(
-            [
-                bar - half + y(cross - MULLION * 0.5),
-                bar + half + y(cross - MULLION * 0.5),
-                bar + half + y(cross + MULLION * 0.5),
-                bar - half + y(cross + MULLION * 0.5),
-            ],
-            dark,
-        );
-        // The sill and the lintel, in the stage's structure stone.
+        if !self.lancets {
+            self.windows.quad(
+                [
+                    bar - thin + y(bottom),
+                    bar + thin + y(bottom),
+                    bar + thin + y(top),
+                    bar - thin + y(top),
+                ],
+                dark,
+            );
+            let cross = at::WINDOW_MIDDLE + at::WINDOW_HEIGHT * 0.12;
+            self.windows.quad(
+                [
+                    bar - half + y(cross - MULLION * 0.5),
+                    bar + half + y(cross - MULLION * 0.5),
+                    bar + half + y(cross + MULLION * 0.5),
+                    bar - half + y(cross + MULLION * 0.5),
+                ],
+                dark,
+            );
+        }
+        // The sill and the lintel, in the stage's structure stone (a
+        // lancet's pointed head wants no lintel).
         let frame = cell_center(p) + f * (0.5 - SILL_DEPTH * 0.5);
-        let span = across(dir, at::WINDOW_WIDTH * 0.5 + 0.04, SILL_DEPTH * 0.5);
+        let span = across(dir, width * 0.5 + 0.04, SILL_DEPTH * 0.5);
         add_box(
             &mut self.walls[2],
             frame,
@@ -1725,17 +1782,19 @@ impl LevelGeometry {
                 base: None,
             },
         );
-        add_box(
-            &mut self.walls[2],
-            frame,
-            span,
-            [top, top + SILL_HEIGHT],
-            BoxShade {
-                sides: [0.6, 0.7],
-                lid: None,
-                base: Some(0.5),
-            },
-        );
+        if !self.lancets {
+            add_box(
+                &mut self.walls[2],
+                frame,
+                span,
+                [top, top + SILL_HEIGHT],
+                BoxShade {
+                    sides: [0.6, 0.7],
+                    lid: None,
+                    base: Some(0.5),
+                },
+            );
+        }
     }
 
     /// Lava rock set into the floor of `p`. It glows by itself, so no baked
@@ -2522,6 +2581,79 @@ mod tests {
                 "{theme:?}: windows"
             );
             assert!(sconces, "{theme:?}: sconces");
+        }
+    }
+
+    #[test]
+    fn the_haunted_halls_windows_are_lancets_and_no_others_are() {
+        // A lancet is one quad of leaded glass, its own picture: no mullion
+        // quads, as wide and tall as `rig::at` has it, with its foot on a
+        // sill and no lintel over its pointed head; every other stage keeps
+        // its slit, crossed by two mullions.
+        for theme in Theme::ALL {
+            let lancets = Dressing::for_theme(theme).lancets;
+            assert_eq!(lancets, theme == Theme::Haunted, "{theme:?}");
+            for seed in 0..12 {
+                let (rig, geo) = rigged(theme, seed);
+                assert_eq!(geo.lancets, lancets);
+                let windows = rig.iter().filter(|f| f.kind == Kind::ColdWindow).count();
+                let quads = geo.windows.positions.len() / 4;
+                assert_eq!(quads, windows * if lancets { 1 } else { 3 }, "{theme:?}");
+                if !lancets {
+                    continue;
+                }
+                for glass in geo.windows.positions.chunks(4) {
+                    let ys = glass.iter().map(|p| p[1]);
+                    let (lo, hi) = (ys.clone().fold(f32::MAX, f32::min), ys.fold(0.0, f32::max));
+                    assert!((hi - lo - at::LANCET_HEIGHT).abs() < 1e-5);
+                    assert!(hi < CROWN[0].y, "a lancet's head runs into the crown");
+                    let (a, b) = (Vec3::from(glass[0]), Vec3::from(glass[1]));
+                    assert!(((a - b).length() - at::LANCET_WIDTH).abs() < 1e-5);
+                }
+            }
+        }
+        // Its picture: a pointed head cut out above opaque glass and leads.
+        let image = textures::cutout_image(stage_kits::LANCET);
+        assert_eq!((image.width(), image.height()), (64, 128));
+        let data = image.data.as_ref().unwrap();
+        let alpha = |x: usize, y: usize| data[(y * 64 + x) * 4 + 3];
+        assert_eq!(alpha(0, 0), 0, "the corner beside its head is clear");
+        assert_eq!(alpha(32, 64), 255, "its glass is whole");
+    }
+
+    #[test]
+    fn lamps_burn_only_behind_the_haunted_halls_warm_grates() {
+        // A lamp left burning beyond a warm grate is a flame with no light
+        // of its own: it never adds to the rig, and stands in its recess.
+        let mut lamps = 0;
+        for theme in Theme::ALL {
+            for seed in 0..12 {
+                let floor = room_floor();
+                let (rig, geo) = rigged(theme, seed);
+                let bays = depth::plan(&floor, seed, theme, &rig);
+                let warm: Vec<Vec3> = bays.recesses.iter().filter_map(|r| r.lamp()).collect();
+                assert_eq!(geo.lamps.len(), warm.len(), "{theme:?}");
+                assert!(geo.lamps.iter().all(|l| warm.contains(l)), "{theme:?}");
+                assert_eq!(geo.fixtures.len(), rig.len());
+                if theme != Theme::Haunted {
+                    assert!(geo.lamps.is_empty(), "{theme:?}: a lamp");
+                }
+                lamps += geo.lamps.len();
+            }
+        }
+        assert!(lamps > 0, "no warm grate in a dozen haunted rooms");
+    }
+
+    #[test]
+    fn the_haunted_halls_paint_their_own_ceiling() {
+        // Only the haunted halls' kit has a ceiling of its own: a vault bay
+        // a cell, 128 texels square, that tiles.
+        for (theme, kit) in Theme::ALL.into_iter().zip(&KITS) {
+            assert_eq!(kit.ceiling.is_some(), theme == Theme::Haunted, "{theme:?}");
+            if let Some(png) = kit.ceiling {
+                let image = textures::kit_image(png, true);
+                assert_eq!((image.width(), image.height()), (128, 128));
+            }
         }
     }
 

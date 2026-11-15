@@ -170,6 +170,13 @@ pub mod at {
     pub const WINDOW_MIDDLE: f32 = 0.55;
     pub const WINDOW_LIGHT_OUT: f32 = 0.25;
     pub const WINDOW_DIP: f32 = 0.7;
+    /// The haunted halls' windows are lancets (`level::Dressing`): wider
+    /// and taller than a slit (as wide as their picture is, half as tall),
+    /// their pointed heads just under the crown.
+    /// Their light, halo and glow stand where a window's do.
+    pub const LANCET_WIDTH: f32 = 0.35;
+    pub const LANCET_HEIGHT: f32 = 0.7;
+    pub const LANCET_MIDDLE: f32 = 0.5;
     /// A ghost light hovers this far out from its wall, at this height,
     /// close to the stone (never in the lane you walk down); its light
     /// stands this far out.
@@ -528,10 +535,17 @@ const LANTERN_CONE: Cone = Cone {
     outer: 0.95,
     inner: 0.45,
 };
-/// Moonlight falls in a narrower shaft...
+/// Moonlight falls in a narrower shaft, its pool on the floor whole to
+/// near its rim and cut off sharp there: a pool with dark round it...
 const MOON_CONE: Cone = Cone {
-    outer: 0.5,
-    inner: 0.2,
+    outer: 0.46,
+    inner: 0.3,
+};
+/// ...and through the haunted halls' lancets in a wide wedge, which
+/// reaches the jambs of a corridor's end as well as its floor.
+const LANCET_CONE: Cone = Cone {
+    outer: 0.8,
+    inner: 0.4,
 };
 /// ...and through a window, in a wedge down into the room.
 const WINDOW_CONE: Cone = Cone {
@@ -548,10 +562,11 @@ const WINDOW_CONE: Cone = Cone {
 /// the plan's lumens and reach `ACCENT_RANGE`. The fill is wall torches in
 /// the place's torch colour, or the stage's own light again (candle
 /// clusters in the crypt, lanterns down the fallen keep's corridors, lava
-/// vents in the ember deep's, narrow windows down the haunted halls').
-/// Where the way down takes one of the focal lights (its fill is no flame
-/// on a wall), a floor may hold more of them, so the long lines still end
-/// on a light. Lumens are at the source (see `HAZE_GAIN`).
+/// vents in the ember deep's), or in the haunted halls a few candles, their
+/// only warmth besides the accent. Where the way down takes one of the
+/// focal lights (its fill is no flame on a wall), a floor may hold more of
+/// them, so the long lines still end on a light; so may the haunted halls,
+/// whose lancets end the halls. Lumens are at the source (see `HAZE_GAIN`).
 pub fn motif(theme: Theme) -> Motif {
     let spec = |kind, color, lumens, range, cone| Spec {
         kind,
@@ -631,16 +646,20 @@ pub fn motif(theme: Theme) -> Motif {
             }
         }
         Theme::Haunted => Motif {
-            key: spec(MoonGrate, MOON, 7000.0, 2.0, Some(MOON_CONE)),
-            // Tall windows full of moon end the halls.
-            focal: spec(ColdWindow, MOON, 4000.0, 2.4, Some(WINDOW_CONE)),
+            // A bright pool under each grate, near white where it lands.
+            key: spec(MoonGrate, MOON, 8000.0, 2.4, Some(MOON_CONE)),
+            // Tall lancets full of moon end the halls, and light the floor
+            // and the jambs before them: the lit end you walk toward.
+            focal: spec(ColdWindow, MOON, 6000.0, 3.0, Some(LANCET_CONE)),
             max_focal: MAX_FOCAL + 1,
-            accent: accent(Candles, CANDLE, 1500.0, None),
-            // Narrower, dimmer windows down the long halls: a wedge of
-            // moon across the floor between two stretches of dark.
-            fill: Some(spec(ColdWindow, MOON, 1800.0, 2.2, Some(WINDOW_CONE))),
-            max_fill: 3,
-            fill_corridors_only: true,
+            accent: accent(Candles, CANDLE, 1800.0, None),
+            // Here and there a few candles left burning in their sconces,
+            // down the long halls and on the walls of the rooms: a warm
+            // pool on the stone between stretches of cold dark, the halls'
+            // only warmth.
+            fill: Some(spec(Candles, CANDLE, 2600.0, 2.4, None)),
+            max_fill: 4,
+            fill_corridors_only: false,
         },
         Theme::FallenKeep => {
             let lantern = spec(CeilingLantern, CANDLE, 8000.0, 2.0, Some(LANTERN_CONE));
@@ -1706,8 +1725,14 @@ mod tests {
                 );
             }
             // Every other light is in the stage's key temperature: no other
-            // fixture burns the accent's colour.
+            // fixture burns the accent's colour. The haunted halls' fill is
+            // the one exception: a few candles, the accent's warm colour,
+            // the halls' only warmth (`motif`); their keys and focal lights
+            // are the moon's, never warm.
             for f in rig.iter().filter(|f| f.role != Role::Accent) {
+                if theme == Theme::Haunted && f.role == Role::Fill {
+                    continue;
+                }
                 assert_ne!(f.light.color, accent.color, "run {run} depth {depth}");
             }
         }
@@ -1776,18 +1801,18 @@ mod tests {
     }
 
     #[test]
-    fn the_haunted_halls_windows_and_the_ember_deeps_torches() {
+    fn the_haunted_halls_candles_and_the_ember_deeps_torches() {
         let (mut ember_torches, mut ember_floors) = (0, 0);
         for (run, depth, floor, rig) in floors() {
-            let map = &floor.map;
-            let rooms = rooms(map);
-            let in_room = |p: GridPos| rooms.iter().any(|r| r.contains(&p));
             match floor.stage.unwrap().theme {
-                // The haunted halls' fill is dim windows, in corridors only.
+                // The haunted halls' fill is candles on the walls, dimmer
+                // than the lancets that end the halls, and few.
                 Theme::Haunted => {
-                    for f in rig.iter().filter(|f| f.role == Role::Fill) {
-                        assert_eq!(f.kind, Kind::ColdWindow);
-                        assert!(!in_room(f.cell), "run {run} depth {depth}: {f:?}");
+                    let fill: Vec<&Fixture> = rig.iter().filter(|f| f.role == Role::Fill).collect();
+                    assert!(fill.len() <= motif(Theme::Haunted).max_fill);
+                    for f in fill {
+                        assert_eq!(f.kind, Kind::Candles, "run {run} depth {depth}: {f:?}");
+                        assert!(matches!(f.mount, Mount::Wall(_)));
                         let focal = motif(Theme::Haunted).focal;
                         assert!(f.light.lumens < focal.lumens * 0.5);
                     }
