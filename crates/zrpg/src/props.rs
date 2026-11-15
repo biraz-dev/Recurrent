@@ -747,19 +747,22 @@ const CATACOMBS: Cast = Cast {
     }),
 };
 
+/// The haunted halls stand no candelabra on their floors: beside the lit
+/// ones on their walls (the rig's and the votives'), an iron stand with
+/// cold white candles read as a black hole in the room, in the
+/// signature by the shaft and in the rows alike.
 const HAUNTED: Cast = Cast {
     place: "haunted",
     host: (rig::Kind::MoonGrate, rig::Role::Key),
     signature: &[
         part(&["dust_sheet", "torn_chair"], &[Foot, Corner, Vertex]).listed(),
-        part(&["candelabra"], &[Vertex]).by_host().needed(),
         part(&["picture_frame", "cracked_mirror"], &[Face]),
         part(&["torn_chair"], &[Corner, Foot]),
         part(&["dust_petals"], &[FLOOR]),
         // (The chandelier is too wide to hang between four lanes.)
         part(&["censer"], &[Vertex]).by_host().frame().aside(),
     ],
-    row_vertex: &["candelabra"],
+    row_vertex: &[],
     row_side: &["censer"],
     start: Some(part(&["censer"], &[Hang, Vertex]).frame()),
     vignette: &[
@@ -4200,6 +4203,29 @@ mod tests {
         assert!(!lines.is_empty());
         assert!(hides_a_flame(&lines, before, 0.17, 0.65));
         assert!(!hides_a_flame(&lines, before, 0.17, 0.2));
+    }
+
+    #[test]
+    fn the_haunted_halls_stand_no_candelabra() {
+        // Their walls burn candelabra (the rig's and the votives'); one
+        // standing on the floor, its candles cold, was a black hole beside
+        // them. None stands in a signature or a row.
+        assert!(!HAUNTED.row_vertex.contains(&"candelabra"));
+        let mut halls = 0;
+        for case in cases().iter().filter(|c| c.theme == Theme::Haunted) {
+            halls += 1;
+            assert!(
+                !case
+                    .props
+                    .pieces
+                    .iter()
+                    .any(|p| p.order.name == "candelabra"),
+                "{}: {}",
+                case.name,
+                case.props.census()
+            );
+        }
+        assert_eq!(halls, 2 * SEEDS as usize);
     }
 
     #[test]
