@@ -30,10 +30,11 @@
 //!   walls, and varied a little in value and hue from one face and cell to
 //!   the next. A few floor cells of the damp stages hold a wet patch that
 //!   catches the lights.
-//! - **Coffers**: where the rig hangs a lantern, the ceiling is cut away
-//!   about the cell's middle and goes up to a small roof of its own; the
-//!   lantern hangs in it, warm on the stone round it, with only its foot
-//!   below the ceiling. So a lantern is over the lane and out of it.
+//! - **Coffers**: where the rig hangs a lantern or a ring of candles, the
+//!   ceiling is cut away about the cell's middle and goes up to a small
+//!   roof of its own; the light hangs in it, warm on the stone round it,
+//!   with only its foot (a lantern's plate, a ring's iron) below the
+//!   ceiling. So it is over the lane and out of it.
 //!
 //! [`plan`] is pure, like the light rig's: the same floor, seed and stage
 //! always give the same bays. Its rolls use salts from 100 up, clear of the
@@ -1764,6 +1765,17 @@ const WALL_UP: [(f32, f32); 6] = [
 /// hook, and the lid's underside, right over the flame.
 const COFFER_GLOW: f32 = 1.6;
 const COFFER_REACH: (f32, f32) = (0.1, 0.75);
+/// A candle ring's flames burn about this high, up in its coffer; how
+/// strongly they tint its stone (`Glow::Candle`'s tint, at its strongest);
+/// and its chain is this much darker than a lantern's hook (iron, not
+/// stone, seen against the lit roof).
+const RING_FLAMES: f32 = 1.07;
+const RING_GLOW: f32 = 0.45;
+const RING_CHAIN: f32 = 0.5;
+/// A candle ring's chain is this thick: two pixels of iron against the
+/// lit roof of its coffer from across a room (a lantern's hook, a pixel,
+/// was lost in it).
+const RING_CHAIN_WIDTH: f32 = 0.032;
 const CAGE_LID: f32 = 0.03;
 const CAGE_POST: f32 = 0.022;
 const CAGE_HOOK: f32 = 0.016;
@@ -1787,6 +1799,16 @@ const GRIME_TOP: (f32, f32) = (0.12, 0.42);
 const DAMP_DARK: f32 = 0.6;
 const DAMP_RADIUS: (f32, f32) = (0.24, 0.4);
 
+/// How wide the coffer over a cell is, by what hangs in it (none: no
+/// coffer, and no width).
+fn coffer_width(kind: Option<Kind>) -> f32 {
+    match kind {
+        Some(Kind::CeilingLantern) => rig::at::LANTERN_COFFER,
+        Some(Kind::CandleRing) => rig::at::RING_COFFER,
+        _ => 0.0,
+    }
+}
+
 /// Soot above a flame: all the way up from `from`, within `radius` across
 /// the ground of `at`.
 struct Soot {
@@ -1806,8 +1828,9 @@ pub(crate) struct Shade<'a> {
     soot: Vec<Soot>,
     /// The damp patches: (middle, radius).
     damp: Vec<(Vec3, f32)>,
-    /// The cells a lantern hangs in: their ceilings are coffered.
-    coffers: Vec<GridPos>,
+    /// The cells a lantern or a candle ring hangs in, and which: their
+    /// ceilings are coffered.
+    coffers: Vec<(GridPos, Kind)>,
 }
 
 impl<'a> Shade<'a> {
@@ -1827,7 +1850,7 @@ impl<'a> Shade<'a> {
                     Kind::CeilingLantern => (WALL_HEIGHT - 0.2, 0.2, 0.45),
                     // A ring of flames close under the vault: a wide
                     // smudge over it.
-                    Kind::CandleRing => (at.y, 0.34, 0.5),
+                    Kind::CandleRing => (at.y, 0.28, 0.4),
                     Kind::LavaVent
                     | Kind::MoonGrate
                     | Kind::ColdWindow
@@ -1858,8 +1881,8 @@ impl<'a> Shade<'a> {
             .collect();
         let coffers = rig
             .iter()
-            .filter(|f| f.kind == Kind::CeilingLantern)
-            .map(|f| f.cell)
+            .filter(|f| matches!(f.kind, Kind::CeilingLantern | Kind::CandleRing))
+            .map(|f| (f.cell, f.kind))
             .collect();
         Some(Shade {
             map,
@@ -2026,10 +2049,11 @@ impl<'a> Shade<'a> {
 
     /// The ceiling of cell `p`, cut into a grid: darker at its edges than a
     /// floor, under and beside the ribs, and sooted over a flame. Where a
-    /// lantern hangs, its middle is a coffer.
+    /// lantern or a candle ring hangs, its middle is a coffer.
     pub fn ceiling(&self, into: &mut QuadBuilder, p: GridPos) {
-        let coffered = self.coffers.contains(&p);
-        let in_coffer = |u: f32| (u - 0.5).abs() < rig::at::LANTERN_COFFER * 0.5;
+        let coffer = self.coffers.iter().find(|(c, _)| *c == p).map(|c| c.1);
+        let coffered = coffer.is_some();
+        let in_coffer = |u: f32| (u - 0.5).abs() < coffer_width(coffer) * 0.5;
         let o = Vec3::new(p.x as f32, WALL_HEIGHT, p.y as f32);
         // Every rib near enough to matter, whichever cell it is over.
         let near: Vec<&Rib> = self
@@ -2078,28 +2102,53 @@ impl<'a> Shade<'a> {
                 into.quad_rgba(corners, uvs, corners.map(color));
             }
         }
-        if coffered {
-            self.coffer(into, p);
+        if let Some(kind) = coffer {
+            self.coffer(into, p, kind);
         }
     }
 
-    /// The coffer over cell `p`, where a lantern hangs: its four sides up
-    /// from the ceiling and its roof; and the lantern's cage in it, on the
-    /// foot plate the level builds flat under the ceiling: four posts, a
-    /// lid, the hook it hangs by. All in the ceiling's own surface. The
-    /// lantern is the light in it: the stone is warm where it faces the
-    /// flame and near it, sooted over it.
-    fn coffer(&self, into: &mut QuadBuilder, p: GridPos) {
-        let half = rig::at::LANTERN_COFFER * 0.5;
-        let (lip, roof) = (WALL_HEIGHT, rig::at::LANTERN_ROOF);
+    /// The coffer over cell `p`, where a lantern or a candle ring (`kind`)
+    /// hangs: its four sides up from the ceiling and its roof; and what
+    /// hangs in it. A lantern's cage stands on the foot plate the level
+    /// builds flat under the ceiling: four posts, a lid, the hook it hangs
+    /// by. A ring's iron is the level's, under the ceiling; its candles
+    /// stand up into the coffer, and the coffer holds the chain it hangs
+    /// by. All in the ceiling's own surface. The flames are the light in
+    /// it: the stone is warm where it faces them and near them, sooted
+    /// over them.
+    fn coffer(&self, into: &mut QuadBuilder, p: GridPos, kind: Kind) {
+        let ring = kind == Kind::CandleRing;
+        let half = coffer_width(Some(kind)) * 0.5;
+        let lip = WALL_HEIGHT;
+        let roof = if ring {
+            rig::at::RING_ROOF
+        } else {
+            rig::at::LANTERN_ROOF
+        };
         let c = cell_center(p);
-        let heart = c + Vec3::Y * rig::at::LANTERN_FLAME;
+        // The nearest flame to `q`: the lantern's, or the nearest on the
+        // ring's circle of candles.
+        let heart = |q: Vec3| {
+            if ring {
+                let out = (q - c).with_y(0.0).normalize_or_zero();
+                c + out * rig::at::RING_WIDTH * 0.5 + Vec3::Y * RING_FLAMES
+            } else {
+                c + Vec3::Y * rig::at::LANTERN_FLAME
+            }
+        };
+        // A lantern's lamp light, or the paler light of a ring of wax
+        // candles.
+        let glow = if ring {
+            Glow::Candle.spill() * RING_GLOW
+        } else {
+            Glow::Warm.spill() * COFFER_GLOW
+        };
         // The colour of the stone at `q`, on a face that looks toward `n`.
         let color = |q: Vec3, n: Vec3| {
-            let to = heart - q;
+            let to = heart(q) - q;
             let near = 1.0 - smoothstep(COFFER_REACH.0, COFFER_REACH.1, to.length());
             let facing = (to.normalize_or_zero().dot(n)).max(0.0);
-            let warm = Glow::Warm.spill() * COFFER_GLOW * near * (0.35 + 0.65 * facing);
+            let warm = glow * near * (0.35 + 0.65 * facing);
             (self.drift(q, 1) * self.style.ceiling * self.sooted(q) * (Vec3::ONE + warm))
                 .min(Vec3::splat(BAKE_MOST))
         };
@@ -2142,8 +2191,7 @@ impl<'a> Shade<'a> {
                 }
             }
         }
-        // The cage: a box's four sides about `mid`, `w` wide, between two
-        // heights.
+        // A box's four sides about `mid`, `w` wide, between two heights.
         let tint = self.drift(c, 1) * self.style.ceiling;
         let mut sides = |mid: Vec3, w: f32, [y0, y1]: [f32; 2], light: f32| {
             for out in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
@@ -2164,8 +2212,13 @@ impl<'a> Shade<'a> {
                 );
             }
         };
-        let (wide, lid) = (rig::at::LANTERN_WIDTH, rig::at::LANTERN_LID);
         let [cage, hook] = CAGE_SHADE;
+        if ring {
+            // The chain, from the ring's hub up to the roof.
+            sides(c, RING_CHAIN_WIDTH, [lip, roof], hook * RING_CHAIN);
+            return;
+        }
+        let (wide, lid) = (rig::at::LANTERN_WIDTH, rig::at::LANTERN_LID);
         let corner = (wide - CAGE_POST) * 0.5;
         for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
             let at = c + Vec3::new(sx * corner, 0.0, sz * corner);
@@ -2504,11 +2557,13 @@ mod tests {
                     hi.with_y(rig::at::LANTERN_ROOF),
                 )
             }
+            // The ring, from its band under the ceiling up to the roof of
+            // its coffer.
             Kind::CandleRing => {
                 let (lo, hi) = around(Vec3::splat(rig::at::RING_WIDTH * 0.5));
                 (
-                    lo.with_y(rig::at::RING_BOTTOM - 0.02),
-                    hi.with_y(WALL_HEIGHT),
+                    lo.with_y(rig::at::RING_BOTTOM),
+                    hi.with_y(rig::at::RING_ROOF),
                 )
             }
             // The grate, and its beam down to the floor.
@@ -2766,7 +2821,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lantern_hangs_in_a_coffer_clear_of_the_lane() {
+    fn lanterns_and_candle_rings_hang_in_coffers_clear_of_the_lane() {
         use rig::at::{
             LANTERN_BOTTOM, LANTERN_COFFER, LANTERN_FLAME, LANTERN_LID, LANTERN_ROOF, LANTERN_TOP,
             LANTERN_WIDTH,
@@ -2784,18 +2839,58 @@ mod tests {
         let half = LANTERN_COFFER * 0.5;
         assert!(CELL_CUTS.iter().any(|u| (u - (0.5 - half)).abs() < 1e-5));
         assert!(CELL_CUTS.iter().any(|u| (u - (0.5 + half)).abs() < 1e-5));
-        let mut lanterns = 0;
+        // A candle ring hangs the same way: its iron (the lowest of it is
+        // its band's underside) no lower than a rib crosses the lane and
+        // all under the ceiling, its candles and flames up in the coffer,
+        // under its roof, clear of its sides; the coffer on the cuts.
+        use rig::at::{
+            RING_BAND, RING_BOTTOM, RING_CANDLE_WIDTH, RING_CANDLES, RING_COFFER, RING_PAN,
+            RING_ROOF, RING_WIDTH,
+        };
+        const { assert!(RING_BOTTOM >= CLEAR_MIDDLE) };
+        const { assert!(RING_BOTTOM + RING_BAND + RING_PAN <= WALL_HEIGHT) };
+        const { assert!(RING_WIDTH * 0.5 + RING_CANDLE_WIDTH + 0.1 < RING_COFFER * 0.5) };
+        const { assert!(WALL_HEIGHT < RING_FLAMES && RING_FLAMES + 0.12 < RING_ROOF) };
+        let tallest = RING_CANDLES.iter().map(|c| c.0).fold(0.0, f32::max);
+        assert!(RING_BOTTOM + RING_BAND + RING_PAN + tallest + 0.15 < RING_ROOF);
+        let half_ring = RING_COFFER * 0.5;
+        assert!(
+            CELL_CUTS
+                .iter()
+                .any(|u| (u - (0.5 - half_ring)).abs() < 1e-5)
+        );
+        assert!(
+            CELL_CUTS
+                .iter()
+                .any(|u| (u - (0.5 + half_ring)).abs() < 1e-5)
+        );
+        let coffered = |rig: &[Fixture], p: GridPos| {
+            rig.iter()
+                .any(|g| matches!(g.kind, Kind::CeilingLantern | Kind::CandleRing) && g.cell == p)
+        };
+        let (mut lanterns, mut rings) = (0, 0);
         for case in cases() {
             let map = &case.floor.map;
             let style = case.style();
             let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
-            for f in case.rig.iter().filter(|f| f.kind == Kind::CeilingLantern) {
-                lanterns += 1;
+            for f in case
+                .rig
+                .iter()
+                .filter(|f| matches!(f.kind, Kind::CeilingLantern | Kind::CandleRing))
+            {
+                let ring = f.kind == Kind::CandleRing;
+                let (half, roof, light) = if ring {
+                    rings += 1;
+                    (half_ring, RING_ROOF, rig::at::RING_LIGHT)
+                } else {
+                    lanterns += 1;
+                    (half, LANTERN_ROOF, rig::at::LANTERN_LIGHT)
+                };
                 let c = cell_center(f.cell);
                 // It hangs at its cell's middle, its light below it where
                 // it always was.
                 assert_eq!(f.anchor().with_y(0.0), c, "{}", case.name());
-                assert_eq!(f.light_at(), c + Vec3::Y * rig::at::LANTERN_LIGHT);
+                assert_eq!(f.light_at(), c + Vec3::Y * light);
                 assert_eq!(f.light_dir(), Vec3::NEG_Y);
                 // No rib reaches under the coffer further than its own
                 // thickness: the ribs lie on the cell's edges, or (a frame)
@@ -2825,7 +2920,7 @@ mod tests {
                         // and nothing of the coffer leaves it or comes
                         // below the ceiling.
                         assert!((q.x - c.x).abs() <= 0.5 + 1e-4 && (q.z - c.z).abs() <= 0.5 + 1e-4);
-                        assert!(q.y >= WALL_HEIGHT - 1e-5 && q.y <= LANTERN_ROOF + 1e-5);
+                        assert!(q.y >= WALL_HEIGHT - 1e-5 && q.y <= roof + 1e-5);
                         if q.y > WALL_HEIGHT + 1e-4 {
                             assert!((q.x - c.x).abs() <= half + 1e-4, "{q}");
                             assert!((q.z - c.z).abs() <= half + 1e-4, "{q}");
@@ -2841,23 +2936,20 @@ mod tests {
                     if (out.x.abs().max(out.z.abs()) - half).abs() < 1e-4 {
                         assert!(out.dot(n) < 0.0, "{}: {mid} {n}", case.name());
                     }
-                    roofed |= n.y < -0.9 && (mid.y - LANTERN_ROOF).abs() < 1e-4;
+                    roofed |= n.y < -0.9 && (mid.y - roof).abs() < 1e-4;
                 }
                 assert!(roofed, "{}: a coffer without a roof", case.name());
                 // The cell beside it keeps its plain ceiling.
                 let beside = f.cell + Facing::North;
                 let mut plain = QuadBuilder::default();
                 shade.ceiling(&mut plain, beside);
-                if !case
-                    .rig
-                    .iter()
-                    .any(|g| g.kind == Kind::CeilingLantern && g.cell == beside)
-                {
+                if !coffered(&case.rig, beside) {
                     assert!(plain.positions.iter().all(|p| p[1] == WALL_HEIGHT));
                 }
             }
         }
         assert!(lanterns > 100, "only {lanterns} lanterns");
+        assert!(rings > 20, "only {rings} candle rings");
     }
 
     #[test]

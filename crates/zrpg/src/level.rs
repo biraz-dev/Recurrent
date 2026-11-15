@@ -1410,8 +1410,9 @@ pub(crate) fn mid_wall(map: &Map, p: GridPos, dir: Facing) -> bool {
 }
 
 /// A candle ring's iron, baked dark whatever its stage's stone: its flanks
-/// (lower edge, upper edge) and its underside.
-const RING_IRON: [f32; 2] = [0.2, 0.1];
+/// (lower edge, upper edge: the upper catches its own candles' light, a
+/// warm line along the dark hoop) and its underside.
+const RING_IRON: [f32; 2] = [0.15, 0.6];
 const RING_UNDER: f32 = 0.14;
 /// Lantern parts: the cage's lid and floor are this thick, and its corner
 /// posts this wide; the chain is this wide.
@@ -2037,9 +2038,11 @@ impl LevelGeometry {
         }
     }
 
-    /// A candle ring hanging over the middle of `p`: an eight-sided iron
-    /// hoop on four spokes, a hub and a chain, dark against the vault, and
-    /// a wax candle on a drip pan at each of its corners
+    /// A candle ring hanging over the middle of `p`, just under the
+    /// ceiling, in its coffer (`depth.rs` cuts it, and hangs the chain in
+    /// it): an eight-sided iron hoop on four spokes and a hub, dark against
+    /// the lit stone of the coffer, and a wax candle on a drip pan at each
+    /// of its corners, standing up into the coffer
     /// (`rig::at::RING_CANDLES`; their flames are `lighting.rs`'s). All of
     /// it hangs above your eyes: undersides show, lids never do.
     fn add_candle_ring(&mut self, p: GridPos) {
@@ -2061,8 +2064,8 @@ impl LevelGeometry {
         let (up0, up1) = (Vec3::Y * y0, Vec3::Y * y1);
         let iron = &mut self.walls[2];
         // A bar from `a` to `b`, `half` thick each way: its two flanks
-        // (the lower edge catching the candles' light from the floor's
-        // bounce, the upper lost against the vault) and its underside.
+        // (dark below, their upper edge catching the candles over it) and
+        // its underside.
         let mut bar = |a: Vec3, b: Vec3, half: f32, shade: [f32; 2]| {
             let n = Vec3::Y.cross(b - a).normalize() * half;
             for side in [n, -n] {
@@ -2095,30 +2098,19 @@ impl LevelGeometry {
         for i in 0..4 {
             bar(corner(i), corner(i + 4), at::RING_THICK * 0.3, RING_IRON);
         }
-        let sides = |sides| BoxShade {
-            sides,
-            lid: None,
-            base: None,
-        };
-        // The hub, and the chain up from it.
+        // The hub, up to the ceiling, where the coffer's chain takes it.
         add_box(
             iron,
             c,
             Vec2::splat(at::RING_THICK),
-            [y0 - 0.012, y1 + 0.02],
+            [y0, WALL_HEIGHT],
             BoxShade {
                 sides: RING_IRON,
                 lid: None,
                 base: Some(RING_UNDER),
             },
         );
-        add_box(
-            iron,
-            c,
-            Vec2::splat(CHAIN_WIDTH * 0.5),
-            [y1 + 0.02, WALL_HEIGHT],
-            sides([RING_IRON[1], RING_IRON[0]]),
-        );
+        let pan = y1 + at::RING_PAN;
         for (i, (tall, _)) in at::RING_CANDLES.into_iter().enumerate() {
             let foot = corner(i);
             // The drip pan, in iron, and the candle on it: dull at its
@@ -2127,7 +2119,7 @@ impl LevelGeometry {
                 &mut self.walls[2],
                 foot,
                 Vec2::splat(at::RING_CANDLE_WIDTH * 0.8),
-                [y1, y1 + 0.007],
+                [y1, pan],
                 BoxShade {
                     sides: RING_IRON,
                     lid: None,
@@ -2138,7 +2130,7 @@ impl LevelGeometry {
                 &mut self.wax,
                 foot,
                 Vec2::splat(at::RING_CANDLE_WIDTH * 0.5),
-                [y1 + 0.007, y1 + 0.007 + tall],
+                [pan, pan + tall],
                 BoxShade {
                     sides: [0.4, 1.0],
                     lid: None,
@@ -2866,7 +2858,8 @@ mod tests {
                 // by their light.
                 let stubs = geo.stubs.len();
                 // And the candles of its hanging rings, over the middle
-                // of their cells, between the ring and the vault.
+                // of their cells, standing up from the ring into its
+                // coffer.
                 let rings: Vec<Vec3> = geo
                     .fixtures
                     .iter()
@@ -2876,7 +2869,7 @@ mod tests {
                 let on_ring = |p: &[f32; 3]| {
                     rings.iter().any(|c| {
                         (Vec3::from(*p) - *c).with_y(0.0).length() < at::RING_WIDTH * 0.5 + 0.03
-                            && (at::RING_BOTTOM..WALL_HEIGHT).contains(&p[1])
+                            && (at::RING_BOTTOM..at::RING_ROOF).contains(&p[1])
                     })
                 };
                 assert_eq!(

@@ -765,7 +765,7 @@ fn parts(fixture: &Fixture) -> Vec<Part> {
             // A flame on each candle of the ring, each at its own pace,
             // and one glow over them all.
             let c = cell_center(fixture.cell).with_y(0.0);
-            let top = rig::at::RING_BOTTOM + rig::at::RING_BAND + 0.007;
+            let top = rig::at::RING_BOTTOM + rig::at::RING_BAND + rig::at::RING_PAN;
             let mut parts: Vec<Part> = rig::at::RING_CANDLES
                 .iter()
                 .enumerate()

@@ -221,17 +221,29 @@ pub mod at {
     ];
     pub const LEDGE_CANDLES_OUT: f32 = 0.092;
     pub const CANDLE_WIDTH: f32 = 0.036;
-    /// A candle ring: an iron hoop this wide hanging level on a chain from
-    /// the ceiling, the underside of its band at this height and the band
-    /// this tall and thick, with a spoke to each of its eight corners. On
-    /// each corner stands a wax candle (how tall, how big its flame against
-    /// a torch's), this thick. Its light burns in the ring's middle, this
-    /// high: below the candles, so the pool on the flags under it is as
-    /// bright as the vault over it.
+    /// A candle ring: an iron hoop this wide hanging level over the middle
+    /// of a room, the underside of its band at this height (no lower than
+    /// the crypt's round ribs cross the lane at their crown, where its
+    /// creatures stand tallest, so whatever stands under it stands clear
+    /// of it: `enemies.rs` has the test) and the band this tall and thick,
+    /// with a spoke to each of its eight corners and a drip pan this thick
+    /// on each. Like a lantern it hangs in a coffer of the ceiling
+    /// (`depth.rs` cuts it: this wide, about the cell's middle, its roof
+    /// this high): its iron is just under the ceiling, the level's to
+    /// build (nothing of the level's fixtures stands above the ceiling);
+    /// the wax candle on each corner (how tall, how big its flame against
+    /// a torch's), this thick, stands up into the coffer, and the chain it
+    /// hangs by is the coffer's own. Its light burns this high in the
+    /// ring's middle: well below the candles, so the pool on the flags
+    /// under it is as bright as the vault over it, and the coffer glows
+    /// with the flames in it.
     pub const RING_WIDTH: f32 = 0.42;
-    pub const RING_BOTTOM: f32 = 0.74;
-    pub const RING_BAND: f32 = 0.026;
+    pub const RING_BOTTOM: f32 = 0.973;
+    pub const RING_BAND: f32 = 0.02;
     pub const RING_THICK: f32 = 0.018;
+    pub const RING_PAN: f32 = 0.006;
+    pub const RING_COFFER: f32 = 0.76;
+    pub const RING_ROOF: f32 = 1.32;
     pub const RING_CANDLES: [(f32, f32); 8] = [
         (0.08, 0.42),
         (0.05, 0.36),
