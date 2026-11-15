@@ -459,25 +459,49 @@ impl Look {
                 baked: None,
                 actor: ACTOR,
             },
-            // Ochre and gold: a maroon-umber fill and red-leaning shadows,
-            // as the kit's concept has them; brazier light. The haze is
-            // darker and cooler than the unlit stone, a deep violet, so
-            // the far end of a passage parts from the brown walls near you.
+            // Sandstone by firelight: the fire is the one warm, saturated
+            // colour, and the stone takes it. The fill is dim and nearly
+            // neutral, a little mauve, so the sand of the unlit stone keeps
+            // its low colour and its shadows turn umber on their way to
+            // black (the ink takes its joints there) rather than to
+            // orange; what the fire lights goes to a dry cream. The haze
+            // is darker and cooler than the unlit stone, a deep violet, so
+            // the far end of a passage parts from the walls near you.
             Theme::Tombs => Air {
                 sky: [0.03, 0.02, 0.05],
-                density: 0.16,
-                ambient: [0.88, 0.7, 0.6],
-                brightness: 21.0,
-                torch: [1.0, 0.72, 0.42],
-                shade: [1.15, 0.95, 0.85, 0.45],
-                key: [1.1, 0.97, 0.78, 0.3],
-                drain: [1.05, 0.95, 0.75],
+                density: 0.17,
+                ambient: [0.7, 0.62, 0.64],
+                brightness: 44.0,
+                torch: [1.0, 0.8, 0.56],
+                shade: [1.12, 0.9, 0.82, 0.5],
+                key: [1.06, 1.0, 0.9, 0.25],
+                drain: [1.0, 0.9, 0.84],
                 drained: DRAINED,
                 hand: HAND,
                 hood: HOODED,
-                steps: SMOOTH,
-                frame: NO_FRAME,
-                ink: 0.0,
+                // Its light is laid in steps, three to a halving, dithered
+                // where two meet: a brazier's pool on the flags is rings of
+                // cream, sand and umber with dark between pools, as
+                // painted, never a smooth bloom.
+                steps: (3.0, 0.5),
+                // What stands right beside you (a pier you pass, the jambs
+                // of a doorway, the wall at your shoulder) keeps a part of
+                // its light, turned toward the umber of the shade, and
+                // shows no more than a dim wall does: a dark frame of stone
+                // round the firelit middle of the view. Its members are
+                // framed as its walls are: they are the same stone.
+                frame: Frame {
+                    keep: 0.62,
+                    hue: 0.5,
+                    most: 0.13,
+                    reach: (0.4, 1.3),
+                    members: false,
+                },
+                // Its darks fall toward black: a joint in the dim fill goes
+                // to ink while the faces either side keep about half their
+                // light, so the values run from black to the cream by the
+                // fire.
+                ink: 0.004,
                 baked: None,
                 actor: ACTOR,
             },
@@ -938,14 +962,20 @@ mod tests {
     }
 
     #[test]
-    fn only_the_crypt_and_the_haunted_halls_step_their_light_and_frame_the_view() {
+    fn only_the_crypt_the_haunted_halls_and_the_tombs_step_their_light_and_frame_the_view() {
         // The light laid in steps and the dark frame nearest the eye are
-        // the crypt's and the haunted halls', each in its own measure; the
-        // darks that fall to black are the haunted halls' alone: every
-        // other look leaves them all alone (no steps, all of its light
-        // kept), so it draws as it always did.
+        // the crypt's, the haunted halls' and the tombs', each in its own
+        // measure; the darks that fall to black are the haunted halls' and
+        // the tombs': every other look leaves them all alone (no steps,
+        // all of its light kept), so it draws as it always did.
         let crypt = Look::stage(Theme::Crypt).grade;
         let haunted = Look::stage(Theme::Haunted).grade;
+        let tombs = Look::stage(Theme::Tombs).grade;
+        assert!(
+            (2.0..=4.0).contains(&tombs.light.x),
+            "{} steps",
+            tombs.light.x
+        );
         assert!(
             (2.0..=4.0).contains(&crypt.light.x),
             "{} steps",
@@ -956,7 +986,7 @@ mod tests {
             "{} steps",
             haunted.light.x
         );
-        for g in [crypt, haunted] {
+        for g in [crypt, haunted, tombs] {
             // The dither spans part of a step: flat bands between.
             assert!(g.light.y > 0.0 && g.light.y < 1.0);
             // A dark frame that shows no more than a dim wall does, over
@@ -978,13 +1008,16 @@ mod tests {
             crypt.tint.w
         );
         assert!((0.3..1.0).contains(&haunted.tint.w), "{}", haunted.tint.w);
-        assert!(haunted.ink.x > 0.0 && haunted.ink.x < 0.02);
+        assert!((0.3..1.0).contains(&tombs.tint.w), "{}", tombs.tint.w);
+        for g in [haunted, tombs] {
+            assert!(g.ink.x > 0.0 && g.ink.x < 0.02);
+        }
         assert_eq!(crypt.ink, Vec4::ZERO);
         let mut others = vec![Look::DUNGEON, Look::RUINS, Look::SANCTUM, Look::DREAM];
         others.extend(
             Theme::ALL
                 .into_iter()
-                .filter(|&t| !matches!(t, Theme::Crypt | Theme::Haunted))
+                .filter(|&t| !matches!(t, Theme::Crypt | Theme::Haunted | Theme::Tombs))
                 .map(Look::stage),
         );
         others.extend((0..crate::dream_pool::THEMES.len()).map(crate::dreamscape::theme_look));
@@ -1007,23 +1040,25 @@ mod tests {
         }
         // Creatures and loot are never framed dark or inked: what comes
         // right up to you is seen, in its own colours.
-        for theme in [Theme::Crypt, Theme::Haunted] {
+        for theme in [Theme::Crypt, Theme::Haunted, Theme::Tombs] {
             let actor = Look::stage(theme).graded_actor(StandardMaterial::default());
             let g = actor.extension.grade;
             assert_eq!((g.tint.w, g.light.z, g.light.w), (1.0, 0.0, 0.0));
             assert_eq!(g.ink, Vec4::ZERO);
         }
         // Members are framed harder where a place frames them so: the
-        // crypt's. The haunted halls' are framed as their walls are.
+        // crypt's. The haunted halls' and the tombs' are framed as their
+        // walls are (the tombs' members are their walls' own sandstone).
         let look = Look::stage(Theme::Crypt);
         assert!(look.frames_members);
         assert!(!Look::stage(Theme::Haunted).frames_members);
+        assert!(!Look::stage(Theme::Tombs).frames_members);
         let mut member = look.graded(StandardMaterial::default()).extension;
         let wall = member.frame();
         member.frame_harder();
         let hard = member.frame();
         assert!(hard.0 < wall.0 && hard.2 < wall.2 && hard.1 == 1.0);
-        let mut other = Look::stage(Theme::Tombs)
+        let mut other = Look::stage(Theme::FallenKeep)
             .graded(StandardMaterial::default())
             .extension;
         let before = other.frame();
