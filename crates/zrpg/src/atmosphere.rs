@@ -47,12 +47,18 @@
 use bevy::asset::embedded_asset;
 use bevy::pbr::{ExtendedMaterial, FogFalloff, MaterialExtension};
 use bevy::prelude::*;
+use bevy::render::camera::MipBias;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use zrpg_core::{Floor, Place, Theme};
 
 use crate::view::PlayerCamera;
 use crate::{Frame, Run};
+
+/// The tombs' surfaces are drawn from half a mip finer than their distance
+/// asks ([`Look::mip_bias`]): crisp grain on the walls and flags a few
+/// cells off, short of the shimmer a whole mip would bring.
+pub const TOMBS_MIP_BIAS: f32 = -0.6;
 
 /// Grading starts at this distance (world units; a cell is 1.0)...
 const GRADE_NEAR: f32 = 1.2;
@@ -152,6 +158,12 @@ pub struct Look {
     /// from the same stone) are framed harder than its walls
     /// ([`DepthGrade::frame_harder`]): the crypt's are.
     pub frames_members: bool,
+    /// How far its painted surfaces are drawn from a finer mip than their
+    /// distance alone asks (a camera `MipBias`; 0: as the distance asks).
+    /// The tombs' hand-placed stone is: a wall or a run of flags a few
+    /// cells off keeps its grain and its edges instead of going to a soft
+    /// average, and their drawn mips keep the joints that would crawl.
+    pub mip_bias: f32,
 }
 
 impl Look {
@@ -189,6 +201,7 @@ impl Look {
         sun_glow_exponent: 8.0,
         actor: ACTOR,
         frames_members: false,
+        mip_bias: 0.0,
     };
 
     /// Sunlit sandstone: the far court fades into a golden haze that glows
@@ -235,6 +248,7 @@ impl Look {
         sun_glow_exponent: 6.0,
         actor: ACTOR,
         frames_members: false,
+        mip_bias: 0.0,
     };
 
     /// The Mindglass Sanctum: violet dusk indoors. Its crystals give most
@@ -274,6 +288,7 @@ impl Look {
         sun_glow_exponent: 8.0,
         actor: ACTOR,
         frames_members: false,
+        mip_bias: 0.0,
     };
 
     /// The patchwork dreams start from the sanctum's look, a little less
@@ -474,9 +489,9 @@ impl Look {
                 sky: [0.075, 0.06, 0.12],
                 density: 0.135,
                 ambient: [0.66, 0.62, 0.78],
-                brightness: 96.0,
+                brightness: 80.0,
                 torch: [1.0, 0.8, 0.56],
-                shade: [0.92, 0.92, 1.12, 0.45],
+                shade: [0.86, 0.9, 1.2, 0.5],
                 key: [1.1, 1.0, 0.84, 0.35],
                 drain: [0.84, 0.86, 1.08],
                 drained: DRAINED,
@@ -651,6 +666,11 @@ impl Look {
             },
             actor: air.actor,
             frames_members: frame.members,
+            mip_bias: if theme == Theme::Tombs {
+                TOMBS_MIP_BIAS
+            } else {
+                0.0
+            },
             ..d
         }
     }
@@ -778,9 +798,11 @@ impl Plugin for AtmospherePlugin {
 /// Dress the camera for the place the player is in, whenever that changes.
 pub(crate) fn apply_look(
     run: Res<Run>,
+    mut commands: Commands,
     mut current: Local<Option<(Place, Option<Theme>)>>,
     mut cams: Query<
         (
+            Entity,
             &mut Camera,
             &mut DistanceFog,
             &mut AmbientLight,
@@ -794,7 +816,12 @@ pub(crate) fn apply_look(
         return;
     }
     let look = Look::of(&run.floor);
-    for (mut camera, mut fog, mut ambient, mut projection) in &mut cams {
+    for (entity, mut camera, mut fog, mut ambient, mut projection) in &mut cams {
+        if look.mip_bias == 0.0 {
+            commands.entity(entity).remove::<MipBias>();
+        } else {
+            commands.entity(entity).insert(MipBias(look.mip_bias));
+        }
         camera.clear_color = ClearColorConfig::Custom(look.sky);
         fog.color = look.fog_color();
         fog.falloff = look.fog.clone();
@@ -964,6 +991,27 @@ mod tests {
     fn the_uniform_keeps_whole_rows() {
         // Eleven rows of four floats: WebGL2 takes a uniform in whole rows.
         assert_eq!(DepthGradeUniform::min_size().get(), 176);
+    }
+
+    #[test]
+    fn only_the_tombs_draw_their_surfaces_from_a_finer_mip() {
+        // The tombs' hand-placed stone keeps its grain a few cells off: its
+        // surfaces are drawn from half a mip finer than their distance asks,
+        // no more (a whole mip would shimmer as you walk). Every other look
+        // is drawn as its distance asks.
+        let tombs = Look::stage(Theme::Tombs).mip_bias;
+        assert!((-0.8..=-0.3).contains(&tombs), "{tombs}");
+        let mut others = vec![Look::DUNGEON, Look::RUINS, Look::SANCTUM, Look::DREAM];
+        others.extend(
+            Theme::ALL
+                .into_iter()
+                .filter(|&t| t != Theme::Tombs)
+                .map(Look::stage),
+        );
+        others.extend((0..crate::dream_pool::THEMES.len()).map(crate::dreamscape::theme_look));
+        for look in others {
+            assert_eq!(look.mip_bias, 0.0, "{:?}", look.sky);
+        }
     }
 
     #[test]

@@ -136,6 +136,76 @@ ROSE_BED = np.array([(min(255, int(r * 1.02 + 1)), int(g * 0.975), int(b * 0.955
 BEDS = (SANDSTONE, GREY_BED, ROSE_BED)
 BED_SHARES = np.array([0.72, 0.14, 0.14])
 
+
+def _tinted(gain: tuple[float, float, float]) -> np.ndarray:
+    """The sandstone's values in another colour: each tone's luma times
+    `gain`, so a pigment or a paint keeps the stone's steps."""
+    y = SANDSTONE.astype(float) @ [0.3, 0.59, 0.11]
+    return np.clip(np.round(y[:, None] * np.array(gain)), 0, 255).astype(np.uint8)
+
+
+# The pigments left on the carved band, worn and dulled by the dark: a red
+# ochre and a faience blue-green, the stone's own values. The ceiling's
+# paint, the night over a king's sleep: a deep indigo, low in saturation,
+# that the fire turns to a warm dark grey and the cool dusk keeps blue, so
+# the vault is the place's cool counter to its fire.
+OCHRE = _tinted((1.24, 0.88, 0.72))
+FAIENCE = _tinted((0.84, 0.97, 1.0))
+NIGHT = _tinted((0.7, 0.78, 1.12))
+PIGMENTS = (None, OCHRE, FAIENCE)
+# Sand: what the dry air has laid on the flags and low on the walls, a
+# pale dust of the stone's own colour, greyed.
+SAND = np.array((160, 146, 122), dtype=float)
+
+
+def grit_field(seed: int, h: int, w: int) -> dict[str, np.ndarray]:
+    """The grain of the stone over a sheet `h` by `w`: a value for every
+    texel (white noise and two-texel clusters), a warm-cool shift, and
+    where a pale grain or a dark pit sits. Fields of one seed agree texel
+    for texel where they overlap, so a cell cut from a sheet (a panel, the
+    arch) takes the same grain as the sheet."""
+    rng = np.random.default_rng(seed)
+    white = rng.normal(0.0, 1.0, (h, w))
+    clusters = mason.smooth(rng, w, h, 2)
+    shift = rng.normal(0.0, 1.0, (h, w))
+    specks = rng.random((h, w))
+    return {"value": 0.6 * white + 0.7 * clusters, "shift": shift, "specks": specks}
+
+
+def grit(px: np.ndarray, field: dict[str, np.ndarray], amount: float = 0.085, specks: float = 0.014) -> np.ndarray:
+    """Grain laid on a drawn surface, as the keep's stone carries it: every
+    texel a little lighter or darker than its neighbour and a shade warmer
+    or cooler, pale grains of quartz and dark pits scattered through the
+    faces. Joints stay dark (a pale grain never lands in one)."""
+    h, w = px.shape[:2]
+    f = {k: v[:h, :w] for k, v in field.items()}
+    out = px.astype(float) * (1.0 + amount * f["value"])[..., None]
+    out[..., 0] *= 1.0 + 0.02 * f["shift"]
+    out[..., 2] *= 1.0 - 0.03 * f["shift"]
+    luma = px.astype(float) @ [0.3, 0.59, 0.11]
+    pale = (f["specks"] < specks) & (luma > 45)
+    dark = (f["specks"] > 1.0 - specks * 1.4) & (luma > 30)
+    out[pale] = out[pale] * 1.22 + 6
+    out[dark] *= 0.6
+    return np.clip(np.round(out), 0, 255).astype(np.uint8)
+
+
+# A 4 x 4 ordered dither, for what is laid on in two strengths (sand, dust).
+BAYER = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) / 16.0 + 1 / 32
+
+
+def dusted(px: np.ndarray, cover: np.ndarray, strengths=(0.22, 0.4)) -> np.ndarray:
+    """Lay sand over `px` where `cover` (0 to 1 per texel) says, in two
+    fixed strengths stepped through the ordered dither, never a smooth
+    alpha: under a third of cover, none; then the first strength; past two
+    thirds, the second."""
+    h, w = cover.shape
+    d = np.tile(BAYER, (h // 4 + 1, w // 4 + 1))[:h, :w]
+    step = np.where(cover * 3 > 1 + d, 1, 0) + np.where(cover * 3 > 2 + d, 1, 0)
+    a = np.choose(step, (0.0, strengths[0], strengths[1]))[..., None]
+    out = px.astype(float) * (1 - a) + SAND * a
+    return np.clip(np.round(out), 0, 255).astype(np.uint8)
+
 # The wall's courses from the top of its metre: one behind the cornice
 # (its bed joint the cornice's soffit, 0.86), a shallow carved band, four
 # courses of a sixth of a metre or so, and one behind the skirting (the
@@ -149,7 +219,9 @@ CORNICE_ROW = int(PX * (1 - 0.86))
 SKIRT_ROW = int(PX * (1 - 0.085))
 assert COURSES[0] - 1 == CORNICE_ROW and sum(COURSES[:-1]) - 1 == SKIRT_ROW, "the beds meet the trims"
 assert sum(COURSES[:2]) == round(PX * (1 - 0.6875)) and sum(COURSES[:4]) == round(PX * (1 - 0.383)), "a niche's head and sill"
-WALL_VALUES = ((4, 0.08), (5, 0.24), (6, 0.34), (7, 0.24), (8, 0.1))
+# The blocks' values: most in the middle, but a dark one or a pale one
+# often enough that no two stretches of wall read alike.
+WALL_VALUES = ((3, 0.05), (4, 0.13), (5, 0.24), (6, 0.27), (7, 0.19), (8, 0.09), (9, 0.03))
 # The band of the dressed stone the trims and members show.
 MEMBER_BAND = kits.OWN_BAND["desert-life-sanctuary"]
 assert MEMBER_BAND == mason.MEMBER_BAND, "the mason's dressed stone puts its member course there"
@@ -361,42 +433,173 @@ def lay_courses(s: mason.Sheet, heights, lo: int, hi: int, values, *, ramps: mas
         y += h
 
 
-def coloured(s: mason.Sheet, beds: mason.Sheet | None, ramp: np.ndarray = None) -> np.ndarray:
+def coloured(s: mason.Sheet, beds: mason.Sheet | None, ramp: np.ndarray = None, paint: np.ndarray | None = None) -> np.ndarray:
     """The sheet's tones in colour: each block in the ramp of the bed it
-    was cut from (`BEDS`), or all in `ramp`."""
+    was cut from (`BEDS`), or all in `ramp`; where `paint` names one of
+    the `PIGMENTS`, in that pigment's."""
     t = np.clip(s.t, 0, len(SANDSTONE) - 1)
     if beds is None:
-        return (SANDSTONE if ramp is None else ramp)[t]
-    out = np.zeros(t.shape + (3,), dtype=np.uint8)
-    for i, r in enumerate(BEDS):
-        on = beds.t == i
-        out[on] = r[t[on]]
+        out = (SANDSTONE if ramp is None else ramp)[t]
+    else:
+        out = np.zeros(t.shape + (3,), dtype=np.uint8)
+        for i, r in enumerate(BEDS):
+            on = beds.t == i
+            out[on] = r[t[on]]
+    if paint is not None:
+        for i, r in enumerate(PIGMENTS):
+            if r is not None:
+                on = paint == i
+                out[on] = r[t[on]]
     return out
 
 
-def wall_sheet() -> tuple[mason.Sheet, mason.Sheet]:
-    """Coursed ashlar, two metres of it (`COURSES`), and which bed of the
-    quarry each block was cut from."""
+def wall_sheet() -> tuple[mason.Sheet, mason.Sheet, np.ndarray]:
+    """Coursed ashlar, two metres of it (`COURSES`), which bed of the
+    quarry each block was cut from, and where the carved band keeps its
+    paint."""
     s = mason.Sheet(2 * PX, PX, 7103)
     beds = mason.Sheet(2 * PX, PX, 1)
     beds.t[:] = 0
-    lay_courses(s, COURSES, 30, 66, WALL_VALUES, ramps=beds, worn=0.0, pits=4, chip=0.55, crack=0.16)
-    mason.damp(s, 4, 16)
-    frieze(s, beds)
-    return s, beds
+    lay_courses(s, COURSES, 30, 66, WALL_VALUES, ramps=beds, worn=0.0, pits=5, chip=0.6, crack=0.2)
+    # Water that once ran down from the joints: streaks a tone darker.
+    mason.damp(s, 9, 34)
+    paint = frieze(s, beds)
+    return s, beds, paint
 
 
-def frieze(s: mason.Sheet, beds: mason.Sheet) -> None:
+def dust_cover(h: int, w: int, seed: int) -> np.ndarray:
+    """How thick the dust lies low on a wall, 0 to 1 per texel of a sheet
+    `h` tall: thickest just over the skirting, thinning upward over a
+    course and a half, in drifts along the wall."""
+    rng = np.random.default_rng(seed)
+    y = np.arange(h)[:, None] / h
+    rise = np.clip((y - (SKIRT_ROW - 34) / PX) / (34 / PX), 0, 1)
+    drift = mason.smooth(rng, w, h, 18) * 0.35 + mason.smooth(rng, w, h, 5) * 0.2
+    return np.clip(rise * 0.85 + drift * rise, 0, 1)
+
+
+# The carved band's designs, one to a block of it, each drawn to fit its
+# block (`w` texels long, its rows of the sheet `h`, about the band's middle
+# row `m`), as a mask; with the pigment its cut keeps (`PIGMENTS`).
+def _rosettes(rng, w: int, h: int, m: int) -> np.ndarray:
+    """A row of rosettes, each a ring and a boss."""
+    out = np.zeros((h, w), dtype=bool)
+    yy, xx = np.mgrid[0:h, 0:w] + 0.5
+    n = max(1, (w - 4) // 11)
+    for i in range(n):
+        cx = (w / n) * (i + 0.5)
+        r = np.hypot(xx - cx, yy - (m + 0.5))
+        out |= (r > 3.0) & (r < 4.3)
+        out |= r < 1.3
+    return out
+
+
+def _lotus(rng, w: int, h: int, m: int) -> np.ndarray:
+    """Open lotus and bud by turns on a ground line."""
+    out = np.zeros((h, w), dtype=bool)
+    out[m + 5, 2 : w - 2] = True
+    x, bud = 4, False
+    while x < w - 4:
+        if bud:
+            out[m - 1 : m + 5, x] = True
+            out[m - 3 : m, x - 1 : x + 2] = True
+            out[m - 4, x] = True
+            x += 5
+        else:
+            out[m - 2 : m + 5, x] = True
+            out[m - 4 : m - 1, x - 2] = True
+            out[m - 4 : m - 1, x + 2] = True
+            out[m - 5, x - 3] = True
+            out[m - 5, x + 3] = True
+            out[m - 1, x - 1 : x + 2] = True
+            x += 7
+        bud = not bud
+    return out
+
+
+def _water(rng, w: int, h: int, m: int) -> np.ndarray:
+    """Two lines of water, zigzag."""
+    out = np.zeros((h, w), dtype=bool)
+    for x in range(2, w - 2):
+        ph = x % 6
+        dy = ph if ph < 3 else 6 - ph
+        out[m - 3 + dy, x] = True
+        out[m + 2 + dy, x] = True
+    return out
+
+
+def _winged(rng, w: int, h: int, m: int) -> np.ndarray:
+    """A disc with a wing either side, feathered in three rows."""
+    out = np.zeros((h, w), dtype=bool)
+    yy, xx = np.mgrid[0:h, 0:w] + 0.5
+    cx = w / 2
+    r = np.hypot(xx - cx, yy - (m + 0.5))
+    out |= (r > 2.4) & (r < 3.7)
+    reach = int(w / 2) - 3
+    for k, (dy, short) in enumerate(((-2, 0), (0, 3), (2, 7))):
+        for side in (-1, 1):
+            for i in range(5, reach - short):
+                if i % 3 != 2 or k == 0:
+                    out[m + dy, int(cx + side * i)] = True
+    return out
+
+
+def _cartouche(rng, w: int, h: int, m: int) -> np.ndarray:
+    """A ring drawn long about a name, worn past reading."""
+    out = np.zeros((h, w), dtype=bool)
+    x0, x1, y0, y1 = 3, w - 5, m - 5, m + 5
+    out[y0, x0 + 1 : x1] = True
+    out[y1, x0 + 1 : x1] = True
+    out[y0 + 1 : y1, x0] = True
+    out[y0 + 1 : y1, x1] = True
+    out[y0 + 2 : y1 - 1, x1 + 2] = True
+    x = x0 + 3
+    while x < x1 - 4:
+        kind = int(rng.integers(0, 4))
+        if kind == 0:
+            out[m - 3 : m + 3, x] = True
+            x += 3
+        elif kind == 1:
+            out[m - 2 : m + 2, x : x + 3] = True
+            out[m - 1 : m + 1, x + 1] = False
+            x += 5
+        elif kind == 2:
+            out[m + 2, x : x + 4] = True
+            out[m - 2 : m + 2, x] = True
+            out[m - 3, x + 1 : x + 3] = True
+            x += 6
+        else:
+            for i in range(4):
+                out[m - 1 + (i % 2), x + i] = True
+            x += 6
+    return out
+
+
+DESIGNS = (
+    (_rosettes, 1),
+    (_lotus, 2),
+    (_water, 2),
+    (_winged, 1),
+    (_cartouche, 1),
+)
+
+
+def frieze(s: mason.Sheet, beds: mason.Sheet) -> np.ndarray:
     """The shallow course under the cornice is a carved band (`COURSES[1]`),
-    cut by one hand round every room at eye level: between two ruled
-    grooves, a rosette and then three lotus stems, the middle one budded,
-    every 32 texels (so it runs on round the sheet), each cut clean, its
-    shaded side dark and its lower lip lit. Here and there a motif is worn
-    faint or gone; nothing crosses a joint. Its blocks are all of the
-    main bed and plainer than the wall's: a dressed band."""
+    cut by many hands round every room at eye level: between two ruled
+    grooves, each block of it carved with its own design, fitted to the
+    block (a row of rosettes, lotus and bud by turns, water, a winged disc,
+    a cartouche worn past reading), never the same on two blocks side by
+    side, each cut clean, its shaded side dark and its lower lip lit, and
+    most still keeping a little of their paint in the cut (a red ochre or
+    a faience blue-green) and the grooves a line of ochre. Here and there a
+    block is worn faint and its paint gone with it; nothing crosses a
+    joint. Its blocks are all of the main bed and plainer than the wall's:
+    a dressed band. Returns where the paint is."""
     rng = s.rng
     top, rows = COURSES[0], COURSES[1]
     beds.t[top : top + rows] = 0
+    paint = np.zeros(s.t.shape, dtype=np.int64)
     # A plain dressed face: the band's blocks keep their arris and joints,
     # their faces one flat value each.
     for y in range(top + 2, top + rows - 2):
@@ -406,29 +609,39 @@ def frieze(s: mason.Sheet, beds: mason.Sheet) -> None:
     field = s.t.copy()
     cut = np.zeros_like(s.joint)
     faint = np.zeros_like(s.joint)
+    grooves = np.zeros_like(s.joint)
     for y in (top + 3, top + rows - 5):
-        cut[y, :] = True
+        grooves[y, :] = True
+    cut |= grooves
     mid = top + rows // 2 - 1
-    yy, xx = np.mgrid[0 : s.h, 0:32] + 0.5
-    motif = np.zeros((s.h, 32), dtype=bool)
-    r = np.hypot(xx - 8.0, yy - (mid + 0.5))
-    motif |= (r > 2.6) & (r < 4.0)
-    motif |= r < 1.2
-    for x, lo in ((19, mid - 3), (22, mid - 5), (25, mid - 3)):
-        motif[lo : mid + 5, x] = True
-    motif[mid - 7 : mid - 5, 21:24] = True
-    motif[mid + 5, 18:27] = True
-    for k in range(s.w // 32):
-        roll = rng.random()
-        if roll < 0.08:
+    wear = mason.smooth(rng, s.w, s.h, 4)
+    # The band's blocks: the runs between the end joints on its middle row.
+    ends = [x for x in range(s.w) if s.joint[mid, x]]
+    last = None
+    for i, e in enumerate(ends):
+        w = (ends[(i + 1) % len(ends)] - e - 1) % s.w
+        if w < 12:
             continue
-        target = faint if roll < 0.25 else cut
-        target[:, k * 32 : (k + 1) * 32] |= motif
+        k = int(rng.choice([k for k in range(len(DESIGNS)) if k != last]))
+        last = k
+        draw, pigment = DESIGNS[k]
+        mask = draw(rng, w, s.h, mid)
+        target = faint if rng.random() < 0.14 else cut
+        for j in range(w):
+            x = (e + 1 + j) % s.w
+            on = mask[:, j]
+            target[on, x] = True
+            if target is cut:
+                paint[on & (wear[:, x] > -0.35), x] = pigment
     cut &= ~s.joint
     faint &= ~s.joint & ~cut
+    paint[s.joint] = 0
     mason.incise(s, cut, field, 3)
     for y, x_ in zip(*np.nonzero(faint)):
         s.put(x_, y, field[y, x_] - 1)
+    # The ruled grooves keep a line of ochre, broken where it has flaked.
+    paint[grooves & ~s.joint & (wear > -0.2)] = 1
+    return paint
 
 
 def ground() -> np.ndarray:
@@ -444,7 +657,8 @@ def ground() -> np.ndarray:
     sizes = [((2, 2), 5.0), ((2, 1), 3.0), ((1, 2), 3.0), ((3, 2), 2.0), ((2, 3), 2.0), ((1, 1), 1.0), ((3, 1), 0.6), ((1, 3), 0.6)]
     weights = np.array([w for _, w in sizes])
     weights = weights / weights.sum()
-    tones = (3, 4, 5, 5, 6, 6, 7, 7, 8, 9)
+    # No flag darker than 4: a near-black one read as a hole in the floor.
+    tones = (4, 4, 5, 5, 6, 6, 7, 7, 8, 9)
     for cy in range(cells):
         for cx in range(cells):
             if taken[cy, cx]:
@@ -461,7 +675,16 @@ def ground() -> np.ndarray:
             taken[np.ix_(ys, xs)] = True
             base = int(rng.choice(tones))
             ashlar(s, cx * unit, cy * unit, w * unit, h * unit, base, worn=1.0, strata=0.6, pits=5, chip=0.6, crack=0.3)
-    return np.roll(TERRACOTTA[np.clip(s.t, 0, len(TERRACOTTA) - 1)], (unit // 2, unit // 2), (0, 1))
+    px = TERRACOTTA[np.clip(s.t, 0, len(TERRACOTTA) - 1)]
+    px = grit(px, grit_field(7211, n, n), amount=0.09)
+    # Sand blown in: pale grit lodged in some of the joints, and thin
+    # drifts lying over the flags here and there, two strengths through
+    # the dither.
+    joint_sand = s.joint & (mason.smooth(rng, n, n, 6) > 0.2) & (rng.random((n, n)) < 0.45)
+    px[joint_sand] = np.clip(SAND * 0.78 + rng.normal(0, 6, (int(joint_sand.sum()), 1)), 0, 255).astype(np.uint8)
+    drift = np.clip((mason.smooth(rng, n, n, 40) - 0.25) * 1.6 + mason.smooth(rng, n, n, 6) * 0.25, 0, 1)
+    px = dusted(px, drift, (0.16, 0.3))
+    return np.roll(px, (unit // 2, unit // 2), (0, 1))
 
 
 def star(cx: float, cy: float, size: float) -> np.ndarray:
@@ -480,40 +703,69 @@ def star(cx: float, cy: float, size: float) -> np.ndarray:
 
 def ceiling() -> np.ndarray:
     """Slabs laid across the lane, two metres square, eight courses of a
-    quarter metre, slabs half a metre to a metre long, each its own value,
-    and cut into each a row of stars, as over a king's sleep, every
-    half metre, staggered course on course: each a clean five-pointed
-    cut, a little gilt still in most of them. The stars are the stone's own
-    and the gilt the panels' worn gold: one hue under the fire."""
-    s = mason.Sheet(2 * PX, 2 * PX, 7309)
+    quarter metre, slabs half a metre to a metre long, plastered and
+    painted as the night over a king's sleep: a deep indigo (`NIGHT`),
+    the fire's warm grey where it falls on it and blue in the dusk beyond,
+    strewn with small stars of dull gilt by a painter's hand (a loose
+    lattice a quarter metre apart, each a little off its place, some
+    larger, some only a fleck, some gone). Along the slabs' joints and in
+    patches the paint has flaked and shows the grey plaster it was laid
+    on, a dark lip where the paint's edge stands. The slab joints stay
+    dark: a ceiling that is built, and painted."""
+    n = 2 * PX
+    s = mason.Sheet(n, n, 7309)
     lay_courses(s, (32,) * 8, 60, 120, ((4, 0.3), (5, 0.4), (6, 0.3)), worn=0.0, strata=0.5, pits=3, chip=0.4, crack=0.2)
     rng = s.rng
-    field = s.t.copy()
-    cut = np.zeros_like(s.joint)
-    gilt = np.zeros_like(s.joint)
+    stone = SANDSTONE[np.clip(s.t, 0, len(SANDSTONE) - 1)]
+    # The paint: two or three close values of indigo, mottled by the
+    # brush and by age, the joints black.
+    mottle = mason.smooth(rng, n, n, 4) * 0.6 + mason.smooth(rng, n, n, 2) * 0.4
+    tone = np.where(mottle > 0.3, 5, np.where(mottle < -0.55, 3, 4))
+    tone = np.where(s.joint, 1, tone)
+    painted = NIGHT[tone]
+    # Where the paint has flaked: along the joints (the damp worked
+    # there) and in a few broad patches.
+    near_joint = s.joint.copy()
+    for _ in range(3):
+        near_joint = near_joint | np.roll(near_joint, 1, 0) | np.roll(near_joint, -1, 0) | np.roll(near_joint, 1, 1) | np.roll(near_joint, -1, 1)
+    flake_n = mason.smooth(rng, n, n, 9) + mason.smooth(rng, n, n, 3) * 0.35
+    flaked = ((flake_n > 0.86) | (near_joint & (flake_n > 0.68))) & ~s.joint
+    # What shows where it has flaked is the pale plaster the paint was
+    # laid on, greyed, a value over the paint: never the warm of the stars.
+    plaster = _tinted((0.95, 0.95, 0.93))[np.clip(s.t + 1, 0, len(SANDSTONE) - 1)]
+    out = np.where(flaked[..., None], plaster, painted)
+    # The paint's edge over a flake: a dark lip on the flake's upper and
+    # left side, where the paint stands proud of the stone.
+    lip = flaked & ~(np.roll(flaked, 1, 0) & np.roll(flaked, 1, 1))
+    out[lip & ~s.joint] = NIGHT[1]
+    # The stars.
+    gilt = np.zeros((n, n), dtype=np.int64) - 1
+    yy, xx = np.mgrid[0:n, 0:n] + 0.5
     for row in range(8):
-        cy = row * 32 + 15.5
-        for i in range(4):
-            cx = i * 64 + (16 if row % 2 else 48)
-            st = star(cx, cy, 8.5)
-            if (st & s.joint).any() or rng.random() < 0.06:
+        for i in range(8):
+            if rng.random() < 0.1:
                 continue
-            cut |= st
-            if rng.random() < 0.8:
-                gilt |= star(cx, cy, 6.5)
-    mason.incise(s, cut & ~gilt, field, 3)
-    out_t = np.clip(s.t, 0, len(SANDSTONE) - 1)
-    out = SANDSTONE[out_t]
-    # The gilt left in a star: a lit texel or two toward its upper left,
-    # the rest the dull gold, worn through in places.
-    wear = mason.smooth(rng, 2 * PX, 2 * PX, 5)
-    ys, xs = np.nonzero(gilt)
-    for y, x in zip(ys, xs):
-        if wear[y, x] < -0.5:
-            out[y, x] = SANDSTONE[max(field[y, x] - 2, 0)]
-            continue
-        lit = 2 if not gilt[y - 1, x] or not gilt[y, x - 1] else 1
-        out[y, x] = GILT[lit if wear[y, x] < 0.4 else lit + 1]
+            cx = i * 32 + (8 if row % 2 else 24) + rng.normal(0, 2.4)
+            cy = row * 32 + 16 + rng.normal(0, 2.4)
+            roll = rng.random()
+            if roll < 0.22:
+                # A fleck: one bright texel and one dull.
+                x, y = int(cx) % n, int(cy) % n
+                gilt[y, x] = 2
+                gilt[y, (x + 1) % n] = 1
+                continue
+            size = 3.7 if roll < 0.85 else 5.0
+            st = star(cx, cy, size)
+            gilt[st] = 1
+            # Lit along its upper left.
+            up = st & ~np.roll(st, 1, 0)
+            left = st & ~np.roll(st, 1, 1)
+            gilt[up | left] = 2
+            gilt[st & (np.hypot(xx - cx, yy - cy) < 1.0)] = 3
+    wear = mason.smooth(rng, n, n, 4)
+    on = (gilt >= 0) & ~s.joint & ~flaked & (wear > -0.55)
+    out[on] = GILT[np.clip(gilt[on], 0, len(GILT) - 1)]
+    out = grit(out, grit_field(7313, n, n), amount=0.07, specks=0.006)
     return np.roll(out, (24, 40), (0, 1))
 
 
@@ -553,10 +805,14 @@ def dressed() -> np.ndarray:
             ashlar(s, e + 2, y, w, h, int(rng.choice([5, 6, 6, 7])), pits=4, chip=0.5, crack=0.15, t=2)
     band = int(MEMBER_BAND * n)
     assert s.joint[band].all() and not s.joint[band - 50 : band].all(1).any()
-    return SANDSTONE[np.clip(s.t, 0, len(SANDSTONE) - 1)]
+    # The same grain as the walls', at the members' own size: two texels
+    # of this stone to one of the wall's.
+    g = grit_field(7103, PX, 2 * PX)
+    g2 = {k: np.repeat(np.repeat(v, 2, 0), 2, 1)[:n, :n] for k, v in g.items()}
+    return grit(SANDSTONE[np.clip(s.t, 0, len(SANDSTONE) - 1)], g2)
 
 
-def panel(wall_s: mason.Sheet, beds: mason.Sheet) -> np.ndarray:
+def panel(wall_s: mason.Sheet, beds: mason.Sheet, paint: np.ndarray) -> np.ndarray:
     """A cell of wall with a carved slab set into its two great courses
     (`detail.png`): the wall's first metre, so its courses run on from the
     faces either side, those courses relaid about one slab that fills
@@ -671,6 +927,13 @@ def panel(wall_s: mason.Sheet, beds: mason.Sheet) -> np.ndarray:
     out = np.zeros((PX, PX, 3), dtype=np.uint8)
     for i, r in enumerate(BEDS):
         out[side == i] = r[np.clip(s.t, 0, len(SANDSTONE) - 1)][side == i]
+    # The carved band runs on over the panel with its paint.
+    t = np.clip(s.t, 0, len(SANDSTONE) - 1)
+    band = paint[:, :PX].copy()
+    band[y0 + 1 :, :] = 0
+    for i, r in enumerate(PIGMENTS):
+        if r is not None:
+            out[band == i] = r[t[band == i]]
     on = gilt >= 0
     out[on] = GILT[np.clip(gilt[on], 0, len(GILT) - 1)]
     return out
@@ -680,15 +943,26 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--preview", type=Path, help="also write each surface tiled 2 x 2 and enlarged, to look at its seams")
     a = p.parse_args()
-    stone_wall, beds = wall_sheet()
-    wall_px = coloured(stone_wall, beds)
+    stone_wall, beds, paint = wall_sheet()
+    # The wall in colour, before its dust and grain: the panel and the
+    # arch are cut from its first metre and take the same of both.
+    wall_px = coloured(stone_wall, beds, paint=paint)
+    # Dust lies on the faces; the joints stay dark, so the courses (and
+    # the beds the trims and niches sit on) still read under it.
+    dust = np.where(stone_wall.joint, 0.0, dust_cover(PX, 2 * PX, 7117))
+    grain = grit_field(7103, PX, 2 * PX)
+
+    def finished(px: np.ndarray) -> np.ndarray:
+        w = px.shape[1]
+        return grit(dusted(px, dust[:, :w]), grain)
+
     out = {
-        "wall": wall_px,
+        "wall": finished(wall_px),
         "ground": ground(),
         "ceiling": ceiling(),
         "structure": dressed(),
-        "detail": panel(stone_wall, beds),
-        "arch": drawn(SANDSTONE, mason.arch, wall_px[:, :PX]),
+        "detail": finished(panel(stone_wall, beds, paint)),
+        "arch": finished(drawn(SANDSTONE, mason.arch, wall_px[:, :PX])),
     }
     for name, pixels in out.items():
         kits.save_png(Image.fromarray(pixels), OUT / f"{name}.png")
