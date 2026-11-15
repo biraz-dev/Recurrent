@@ -118,6 +118,33 @@ pub const PALE: &[&str] = &[
 /// its rule ([`PROP_MOST`], [`PALE_MOST`]) where it stood above it. (What
 /// stands in such a place is seated too: `props.rs`.)
 pub const INTO_STONE: &[&str] = &["crypt"];
+/// What is painted into its stone is also brought up whole to at least
+/// this share of its stone's light where it was darker: the crypt's urn
+/// stood at half its stone's value, a near-black upright at the end of a
+/// corridor, against the lit wall behind it.
+pub const STONE_LEAST: f32 = 0.85;
+/// Pieces of the other stages painted into their stone one by one, as the
+/// crypt's are ([`into_stone`]): the place, the piece, at most how many
+/// times its stone's light (its paint's mean against the walls' paint)
+/// it may be, and which of its stage kit's paintings it takes its hue from
+/// (`StageKit::textures`: 0 the walls, 2 the structure). The fallen
+/// keep's crates stand only under its lantern, whose cone lights them and
+/// the floor at their foot but not the slate beside them: at 0.59 of the
+/// slate's paint they stood 2.3 to 3 times as bright as that stone on
+/// screen, a sticker (run 11), in a pale wood of another colour; they are
+/// held to 0.21 of it, in the hue of the keep's own oak (its posts and
+/// beams). The catacombs' heap of fungus-grown rock was painted half again
+/// as light as their rock and in a green of its own: an olive heap beside
+/// it.
+pub const INTO_STONE_PIECES: &[(&str, &str, f32, usize)] = &[
+    ("keep", "crates", 0.21, 2),
+    ("catacombs", "fungus_rock", PROP_MOST, 0),
+];
+/// Pieces painted into their own mean colour ([`into_stone`], their own
+/// paint as the stone): what was an accent of another colour in them keeps
+/// [`OWN_COLOUR`] of its departure. The keep's barrel with a tankard on it
+/// had a hot orange loaf by the tankard, the one accent in a brown room.
+pub const INTO_ITSELF: &[(&str, &str)] = &[("keep", "barrel_tankard")];
 /// A piece painted into its stone keeps this share of its pixels' own
 /// departures from its mean colour, and its hue leans at most this far
 /// from the stone's toward its own.
@@ -1033,11 +1060,42 @@ fn painted(sheet: &PropSheet) -> Image {
                 } else {
                     PROP_MOST
                 };
-                into_stone(&mut image, art, stone, most);
+                into_stone(&mut image, art.rect, stone, STONE_LEAST, most);
             }
         }
     }
+    for art in sheet.props {
+        let one = INTO_STONE_PIECES
+            .iter()
+            .find(|&&(place, name, _, _)| place == sheet.place && name == art.name);
+        if let Some(&(_, _, most, hue)) = one
+            && let Some(stone) = piece_stone(sheet.place, hue)
+        {
+            into_stone(&mut image, art.rect, stone, 0.0, most);
+        }
+        if INTO_ITSELF.contains(&(sheet.place, art.name))
+            && let Some(own) = paint_mean(&image, art.rect)
+        {
+            into_stone(&mut image, art.rect, own, 0.0, 1.0);
+        }
+    }
     image
+}
+
+/// The mean colour (linear) of the opaque paint in `rect` of `image`.
+pub(crate) fn paint_mean(image: &Image, rect: [u32; 4]) -> Option<Vec3> {
+    let width = image.width();
+    let data = image.data.as_ref()?;
+    let [x, y, w, h] = rect;
+    let paints: Vec<Vec3> = (y..y + h)
+        .flat_map(|py| (x..x + w).map(move |px| ((py * width + px) * 4) as usize))
+        .filter(|&i| data[i + 3] >= 128)
+        .map(|i| {
+            let c = Color::srgb_u8(data[i], data[i + 1], data[i + 2]).to_linear();
+            Vec3::new(c.red, c.green, c.blue)
+        })
+        .collect();
+    (!paints.is_empty()).then(|| paints.iter().sum::<Vec3>() / paints.len() as f32)
 }
 
 /// The stage whose props a sheet holds, if it is a stage's.
@@ -1074,8 +1132,22 @@ fn stone_light(place: &str) -> Option<f32> {
 /// drawn at the same gain: the walls' for what stands, the ground's for
 /// floor art).
 fn stone_paint(place: &str, floor: bool) -> Option<Vec3> {
+    kit_paint(place, usize::from(floor))
+}
+
+/// The stone a piece of [`INTO_STONE_PIECES`] is painted into: the mean
+/// colour of its stage kit's painting `hue`, at the walls' light.
+fn piece_stone(place: &str, hue: usize) -> Option<Vec3> {
+    let (colour, walls) = (kit_paint(place, hue)?, kit_paint(place, 0)?);
+    let light = |v: Vec3| LinearRgba::rgb(v.x, v.y, v.z).luminance().max(1e-6);
+    Some(colour * light(walls) / light(colour))
+}
+
+/// The mean colour (linear) of the paint of the `index`th of `place`'s
+/// stage kit's paintings (`StageKit::textures`), if it is a stage.
+fn kit_paint(place: &str, index: usize) -> Option<Vec3> {
     let kit = &KITS[stage_of(place)? as usize];
-    let stone = textures::embedded(kit.textures[usize::from(floor)]);
+    let stone = textures::embedded(kit.textures[index]);
     let paints: Vec<Vec3> = stone
         .data
         .as_ref()
@@ -1090,20 +1162,22 @@ fn stone_paint(place: &str, floor: bool) -> Option<Vec3> {
     Some(paints.iter().sum::<Vec3>() / paints.len().max(1) as f32)
 }
 
-/// Paint `art` in `image` into the stone it stands by ([`INTO_STONE`]):
+/// Paint the piece in `rect` of `image` into the stone it stands by
+/// ([`INTO_STONE`], [`INTO_STONE_PIECES`], and foliage: `level.rs`):
 /// `stone` the mean colour (linear) of that stone's paint, and the piece
-/// at most `most` times as bright. In Oklab, each painted pixel keeps its
-/// own lightness (all of them brought down by one factor where the piece's
-/// mean light was more than `most` times its stone's, so its modelling
-/// stays), takes the stone's chroma for that lightness in the stone's hue
+/// at least `least` and at most `most` times as bright. In Oklab, each
+/// painted pixel keeps its own lightness (all of them moved by one factor
+/// where the piece's mean light was outside those bounds of its stone's,
+/// so its modelling stays), takes the stone's chroma for that lightness in
+/// the stone's hue
 /// (leaning at most [`OWN_LEAN`] toward its own mean's), and keeps
 /// [`OWN_COLOUR`] of its own departure from its mean colour: lit by the
 /// same light, it reads as the stone round it does, a little of its own
 /// colour in it.
-fn into_stone(image: &mut Image, art: &PropArt, stone: Vec3, most: f32) {
+pub(crate) fn into_stone(image: &mut Image, rect: [u32; 4], stone: Vec3, least: f32, most: f32) {
     let width = image.width() as usize;
     let data = image.data.as_mut().expect("decoded image has data");
-    let [x, y, w, h] = art.rect.map(|v| v as usize);
+    let [x, y, w, h] = rect.map(|v| v as usize);
     let linear = |p: &[u8]| Color::srgb_u8(p[0], p[1], p[2]).to_linear();
     let painted: Vec<usize> = (y..y + h)
         .flat_map(|py| (x..x + w).map(move |px| (py * width + px) * 4))
@@ -1124,9 +1198,8 @@ fn into_stone(image: &mut Image, art: &PropArt, stone: Vec3, most: f32) {
     let rgb = |v: Vec3| LinearRgba::rgb(v.x, v.y, v.z);
     // Linear light scaled by `k` scales all three of Oklab's by its cube
     // root.
-    let k = (most * rgb(stone).luminance() / rgb(mean).luminance().max(1e-6))
-        .min(1.0)
-        .cbrt();
+    let (light, host) = (rgb(mean).luminance().max(1e-6), rgb(stone).luminance());
+    let k = (light.clamp(least * host, most * host) / light).cbrt();
     let (host, own) = (Oklaba::from(rgb(stone)), Oklaba::from(rgb(mean)));
     let host_hue = host.b.atan2(host.a);
     let hue = host_hue + wrap(own.b.atan2(own.a) - host_hue).clamp(-OWN_LEAN, OWN_LEAN);
@@ -2138,10 +2211,22 @@ mod tests {
             );
         }
         // Nothing else is repainted, but on a sheet painted into its stone
-        // (`every_piece_of_the_crypt_is_painted_into_its_stone`).
+        // (`every_piece_of_the_crypt_is_painted_into_its_stone`) and the
+        // pieces painted into theirs one by one
+        // (`the_named_pieces_are_painted_into_their_hosts`).
+        let one_by_one = |place: &str, name: &str| {
+            INTO_STONE_PIECES
+                .iter()
+                .any(|&(p, n, _, _)| p == place && n == name)
+                || INTO_ITSELF.contains(&(place, name))
+        };
         for sheet in SHEETS.iter().filter(|s| !INTO_STONE.contains(&s.place)) {
             let (painted, loaded) = (textures::embedded(sheet.png), sheet_image(sheet));
-            for art in sheet.props.iter().filter(|a| !DUST.contains(&a.name)) {
+            for art in sheet
+                .props
+                .iter()
+                .filter(|a| !DUST.contains(&a.name) && !one_by_one(sheet.place, a.name))
+            {
                 assert_eq!(
                     lights(&painted, Some(art.rect)),
                     lights(&loaded, Some(art.rect)),
@@ -2203,9 +2288,9 @@ mod tests {
             let (was, n) = mean(&before, art.rect);
             let (now, m) = mean(&after, art.rect);
             assert_eq!(n, m, "{name}: its outline is kept");
-            // No brighter than its rule against the stone it rests on (the
-            // pieces already darker keep their value), drawn at that
-            // stone's gain.
+            // No brighter than its rule against the stone it rests on, and
+            // no darker than STONE_LEAST of it (the pieces between keep
+            // their value), drawn at that stone's gain.
             let most = if PALE.contains(&art.name) {
                 PALE_MOST
             } else {
@@ -2213,7 +2298,11 @@ mod tests {
             };
             let ratio = rgb(now).luminance() / rgb(stone).luminance();
             assert!(ratio <= most + 0.02, "{name}: {ratio} its stone's light");
-            let held = (rgb(was).luminance() / rgb(stone).luminance()).min(most);
+            assert!(
+                ratio >= STONE_LEAST - 0.02,
+                "{name}: {ratio} its stone's light"
+            );
+            let held = (rgb(was).luminance() / rgb(stone).luminance()).clamp(STONE_LEAST, most);
             assert!(
                 (ratio / held - 1.0).abs() < 0.04,
                 "{name}: {ratio} for {held}"
@@ -2230,9 +2319,98 @@ mod tests {
         }
         // The wax, the plaque and the slab stood above their stone.
         assert!(darkened >= 3, "{darkened} darkened");
+        // The urn stood at half its stone's light, a near-black upright.
+        let urn = sheet
+            .props
+            .iter()
+            .find(|a| a.name == "urn_plinth")
+            .expect("the urn");
+        let (was, _) = mean(&before, urn.rect);
+        let (now, _) = mean(&after, urn.rect);
+        let stone = rgb(stone_paint(place, false).expect("a stage")).luminance();
+        assert!(rgb(was).luminance() < 0.6 * stone && rgb(now).luminance() >= 0.83 * stone);
         // Floor art takes its ground's stone, the rest its wall's.
         assert_ne!(stone_paint(place, true), stone_paint(place, false));
         assert_eq!(stone_paint("ruins", false), None);
+    }
+
+    #[test]
+    fn the_named_pieces_are_painted_into_their_hosts() {
+        let rgb = |v: Vec3| LinearRgba::rgb(v.x, v.y, v.z);
+        let hue_chroma = |v: Vec3| {
+            let c = Oklaba::from(rgb(v));
+            (c.b.atan2(c.a), c.a.hypot(c.b))
+        };
+        // Each named piece is on its sheet, at most its bound of its
+        // walls' light (the keep's crates well under it: they stand only
+        // in their lantern's light), and in its stone's hue (the keep's
+        // crates in its oak's), leaning at most OWN_LEAN toward its own.
+        for &(place, name, most, hue) in INTO_STONE_PIECES {
+            let sheet = sheet(place).expect("the sheet");
+            let art = sheet
+                .props
+                .iter()
+                .find(|a| a.name == name)
+                .expect("on its sheet");
+            let after = painted(sheet);
+            let stone = piece_stone(place, hue).expect("a stage");
+            let walls = stone_paint(place, false).expect("a stage");
+            assert!((rgb(stone).luminance() / rgb(walls).luminance() - 1.0).abs() < 1e-3);
+            let was = paint_mean(&textures::embedded(sheet.png), art.rect).expect("paint");
+            let now = paint_mean(&after, art.rect).expect("paint");
+            let ratio = rgb(now).luminance() / rgb(stone).luminance();
+            assert!(ratio <= most + 0.02, "{place}/{name}: {ratio}");
+            assert!(
+                rgb(now).luminance() < rgb(was).luminance() * 0.9,
+                "{place}/{name}: it stood above its bound"
+            );
+            let ((hue, _), (stone_hue, _)) = (hue_chroma(now), hue_chroma(stone));
+            let gap = wrap(hue - stone_hue).abs();
+            assert!(
+                gap <= OWN_LEAN + 0.05,
+                "{place}/{name}: {gap} off its stone"
+            );
+        }
+        assert!(
+            INTO_STONE_PIECES
+                .iter()
+                .any(|&(p, n, most, hue)| (p, n) == ("keep", "crates") && most <= 0.25 && hue == 2)
+        );
+        // A piece painted into its own colour keeps its value and its mean
+        // hue, and loses its accent: no texel of it keeps more than its
+        // mean's chroma for its light and a share of its own departure (the
+        // keep's loaf was a hot orange on a brown barrel).
+        for &(place, name) in INTO_ITSELF {
+            let sheet = sheet(place).expect("the sheet");
+            let art = sheet
+                .props
+                .iter()
+                .find(|a| a.name == name)
+                .expect("on its sheet");
+            let (before, after) = (textures::embedded(sheet.png), painted(sheet));
+            let was = paint_mean(&before, art.rect).expect("paint");
+            let now = paint_mean(&after, art.rect).expect("paint");
+            let light = rgb(now).luminance() / rgb(was).luminance();
+            assert!((light - 1.0).abs() < 0.05, "{place}/{name}: {light}");
+            let chroma_of = |image: &Image| {
+                let [x, y, w, h] = art.rect;
+                let data = image.data.as_ref().expect("data");
+                let mut c: Vec<f32> = (y..y + h)
+                    .flat_map(|py| {
+                        (x..x + w).map(move |px| ((py * image.width() + px) * 4) as usize)
+                    })
+                    .filter(|&i| data[i + 3] >= 128)
+                    .map(|i| {
+                        let c = Oklaba::from(Color::srgb_u8(data[i], data[i + 1], data[i + 2]));
+                        c.a.hypot(c.b)
+                    })
+                    .collect();
+                c.sort_by(f32::total_cmp);
+                c[c.len() * 98 / 100]
+            };
+            let (hot, tame) = (chroma_of(&before), chroma_of(&after));
+            assert!(tame < hot * 0.75, "{place}/{name}: {hot} -> {tame}");
+        }
     }
 
     #[test]
