@@ -326,6 +326,18 @@ struct Style {
     /// again, the place's light laid in steps, so the way through reads as
     /// lit stepping stones with dark between (0: none).
     pool: f32,
+    /// Down a corridor a rib stands at every this many edges, counted
+    /// from an open end: every second for most places; every third for the
+    /// tombs, whose deep frames stacked two cells apart read as one module
+    /// stamped down the passage, with the coursed wall between them lost.
+    rib_every: i32,
+    /// Whether a passage one or two cells long, open at both ends (a
+    /// doorway through the thickness of a wall between two rooms), is
+    /// framed once across its middle instead of at each end. The tombs' are: two deep
+    /// frames a cell apart, then a room's beam, then two more, read as one
+    /// module stamped down the view; one frame through the wall's depth
+    /// is a doorway built in it, with the coursed wall either side.
+    through_frame: bool,
 }
 
 /// How a stage lays its wall, ground and ceiling paintings: how many cells
@@ -462,6 +474,8 @@ fn style(theme: Theme) -> Style {
             grate_spill: 0.0,
             fires: 0.0,
             pool: 0.0,
+            rib_every: 2,
+            through_frame: false,
         },
         // Teal rock: rough ribs on lumps of it, rough shelves, wet floors.
         Theme::Catacombs => Style {
@@ -491,6 +505,8 @@ fn style(theme: Theme) -> Style {
             grate_spill: 0.0,
             fires: 0.0,
             pool: 0.0,
+            rib_every: 2,
+            through_frame: false,
         },
         // Sandstone: heavy lintels on battered piers, offering niches,
         // half of them lit from within; sand-dark low on the walls. Its
@@ -509,7 +525,7 @@ fn style(theme: Theme) -> Style {
             post: 0.11,
             post_taper: 0.7,
             recess: RecessKind::Niche,
-            recesses: 6,
+            recesses: MAX_RECESSES,
             // Its sill and head on the walls' bed joints (0.383 and
             // 0.6875, tools/make_tombs_stage.py's `COURSES`): cut from the
             // courses, never across a block.
@@ -521,7 +537,7 @@ fn style(theme: Theme) -> Style {
             // burning: a small lit place at the end of a dark hall, the
             // stone inside drawn by the flames' own light, never a lit
             // board at the back.
-            glow: (0.5, Glow::Candle),
+            glow: (0.65, Glow::Candle),
             warm: 0.0,
             lancet_spill: 0.0,
             grime: (0.35, [0.86, 0.76, 0.62]),
@@ -551,6 +567,8 @@ fn style(theme: Theme) -> Style {
             grate_spill: 0.0,
             fires: 1.4,
             pool: TOMBS_POOL,
+            rib_every: 3,
+            through_frame: true,
         },
         // Basalt: teeth across the ceiling on short columns, fissures with
         // embers in them; ash low on the walls.
@@ -583,6 +601,8 @@ fn style(theme: Theme) -> Style {
             grate_spill: 0.0,
             fires: 0.0,
             pool: 0.0,
+            rib_every: 2,
+            through_frame: false,
         },
         // Silver-blue ashlar: pointed ribs on tall pilasters, built of the
         // walls' own stone in drums and voussoirs, barred grates with the
@@ -624,6 +644,8 @@ fn style(theme: Theme) -> Style {
             grate_spill: 0.6,
             fires: 0.0,
             pool: 0.0,
+            rib_every: 2,
+            through_frame: false,
         },
         // Slate and oak: joists on posts with knee braces, barred cells.
         Theme::FallenKeep => Style {
@@ -654,6 +676,8 @@ fn style(theme: Theme) -> Style {
             grate_spill: 0.0,
             fires: 0.0,
             pool: 0.0,
+            rib_every: 2,
+            through_frame: false,
         },
     }
 }
@@ -820,10 +844,11 @@ impl Rib {
         let jitter =
             |k: usize| roll(seed, cell, SALT_FORM + self.across as u64 + 8 * k as u64) * 2.0 - 1.0;
         // A corridor's lintels alternate, deep frame and plain beam: ribs
-        // stand two cells apart down a run, so every other one is plain.
+        // stand `rib_every` cells apart down a run, so every other one is
+        // plain.
         let plain = style.form == Form::Lintel
             && self.weight == Weight::Corridor
-            && (cell.x + cell.y).div_euclid(2).rem_euclid(2) == 0;
+            && (cell.x + cell.y).div_euclid(style.rib_every).rem_euclid(2) == 0;
         let rounded = style.form == Form::Lintel
             && !plain
             && roll(seed, cell, SALT_FORM + 40 + self.across as u64) < 0.5;
@@ -1125,7 +1150,8 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
 
     // Corridors: a cell is part of a lane along an axis when rock stands on
     // both its sides. Each straight run of them gets a frame at every open
-    // end and a rib every two cells between.
+    // end and a rib every two cells between (every three in the tombs,
+    // `Style::rib_every`).
     for axis in [Facing::East, Facing::South] {
         let lane = |p: GridPos| open(p) && rock(p + axis.left()) && rock(p + axis.right());
         let across = axis.right().abs_facing();
@@ -1170,19 +1196,31 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
                 bays.ribs.push(rib);
             };
             let inset = style.frame_inset();
+            if style.through_frame
+                && len <= 2
+                && opens[0]
+                && opens[1]
+                && !rig.iter().any(|f| cells.contains(&f.cell))
+            {
+                // One frame through the wall's depth, at its middle (where
+                // no fixture hangs in the passage: one there keeps the
+                // frames at its ends).
+                rib(0, len as f32 * 0.5, Weight::Doorway);
+                continue;
+            }
             if opens[0] {
                 rib(0, inset, Weight::Doorway);
             }
             if opens[1] {
                 rib(len, -inset, Weight::Doorway);
             }
-            // Every second edge, counted from an open end, and no nearer
+            // Every `rib_every`th edge, counted from an open end, no nearer
             // than two cells to the other end's frame.
             let from_end = !opens[0] && opens[1];
             for i in 1..len {
                 let (near, far) = if from_end { (len - i, i) } else { (i, len - i) };
                 let far_frame = if from_end { opens[0] } else { opens[1] };
-                if near % 2 == 0 && far >= if far_frame { 2 } else { 1 } {
+                if near % style.rib_every == 0 && far >= if far_frame { 2 } else { 1 } {
                     rib(i, 0.0, Weight::Corridor);
                 }
             }
@@ -2311,13 +2349,13 @@ const FLAME_CUTS: [f32; 8] = [0.03, 0.07, 0.12, 0.18, 0.25, 0.34, 0.46, 0.62];
 /// The most light a vertex is baked with.
 const FLAME_MOST: f32 = 12.0;
 /// A wall torch's share of a brazier's baked heat (`Style::fires`).
-const FIRE_TORCH: f32 = 0.7;
+const FIRE_TORCH: f32 = 1.0;
 /// The heat the stubs in an offering niche bake round its mouth, where a
 /// place bakes its fires (`Style::fires`).
 const OFFERING_HEAT: f32 = 1.8;
 /// ...and round a shrine's, more of them burning; its pool on the flags
 /// before it is this share of a brazier's (`Style::pool`).
-const SHRINE_HEAT: f32 = 6.0;
+const SHRINE_HEAT: f32 = 9.0;
 const SHRINE_POOL: f32 = 0.8;
 /// A brazier's pool on the flags (`Style::pool`): this much light at its
 /// heart, half of it this far off, and none past `POOL_REACH` (in cells).
@@ -4733,6 +4771,65 @@ mod tests {
                 .unwrap()
         };
         assert!(light_at(6.0) < light_at(5.5) * 0.8, "under the rib");
+    }
+
+    #[test]
+    fn a_tombs_doorway_through_a_wall_is_framed_once_and_its_ribs_stand_apart() {
+        // In the tombs a passage of a cell or two between two rooms takes
+        // one frame through the wall's depth, never two a cell apart (but
+        // where a fixture hangs in it), and
+        // down a longer passage its ribs stand three cells apart. Every
+        // other place still frames both ends of such a passage.
+        let (mut once, mut twice) = (0, 0);
+        for case in cases() {
+            let tombs = case.theme == Theme::Tombs;
+            let ribs = &case.bays.ribs;
+            for (i, a) in ribs.iter().enumerate() {
+                for b in &ribs[i + 1..] {
+                    if a.across != b.across || a.span != 1 || b.span != 1 {
+                        continue;
+                    }
+                    // Parallel, on one line down a passage, this far apart.
+                    let d = a.from - b.from;
+                    let (along, aside) = if a.across == Facing::East {
+                        (d.z.abs(), d.x.abs())
+                    } else {
+                        (d.x.abs(), d.z.abs())
+                    };
+                    if aside > 1e-3 {
+                        continue;
+                    }
+                    let doors = a.weight == Weight::Doorway && b.weight == Weight::Doorway;
+                    if doors && along < 1.0 {
+                        if tombs {
+                            // Only where a fixture hangs in the passage
+                            // between them.
+                            let mid = (a.from + b.from) * 0.5;
+                            assert!(
+                                case.rig.iter().any(|f| {
+                                    let c = cell_center(f.cell) - mid;
+                                    c.x.abs() < 0.6 && c.z.abs() < 0.6
+                                }),
+                                "{}: {a:?} {b:?}",
+                                case.name()
+                            );
+                        } else {
+                            twice += 1;
+                        }
+                    }
+                    if tombs && a.weight == Weight::Corridor && b.weight == Weight::Corridor {
+                        assert!(along > 2.99, "{}: {a:?} {b:?}", case.name());
+                    }
+                }
+                if tombs && a.weight == Weight::Doorway {
+                    let f = a.from.x.fract().abs().max(a.from.z.fract().abs());
+                    if (f - 0.5).abs() < 1e-3 {
+                        once += 1;
+                    }
+                }
+            }
+        }
+        assert!(once > 0 && twice > 0, "{once} once, {twice} twice");
     }
 
     #[test]

@@ -60,6 +60,12 @@ use crate::{Frame, Run};
 /// cells off, short of the shimmer a whole mip would bring.
 pub const TOMBS_MIP_BIAS: f32 = -0.6;
 
+/// How much of its light the far end of a tombs passage keeps (every other
+/// place keeps 0.6): the warm haze, not a further dimming, carries the
+/// distance there, so a passage ends on stone in shadow you can read, not
+/// a murky slot.
+pub const TOMBS_FAR_KEEP: f32 = 0.85;
+
 /// Grading starts at this distance (world units; a cell is 1.0)...
 const GRADE_NEAR: f32 = 1.2;
 /// ...and is complete here.
@@ -487,8 +493,8 @@ impl Look {
             // your hand burns warmer and reaches further than elsewhere:
             // the flags before you are lit stone, not a dark field.
             Theme::Tombs => Air {
-                sky: [0.072, 0.054, 0.062],
-                density: 0.135,
+                sky: [0.15, 0.104, 0.084],
+                density: 0.12,
                 ambient: [0.68, 0.62, 0.72],
                 brightness: 80.0,
                 torch: [1.0, 0.76, 0.5],
@@ -637,7 +643,16 @@ impl Look {
                 density: air.density,
             },
             grade: DepthGradeUniform {
-                params: Vec4::new(1.2, 8.5, air.drained, 0.6),
+                params: Vec4::new(
+                    1.2,
+                    8.5,
+                    air.drained,
+                    if theme == Theme::Tombs {
+                        TOMBS_FAR_KEEP
+                    } else {
+                        0.6
+                    },
+                ),
                 tint: Vec3::from_array(air.drain).extend(frame.keep),
                 shade: Vec4::from_array(air.shade),
                 key: Vec4::from_array(air.key),
@@ -992,6 +1007,19 @@ mod tests {
     fn the_uniform_keeps_whole_rows() {
         // Eleven rows of four floats: WebGL2 takes a uniform in whole rows.
         assert_eq!(DepthGradeUniform::min_size().get(), 176);
+    }
+
+    #[test]
+    fn only_the_tombs_keep_more_of_their_light_far_off() {
+        // A tombs passage ends on stone in shadow, its distance carried by
+        // the warm haze: the far grade keeps more of its light there than
+        // the 0.6 every other stage keeps.
+        let tombs = Look::stage(Theme::Tombs).grade.params.w;
+        assert_eq!(tombs, TOMBS_FAR_KEEP);
+        assert!((0.6..1.0).contains(&tombs), "{tombs}");
+        for theme in Theme::ALL.into_iter().filter(|&t| t != Theme::Tombs) {
+            assert_eq!(Look::stage(theme).grade.params.w, 0.6, "{theme:?}");
+        }
     }
 
     #[test]
