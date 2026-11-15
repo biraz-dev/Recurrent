@@ -30,8 +30,12 @@
 //! of it goes black beside a fire); a blended one for floor art, as bright
 //! as the ground; and a plain dark one for far silhouettes. Each is graded
 //! as the stone round it is: the place's whole split tone, and the share
-//! of its painted colour its walls keep. What stands is tied to the floor:
-//! a card by a pool of
+//! of its painted colour its walls keep. A cobweb's art is painted as dust
+//! when its sheet is loaded, darkening into the corner it hangs in as the
+//! stone there does ([`dust`]), and it is baked as its wall is under the
+//! ceiling ([`Order::shade`]), so its threads sit a little paler than
+//! their stone ([`PALE_MOST`]), never laid over it. What stands is tied to
+//! the floor: a card by a pool of
 //! shade under it, a fixed flat by a strip of shade along its foot, and a
 //! piece with a light of its own (`Order::shadow_from`) by one shadow
 //! thrown away from that light. Fixed flats and wall decals are merged into
@@ -47,7 +51,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use zrpg_core::{Floor, Place};
+use zrpg_core::{Floor, Place, Theme};
 
 use crate::atmosphere::{GradedMaterial, Look};
 use crate::contact::{self, ContactShadow};
@@ -55,8 +59,9 @@ use crate::level::{self, LevelRoot};
 use crate::lighting::{self, TorchAssets};
 pub use crate::prop_sheets::{Kind, PropArt};
 use crate::prop_sheets::{PropSheet, SHEETS};
+use crate::stage_kits::KITS;
 use crate::view::PlayerCamera;
-use crate::{Frame, Run, life, mist, textures};
+use crate::{Frame, Run, depth, life, mist, textures};
 
 /// A floor decal lies this far above the ground: over panels set into the
 /// floor, under the pools of shade.
@@ -77,11 +82,26 @@ pub const HUNG_GAIN: f32 = 0.7;
 /// ahead lights both flanks alike, so it models them as before. The dark
 /// classes keep none: they are shapes before a light.
 pub const CARD_FILL: f32 = 0.5;
-/// A cobweb is drawn this many times as bright as its wall, and keeps this
-/// share of its painted colour: its art is a dark violet, lit as the wall
-/// is it came out at a quarter of the stone's light, a stain in the corner.
-pub const WEB_GAIN: f32 = 4.0;
-pub const WEB_SATURATION: f32 = 0.25;
+/// What is pale by nature (bone, wax, straw, sand, paper, pale cloth, the
+/// dust on a web) sits at most this many times as bright as the stone it
+/// rests on; every other piece at most 1.15 times. A piece is told apart
+/// by its shape and its own colour in the light that falls on it, never
+/// by a light of its own.
+pub const PALE_MOST: f32 = 1.3;
+/// What is painted as dust when its sheet is loaded ([`dust`]): a
+/// cobweb. Its art is a dark violet web, its brightest threads ten times
+/// its darkest paint: lit as its wall it was a stain in the corner, and
+/// lifted until its threads showed, they were bright lines laid over the
+/// stone. As dust, its brightest threads are [`WEB_LIFT`] times the mean
+/// light of the wall it hangs on (linear, the wall's own paint: the two are
+/// drawn at the same gain), its darkest paint [`WEB_FLOOR`] of that, the
+/// rest between by its own light, all in its own colour at [`WEB_TINT`] of
+/// its strength (the rest grey). The stone about a web is lighter and
+/// darker than its mean, so its threads stay well inside [`PALE_MOST`].
+pub const DUST: &[&str] = &["cobweb"];
+pub const WEB_LIFT: f32 = 1.05;
+pub const WEB_FLOOR: f32 = 0.8;
+pub const WEB_TINT: f32 = 0.25;
 /// A thrown shadow is no longer than this, and one shorter than
 /// [`SHADOW_LEAST`] is not drawn.
 pub const SHADOW_MOST: f32 = 0.6;
@@ -207,10 +227,6 @@ pub enum Class {
     Frame,
     /// For fixed flats.
     Flat,
-    /// A cobweb: its threads, painted dark, drawn pale and grey and well
-    /// above the wall's brightness, as dust on a web catches the light
-    /// ([`WEB_GAIN`], [`WEB_SATURATION`]).
-    Web,
 }
 
 /// One prop to draw.
@@ -255,6 +271,12 @@ pub struct Order {
     pub shadow_most: f32,
     /// It stands on the ground: a card that does gets a pool of shade.
     pub ground: bool,
+    /// How its corners are baked (1 as lit), as its quad's corners run in
+    /// its own frame: bottom left, bottom right, top right, top left, left
+    /// and right as it faces you unmirrored. For a piece that should take
+    /// the shade of where it is, as the stone there does (a cobweb in the
+    /// dark of its corner).
+    pub shade: [f32; 4],
     /// Which arrangement it belongs to, for whoever counts them.
     pub group: u8,
 }
@@ -281,6 +303,7 @@ impl Order {
             shadow_from: None,
             shadow_most: SHADOW_MOST,
             ground: false,
+            shade: [1.0; 4],
             group: 0,
         }
     }
@@ -429,19 +452,17 @@ pub struct Gains {
     pub flat: f32,
     /// Floor art.
     pub soft: f32,
-    pub web: f32,
     /// Every lit class's share of its painted colour (1 as painted).
     pub saturation: f32,
 }
 
 /// A floor's gains. In a stage, every lit piece is brightened as its walls
-/// are (an arrangement's chief piece and the flats too: no class lifts a
-/// piece above the stone it stands by), floor art as its ground is, and
-/// the dark class at [`FRAME_GAIN`] and [`HUNG_GAIN`] of the walls' (it
-/// only ever darkens, and stands only before a far light: `props.rs`);
-/// every piece keeps the share of its painted colour its walls keep. A
-/// cobweb, painted dark, is drawn at [`WEB_GAIN`] of the walls'. Anywhere
-/// else, the paint as it is.
+/// are (an arrangement's chief piece, the flats and a cobweb too: no class
+/// lifts a piece above the stone it stands by), floor art as its ground
+/// is, and the dark class at [`FRAME_GAIN`] and [`HUNG_GAIN`] of the walls'
+/// (it only ever darkens, and stands only before a far light: `props.rs`);
+/// every piece keeps the share of its painted colour its walls keep.
+/// Anywhere else, the paint as it is.
 pub fn gains(floor: &Floor) -> Gains {
     let (wall, ground, saturation) = match (floor.place, floor.stage) {
         (Place::Dungeon, Some(stage)) => (
@@ -458,7 +479,6 @@ pub fn gains(floor: &Floor) -> Gains {
         hung: wall * HUNG_GAIN,
         flat: wall,
         soft: ground,
-        web: wall * WEB_GAIN,
         saturation,
     }
 }
@@ -544,7 +564,7 @@ fn quad_of(order: &Order, art: &PropArt, sheet: UVec2) -> Quad {
             ],
             normals: [Vec3::Y; 4],
             uvs,
-            shade: [1.0; 4],
+            shade: order.shade,
         };
     }
     let decal = order.form == Form::Decal;
@@ -579,7 +599,10 @@ fn quad_of(order: &Order, art: &PropArt, sheet: UVec2) -> Quad {
         ],
         normals,
         uvs,
-        shade: [foot, foot, 1.0, 1.0],
+        shade: {
+            let s = order.shade;
+            [foot * s[0], foot * s[1], s[2], s[3]]
+        },
     }
 }
 
@@ -943,9 +966,103 @@ fn rects(sheet: &PropSheet) -> Vec<(URect, bool)> {
         .collect()
 }
 
-/// A sheet's picture, with its mips.
+/// A sheet's picture, with its mips: as painted, but for what is painted
+/// as dust ([`DUST`]) on the walls of its stage.
 fn sheet_image(sheet: &PropSheet) -> Image {
-    textures::prop_mipmaps(textures::embedded(sheet.png), &rects(sheet))
+    let mut image = textures::embedded(sheet.png);
+    if let Some(stone) = stone_light(sheet.place) {
+        for art in sheet.props.iter().filter(|a| DUST.contains(&a.name)) {
+            dust(&mut image, art, stone * WEB_LIFT);
+        }
+    }
+    textures::prop_mipmaps(image, &rects(sheet))
+}
+
+/// The stage whose props a sheet holds, if it is a stage's.
+fn stage_of(place: &str) -> Option<Theme> {
+    match place {
+        "tombs" => Some(Theme::Tombs),
+        "crypt" => Some(Theme::Crypt),
+        "catacombs" => Some(Theme::Catacombs),
+        "haunted" => Some(Theme::Haunted),
+        "keep" => Some(Theme::FallenKeep),
+        "ember" => Some(Theme::EmberDeep),
+        _ => None,
+    }
+}
+
+/// The mean light of the paint of the walls of `place`'s stage (linear
+/// luminance of the kit's wall texture), if it is a stage.
+fn stone_light(place: &str) -> Option<f32> {
+    let wall = textures::embedded(KITS[stage_of(place)? as usize].textures[0]);
+    let lights: Vec<f32> = wall
+        .data
+        .as_ref()
+        .expect("decoded image has data")
+        .chunks_exact(4)
+        .filter(|p| p[3] >= 128)
+        .map(|p| Color::srgb_u8(p[0], p[1], p[2]).to_linear().luminance())
+        .collect();
+    Some(lights.iter().sum::<f32>() / lights.len().max(1) as f32)
+}
+
+/// Paint `art` in `image` as dust on a web ([`DUST`]), its brightest
+/// threads `most` (linear luminance). Each painted pixel keeps where its
+/// light falls between the art's dark and its bright (the tenth and the
+/// ninety-ninth hundredth of its pixels, by light: the few brightest are
+/// no brighter than the threads about them) and takes a light that far
+/// from [`WEB_FLOOR`] to 1 of `most`, in the art's own mean colour at
+/// [`WEB_TINT`] of its strength. A web hangs with its art's left edge in
+/// an inside corner (mirrored, its picture turns with it), so it is
+/// darkened toward that edge as the stone of a corner is
+/// (`depth::corner_shade`): sharply, within a few centimetres, as one quad
+/// baked at its corners could not be.
+fn dust(image: &mut Image, art: &PropArt, most: f32) {
+    let width = image.width() as usize;
+    let data = image.data.as_mut().expect("decoded image has data");
+    let [x, y, w, h] = art.rect.map(|v| v as usize);
+    // How far the middle of a column is from the art's left edge, in
+    // metres.
+    let from_corner = |px: usize| ((px - x) as f32 + 0.5) * art.size[0] / w as f32;
+    let at = |px: usize, py: usize| (py * width + px) * 4;
+    let linear = |p: &[u8]| Color::srgb_u8(p[0], p[1], p[2]).to_linear();
+    let painted: Vec<usize> = (y..y + h)
+        .flat_map(|py| (x..x + w).map(move |px| (px, py)))
+        .map(|(px, py)| at(px, py))
+        .filter(|&i| data[i + 3] > 0)
+        .collect();
+    let opaque: Vec<LinearRgba> = painted
+        .iter()
+        .filter(|&&i| data[i + 3] >= 128)
+        .map(|&i| linear(&data[i..i + 3]))
+        .collect();
+    if opaque.is_empty() {
+        return;
+    }
+    let mut lights: Vec<f32> = opaque.iter().map(|c| c.luminance()).collect();
+    lights.sort_by(f32::total_cmp);
+    let rank = |q: f32| lights[((lights.len() - 1) as f32 * q).round() as usize];
+    let (dark, bright) = (rank(0.1), rank(0.99));
+    let mean = opaque
+        .iter()
+        .map(|c| Vec3::new(c.red, c.green, c.blue))
+        .sum::<Vec3>()
+        / opaque.len() as f32;
+    // Its own colour, at luminance 1, then mostly grey (still at 1).
+    let tint = Vec3::ONE.lerp(
+        mean / LinearRgba::rgb(mean.x, mean.y, mean.z)
+            .luminance()
+            .max(1e-6),
+        WEB_TINT,
+    );
+    for i in painted {
+        let own = linear(&data[i..i + 3]).luminance();
+        let t = ((own - dark) / (bright - dark).max(1e-6)).clamp(0.0, 1.0);
+        let corner = depth::corner_shade(from_corner(i / 4 % width));
+        let c = tint * most * (WEB_FLOOR + (1.0 - WEB_FLOOR) * t) * corner;
+        let srgb = Color::linear_rgb(c.x, c.y, c.z).to_srgba().to_u8_array();
+        data[i..i + 3].copy_from_slice(&srgb[..3]);
+    }
 }
 
 /// The one colour a place's glowing paint shines in, where it is not the
@@ -1075,7 +1192,6 @@ impl PropPictures {
             Paint::Cut(Class::Frame) => gains.frame,
             Paint::Hung => gains.hung,
             Paint::Cut(Class::Flat) => gains.flat,
-            Paint::Cut(Class::Web) => gains.web,
         };
         if let Some(material) = place.graded.get(&key) {
             return Some(Wear::Graded(material.clone()));
@@ -1089,18 +1205,12 @@ impl PropPictures {
             base.emissive = LinearRgba::rgb(glow, glow, glow);
             base.emissive_texture = Some(mask.clone());
         }
-        let saturation = if key.paint == Paint::Cut(Class::Web) {
-            WEB_SATURATION
-        } else {
-            gains.saturation
-        };
         let resist = if glow > 0.0 && glow_drains(key.place) {
             0.0
         } else {
             look.resist()
         };
-        let material = look.graded_prop(base, fill_of(key), saturation, resist);
-        let material = graded.add(material);
+        let material = graded.add(look.graded_prop(base, fill_of(key), gains.saturation, resist));
         place.graded.insert(key, material.clone());
         Some(Wear::Graded(material))
     }
@@ -1274,7 +1384,7 @@ const _: () = assert!(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zrpg_core::{Game, Theme};
+    use zrpg_core::Game;
 
     /// Every (place, name) in the manifest the sheets are made from.
     fn manifest() -> Vec<(String, String)> {
@@ -1750,6 +1860,104 @@ mod tests {
             (ruins.lit, ruins.hero, ruins.soft, ruins.saturation),
             (1.0, 1.0, 1.0, 1.0)
         );
+    }
+
+    /// The linear luminance of the opaque texels of `image`'s first level
+    /// within `rect` (the whole picture if `None`).
+    fn lights(image: &Image, rect: Option<[u32; 4]>) -> Vec<f32> {
+        let width = image.width();
+        let [x, y, w, h] = rect.unwrap_or([0, 0, width, image.height()]);
+        let data = image.data.as_ref().expect("data");
+        (y..y + h)
+            .flat_map(|py| (x..x + w).map(move |px| ((py * width + px) * 4) as usize))
+            .filter(|&i| data[i + 3] >= 128)
+            .map(|i| {
+                Color::srgb_u8(data[i], data[i + 1], data[i + 2])
+                    .to_linear()
+                    .luminance()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_cobweb_is_dust_a_little_paler_than_its_stone() {
+        // The stages that hang cobwebs, and their sheets.
+        for (place, theme) in [("crypt", Theme::Crypt), ("haunted", Theme::Haunted)] {
+            let sheet = sheet(place).expect("the sheet");
+            let web = art(place, "cobweb").expect("a cobweb");
+            let painted = lights(&textures::embedded(sheet.png), Some(web.rect));
+            let loaded = sheet_image(sheet);
+            assert_eq!(
+                lights(&loaded, Some(web.rect)).len(),
+                painted.len(),
+                "{place}: its outline is kept"
+            );
+            // Each texel's light, with the shade of the corner it hangs in
+            // taken out again (it darkens toward the art's left edge), and
+            // that shade.
+            let [x, y, w, h] = web.rect;
+            let data = loaded.data.as_ref().expect("data");
+            let texels: Vec<(f32, f32)> = (y..y + h)
+                .flat_map(|py| (x..x + w).map(move |px| (px, py)))
+                .filter_map(|(px, py)| {
+                    let i = ((py * loaded.width() + px) * 4) as usize;
+                    let light = Color::srgb_u8(data[i], data[i + 1], data[i + 2])
+                        .to_linear()
+                        .luminance();
+                    let corner =
+                        depth::corner_shade(((px - x) as f32 + 0.5) * web.size[0] / w as f32);
+                    (data[i + 3] >= 128).then_some((light / corner, corner))
+                })
+                .collect();
+            let dust: Vec<f32> = texels.iter().map(|t| t.0).collect();
+            let most = dust.iter().copied().fold(0.0, f32::max);
+            let least = dust.iter().copied().fold(f32::MAX, f32::min);
+            // It is drawn at its walls' gain, so against their paint: its
+            // threads WEB_LIFT of the stone's mean, paler than it, as dust
+            // catching the light, and well inside the pale rule; its
+            // darkest WEB_FLOOR of its threads (to the nearest eight bits).
+            assert_eq!(gains(&stage_floor(theme)).lit, level::wall_gain(theme));
+            let stone = lights(&textures::embedded(KITS[theme as usize].textures[0]), None);
+            let stone = stone.iter().sum::<f32>() / stone.len() as f32;
+            assert_eq!(stage_of(place), Some(theme));
+            assert!((stone_light(place).expect("a stage") - stone).abs() < 1e-5);
+            let near = |a: f32, b: f32| (a / b - 1.0).abs() < 0.04;
+            assert!(near(most, WEB_LIFT * stone), "{place}: {most} on {stone}");
+            assert!(near(least, WEB_FLOOR * most), "{place}: {least}");
+            assert!(
+                most > stone && most <= PALE_MOST * stone,
+                "{place}: threads {most} on stone {stone}"
+            );
+            // Right in the corner it is about half as light, and a hand's
+            // width out of it as light as the open wall.
+            let shades: Vec<f32> = texels.iter().map(|t| t.1).collect();
+            let darkest = shades.iter().copied().fold(f32::MAX, f32::min);
+            assert!((0.5..0.56).contains(&darkest), "{place}: {darkest}");
+            assert!(shades.contains(&1.0), "{place}");
+            // Its body is about the stone's own value: never a stain.
+            let middle = {
+                let mut d = dust.clone();
+                d.sort_by(f32::total_cmp);
+                d[d.len() / 2]
+            };
+            assert!(
+                middle >= 0.8 * stone && middle <= stone * 1.1,
+                "{place}: {middle} on {stone}"
+            );
+        }
+        // Nothing else is repainted.
+        for sheet in &SHEETS {
+            let (painted, loaded) = (textures::embedded(sheet.png), sheet_image(sheet));
+            for art in sheet.props.iter().filter(|a| !DUST.contains(&a.name)) {
+                assert_eq!(
+                    lights(&painted, Some(art.rect)),
+                    lights(&loaded, Some(art.rect)),
+                    "{}/{}",
+                    sheet.place,
+                    art.name
+                );
+            }
+        }
     }
 
     #[test]

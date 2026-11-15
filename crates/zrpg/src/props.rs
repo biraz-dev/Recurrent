@@ -886,6 +886,17 @@ fn wrap(angle: f32) -> f32 {
     (angle + PI).rem_euclid(TAU) - PI
 }
 
+/// How a cobweb `h` high, hung in the top corner of a wall ([`Spot::Web`]),
+/// is baked at its corners (`prop_view::Order::shade`): as the wall behind
+/// it is at its foot and at its top (`depth::wall_up`), darker under the
+/// ceiling, so it takes its stone's light. (The corner's own shade, which
+/// falls off within a few centimetres of it, is in the web's paint:
+/// `prop_view::dust`.)
+fn web_shade(h: f32) -> [f32; 4] {
+    let (foot, top) = (depth::wall_up(DECAL_HIGH - h), depth::wall_up(DECAL_HIGH));
+    [foot, foot, top, top]
+}
+
 /// The yaw a card takes for a camera looking along `look`: square to the
 /// view, as far as its swing lets it turn from home (as the prop kit
 /// turns it).
@@ -1627,7 +1638,7 @@ impl Planner<'_> {
                                 order: Order {
                                     home: yaw_of(-dir2(dir)),
                                     mirror,
-                                    class: Class::Web,
+                                    shade: web_shade(h),
                                     ..Order::new(
                                         place,
                                         name,
@@ -5500,10 +5511,31 @@ mod tests {
                     "{name}"
                 );
                 assert_eq!(p.order.scale, 1.0, "{name}");
-                // A cobweb, and only a cobweb, is drawn as one: pale.
-                assert_eq!(p.order.class == Class::Web, p.spot == Spot::Web, "{name}");
+                // A cobweb, and only a cobweb, is baked as the corner of
+                // the wall it hangs in is (and it is lit as the walls are).
+                if p.spot == Spot::Web {
+                    assert_eq!(p.order.class, Class::Lit, "{name}");
+                    assert_eq!(p.order.shade, web_shade(p.size.y), "{name}");
+                } else {
+                    assert_eq!(p.order.shade, [1.0; 4], "{name}");
+                }
             }
         }
+    }
+
+    #[test]
+    fn a_cobweb_takes_the_shade_of_its_wall() {
+        // Baked as the wall behind it is at its foot and at its top: its
+        // top, under the ceiling, darker than its foot, and both sides
+        // alike (the corner's own shade is in its paint).
+        let h = 0.47;
+        let [bl, br, tr, tl] = web_shade(h);
+        assert_eq!(
+            (bl, tl),
+            (depth::wall_up(DECAL_HIGH - h), depth::wall_up(DECAL_HIGH))
+        );
+        assert_eq!((br, tr), (bl, tl));
+        assert!(tl < bl, "{tl} {bl}");
     }
 
     #[test]
