@@ -46,10 +46,14 @@
 //!   those.
 //!
 //! Every piece stands at an anchor ([`Spot`]) that keeps it out of the
-//! lane you walk down, out of your face and clear of a creature ahead of
-//! you ([`upright_clear`]), off whatever the rig, the bays and the
-//! dressing took ([`Taken`]), and each floor and each view holds only so
-//! many: a typical floor has about nine pieces, and no view more than
+//! lane you walk down, out of your face, out of the way from your eye to a
+//! creature ahead of you ([`upright_clear`]) and off whatever the rig, the
+//! bays and the dressing took ([`Taken`]). What hangs keeps out of every
+//! lane a creature walks, as the ribs do ([`SIDE_HANG_MOST`]), so it never
+//! passes through a creature's body or head (what a creature holds out
+//! past the lane's edge may pass behind or before it, as it passes a rib's
+//! haunch or a beam's pendant). Each floor and each view holds only so
+//! many: a typical floor has eight or nine pieces, and no view more than
 //! five standing and three hanging, of two arrangements. A two by two
 //! room holds the signature or nothing, and of the rooms the arrangements
 //! leave bare one in three takes no loose thing either. What is dark is
@@ -92,7 +96,15 @@ pub const VERTEX_MOST: f32 = 0.62;
 pub const CORNER_CARD_MOST: f32 = 0.35;
 pub const CORNER_FLAT_MOST: f32 = 0.6;
 pub const FOOT_MOST: f32 = 0.8;
-pub const SIDE_HANG_MOST: f32 = 0.24;
+/// What hangs keeps out of the lanes creatures walk, as the ribs do: no
+/// point of it below `depth::CLEAR_LANE`, however it turns, comes within
+/// `depth::LANE_HALF` of a cell's middle or of the line from there to the
+/// middle of a cell you can step to. Creatures are drawn nearly as tall as
+/// the place (`enemies::Headroom`), so anything lower in a lane would pass
+/// through a body or a head. By a wall that leaves room for a hanging piece
+/// this wide; on a vertex, between four lanes, this wide.
+pub const SIDE_HANG_MOST: f32 = 0.19;
+pub const VERTEX_HANG_MOST: f32 = 0.4;
 /// A piece this wide or wider at a wall's foot stands only on a wall that
 /// ends a view or faces the way into its room, in the middle of one face,
 /// and turns this far toward you either way.
@@ -272,7 +284,8 @@ pub struct Taken {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Spot {
     /// On the corner four open cells of one room share: a card free to
-    /// turn, standing or hanging, up to [`VERTEX_MOST`] wide.
+    /// turn, standing or hanging, up to [`VERTEX_MOST`] wide (hanging,
+    /// [`VERTEX_HANG_MOST`]).
     Vertex,
     /// In a corner between two walls: a card up to [`CORNER_CARD_MOST`]
     /// wide that turns [`CORNER_SWING`] either way from the diagonal, or
@@ -687,8 +700,9 @@ const CATACOMBS: Cast = Cast {
         part(&["cairn"], &[Corner, Foot]),
         part(&["stalagmite_short"], &[Corner, Foot, Vertex]),
         part(&["pool_small"], &[FLOOR]),
-        part(&["stalactite_long"], &[Hang]).by_host().frame(),
-        part(&["stalactite_long"], &[Hang]).by_host().frame(),
+        // (Too wide to hang by a wall clear of the lane.)
+        part(&["stalactite_long"], &[Vertex]).by_host().frame(),
+        part(&["stalactite_long"], &[Vertex]).by_host().frame(),
     ],
     row_vertex: &["stalagmite_tall", "stalagmite_short"],
     row_side: &["stalactite_long"],
@@ -730,7 +744,8 @@ const HAUNTED: Cast = Cast {
         part(&["picture_frame", "cracked_mirror"], &[Face]),
         part(&["torn_chair"], &[Corner, Foot]),
         part(&["dust_petals"], &[FLOOR]),
-        part(&["chandelier"], &[Vertex]).by_host().frame().aside(),
+        // (The chandelier is too wide to hang between four lanes.)
+        part(&["censer"], &[Vertex]).by_host().frame().aside(),
     ],
     row_vertex: &["candelabra"],
     row_side: &["censer"],
@@ -1359,7 +1374,10 @@ impl Planner<'_> {
             let m = mid(q);
             match spot {
                 Spot::Vertex => {
-                    if !matches!(art.kind, Kind::Standing | Kind::Hanging) || w > VERTEX_MOST {
+                    if !matches!(art.kind, Kind::Standing | Kind::Hanging)
+                        || w > VERTEX_MOST
+                        || (hang && w > VERTEX_HANG_MOST)
+                    {
                         continue;
                     }
                     for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
@@ -1901,9 +1919,10 @@ impl Planner<'_> {
         let mut rank = 0;
         for k in 0..n {
             let name = part.names[(first + k) % n];
-            // One of a kind in an arrangement.
+            // One of a kind in an arrangement (the dark shapes framing it
+            // may come in a pair).
             if matches!(role, Role::Signature | Role::Vignette)
-                && part.spots != [Spot::Hang]
+                && !part.frame
                 && self
                     .pieces
                     .iter()
@@ -2699,15 +2718,6 @@ impl Planner<'_> {
         let Some((light, reach)) = self.row_light(from, dir) else {
             return false;
         };
-        // No row of candelabra marches under the chandelier.
-        if self.pieces.iter().any(|p| {
-            let v = p.at() - mid(from);
-            p.order.name == "chandelier"
-                && v.dot(dir2(dir.right())).abs() < 0.6
-                && (-0.5..reach + 1.0).contains(&v.dot(dir2(dir)))
-        }) {
-            return false;
-        }
         let mark = self.pieces.len();
         let hero = self.hero().map(|p| p.at());
         let eye = mid(from) - dir2(dir) * EYE_BACK;
@@ -3423,7 +3433,8 @@ pub struct Upright {
     /// It stands on a vertex: it may come [`VERTEX_LANE`] near a lane's
     /// middle line.
     pub vertex: bool,
-    /// It hangs from the ceiling: a rib there only hides its top.
+    /// It hangs from the ceiling: a rib there only hides its top, and it
+    /// keeps out of the lanes creatures walk.
     pub hang: bool,
 }
 
@@ -3432,6 +3443,59 @@ pub struct Upright {
 fn card_points(at: Vec2, width: f32, yaw: f32) -> [Vec2; 5] {
     let a = across(yaw) * width;
     [-0.5, -0.25, 0.0, 0.25, 0.5].map(|t| at + a * t)
+}
+
+/// The lanes creatures walk about the cell `c`: from the middle of each
+/// open cell beside it (and its own) to the middle of each cell that one
+/// can step to, as segments (a cell with no way on: its middle alone).
+fn lanes_about(map: &Map, c: GridPos, mut each: impl FnMut(GridPos, Vec2, Vec2) -> bool) -> bool {
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let n = GridPos::new(c.x + dx, c.y + dy);
+            if !map.is_walkable(n) {
+                continue;
+            }
+            if each(n, mid(n), mid(n)) {
+                return true;
+            }
+            for d in Facing::ALL {
+                if map.can_step(n, d) && each(n, mid(n), mid(n + d)) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// The cell whose lane the hanging piece `u` comes into
+/// ([`SIDE_HANG_MOST`]), at any of the yaws it may take (`steps` of them
+/// across its swing): a card free to turn sweeps a disc of its
+/// half-width.
+fn hung_in_a_lane(map: &Map, u: &Upright, steps: i32) -> Option<GridPos> {
+    // (Up to its edge, but for rounding: a piece as wide as fits there.)
+    let half = depth::LANE_HALF - 1e-5;
+    let mut found = None;
+    lanes_about(map, cell_at(u.at), |cell, a, b| {
+        let near = if u.swing >= PI {
+            to_segment(u.at, a, b) < half + u.width * 0.5
+        } else {
+            (0..=steps).any(|k| {
+                let yaw = if steps == 0 {
+                    u.home
+                } else {
+                    u.home - u.swing + 2.0 * u.swing * k as f32 / steps as f32
+                };
+                let end = across(yaw) * u.width * 0.5;
+                gap(&Shape::Bar(u.at - end, u.at + end), &Shape::Bar(a, b)) < half
+            })
+        };
+        if near {
+            found = Some(cell);
+        }
+        near
+    });
+    found
 }
 
 /// Why an upright prop is not clear ([`upright_clear`]): the point of it
@@ -3444,6 +3508,9 @@ pub enum Blocked {
     Middle { at: Vec2, cell: GridPos },
     /// Inside the `solid`th of the bays' solids.
     Bays { at: Vec2, solid: usize },
+    /// Hung from `at`, it comes into the lane a creature walks in or from
+    /// `cell` ([`SIDE_HANG_MOST`]).
+    Lane { at: Vec2, cell: GridPos },
     /// In the face of an eye at `eye` looking toward `facing`.
     Face { at: Vec2, eye: Vec2, facing: Facing },
     /// Between that eye and a creature standing in `cell`.
@@ -3461,6 +3528,9 @@ impl std::fmt::Display for Blocked {
             Blocked::Wall { at, yaw } => write!(f, "{at} is in or against a wall at yaw {yaw}"),
             Blocked::Middle { at, cell } => write!(f, "{at} is too near the middle of {cell:?}"),
             Blocked::Bays { at, solid } => write!(f, "{at} is inside the bays' solid {solid}"),
+            Blocked::Lane { at, cell } => {
+                write!(f, "hung from {at}, it comes into the lane of {cell:?}")
+            }
             Blocked::Face { at, eye, facing } => {
                 write!(
                     f,
@@ -3491,7 +3561,8 @@ impl std::fmt::Display for Blocked {
 /// nor (from where it stands, and through a step forward) between the eye
 /// and a creature standing in a cell ahead (a rectangle
 /// [`CREATURE_HALF`] either side of the lane's middle and
-/// [`CREATURE_TALL`] high, up to [`CREATURE_FAR`] off).
+/// [`CREATURE_TALL`] high, up to [`CREATURE_FAR`] off). One that hangs
+/// keeps out of every lane creatures walk ([`SIDE_HANG_MOST`]).
 ///
 /// It is asked about every anchor the planner tries, so it allocates
 /// nothing and says why not in a [`Blocked`], which only a test prints.
@@ -3552,6 +3623,13 @@ pub fn upright_clear(
                 }
             }
         }
+    }
+    // What hangs, out of the lanes creatures walk.
+    if u.hang
+        && u.y.0 < depth::CLEAR_LANE
+        && let Some(cell) = hung_in_a_lane(map, u, steps)
+    {
+        return Err(Blocked::Lane { at: u.at, cell });
     }
     // Every eye near it.
     let home = cell_at(u.at);
@@ -3984,6 +4062,46 @@ mod tests {
             };
             assert!(upright_clear(map, &[solid], 1, &hanger).is_ok());
         }
+        // Hung by the wall of a corridor between two of its cells: a slim
+        // piece keeps out of the lane, a wider one does not.
+        let (map, cell, facing) = cases()
+            .iter()
+            .find_map(|case| {
+                let map = &case.floor.map;
+                map.positions()
+                    .flat_map(|p| Facing::ALL.into_iter().map(move |f| (p, f)))
+                    .find(|&(p, f)| {
+                        map.is_walkable(p)
+                            && map.can_step(p, f)
+                            && !map.is_walkable(p + f.right())
+                            && !map.is_walkable(p + f + f.right())
+                    })
+                    .map(|(p, f)| (map, p, f))
+            })
+            .expect("a wall beside two cells");
+        let hung = |width: f32| Upright {
+            at: mid(cell)
+                + dir2(facing) * 0.5
+                + dir2(facing.right()) * (0.5 - WALL_GAP - width * 0.5),
+            width,
+            y: (0.5, 1.0),
+            home: 0.0,
+            swing: PI,
+            vertex: false,
+            hang: true,
+        };
+        let err = upright_clear(map, &[], 0, &hung(0.24)).unwrap_err();
+        assert!(matches!(err, Blocked::Lane { .. }), "{err}");
+        let slim = upright_clear(map, &[], 0, &hung(SIDE_HANG_MOST));
+        assert!(!matches!(slim, Err(Blocked::Lane { .. })), "{slim:?}");
+        // The same, standing: it does not hang over anyone.
+        let standing = Upright {
+            y: (0.0, 0.5),
+            hang: false,
+            ..hung(0.24)
+        };
+        let stands = upright_clear(map, &[], 0, &standing);
+        assert!(!matches!(stands, Err(Blocked::Lane { .. })), "{stands:?}");
     }
 
     #[test]
@@ -4005,10 +4123,70 @@ mod tests {
             CREATURE_TALL <= tallest + 1e-3,
             "{CREATURE_TALL} over {tallest}"
         );
-        // As wide as the lane, which is what the bays keep clear for it;
-        // and no upright piece comes even that near the middle of a cell
-        // a creature can stand in, so none passes through one.
-        const { assert!(CREATURE_HALF >= depth::LANE_HALF && EYE_CLEAR > depth::LANE_HALF) };
+        // And no narrower than the lane, which is what the bays keep clear
+        // for it. (A creature's paint reaches past the lane's edge: what it
+        // holds out there is not looked after here. That what hangs keeps
+        // out of the lane, and so out of every body and head, is
+        // `nothing_hangs_in_the_walking_lane`, and against every kind's own
+        // paint `enemies::tests::every_kind_walks_clear_of_what_hangs`.)
+        const { assert!(CREATURE_HALF >= depth::LANE_HALF) };
+    }
+
+    #[test]
+    fn nothing_hangs_in_the_walking_lane() {
+        // As the ribs keep above `depth::CLEAR_LANE` there: no point of
+        // what hangs, at any yaw it may take, within the lane's half width
+        // of a cell's middle or of the line from there to the middle of a
+        // cell you can step to.
+        let mut hung = [0usize; 6];
+        for case in cases() {
+            let map = &case.floor.map;
+            for p in case.props.pieces.iter().filter(|p| p.hangs()) {
+                hung[case.theme as usize] += 1;
+                assert!(level::WALL_HEIGHT - p.size.y < depth::CLEAR_LANE);
+                let steps = (p.swing().min(PI) / (5.0 * PI / 180.0)).ceil() as i32;
+                let home = cell_at(p.at());
+                for k in -steps..=steps {
+                    let turn = (k as f32 * 5.0 * PI / 180.0).clamp(-p.swing(), p.swing());
+                    let end = across(p.order.home + turn) * p.size.x * 0.5;
+                    let card = Shape::Bar(p.at() - end, p.at() + end);
+                    for dy in -2..=2 {
+                        for dx in -2..=2 {
+                            let n = GridPos::new(home.x + dx, home.y + dy);
+                            if !map.is_walkable(n) {
+                                continue;
+                            }
+                            let ways = Facing::ALL
+                                .into_iter()
+                                .filter(|&d| map.can_step(n, d))
+                                .map(|d| mid(n + d));
+                            for to in std::iter::once(mid(n)).chain(ways) {
+                                let near = gap(&card, &Shape::Bar(mid(n), to));
+                                assert!(
+                                    near >= depth::LANE_HALF - 1e-3,
+                                    "{}: {p:?} comes {near} from the lane of {n:?}",
+                                    case.name
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        println!(
+            "hanging pieces: {:?}",
+            Theme::ALL.map(|t| (t, hung[t as usize]))
+        );
+        // Every stage still hangs its dark shapes.
+        for theme in Theme::ALL {
+            let n = hung[theme as usize];
+            assert!(n >= 20, "{theme:?}: {n} hanging pieces");
+        }
+        // The widest that fits by a wall and on a vertex.
+        const {
+            assert!(SIDE_HANG_MOST <= 0.5 - WALL_GAP - depth::LANE_HALF + 1e-6);
+            assert!(VERTEX_HANG_MOST <= 1.0 - 2.0 * depth::LANE_HALF + 1e-6);
+        };
     }
 
     #[test]
@@ -4770,33 +4948,19 @@ mod tests {
                 });
                 assert!(columns, "{}: {p:?} stands alone", case.name);
             }
-            // No chandelier hangs on a line that holds a candelabra row,
-            // nor over a corner of a cell of your way.
-            if let Some(chandelier) = props.pieces.iter().find(|p| p.order.name == "chandelier") {
-                let way = path(&case.floor);
+            // What hangs aside of a signature hangs over no corner of a
+            // cell of your way.
+            let way = path(&case.floor);
+            let cast = cast(case.theme);
+            for p in props.of(Role::Signature).filter(|p| {
+                p.spot == Spot::Vertex
+                    && cast.signature[1..]
+                        .iter()
+                        .any(|part| part.aside && part.names.contains(&p.order.name))
+            }) {
                 for (dx, dy) in [(-0.1, -0.1), (0.1, -0.1), (-0.1, 0.1), (0.1, 0.1)] {
-                    let cell = cell_at(chandelier.at() + Vec2::new(dx, dy));
-                    assert!(
-                        !way.contains(&cell),
-                        "{}: the chandelier is by your way",
-                        case.name
-                    );
-                }
-                for &(from, dir, group) in &props.rows {
-                    let v = chandelier.at() - mid(from);
-                    let (side, ahead) = (v.dot(dir2(dir.right())).abs(), v.dot(dir2(dir)));
-                    let on_line = side < 0.6
-                        && ahead > -0.5
-                        && props
-                            .pieces
-                            .iter()
-                            .filter(|p| p.order.group == group)
-                            .any(|p| (p.at() - mid(from)).dot(dir2(dir)) > ahead - 1.0);
-                    assert!(
-                        !on_line,
-                        "{}: the chandelier hangs on a row's line",
-                        case.name
-                    );
+                    let cell = cell_at(p.at() + Vec2::new(dx, dy));
+                    assert!(!way.contains(&cell), "{}: {p:?} is by your way", case.name);
                 }
             }
         }
@@ -4993,7 +5157,9 @@ mod tests {
                     // Some anchor of the part takes it.
                     let fits = part.spots.iter().any(|spot| match spot {
                         Spot::Vertex => {
-                            matches!(a.kind, Kind::Standing | Kind::Hanging) && w <= VERTEX_MOST
+                            matches!(a.kind, Kind::Standing | Kind::Hanging)
+                                && w <= VERTEX_MOST
+                                && (a.kind != Kind::Hanging || w <= VERTEX_HANG_MOST)
                         }
                         Spot::Corner => {
                             matches!(a.kind, Kind::Standing | Kind::Hanging)
@@ -5015,17 +5181,23 @@ mod tests {
                 let a = art(name);
                 assert!(matches!(a.kind, Kind::Standing | Kind::Hanging));
                 assert!(a.size[0] <= VERTEX_MOST, "{name}");
+                assert!(
+                    a.kind != Kind::Hanging || a.size[0] <= VERTEX_HANG_MOST,
+                    "{name}"
+                );
             }
+            // The side hangers hang by a wall, or failing that on a vertex.
             for name in cast.row_side {
                 let a = art(name);
                 assert!(
-                    a.kind == Kind::Hanging && a.size[0] <= SIDE_HANG_MOST,
+                    a.kind == Kind::Hanging && a.size[0] <= VERTEX_HANG_MOST,
                     "{name}"
                 );
             }
         }
         // As placed: corner cards 0.35 or under, flats across a corner
-        // 0.6, pieces at a wall's foot 0.8, side hangers 0.24.
+        // 0.6, pieces at a wall's foot 0.8, what hangs by a wall 0.19 and
+        // on a vertex 0.4.
         for case in cases() {
             for p in &case.props.pieces {
                 let w = p.size.x;
@@ -5035,7 +5207,8 @@ mod tests {
                         assert!(
                             w <= VERTEX_MOST && form == Form::Card { swing: PI },
                             "{name}"
-                        )
+                        );
+                        assert!(!p.hangs() || w <= VERTEX_HANG_MOST, "{name}");
                     }
                     (Spot::Corner, Form::Card { swing }) => {
                         assert!(w <= CORNER_CARD_MOST && swing == CORNER_SWING, "{name}")
