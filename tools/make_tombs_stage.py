@@ -13,9 +13,16 @@ near-black, shade that turns red-brown as it darkens, a sand of low
 saturation in the middle values, a pale dry cream at the top) and a
 terracotta one a shade redder for the floor's flags (`TERRACOTTA`). The
 fire is the only warm, saturated colour in the place; the stone takes it.
-The one gilded note is the thin gilt line round a carved panel
-(`GILT`). Nothing is filtered, scaled or dithered. It writes, under
-crates/zrpg/assets/stages/desert-life-sanctuary/:
+The gilded notes are the thin gilt line round a carved panel and the
+stars overhead (`GILT`); the cool counter to the fire is the ceiling's
+night-blue paint (`NIGHT`), and a little worn ochre and faience pigment
+stays in the carved band (`OCHRE`, `FAIENCE`). Every surface then takes
+the stone's grain (`grit`, as the keep's kit stone carries it: each texel
+a little lighter or darker and warmer or cooler than the next, quartz
+grains and pits), and sand: in some of the flags' joints, in thin drifts
+over them and as dust low on the walls, each in two strengths stepped
+through an ordered dither (`dusted`). Nothing is filtered or scaled. It
+writes, under crates/zrpg/assets/stages/desert-life-sanctuary/:
 
     wall.png       256 x 128   coursed ashlar, two metres of it: a course
                                hidden behind the cornice, a carved band
@@ -34,18 +41,22 @@ crates/zrpg/assets/stages/desert-life-sanctuary/:
                                chips) and cut from one of three beds of
                                the quarry (`BEDS`: the main one, a greyer
                                and a rosier, the same values); the carved
-                               band (`frieze`) is a rosette and three lotus
-                               stems every quarter metre, cut clean
+                               band (`frieze`) carries a design to each of
+                               its blocks, fitted to it (rosettes, lotus
+                               and bud, water, a winged disc, a cartouche),
+                               never the same on two side by side
     ground.png     256 x 256   terracotta flags on a grid of a quarter
                                metre, two metres square: squares and
                                oblongs of one to three units, each its own
                                value, worn pale in its middle, its bedding
                                across it, pitted, chipped and cracked, the
-                               joints dark
-    ceiling.png    256 x 256   slabs of the same sandstone laid across
-                               the lane in courses of a quarter metre,
-                               a row of five-pointed stars cut into each,
-                               most with a little worn gilt left in them
+                               joints dark but where sand has lodged
+    ceiling.png    256 x 256   slabs laid across the lane in courses of a
+                               quarter metre, plastered and painted a
+                               night of indigo, strewn with small stars
+                               of dull gilt by hand (a loose lattice, each
+                               off its place), the paint flaked to grey
+                               plaster here and there
     structure.png  256 x 256   dressed sandstone for the trims, lintels,
                                piers and posts, at twice the texels, drawn
                                as the wall's blocks are: its course under

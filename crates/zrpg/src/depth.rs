@@ -526,9 +526,9 @@ fn style(theme: Theme) -> Style {
             lancet_spill: 0.0,
             grime: (0.35, [0.86, 0.76, 0.62]),
             damp: 0.0,
-            // Its ceiling is built (slabs cut with gilded stars) and is
-            // baked nearly as light as its walls' tops: a ceiling you see,
-            // never a dark band over the view.
+            // Its ceiling is built (slabs, plastered and painted a night
+            // of gilt stars) and is baked nearly as light as its walls'
+            // tops: a ceiling you see, never a dark band over the view.
             ceiling: 0.85,
             // Its own walls, flags and ceiling slabs, two cells each
             // before they repeat; its steps show all of the flags'.
@@ -735,11 +735,11 @@ impl Recess {
         let stubs: &[(f32, f32, f32)] = if self.shrine {
             // A shrine's: a tall one and a few short about it, either side.
             &[
-                (0.12, 0.5, 0.1),
-                (0.42, 0.62, 0.055),
-                (0.74, 0.72, 0.035),
-                (-0.36, 0.56, 0.07),
-                (-0.68, 0.7, 0.03),
+                (0.12, 0.5, 0.13),
+                (0.42, 0.62, 0.07),
+                (0.74, 0.72, 0.045),
+                (-0.36, 0.56, 0.09),
+                (-0.68, 0.7, 0.04),
             ]
         } else {
             &[(0.52, 0.5, 0.075), (0.3, 0.68, 0.04), (0.7, 0.72, 0.022)]
@@ -2316,8 +2316,8 @@ const FIRE_TORCH: f32 = 0.7;
 const OFFERING_HEAT: f32 = 1.8;
 /// ...and round a shrine's, more of them burning; its pool on the flags
 /// before it is this share of a brazier's (`Style::pool`).
-const SHRINE_HEAT: f32 = 3.2;
-const SHRINE_POOL: f32 = 0.55;
+const SHRINE_HEAT: f32 = 6.0;
+const SHRINE_POOL: f32 = 0.8;
 /// A brazier's pool on the flags (`Style::pool`): this much light at its
 /// heart, half of it this far off, and none past `POOL_REACH` (in cells).
 const TOMBS_POOL: f32 = 3.0;
