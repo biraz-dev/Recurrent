@@ -535,11 +535,12 @@ const LANTERN_CONE: Cone = Cone {
     outer: 0.95,
     inner: 0.45,
 };
-/// Moonlight falls in a narrower shaft, its pool on the floor whole to
-/// near its rim and cut off sharp there: a pool with dark round it...
+/// Moonlight falls in a shaft, its pool on the floor about two cells
+/// across: whole in its middle and falling away to its rim in rings (the
+/// haunted halls lay their light in steps), a pool with dark round it...
 const MOON_CONE: Cone = Cone {
-    outer: 0.46,
-    inner: 0.3,
+    outer: 0.62,
+    inner: 0.24,
 };
 /// ...and through the haunted halls' lancets in a wide wedge, which
 /// reaches the jambs of a corridor's end as well as its floor.
@@ -647,17 +648,17 @@ pub fn motif(theme: Theme) -> Motif {
         }
         Theme::Haunted => Motif {
             // A bright pool under each grate, near white where it lands.
-            key: spec(MoonGrate, MOON, 8000.0, 2.4, Some(MOON_CONE)),
+            key: spec(MoonGrate, MOON, 14000.0, 2.8, Some(MOON_CONE)),
             // Tall lancets full of moon end the halls, and light the floor
             // and the jambs before them: the lit end you walk toward.
-            focal: spec(ColdWindow, MOON, 6000.0, 3.0, Some(LANCET_CONE)),
+            focal: spec(ColdWindow, MOON, 8000.0, 3.0, Some(LANCET_CONE)),
             max_focal: MAX_FOCAL + 1,
             accent: accent(Candles, CANDLE, 1800.0, None),
             // Here and there a few candles left burning in their sconces,
             // down the long halls and on the walls of the rooms: a warm
-            // pool on the stone between stretches of cold dark, the halls'
-            // only warmth.
-            fill: Some(spec(Candles, CANDLE, 2600.0, 2.4, None)),
+            // pool on the stone and the flags below it, two cells across,
+            // between stretches of cold dark, the halls' only warmth.
+            fill: Some(spec(Candles, CANDLE, 5600.0, 3.2, None)),
             max_fill: 4,
             fill_corridors_only: false,
         },
@@ -1814,7 +1815,7 @@ mod tests {
                         assert_eq!(f.kind, Kind::Candles, "run {run} depth {depth}: {f:?}");
                         assert!(matches!(f.mount, Mount::Wall(_)));
                         let focal = motif(Theme::Haunted).focal;
-                        assert!(f.light.lumens < focal.lumens * 0.5);
+                        assert!(f.light.lumens < focal.lumens);
                     }
                 }
                 // The ember deep's long lines end on torches: more than

@@ -82,14 +82,14 @@ impl Air {
             gathers: None,
         };
         match theme {
-            // Cold and pale, the thickest, and it comes nearer: the moon
-            // lies on it, and an unlit hall has it for its middle ground
-            // (no nearer or thicker, or it greys the crimson of a rug two
-            // steps ahead).
+            // Cold and pale, and only far off: an unlit hall has it for its
+            // far ground, where the slabs give way to it. Nearer, or
+            // thicker, it lay over the moon's pools as a second soft pool
+            // above the first, and smeared the slabs a few steps ahead.
             Theme::Haunted => Some(Air {
                 color: [0.5, 0.6, 0.85],
-                opacity: 0.6,
-                near: (0.8, 2.4),
+                opacity: 0.3,
+                near: (2.2, 4.6),
                 ..mist
             }),
             // Thin, teal-grey, creeping.
