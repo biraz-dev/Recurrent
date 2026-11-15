@@ -71,7 +71,9 @@ struct DepthGrade {
     // light that frame shows, however much falls on it (0: no limit).
     light: vec4<f32>,
     // The darks fall to black: x the light about which they start to (0:
-    // they do not); y, z, w spare.
+    // they do not). yzw: the colour (linear) of the light baked into a
+    // surface's vertices (their alpha above 1: a flame's glow on the stone
+    // round it), laid on the paint like any light (zero: none is).
     ink: vec4<f32>,
 }
 
@@ -239,6 +241,13 @@ fn fragment(
     let weights = vec3<f32>(0.2126, 0.7152, 0.0722);
     if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
         out.color = apply_pbr_lighting(pbr_input);
+#ifdef VERTEX_COLORS
+        // Light baked into the surface (`ink.yzw`): it falls on the paint as
+        // any light does, so its joints stay dark, and it is stepped with
+        // the rest below.
+        let baked = max(in.color.a - 1.0, 0.0) * grade.ink.yzw;
+        out.color = vec4<f32>(out.color.rgb + pbr_input.material.base_color.rgb * baked, out.color.a);
+#endif
         // How lit this pixel is, against its own paint: albedo and baked
         // shading cancel out, so dark paint is never taken for shadow.
         let paint = max(dot(pbr_input.material.base_color.rgb, weights), 1e-3);

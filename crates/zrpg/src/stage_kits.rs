@@ -150,3 +150,13 @@ pub const LANCET: &[u8] = include_bytes!("../assets/stages/gothic-night-castle/w
 /// damask lying flat as a rug, drawn by tools/make_haunted_stage.py.
 pub const HAUNTED_WALL2: &[u8] = include_bytes!("../assets/stages/gothic-night-castle/wall2.png");
 pub const HAUNTED_RUG: &[u8] = include_bytes!("../assets/stages/gothic-night-castle/rug.png");
+
+/// The haunted halls' wall candelabrum: wrought iron and three wax
+/// candles, 56 x 40 (alpha), drawn by tools/make_haunted_stage.py.
+pub const HAUNTED_CANDELABRUM: &[u8] =
+    include_bytes!("../assets/stages/gothic-night-castle/candelabrum.png");
+
+/// The haunted halls' moon grate: a quatrefoil of tracery with an iron
+/// grille, 64 x 64, its openings the only texels dark enough to glow,
+/// drawn by tools/make_haunted_stage.py.
+pub const HAUNTED_GRATE: &[u8] = include_bytes!("../assets/stages/gothic-night-castle/grate.png");

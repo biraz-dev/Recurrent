@@ -115,6 +115,13 @@ const HOOD: (f32, f32) = (0.42, 1.05);
 /// What the hooded torch spills all round: a sixth of its light, reaching
 /// the walls and the ceiling of your own cell and the next.
 const HOOD_SPILL: (f32, f32) = (500.0, 2.4);
+/// Creatures keep about a third of a place's split tone and their own
+/// colours, so warm sprites stay warm against cooled walls...
+const ACTOR: (f32, f32) = (0.35, 1.0);
+/// ...but in the haunted halls they take most of it, their colours a
+/// little drained, so a pale ghost is pale in the halls' own cold light
+/// and not a warm sticker on it.
+const HAUNTED_ACTOR: (f32, f32) = (0.9, 0.72);
 /// The haunted halls' light in steps (`DepthGradeUniform::light`): this
 /// many to each halving, and the share of each step dithered into the
 /// next.
@@ -155,6 +162,10 @@ pub struct Look {
     /// tightly: the higher the exponent, the smaller the glow.
     pub sun_glow: Color,
     pub sun_glow_exponent: f32,
+    /// How creatures take the place's light ([`Look::graded_actor`]): the
+    /// share of its split tone they keep, and their albedo saturation (1
+    /// as painted).
+    pub actor: (f32, f32),
 }
 
 impl Look {
@@ -188,6 +199,7 @@ impl Look {
         },
         sun_glow: Color::NONE,
         sun_glow_exponent: 8.0,
+        actor: ACTOR,
     };
 
     /// Sunlit sandstone: the far court fades into a golden haze that glows
@@ -230,6 +242,7 @@ impl Look {
         // show at eye level.
         sun_glow: Color::srgb(1.0, 0.85, 0.6),
         sun_glow_exponent: 6.0,
+        actor: ACTOR,
     };
 
     /// The Mindglass Sanctum: violet dusk indoors. Its crystals give most
@@ -265,6 +278,7 @@ impl Look {
         },
         sun_glow: Color::NONE,
         sun_glow_exponent: 8.0,
+        actor: ACTOR,
     };
 
     /// The patchwork dreams start from the sanctum's look, a little less
@@ -417,6 +431,16 @@ impl Look {
             Theme::Haunted => (HAUNTED_STEPS, HAUNTED_INK, HAUNTED_FRAME),
             _ => (Vec2::ZERO, 0.0, Vec3::X),
         };
+        // The light the haunted halls bake round the flames on their walls
+        // (`depth::Shade`, in each vertex's alpha above 1) burns the
+        // candles' colour; no other place bakes any.
+        let baked = match theme {
+            Theme::Haunted => {
+                let c = crate::rig::CANDLE.to_linear();
+                Vec3::new(c.red, c.green, c.blue)
+            }
+            _ => Vec3::ZERO,
+        };
         // How much colour distance takes: in the haunted halls less, so
         // their one saturated colour, the crimson of a hanging at the far
         // end of a hall, is still red there and not a dull brown.
@@ -437,7 +461,7 @@ impl Look {
                 shade: Vec4::from_array(air.shade),
                 key: Vec4::from_array(air.key),
                 light: Vec4::new(steps.x, steps.y, frame.y, frame.z),
-                ink: Vec4::new(ink, 0.0, 0.0, 0.0),
+                ink: Vec4::new(ink, baked.x, baked.y, baked.z),
                 ..d.grade
             },
             ambient_color: srgb(air.ambient),
@@ -457,6 +481,10 @@ impl Look {
                 held_at: HELD_AT_CHEST,
                 cone: Some(HOOD),
                 spill: HOOD_SPILL,
+            },
+            actor: match theme {
+                Theme::Haunted => HAUNTED_ACTOR,
+                _ => ACTOR,
             },
             ..d
         }
@@ -504,13 +532,14 @@ impl Look {
         }
     }
 
-    /// For creatures: the split tone at about a third of its strength and
-    /// colours as painted, so warm sprites stay warm against cooled walls.
+    /// For creatures: the split tone at the place's share of its strength
+    /// and their colours as saturated as it has them (`Look::actor`).
     pub fn graded_actor(&self, base: StandardMaterial) -> GradedMaterial {
         let mut look = self.clone();
-        look.grade.shade.w *= 0.35;
-        look.grade.key.w *= 0.35;
-        look.grade.surface.x = 1.0;
+        let (tone, saturation) = self.actor;
+        look.grade.shade.w *= tone;
+        look.grade.key.w *= tone;
+        look.grade.surface.x = saturation;
         // Whatever comes right up to you is seen, not framed dark, and
         // in its own colours.
         look.grade.tint.w = 1.0;
@@ -756,6 +785,36 @@ mod tests {
         let g = actor.extension.grade;
         assert_eq!((g.tint.w, g.light.z, g.light.w), (1.0, 0.0, 0.0));
         assert_eq!(g.ink, Vec4::ZERO);
+    }
+
+    #[test]
+    fn only_the_haunted_halls_bake_candlelight_and_cool_their_creatures() {
+        // The light baked round the flames on the haunted halls' walls is
+        // the candles' colour; no other look bakes any. Their creatures
+        // take most of the place's split tone, a little drained; every
+        // other place's keep about a third of it and their own colours.
+        let haunted = Look::stage(Theme::Haunted);
+        let bake = haunted.grade.ink.yzw();
+        let candle = crate::rig::CANDLE.to_linear();
+        assert!((bake - Vec3::new(candle.red, candle.green, candle.blue)).length() < 1e-6);
+        assert!(bake.x > bake.y && bake.y > bake.z, "warm: {bake:?}");
+        assert_eq!(haunted.actor, HAUNTED_ACTOR);
+        assert!(HAUNTED_ACTOR.0 > ACTOR.0 && HAUNTED_ACTOR.1 < 1.0);
+        for look in every_look() {
+            if look.sky == haunted.sky {
+                continue;
+            }
+            assert_eq!(
+                look.grade.ink.yzw(),
+                Vec3::ZERO,
+                "{:?} bakes light",
+                look.sky
+            );
+            assert_eq!(look.actor, ACTOR, "{:?}", look.sky);
+        }
+        let actor = haunted.graded_actor(StandardMaterial::default());
+        let g = actor.extension.grade;
+        assert!((g.surface.x - HAUNTED_ACTOR.1).abs() < 1e-6);
     }
 
     #[test]

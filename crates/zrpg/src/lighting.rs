@@ -78,10 +78,17 @@ const CANDLE_TALL: f32 = 0.62;
 const CANDLE_LOW: f32 = 0.42;
 const CANDLES_APART: f32 = 0.026;
 const CANDLE_SUNK: f32 = 0.012;
+/// A candelabrum's flames (left, middle, right): each this size against a
+/// torch's and dancing at this pace against fire's; and its glow this wide.
+const CANDELABRUM_FLAMES: [(f32, f32); 3] = [(0.62, 1.15), (0.72, 1.0), (0.52, 1.4)];
+const CANDELABRUM_HALO: f32 = 0.2;
 /// A lamp beyond a warm grate: its flame this size against a torch's, and
 /// its glow this wide.
 const LAMP_FLAME: f32 = 0.55;
 const LAMP_HALO: f32 = 0.13;
+/// A candle stub's flame in a niche, and its glow.
+const STUB_FLAME: f32 = 0.42;
+const STUB_HALO: f32 = 0.1;
 
 pub struct LightingPlugin;
 
@@ -509,22 +516,45 @@ fn shaft_color(k: f32) -> Color {
 }
 
 /// Across a beam of light: nothing at either side, full in the middle, in
-/// four flat steps (as a painter lays a beam: bands, not a blur), with two
-/// brighter rays down it where the dust is thickest. White, with the light
-/// in its alpha.
+/// four flat steps, with rays down it (a few texels a third brighter, where
+/// the dust is thickest) and darker gaps between them; and down it, from
+/// the grate to the floor, falling away in four steps that meet in an
+/// ordered dither (`BEAM_DOWN`): laid in bands of placed texels, as a
+/// painter lays a beam, never an airbrushed fade. White, with the light in
+/// its alpha.
 fn beam_image() -> Image {
-    let n = 32;
-    let row: Vec<u8> = (0..n)
-        .flat_map(|x| {
+    let n = 32usize;
+    let ray = |x: usize| match x {
+        8 | 9 | 20 | 21 => 1.35,
+        13 | 18 => 0.7,
+        15 | 16 => 1.15,
+        _ => 1.0,
+    };
+    let data = (0..n * n)
+        .flat_map(|i| {
+            let (x, y) = (i % n, i / n);
             let u = (x as f32 + 0.5) / n as f32;
             let k = (1.0 - (u * 2.0 - 1.0).abs()).powf(1.2);
-            let stepped = (k * 4.0).ceil() / 4.0 * smoothstep(0.0, 0.08, k);
-            let ray = if x == 11 || x == 19 { 1.25 } else { 1.0 };
-            [255, 255, 255, (stepped * ray * 204.0).min(255.0) as u8]
+            let across = (k * 4.0).ceil() / 4.0 * smoothstep(0.0, 0.08, k) * ray(x);
+            // Down the beam: which step, dithered into the next over the
+            // last quarter of each.
+            let f = (y as f32 + 0.5) / n as f32 * BEAM_DOWN.len() as f32;
+            let (mut step, frac) = (f.floor() as usize, f.fract());
+            let threshold = (BEAM_DITHER[y % 4][x % 4] as f32 + 0.5) / 16.0;
+            if frac > 0.75 && (frac - 0.75) * 4.0 > threshold {
+                step += 1;
+            }
+            let down = BEAM_DOWN.get(step).copied().unwrap_or(0.0);
+            [255, 255, 255, (across * down * 204.0).min(255.0) as u8]
         })
         .collect();
-    rgba_image(n, 2, row.repeat(2))
+    rgba_image(n as u32, n as u32, data)
 }
+
+/// A moonbeam's light down its length, from the grate to the floor: four
+/// steps (`beam_image`), dithered where they meet by this 4 x 4 order.
+const BEAM_DOWN: [f32; 4] = [1.0, 0.68, 0.42, 0.2];
+const BEAM_DITHER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
 /// A halo of `radius` around `at`, in `color`, moving as its light does:
 /// for lights other than wall torches (whose halo follows the place's torch
@@ -724,6 +754,12 @@ fn parts(fixture: &Fixture) -> Vec<Part> {
                 halo(on_cup(CANDLE_FLAME), 0.17),
             ]
         }
+        Kind::Candelabrum => {
+            let Mount::Wall(dir) = fixture.mount else {
+                return Vec::new();
+            };
+            candelabrum_parts(rig::wicks(fixture.cell, dir))
+        }
         Kind::Brazier => vec![flame(at, 1.5, 0.9, true), halo(at + Vec3::Y * 0.04, 0.28)],
         // A small flame inside the cage: the lantern's hot core.
         Kind::CeilingLantern => vec![flame(at, 0.5, 1.0, false), halo(at, 0.16)],
@@ -738,40 +774,131 @@ fn parts(fixture: &Fixture) -> Vec<Part> {
     }
 }
 
+/// A candelabrum's flames, one on each of its `wicks` (their feet; left,
+/// middle, right): the middle tallest, the right burnt low and quickest,
+/// each dancing at its own pace; and its glow round the middle one.
+fn candelabrum_parts(wicks: [Vec3; 3]) -> Vec<Part> {
+    let mut parts: Vec<Part> = wicks
+        .into_iter()
+        .zip(CANDELABRUM_FLAMES)
+        .enumerate()
+        .map(|(i, (foot, (size, pace)))| Part::Flame {
+            at: foot + Vec3::Y * rig::at::FLAME_BASE * size,
+            size,
+            pace,
+            crackles: i == 0,
+        })
+        .collect();
+    parts.push(Part::Halo {
+        at: wicks[1] + Vec3::Y * rig::at::FLAME_BASE * CANDELABRUM_FLAMES[1].0,
+        radius: CANDELABRUM_HALO,
+    });
+    parts
+}
+
+/// The candles that burn with no light of their own
+/// (`depth::Bays::votives`): a candelabrum's flames and glow on each wall
+/// they stand on (the wall of a cell toward a side), the stone round them
+/// baked with their light (`depth::Shade`), so they cost none of the
+/// rig's lights.
+pub fn spawn_votives(
+    parent: &mut ChildSpawnerCommands,
+    assets: &TorchAssets,
+    materials: &mut Assets<StandardMaterial>,
+    walls: &[(zrpg_core::GridPos, zrpg_core::Facing)],
+) {
+    if walls.is_empty() {
+        return;
+    }
+    let flame = materials.add(flame_material(&assets.flame_images, rig::CANDLE));
+    let glow = materials.add(halo_material(&assets.halo_image, rig::CANDLE));
+    for (i, &(cell, dir)) in walls.iter().enumerate() {
+        let phase = 0.9 + i as f32 * 3.7;
+        // Its glow keeps clear of its wall, as a wall fixture's does.
+        let beside = |at: Vec3| -> Walls {
+            let f = grid_dir(dir);
+            [Some((-f, 0.5 - (at - cell_center(cell)).dot(f))), None]
+        };
+        for part in candelabrum_parts(rig::wicks(cell, dir)) {
+            match part {
+                Part::Flame {
+                    at,
+                    size,
+                    pace,
+                    crackles,
+                } => {
+                    parent.spawn((
+                        Flame {
+                            foot: at - Vec3::Y * rig::at::FLAME_BASE * size,
+                            phase,
+                            size,
+                            pace,
+                            crackles,
+                        },
+                        Mesh3d(assets.flame_mesh.clone()),
+                        MeshMaterial3d(flame.clone()),
+                        Transform::from_translation(at).with_scale(Vec3::splat(size)),
+                    ));
+                }
+                Part::Halo { at, radius } => {
+                    let halo = Halo {
+                        at,
+                        radius,
+                        phase,
+                        motion: Motion::Flicker,
+                        walls: beside(at),
+                    };
+                    spawn_halo_card(parent, assets, glow.clone(), halo);
+                }
+                Part::Crystal { .. } | Part::Shaft { .. } => {}
+            }
+        }
+    }
+}
+
 /// The lamps left burning beyond the haunted halls' warm grates
 /// (`depth::Recess::lamp`, each the foot of its flame): a small flame and
 /// its glow behind the bars, with no light of their own (the stone round
 /// the grate is baked warm, `depth::Glow::Warm`), so they cost none of the
-/// rig's lights.
+/// rig's lights. With `stubs`, the candles on the sills of a blind
+/// arcade's niches (`depth::Bays::niche_flames`), smaller.
 pub fn spawn_lamps(
     parent: &mut ChildSpawnerCommands,
     assets: &TorchAssets,
     materials: &mut Assets<StandardMaterial>,
     feet: &[Vec3],
+    stubs: bool,
 ) {
     if feet.is_empty() {
         return;
     }
+    // A stub of candle in a niche (`depth::Bays::niche_flames`) burns
+    // smaller than a lamp, quicker.
+    let (size, pace, radius) = if stubs {
+        (STUB_FLAME, 1.4, STUB_HALO)
+    } else {
+        (LAMP_FLAME, 1.1, LAMP_HALO)
+    };
     let flame = materials.add(flame_material(&assets.flame_images, rig::CANDLE));
     let glow = materials.add(halo_material(&assets.halo_image, rig::CANDLE));
     for (i, &foot) in feet.iter().enumerate() {
         let phase = 1.7 + i as f32 * 2.9;
-        let at = foot + Vec3::Y * rig::at::FLAME_BASE * LAMP_FLAME;
+        let at = foot + Vec3::Y * rig::at::FLAME_BASE * size;
         parent.spawn((
             Flame {
                 foot,
                 phase,
-                size: LAMP_FLAME,
-                pace: 1.1,
+                size,
+                pace,
                 crackles: false,
             },
             Mesh3d(assets.flame_mesh.clone()),
             MeshMaterial3d(flame.clone()),
-            Transform::from_translation(at).with_scale(Vec3::splat(LAMP_FLAME)),
+            Transform::from_translation(at).with_scale(Vec3::splat(size)),
         ));
         let halo = Halo {
             at,
-            radius: LAMP_HALO,
+            radius,
             phase,
             motion: Motion::Flicker,
             walls: [None; 2],
