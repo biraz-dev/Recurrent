@@ -45,7 +45,7 @@ impl Default for GenParams {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Room {
+pub(crate) struct Room {
     x: i32,
     y: i32,
     w: i32,
@@ -140,17 +140,52 @@ pub enum Place {
     Dream(crate::dream::DreamId),
 }
 
+/// Where an area is: the place, and on a stage's floors the stage's theme.
+/// Two floors in a row with the same whereabouts are one place; an arch
+/// between different whereabouts leads somewhere new.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Whereabouts {
+    pub place: Place,
+    pub theme: Option<stage::Theme>,
+}
+
+/// Where floor `depth` of a run is, without building it (None for depth 0,
+/// which is no floor).
+pub fn whereabouts(run_seed: u64, depth: u32, params: &GenParams) -> Option<Whereabouts> {
+    if depth == 0 {
+        return None;
+    }
+    let place = |place| Whereabouts { place, theme: None };
+    Some(match slot(depth, params) {
+        Slot::Ruins => place(Place::Ruins),
+        Slot::Dream(_) if params.dreams == Dreams::Sanctum => {
+            place(Place::Dream(crate::dream::SANCTUM))
+        }
+        Slot::Dream(n) => place(Place::Dream(crate::dream::pick(run_seed, n))),
+        Slot::Generated(d) => Whereabouts {
+            place: Place::Dungeon,
+            theme: params
+                .randomize
+                .then(|| stage::stage_for(run_seed, d).theme),
+        },
+    })
+}
+
 /// One dungeon floor.
 #[derive(Clone, Debug)]
 pub struct Floor {
     pub map: Map,
+    /// Where you arrive: on a generated floor, a niche one cell deep with
+    /// the sealed arch you came through at your back.
     pub start: GridPos,
     pub start_facing: Facing,
+    /// The way on: the cell whose arch leads to the next area.
     pub stairs: GridPos,
-    /// The way the steps lead down: the direction you face when walking onto
-    /// them from the side nearest the start.
+    /// The way through its arch: the direction you walk into it. For a
+    /// generated floor's pocket it is also the only way in.
     pub stairs_dir: Facing,
-    /// Where this floor's enemies start. Never the start or stairs cell.
+    /// Where this floor's enemies start. Never the start, the way on or
+    /// (on a generated floor) the cell before it.
     pub enemy_spawns: Vec<GridPos>,
     pub place: Place,
     /// The stage this floor belongs to (generated floors of a randomized run).
@@ -175,9 +210,72 @@ impl Floor {
         floor.stage = Some(stage::stage_for(run_seed, depth));
         floor
     }
+
+    /// Where this floor is.
+    pub fn whereabouts(&self) -> Whereabouts {
+        Whereabouts {
+            place: self.place,
+            theme: self.stage.map(|s| s.theme),
+        }
+    }
+
+    /// The face behind the start where the arch you came through stands,
+    /// sealed: rock at your back as you arrive. Every floor has one.
+    pub fn arrival_arch(&self) -> Option<Facing> {
+        let back = self.start_facing.back();
+        (!self.map.is_walkable(self.start + back)).then_some(back)
+    }
+
+    /// Does the way on stand free (a gate on open ground, as in the ruins,
+    /// the dreams or a floor too small for a pocket) rather than at the
+    /// back of a generated pocket cut into the rock?
+    pub fn way_on_stands_free(&self) -> bool {
+        let open = Facing::ALL
+            .into_iter()
+            .filter(|&d| self.map.is_walkable(self.stairs + d))
+            .count();
+        !(self.place == Place::Dungeon
+            && !self.map.is_walkable(self.stairs + self.stairs_dir)
+            && open == 1)
+    }
 }
 
+/// A generated floor: rooms joined by corridors (see [`carve`]); then you
+/// arrive in a niche cut into the first room's wall, and the way on is a
+/// pocket cut into the rock at the far end of the floor, picked for the
+/// longest straight approach. Neither cut draws on the RNG, so the rooms,
+/// the corridors and the spawns' draws are as they always were.
 pub fn generate(seed: u64, params: &GenParams) -> Floor {
+    let (mut map, rooms, mut rng) = carve(seed, params);
+
+    let (start, start_facing) = arrival(&mut map, &rooms);
+    let (stairs, stairs_dir) = match way_on_pocket(&map, start) {
+        Some(found) => found,
+        // Tiny maps only: the far cell, standing free.
+        None => {
+            let stairs = farthest_cell(&map, start);
+            (stairs, approach_dir(&map, start, stairs))
+        }
+    };
+    map.set(stairs, Tile::StairsDown);
+    let mouth = stairs + stairs_dir.back();
+    let enemy_spawns = pick_enemy_spawns(&map, &mut rng, start, &[stairs, mouth], params.enemies);
+
+    Floor {
+        map,
+        start,
+        start_facing,
+        stairs,
+        stairs_dir,
+        enemy_spawns,
+        place: Place::Dungeon,
+        stage: None,
+    }
+}
+
+/// The rooms and corridors of a generated floor, and the RNG as they leave
+/// it.
+pub(crate) fn carve(seed: u64, params: &GenParams) -> (Map, Vec<Room>, Rng) {
     assert!(params.width >= 5 && params.height >= 5, "map too small");
     let mut rng = Rng::new(seed);
     let mut map = Map::filled(params.width, params.height, Tile::Wall);
@@ -202,23 +300,109 @@ pub fn generate(seed: u64, params: &GenParams) -> Floor {
         }
     }
 
-    let start = rooms[0].center();
-    let stairs = farthest_cell(&map, start);
-    map.set(stairs, Tile::StairsDown);
-    let stairs_dir = approach_dir(&map, start, stairs);
-    let start_facing = most_open_facing(&map, start);
-    let enemy_spawns = pick_enemy_spawns(&map, &mut rng, start, stairs, params.enemies);
+    (map, rooms, rng)
+}
 
-    Floor {
-        map,
-        start,
-        start_facing,
-        stairs,
-        stairs_dir,
-        enemy_spawns,
-        place: Place::Dungeon,
-        stage: None,
+/// How many walkable cells lie straight on from `from` (not counting it).
+fn line(map: &Map, from: GridPos, dir: Facing) -> i32 {
+    let mut p = from + dir;
+    let mut n = 0;
+    while map.is_walkable(p) {
+        n += 1;
+        p = p + dir;
     }
+    n
+}
+
+/// A rock cell off the outer ring with exactly one walkable neighbour (its
+/// mouth): the way from the mouth into it.
+fn pocket(map: &Map, a: GridPos) -> Option<Facing> {
+    let inside = a.x > 0 && a.y > 0 && a.x < map.width() - 1 && a.y < map.height() - 1;
+    if !inside || map.is_walkable(a) {
+        return None;
+    }
+    let mut open = Facing::ALL.into_iter().filter(|&d| map.is_walkable(a + d));
+    let to_mouth = open.next()?;
+    open.next().is_none().then_some(to_mouth.back())
+}
+
+/// Where you arrive: a niche cut into the first room's wall, its mouth in
+/// the room, looking out down the longest line; or, failing that, a cell
+/// of the room with rock behind it; or its centre, facing the longest way.
+fn arrival(map: &mut Map, rooms: &[Room]) -> (GridPos, Facing) {
+    let room = rooms[0];
+    let centre = room.center();
+    let in_room = |p: GridPos| {
+        p.x >= room.x && p.x < room.x + room.w && p.y >= room.y && p.y < room.y + room.h
+    };
+    let niche = map
+        .positions()
+        .filter_map(|a| pocket(map, a).map(|dir| (a, dir.back())))
+        .filter(|&(a, facing)| in_room(a + facing))
+        .max_by_key(|&(a, facing)| {
+            (
+                line(map, a, facing),
+                -(a + facing).manhattan(centre),
+                -a.y,
+                -a.x,
+                -(facing as i32),
+            )
+        });
+    if let Some((a, facing)) = niche {
+        map.set(a, Tile::Floor);
+        return (a, facing);
+    }
+    let backed = map
+        .positions()
+        .filter(|&p| in_room(p))
+        .flat_map(|p| Facing::ALL.into_iter().map(move |f| (p, f)))
+        .filter(|&(p, f)| !map.is_walkable(p + f.back()) && map.can_step(p, f))
+        .max_by_key(|&(p, f)| {
+            (
+                line(map, p, f),
+                -p.manhattan(centre),
+                -(f as i32),
+                -p.y,
+                -p.x,
+            )
+        });
+    backed.unwrap_or_else(|| (centre, most_open_facing(map, centre)))
+}
+
+/// The way on: a pocket at the far end of the floor from `start`, with
+/// solid rock behind it and on both sides of the rock behind it (so nothing
+/// walkable lies diagonally behind the arch), picked for the longest
+/// straight approach. None on maps too small for one.
+fn way_on_pocket(map: &Map, start: GridPos) -> Option<(GridPos, Facing)> {
+    let dist = map.distances(start);
+    let candidates: Vec<(GridPos, Facing, u32)> = map
+        .positions()
+        .filter(|&a| a.manhattan(start) > 1)
+        .filter_map(|a| pocket(map, a).map(|dir| (a, dir)))
+        .filter(|&(a, dir)| {
+            let behind = a + dir;
+            !map.is_walkable(behind + dir.left()) && !map.is_walkable(behind + dir.right())
+        })
+        .filter_map(|(a, dir)| {
+            let mouth = a + dir.back();
+            let d = dist[map.index(mouth)]?;
+            (mouth != start).then_some((a, dir, d))
+        })
+        .collect();
+    let far = candidates.iter().map(|c| c.2).max()?;
+    candidates
+        .into_iter()
+        .filter(|c| c.2 + 1 >= far)
+        .max_by_key(|&(a, dir, d)| {
+            (
+                line(map, a, dir.back()).min(6),
+                d,
+                -a.y,
+                -a.x,
+                -(dir as i32),
+            )
+        })
+        .map(|(a, dir, _)| (a, dir))
 }
 
 fn place_rooms(rng: &mut Rng, p: &GenParams) -> Vec<Room> {
@@ -301,14 +485,14 @@ fn pick_enemy_spawns(
     map: &Map,
     rng: &mut Rng,
     start: GridPos,
-    stairs: GridPos,
+    kept_clear: &[GridPos],
     count: usize,
 ) -> Vec<GridPos> {
     const MIN_DISTANCE: u32 = 4;
     let dist = map.distances(start);
     let mut candidates: Vec<(u32, GridPos)> = map
         .positions()
-        .filter(|&p| p != start && p != stairs)
+        .filter(|&p| p != start && !kept_clear.contains(&p))
         .filter_map(|p| dist[map.index(p)].map(|d| (d, p)))
         .collect();
     let far: Vec<GridPos> = candidates
@@ -388,11 +572,21 @@ mod tests {
             let entry = f.stairs + f.stairs_dir.back();
             assert!(
                 m.is_walkable(entry),
-                "seed {seed}: stairs entered from a wall"
+                "seed {seed}: the way on entered from a wall"
             );
+            assert_eq!(f.arrival_arch(), Some(f.start_facing.back()), "seed {seed}");
+            let behind = f.stairs + f.stairs_dir;
+            for rock in [
+                behind,
+                behind + f.stairs_dir.left(),
+                behind + f.stairs_dir.right(),
+            ] {
+                assert!(!m.is_walkable(rock), "seed {seed}: open behind the way on");
+            }
+            assert!(!f.way_on_stands_free(), "seed {seed}: no pocket");
             for &e in &f.enemy_spawns {
                 assert!(
-                    m.is_walkable(e) && e != f.start && e != f.stairs,
+                    m.is_walkable(e) && e != f.start && e != f.stairs && e != entry,
                     "seed {seed}"
                 );
                 assert!(
@@ -435,15 +629,123 @@ mod tests {
     }
 
     /// The walkable maps of every floor in [`pinned_floors`] before the
-    /// arches: rooms, corridors and the RNG stream through them. Taken by
-    /// running this test once with 0 and copying the printed value.
+    /// arches (with the stairs they had counted walkable): rooms, corridors
+    /// and the RNG stream through them. `carve` must give them still.
     const WALKABLE_BEFORE_THE_ARCHES: u64 = 0xa6b9_2731_e650_41a0;
 
     #[test]
     fn the_walkable_maps_are_as_they_were() {
-        let digest = walkable_digest(pinned_floors().map(|(s, p)| generate(s, &p).map));
+        let digest = walkable_digest(pinned_floors().map(|(s, p)| carve(s, &p).0));
         std::println!("walkable digest: {digest:#018x}");
         assert_eq!(digest, WALKABLE_BEFORE_THE_ARCHES);
+    }
+
+    /// Every game floor of 300 runs (depths 2-39, as the stages size them).
+    fn game_floors() -> impl Iterator<Item = Floor> {
+        pinned_floors().take(300 * 38).map(|(s, p)| generate(s, &p))
+    }
+
+    #[test]
+    fn the_floor_is_carved_as_before_but_for_its_niche_and_its_way_on() {
+        for (seed, p) in pinned_floors() {
+            let (before, ..) = carve(seed, &p);
+            let f = generate(seed, &p);
+            for q in f.map.positions() {
+                let (was, now) = (before.get(q), f.map.get(q));
+                if before.is_walkable(q) {
+                    assert!(f.map.is_walkable(q), "{seed}: {q:?} walled up");
+                }
+                if q == f.stairs {
+                    // Cut into the rock, unless the map was too small.
+                    assert!(was == Tile::Wall || f.way_on_stands_free(), "{seed}");
+                    continue;
+                }
+                if q == f.start && was == Tile::Wall {
+                    continue;
+                }
+                assert_eq!(was, now, "{seed}: {q:?} changed");
+            }
+        }
+    }
+
+    #[test]
+    fn every_floor_arrives_with_rock_behind_and_room_ahead() {
+        let mut floors: Vec<Floor> = Vec::new();
+        for run in 0..50u64 {
+            for dreams in [Dreams::Off, Dreams::Sanctum, Dreams::Interludes] {
+                for randomize in [true, false] {
+                    let params = GenParams {
+                        dreams,
+                        randomize,
+                        ..GenParams::default()
+                    };
+                    floors.extend((2..=60).map(|d| Floor::for_depth(run, d, &params)));
+                }
+            }
+        }
+        floors.push(crate::ruins::floor());
+        floors.extend((0..crate::dream::count() as u8).map(crate::dream::floor));
+        for f in &floors {
+            assert!(f.arrival_arch().is_some(), "{:?} at {:?}", f.place, f.start);
+            assert!(f.map.can_step(f.start, f.start_facing), "{:?}", f.place);
+        }
+    }
+
+    #[test]
+    fn the_way_on_sits_in_a_pocket() {
+        for f in game_floors() {
+            let m = &f.map;
+            let open: Vec<Facing> = Facing::ALL
+                .into_iter()
+                .filter(|&d| m.is_walkable(f.stairs + d))
+                .collect();
+            assert_eq!(open, [f.stairs_dir.back()]);
+            let behind = f.stairs + f.stairs_dir;
+            assert!(!m.is_walkable(behind));
+            assert!(!m.is_walkable(behind + f.stairs_dir.left()));
+            assert!(!m.is_walkable(behind + f.stairs_dir.right()));
+            let s = f.stairs;
+            assert!(s.x > 0 && s.y > 0 && s.x < m.width() - 1 && s.y < m.height() - 1);
+            let mouth = s + f.stairs_dir.back();
+            assert!(!f.enemy_spawns.iter().any(|&e| e == s || e == mouth));
+        }
+    }
+
+    #[test]
+    fn the_way_on_ends_a_long_line_most_of_the_time() {
+        let (mut long, mut all) = (0, 0);
+        for f in game_floors() {
+            all += 1;
+            if line(&f.map, f.stairs, f.stairs_dir.back()) >= 3 {
+                long += 1;
+            }
+        }
+        std::println!("{long} of {all} ways on end a line of three or more");
+        assert!(long * 10 >= all * 8, "{long} of {all}");
+    }
+
+    #[test]
+    fn whereabouts_match_the_floors() {
+        for run in 0..50u64 {
+            for dreams in [Dreams::Off, Dreams::Sanctum, Dreams::Interludes] {
+                for (randomize, ruins) in [(true, true), (false, true), (true, false)] {
+                    let params = GenParams {
+                        dreams,
+                        randomize,
+                        ruins_entrance: ruins,
+                        ..GenParams::default()
+                    };
+                    assert_eq!(whereabouts(run, 0, &params), None);
+                    for d in 1..=60 {
+                        assert_eq!(
+                            whereabouts(run, d, &params),
+                            Some(Floor::for_depth(run, d, &params).whereabouts()),
+                            "run {run} floor {d}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

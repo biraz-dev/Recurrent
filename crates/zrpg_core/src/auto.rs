@@ -7,13 +7,15 @@
 //! 0. Drink a potion when badly hurt; cast lightning when it pays (see
 //!    [`spell_to_cast`]); loose an arrow at something coming down the line
 //!    ahead.
-//! 1. On the stairs: go down.
+//! 1. In the way-on cell: face its arch, then go through (the front-end
+//!    walks it in with the Forward key, as a player does).
 //! 2. Enemy next to it: face it and swing. When the enemy winds up, hit it to
 //!    stagger it, or step out of reach if a swing isn't ready.
 //! 3. Healthy and an enemy is awake: go and fight it.
 //! 4. Gold lying a few steps away: go and pick it up (unless the bag and
 //!    quiver have no room for what lies there).
-//! 5. Otherwise: walk the shortest way to the stairs, facing where it walks.
+//! 5. Otherwise: walk the shortest way to the way on, facing where it
+//!    walks.
 
 use crate::enemy::Enemy;
 use crate::game::{Command, Game};
@@ -22,7 +24,7 @@ use crate::items::Item;
 use crate::spells::Spell;
 
 /// Below this share of max Health the bot stops seeking fights and heads
-/// for the stairs, which heal.
+/// for the way on: each new area heals.
 const CAUTIOUS_HEALTH: f32 = 0.4;
 /// The bot detours for gold at most this many steps away.
 const GOLD_DETOUR: u32 = 8;
@@ -38,6 +40,10 @@ pub fn next_command(game: &Game) -> Option<Command> {
         return Some(Command::UseItem(item));
     }
     if game.on_stairs() {
+        let (facing, through) = (p.facing, game.floor.stairs_dir);
+        if facing != through {
+            return Some(Command::Turn(turn_toward(facing, through)));
+        }
         return Some(Command::Descend);
     }
     if let Some(spell) = spell_to_cast(game) {
@@ -241,7 +247,20 @@ mod tests {
     /// Roughly the front-end's animation times: moves take time, swings don't.
     const STEP_SECS: f32 = 0.16;
     const TURN_SECS: f32 = 0.13;
-    const DESCEND_SECS: f32 = 0.85;
+    /// The walk through an arch, as the front-end's `arch::Grade` paces it:
+    /// within a place a 0.2 s glide, then the field holds 0.05 s and clears
+    /// in 0.25; into a new place a 0.12 s beat and a 0.6 s glide, then 0.05
+    /// and 0.6. The glide is spent on the old floor (blows miss once it has
+    /// begun); the rest on the new one, where nothing stands within four
+    /// steps.
+    fn crossing_secs(g: &Game) -> (f32, f32) {
+        let next = crate::dungeon::whereabouts(g.run_seed, g.depth + 1, &g.params);
+        if next == Some(g.floor.whereabouts()) {
+            (0.2, 0.05 + 0.25)
+        } else {
+            (0.12 + 0.6, 0.05 + 0.6)
+        }
+    }
 
     #[derive(Debug, Default)]
     struct Outcome {
@@ -268,11 +287,22 @@ mod tests {
         while t < seconds {
             match next_command(&g) {
                 Some(Command::Attack) => g.apply(Command::Attack, &mut out),
+                Some(Command::Descend) if busy <= 0.0 => {
+                    let (glide, after) = crossing_secs(&g);
+                    assert!(g.begin_crossing(), "goes through facing the arch");
+                    let mut left = glide;
+                    while left > 0.0 && g.player.is_alive() {
+                        g.tick(DT, &mut out);
+                        left -= DT;
+                        t += DT;
+                    }
+                    g.apply(Command::Descend, &mut out);
+                    busy = after;
+                }
                 Some(cmd) if busy <= 0.0 => {
                     g.apply(cmd, &mut out);
                     busy = match cmd {
                         Command::Turn(_) => TURN_SECS,
-                        Command::Descend => DESCEND_SECS,
                         _ => STEP_SECS,
                     };
                 }
@@ -408,7 +438,7 @@ mod tests {
         );
     }
 
-    /// An empty corridor along y = 1, x from 1 to 9, with the stairs at the
+    /// An empty corridor along y = 1, x from 1 to 9, with the way on at the
     /// east end, the player at `x` facing east, and a pool holding a potion
     /// and arrows at `pool_x`.
     fn corridor_with_pool(x: i32, pool_x: i32) -> Game {
@@ -424,6 +454,7 @@ mod tests {
         map.set(GridPos::new(9, 1), Tile::StairsDown);
         g.floor.map = map;
         g.floor.stairs = GridPos::new(9, 1);
+        g.floor.stairs_dir = Facing::East;
         g.enemies.clear();
         g.player.pos = GridPos::new(x, 1);
         g.player.facing = Facing::East;
@@ -438,8 +469,8 @@ mod tests {
         g
     }
 
-    /// Commands the bot gives, applied at once, until it takes the stairs
-    /// (or `limit` runs out).
+    /// Commands the bot gives, applied at once, until it goes through the
+    /// way on (or `limit` runs out).
     fn walk_until_descending(g: &mut Game, limit: usize) -> Option<usize> {
         let mut out = Vec::new();
         (0..limit).find(|_| match next_command(g) {
@@ -457,7 +488,7 @@ mod tests {
         let mut g = corridor_with_pool(5, 3);
         // Behind it: it turns round for the pool.
         assert_eq!(next_command(&g), Some(Command::Turn(Turn::Left)));
-        let taken = walk_until_descending(&mut g, 60).expect("reaches the stairs");
+        let taken = walk_until_descending(&mut g, 60).expect("reaches the way on");
         assert!(taken > 4, "went for the pool first");
         assert!(g.drops.is_empty(), "took everything");
         assert_eq!(g.player.bag.count(Item::HealthPotion), 1);
@@ -489,7 +520,8 @@ mod tests {
         let mut g = Game::new(3);
         g.enemies.clear();
         let mut out = Vec::new();
-        // From the start the bot only ever turns or walks forward until the stairs.
+        // From the start the bot only ever turns or walks forward until the
+        // way on, and goes through it facing its arch.
         for _ in 0..200 {
             match next_command(&g) {
                 Some(Command::Descend) => break,
@@ -499,6 +531,31 @@ mod tests {
                 other => panic!("unexpected {other:?}"),
             }
         }
-        assert!(g.on_stairs());
+        assert!(g.facing_the_way_on());
+    }
+
+    #[test]
+    fn the_bot_faces_the_arch_before_it_goes_through() {
+        let mut g = corridor_with_pool(9, 3);
+        g.drops.clear();
+        g.player.facing = Facing::West;
+        let mut out = Vec::new();
+        let mut asked = Vec::new();
+        for _ in 0..3 {
+            let cmd = next_command(&g).unwrap();
+            asked.push(cmd);
+            g.apply(cmd, &mut out);
+            if cmd == Command::Descend {
+                break;
+            }
+        }
+        assert_eq!(
+            asked,
+            [
+                Command::Turn(Turn::Left),
+                Command::Turn(Turn::Left),
+                Command::Descend
+            ]
+        );
     }
 }

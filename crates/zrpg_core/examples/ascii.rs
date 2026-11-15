@@ -1,6 +1,6 @@
 //! Print a few generated floors: `cargo run -p zrpg_core --example ascii [seed]`
 //!
-//! `@` start, `e` enemy, `>` stairs, `#` wall, `.` floor.
+//! `@` start, `e` enemy, `>` the way on (an arch), `#` wall, `.` floor.
 use zrpg_core::{Floor, GenParams};
 
 fn main() {
