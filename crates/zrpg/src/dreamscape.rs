@@ -268,7 +268,7 @@ impl DreamAssets {
 /// the cell beyond the way on, its middle, and the inner edge of its tube
 /// (the nearest of its vertices to its axis, past the lowest tenth, which
 /// is its stand).
-fn measure_ring() -> Option<Ring> {
+pub(crate) fn measure_ring() -> Option<Ring> {
     let (per, _) = kit_level::parse(LEVEL, 4096, |_, i| i as usize);
     let sanctum = zrpg_core::dream::sanctum();
     let cell = sanctum.stairs + sanctum.stairs_dir;

@@ -1022,8 +1022,14 @@ fn update_transition(
             back.0 = if solid { fade.color } else { Color::NONE };
         }
     }
-    // The place's name, come into it through an arch.
-    let name = banner_text(&run.floor).zip(fade.announce);
+    // The place's name, come into it through an arch (looked up only then:
+    // a dream's is read from its map).
+    let name = fade
+        .announce
+        .is_some()
+        .then(|| banner_text(&run.floor))
+        .flatten()
+        .zip(fade.announce);
     let alpha = name.map_or(0.0, |(_, t)| banner_alpha(t));
     for (mut text, mut color, mut shade) in &mut banner {
         let label = name.map_or("", |(n, _)| n);
@@ -1175,6 +1181,45 @@ fn make_way(
 mod tests {
     use super::*;
     use crate::weapon_view::{WEAPONS, rest_top_at_right};
+
+    /// The owner's complaint was a banner advertising the next floor: the
+    /// banner names the place, only on coming into a new one (a stage's
+    /// first floor, or a dream), never with a number or a floor.
+    #[test]
+    fn the_banner_names_the_place_and_never_a_number() {
+        use zrpg_core::{Command, Dreams, Game, GenParams, Place};
+        let mut named = 0;
+        for dreams in [Dreams::Off, Dreams::Sanctum, Dreams::Interludes] {
+            for seed in 0..8u64 {
+                let params = GenParams {
+                    dreams,
+                    ..GenParams::default()
+                };
+                let mut g = Game::with_params(seed, params);
+                for _ in 0..30 {
+                    let f = &g.floor;
+                    let want = match f.place {
+                        Place::Dream(_) => true,
+                        Place::Dungeon => f.stage.is_some_and(|s| s.first_floor),
+                        Place::Ruins => false,
+                    };
+                    let name = banner_text(f);
+                    assert_eq!(name.is_some(), want, "{seed} {}: {name:?}", g.depth);
+                    if let Some(n) = name {
+                        named += 1;
+                        assert!(!n.is_empty());
+                        assert!(!n.chars().any(|c| c.is_ascii_digit()), "{n}");
+                        assert!(!n.to_uppercase().contains("FLOOR"), "{n}");
+                        assert!(!n.to_uppercase().contains("LEVEL"), "{n}");
+                    }
+                    g.player.pos = g.floor.stairs;
+                    g.player.facing = g.floor.stairs_dir;
+                    g.apply(Command::Descend, &mut Vec::new());
+                }
+            }
+        }
+        assert!(named > 0);
+    }
 
     /// The ability column: six spells and the bow, with their gaps.
     fn ability_column_bottom() -> f32 {

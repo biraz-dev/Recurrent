@@ -32,6 +32,13 @@ const NEAR_BANDS: [(f32, f32); 3] = [(0.5, 0.6), (1.0, 0.35), (1.6, 0.18)];
 const BRIGHTEST: f32 = 0.45;
 /// How many texels a unit of the next place's stone covers.
 const TEXELS: f32 = 128.0;
+/// A stone this light (its paint's luminance) takes a band's whole value.
+const MID_STONE: f32 = 0.5;
+/// How much deeper a lit texel's colour is painted than the stone and the
+/// light give it (the card loses some to this place's drain), and a
+/// dream's light deeper still.
+const LIT_CHROMA: f32 = 1.2;
+const DREAM_TINT: f32 = 1.6;
 
 /// A surface's paint, decoded: its texels as sRGB, and its size.
 #[derive(Clone, Debug, Default)]
@@ -65,13 +72,28 @@ impl Paint {
 
     /// The texel at (s, t) world units across the surface, nearest.
     fn at(&self, s: f32, t: f32) -> Vec3 {
+        self.texel((s * TEXELS).floor() as i32, (t * TEXELS).floor() as i32)
+    }
+
+    fn texel(&self, x: i32, y: i32) -> Vec3 {
         if self.texels.is_empty() {
             return Vec3::splat(0.3);
         }
         let n = self.size as i32;
-        let x = ((s * TEXELS).floor() as i32).rem_euclid(n);
-        let y = ((t * TEXELS).floor() as i32).rem_euclid(n);
+        let (x, y) = (x.rem_euclid(n), y.rem_euclid(n));
         Vec3::from(self.texels[(y * n + x) as usize]) * self.gain
+    }
+
+    /// The same, its thin dark joints closed (the lightest texel of the
+    /// three by three about it): a floor seen far off and low through a
+    /// gate, whose joints would otherwise read as the treads of a stair.
+    fn closed(&self, s: f32, t: f32) -> Vec3 {
+        let (x, y) = ((s * TEXELS).floor() as i32, (t * TEXELS).floor() as i32);
+        let lum = |c: Vec3| c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+        (-1..=1)
+            .flat_map(|j| (-1..=1).map(move |i| (i, j)))
+            .map(|(i, j)| self.texel(x + i, y + j))
+            .fold(Vec3::ZERO, |a, c| if lum(c) > lum(a) { c } else { a })
     }
 }
 
@@ -165,7 +187,7 @@ fn texel(s: &Scene, i: u32, j: u32) -> Vec3 {
         .fold((f32::MAX, 3), |a, b| if b.0 < a.0 { b } else { a });
     let p = eye + dir * t.min(1e3);
     let paint = match kind {
-        0 => s.ground.at(p.x, p.z),
+        0 => s.ground.closed(p.x, p.z),
         1 => s.ceiling.at(p.x, p.z),
         2 => s.wall.at(p.z, 1.0 - p.y),
         _ => s.wall.at(p.x + 0.5, 1.0 - p.y),
@@ -182,12 +204,23 @@ fn texel(s: &Scene, i: u32, j: u32) -> Vec3 {
     // The ceiling and the far end's top fall away first.
     let lum = |c: Vec3| c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
     let stone = paint / lum(paint).max(0.05);
-    let value = BRIGHTEST * band * lum(paint).clamp(0.15, 0.8) / 0.8;
-    let tint = s.light.lerp(Vec3::ONE, 0.25);
-    let lit = (stone * value).lerp(stone * value * tint, 0.7);
-    // Haze toward the next place's own: thick by the far end.
+    // A mid stone at the light reaches the brightest band; once only (the
+    // card takes this place's fog and drain over it as well).
+    let value = BRIGHTEST * band * (lum(paint) / MID_STONE).clamp(0.3, 1.0);
+    // Lit in where it leads's colour; into a dream, deepened, so its wash
+    // comes through this place's drain.
+    let tint = if s.glows {
+        let t = crate::arch::saturate(s.light, DREAM_TINT);
+        t / t.max_element().max(1e-6)
+    } else {
+        s.light.lerp(Vec3::ONE, 0.1)
+    };
+    let lit = crate::arch::saturate((stone * value).lerp(stone * value * tint, 0.9), LIT_CHROMA);
+    // Haze toward the next place's own: thick by the far end, but the
+    // light's own bands keep through it, so a lit end shows its colour at
+    // the end of a long line.
     let depth = p.z.max(0.0);
-    let fog = 1.0 - (-(s.haze * depth).powi(2)).exp();
+    let fog = (1.0 - (-(s.haze * depth).powi(2)).exp()) * (1.0 - band.min(1.0));
     let far = if s.glows {
         s.fog.lerp(s.light * 0.3, 0.5)
     } else {

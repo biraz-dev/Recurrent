@@ -49,9 +49,16 @@ pub const START: Grade = Grade {
 };
 /// The field stays solid at least this long, while the next area is built.
 pub const HOLD_SECS: f32 = 0.05;
-/// A frame advances the dither by no more than this, so a long frame (the
-/// next area being built) never jumps it.
+/// A frame advances the glide and the dither by no more than this, so a
+/// slow device never plays a crossing in slow motion...
 pub const FRAME_CLAMP: f32 = 0.1;
+/// ...but while the field is held solid, a frame advances it by no more
+/// than this, so one long frame (the next area being built) never carries
+/// the dither past the hold.
+pub const HOLD_CLAMP: f32 = 1.0 / 30.0;
+/// The field holds solid until the area is built and the renderer can draw
+/// it, but never longer than this.
+pub const MOST_HELD: f32 = 3.0;
 /// How far into the arch the glide takes the eye: into a built passage, or
 /// up to a standing arch (a gate, a portal, a ring), short of its picture.
 pub const REACH_PASSAGE: f32 = 0.9;
@@ -208,27 +215,32 @@ pub struct Afterglow {
     pub material: Handle<StandardMaterial>,
 }
 
-/// How strong the afterglow is `since` seconds after the area began to
-/// come into view: two thirds, a third, then gone, each for 0.4 s (after
-/// the field's hold).
+/// How strong the afterglow is `since` seconds after the field began to
+/// clear: two thirds, a third, then gone, each for 0.4 s.
 pub fn afterglow_strength(since: f32) -> f32 {
-    let t = since - HOLD_SECS;
-    if t < 0.4 {
+    if since < 0.4 {
         2.0 / 3.0
-    } else if t < 0.8 {
+    } else if since < 0.8 {
         1.0 / 3.0
     } else {
         0.0
     }
 }
 
+/// Its clock runs from when the field begins to clear (`fade`, the
+/// picture's dither: 1 is solid), so its steps show as the area comes into
+/// view, not under the field.
 fn afterglow(
     time: Res<Time>,
+    fade: Option<Res<crate::view::ScreenFade>>,
     mut glows: Query<(&mut Afterglow, &mut Visibility)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    let clearing = fade.is_none_or(|f| f.amount < 1.0);
     for (mut g, mut shown) in &mut glows {
-        g.since += time.delta_secs().min(FRAME_CLAMP);
+        if g.since > 0.0 || clearing {
+            g.since += time.delta_secs().min(FRAME_CLAMP);
+        }
         let k = afterglow_strength(g.since);
         if k <= 0.0 {
             if *shown != Visibility::Hidden {
@@ -254,6 +266,64 @@ pub struct CrossingBegan {
 #[derive(Component)]
 pub struct ArchAir;
 
+/// How the floor in view came to be shown: the floor last come into
+/// through an arch (`through`: a run seed and floor number), the floor whose
+/// level is built (`built`), and whether the renderer can draw what it
+/// built (`drawable`: no pipeline still compiling). An arrival's field holds
+/// solid until its floor is built and drawable (so a run's start and a
+/// resume are seen dithering in, not spent under the first frames' warm-up),
+/// and the afterglow lingers only on a floor come into through an arch (not
+/// on a resume).
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct Arrived {
+    pub through: Option<(u64, u32)>,
+    pub built: Option<(u64, u32)>,
+    pub drawable: bool,
+}
+
+impl Default for Arrived {
+    fn default() -> Self {
+        Arrived {
+            through: None,
+            built: None,
+            drawable: true,
+        }
+    }
+}
+
+impl Arrived {
+    /// Whether `floor` is up: built, and drawable.
+    pub fn shows(&self, floor: (u64, u32)) -> bool {
+        self.built == Some(floor) && self.drawable
+    }
+
+    /// Whether `floor` was come into through an arch.
+    pub fn came_through(&self, floor: (u64, u32)) -> bool {
+        self.through == Some(floor)
+    }
+}
+
+/// The renderer reports whether any pipeline is still compiling (the first
+/// frames of a run, and a new place's first): read in its extract, written
+/// to the game's [`Arrived`].
+fn report_drawable(
+    mut main: ResMut<bevy::render::MainWorld>,
+    pipelines: Res<bevy::render::render_resource::PipelineCache>,
+) {
+    let drawable = pipelines.waiting_pipelines().next().is_none();
+    if let Some(mut arrived) = main.get_resource_mut::<Arrived>()
+        && arrived.drawable != drawable
+    {
+        arrived.drawable = drawable;
+    }
+}
+
+/// A tool's picture of the walk through this floor's arch, held part way
+/// (the lookbook's crossing views): how far through its glide and its
+/// dither, 0 to 1. It holds only while you stand facing the way on.
+#[derive(Resource, Default, Clone, Copy, Debug, PartialEq)]
+pub struct HeldCrossing(pub Option<f32>);
+
 /// Where a tool says this floor's arch leads (a run seed and the floor
 /// number), when the floor it shows is not the one before it in a run (the
 /// lookbook). Set it with the floor, in the same system.
@@ -265,8 +335,18 @@ pub struct ArchPlugin;
 impl Plugin for ArchPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ArchLeadsTo>()
+            .init_resource::<HeldCrossing>()
             .add_message::<CrossingBegan>()
             .add_systems(Update, afterglow);
+        // With a renderer, nothing is drawable until it says so.
+        let drawable = app.get_sub_app(bevy::render::RenderApp).is_none();
+        app.insert_resource(Arrived {
+            drawable,
+            ..default()
+        });
+        if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
+            render.add_systems(bevy::render::ExtractSchedule, report_drawable);
+        }
     }
 }
 

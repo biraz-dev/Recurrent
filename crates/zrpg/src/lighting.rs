@@ -1100,8 +1100,6 @@ impl Small {
     }
 }
 
-/// Small flames of `kind`, with no light of their own, standing on their
-/// `feet` (the wicks they burn on).
 /// The light at the end of an arch's glimpse: a small hot core, fog-free
 /// like a flame, in where it leads's colour. (The glimpse round it takes
 /// the fog; a halo round the core swelled into a disc as you walked in.)
@@ -1130,6 +1128,8 @@ pub fn spawn_arch_core(
 /// The arch's light: its core's size.
 const ARCH_CORE: f32 = 0.028;
 
+/// Small flames of `kind`, with no light of their own, standing on their
+/// `feet` (the wicks they burn on).
 pub fn spawn_small_flames(
     parent: &mut ChildSpawnerCommands,
     assets: &TorchAssets,

@@ -51,8 +51,11 @@
 //! cell, the sealed arch you arrive through (from the cell before it,
 //! looking back), and its grand arch into a dream (its fourth floor's, from
 //! the cell before it); then the ruins' gate and the sanctum's ring from in
-//! their cells, and where you arrive in the sanctum and the dreams. Every
-//! view's arch leads where its floor's really does in the lookbook's run.
+//! their cells, and where you arrive in the sanctum and the dreams; and for
+//! each stage the walk through its arch held half way (`crossing`), and the
+//! beat as you arrive, from the niche looking out, as the field clears
+//! (`arrival-beat`). Every view's arch leads where its floor's really does
+//! in the lookbook's run.
 //!
 //! `--only a,b` visits just the views whose names contain one of those
 //! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
@@ -76,6 +79,11 @@ use zrpg_core::{
 /// Seconds per view, and when in it to take the picture (after the fade in).
 const STAY: f32 = 3.0;
 const SHOT_AT: f32 = 2.4;
+/// A crossing view's walk held this far through its glide and dither; an
+/// arrival's beat taken this soon (as the field clears, the afterglow of
+/// where you came from at two thirds).
+const CROSSING_HELD: f32 = 0.5;
+const BEAT_AT: f32 = 0.42;
 /// When a view's residents begin a wind-up, how far through it they are
 /// held (the third of an attack's frames, where every kind's raised blow
 /// stands tallest), and how long before the picture a blow lands on them.
@@ -112,6 +120,12 @@ struct View {
     /// The floor of the lookbook's run its arch leads to (its own floor's
     /// next), so its glimpse and light show where it really goes.
     leads_to: Option<u32>,
+    /// The walk through its arch held this far through (a crossing view).
+    crossing: Option<f32>,
+    /// Come into through an arch (its afterglow lingers), and its picture
+    /// taken this many seconds in instead (an arrival's beat).
+    came_through: bool,
+    shot_at: f32,
 }
 
 /// The gauntlets in hand: as lightning fists (the psionic state) or not,
@@ -152,6 +166,9 @@ impl View {
             pose: Pose::Still,
             fists: None,
             leads_to: None,
+            crossing: None,
+            came_through: false,
+            shot_at: SHOT_AT,
         }
     }
 }
@@ -592,6 +609,31 @@ fn views(seed: u64) -> Vec<View> {
             dream.start + dream.start_facing,
             dream.start_facing.back(),
         ));
+    }
+    // Then, for each stage, the walk through its arch, held half way (the
+    // eye part way in, the picture half dithered into where it leads), and
+    // the beat as you arrive: from the niche, looking out, as the field
+    // clears and the afterglow of where you came from lingers behind you.
+    for (name, _, floor) in &stages {
+        out.push(View {
+            crossing: Some(CROSSING_HELD),
+            ..View::new(
+                format!("{name}-crossing"),
+                floor.clone(),
+                floor.stairs,
+                floor.stairs_dir,
+            )
+        });
+        out.push(View {
+            came_through: true,
+            shot_at: BEAT_AT,
+            ..View::new(
+                format!("{name}-arrival-beat"),
+                floor.clone(),
+                floor.start,
+                floor.start_facing,
+            )
+        });
     }
     // Where each view's arch leads: the floor after the view's own, in the
     // lookbook's run (each view is shown as floor 1000 and more).
@@ -1045,12 +1087,15 @@ fn lived_in(name: &str, open_view: usize, floor: &Floor) -> View {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn show(
     mut commands: Commands,
     time: Res<Time>,
     mut book: ResMut<Book>,
     mut run: ResMut<Run>,
     mut leads: ResMut<zrpg::arch::ArchLeadsTo>,
+    mut held: ResMut<zrpg::arch::HeldCrossing>,
+    mut arrived: ResMut<zrpg::arch::Arrived>,
     mut events: MessageWriter<GameEvent>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -1080,6 +1125,9 @@ fn show(
         run.floor = view.floor.clone();
         // Its arch leads where the floor's really does, set with the floor.
         leads.0 = view.leads_to.map(|n| (seed, n));
+        // A crossing held part way; an arrival come through an arch.
+        held.0 = view.crossing;
+        arrived.through = view.came_through.then_some((run.run_seed, run.depth));
         run.player.pos = view.at;
         run.player.facing = view.facing;
         info!("lookbook: {name} at {:?} facing {:?}", view.at, view.facing);
@@ -1167,7 +1215,8 @@ fn show(
         p.energy = p.max_energy * 0.6;
     }
     book.frames = if first { 0 } else { book.frames + 1 };
-    let shots = fists.map_or(Shots::At(SHOT_AT), |f| f.shots);
+    let shot_at = book.views[book.next].1.shot_at;
+    let shots = fists.map_or(Shots::At(shot_at), |f| f.shots);
     let shot = match shots {
         Shots::At(at) => crossed(at).then(|| format!("{number:02}-{name}")),
         Shots::Strip(from, to) => (clock >= from && clock <= to && book.frames.is_multiple_of(2))

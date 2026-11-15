@@ -1363,7 +1363,10 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
                 break;
             }
         }
-        for &p in room.iter().filter(|&&p| p != stairs) {
+        // (None where you arrive: the arch at its back needs the whole
+        // face, niche or not.)
+        let arrived = floor.arrival_arch().map(|_| floor.start);
+        for &p in room.iter().filter(|&&p| p != stairs && Some(p) != arrived) {
             for dir in Facing::ALL {
                 let taken = rig
                     .iter()
@@ -4395,6 +4398,36 @@ mod tests {
                 case.name()
             );
             assert!(!case.bays.damp.contains(&stairs), "{}", case.name());
+            // And the sealed arch you arrive through, at the back of the
+            // niche: nothing stands before its face, and nothing is set
+            // into it.
+            let (start, back) = (case.floor.start, case.floor.start_facing.back());
+            let f = grid_dir(back);
+            let r = grid_dir(back.right());
+            let face = cell_center(start) + f * 0.5;
+            // As wide as the hole its frame needs (a pilaster in the
+            // niche's corner may flank it).
+            let o = crate::ways::opening(&way_style(Some(case.theme)), false, case.seed, start);
+            let w = o.hole - 0.02;
+            let corners = [face - r * w - f * 0.12, face + r * w + Vec3::Y * 0.85];
+            let before_it = (
+                corners[0].min(corners[1]).with_y(0.0),
+                corners[0].max(corners[1]),
+            );
+            for solid in case.bays.solids(case.seed) {
+                assert!(
+                    !overlap(&solid, &before_it),
+                    "{}: {solid:?} before the arch you arrive through",
+                    case.name()
+                );
+            }
+            for set_in in case.bays.recesses.iter().chain(&case.bays.panels) {
+                assert!(
+                    (set_in.cell, set_in.dir) != (start, back),
+                    "{}: set into the arch you arrive through",
+                    case.name()
+                );
+            }
         }
     }
 

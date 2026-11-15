@@ -213,8 +213,10 @@ pub(crate) struct Animator {
     arrival: Arrival,
     handoff: Option<Handoff>,
     /// Seconds since this floor (or run) began: from minus the hold, so
-    /// the field stays solid a moment while the area is built.
+    /// the field stays solid a moment while the area is built; and how long
+    /// it has been held so (see [`Animator::advance_arrival`]).
     arrived_for: f32,
+    held_for: f32,
     /// Which run/floor `rest` belongs to; a mismatch snaps the camera.
     synced_to: (u64, u32),
 }
@@ -239,6 +241,7 @@ impl Animator {
             },
             handoff: None,
             arrived_for: -arch::HOLD_SECS,
+            held_for: 0.0,
             synced_to,
         }
     }
@@ -256,6 +259,23 @@ impl Animator {
             announce: false,
         });
         anim
+    }
+
+    /// A frame of `dt` seconds of the area coming into view. Held solid
+    /// first: by no more than `HOLD_CLAMP` a frame, so one long frame (the
+    /// area being built) never carries the dither past the hold, and not at
+    /// all until the area `shows` (built, and drawable), however long that
+    /// takes up to `MOST_HELD`. Then it clears by no more than
+    /// `FRAME_CLAMP` a frame.
+    fn advance_arrival(&mut self, dt: f32, shows: bool) {
+        if self.arrived_for < 0.0 {
+            self.held_for += dt;
+            if shows || self.held_for >= arch::MOST_HELD {
+                self.arrived_for = (self.arrived_for + dt.min(arch::HOLD_CLAMP)).min(0.0);
+            }
+        } else {
+            self.arrived_for += dt.min(arch::FRAME_CLAMP);
+        }
     }
 
     /// Whether a walk through an arch is under way.
@@ -558,6 +578,7 @@ pub(crate) fn drive_player(
     mut writer: MessageWriter<GameEvent>,
     mut crossings: MessageWriter<CrossingBegan>,
     told: Option<Res<arch::ArchLeadsTo>>,
+    arrived: Option<ResMut<arch::Arrived>>,
     mut buf: Local<Vec<Event>>,
 ) {
     let Ok(mut anim) = cams.single_mut() else {
@@ -623,6 +644,7 @@ pub(crate) fn drive_player(
     // dithers away, then through, once.
     if anim.crossing.is_some() {
         cross(&mut anim, &mut run, dt, &mut buf);
+        came_through(&anim, &run, arrived);
         publish(&mut buf, &mut writer);
         return;
     }
@@ -676,6 +698,7 @@ pub(crate) fn drive_player(
             let lead = arch::lead(&run, told.as_deref().and_then(|t| t.0));
             begin_crossing(&mut anim, &mut run, &lead, 0.0, &mut crossings);
             cross(&mut anim, &mut run, 0.0, &mut buf);
+            came_through(&anim, &run, arrived);
             publish(&mut buf, &mut writer);
             return;
         }
@@ -717,6 +740,18 @@ pub(crate) fn drive_player(
     }
     plan_stride(&mut anim, &actions, &run, dt);
     publish(&mut buf, &mut writer);
+}
+
+/// Gone through the arch into the floor `run` is on now: say so, for its
+/// afterglow (`arch::Arrived::through`).
+fn came_through(anim: &Animator, run: &Game, arrived: Option<ResMut<arch::Arrived>>) {
+    let floor = (run.run_seed, run.depth);
+    if let (Some(h), Some(mut arrived)) = (anim.handoff, arrived)
+        && h.floor == floor
+        && arrived.through != Some(floor)
+    {
+        arrived.through = Some(floor);
+    }
 }
 
 /// Start through the arch `lead` describes, gliding in at `u0`: blows wound
@@ -789,7 +824,9 @@ fn cross(anim: &mut Animator, run: &mut Game, dt: f32, buf: &mut Vec<Event>) {
                 announce: c.grade == arch::BETWEEN,
             });
         } else {
-            // Nowhere to go: the field clears where it is.
+            // Nowhere to go: the field clears where it is, and blows land
+            // again.
+            run.crossing = false;
             anim.crossing = None;
             anim.arrival = Arrival {
                 out: c.grade.out,
@@ -797,6 +834,7 @@ fn cross(anim: &mut Animator, run: &mut Game, dt: f32, buf: &mut Vec<Event>) {
                 announce: false,
             };
             anim.arrived_for = -arch::HOLD_SECS;
+            anim.held_for = 0.0;
             let rest = Pose::at(run.player.pos, run.player.facing);
             anim.rest = rest;
             anim.motion = Motion::Idle;
@@ -822,7 +860,9 @@ fn plan_stride(anim: &mut Animator, actions: &Actions, game: &Game, dt: f32) {
     let last_frame = anim.elapsed + dt >= anim.duration;
     let walking = (again || (queued.is_none() && held_move(actions) == Some(stride.cmd)))
         && (stride.held || stride.age >= HOLD_SECS || last_frame)
-        && way_on(game, stride.to, stride.dir, || flows_on(game));
+        && way_on(game, stride.to, stride.dir, || {
+            stride.cmd == Command::Step(Step::Forward) && flows_on(game)
+        });
     stride.coast = !walking
         && anim.arriving_speed() > 0.0
         && (stride.coast || !anim.room_to_stop())
@@ -914,6 +954,9 @@ fn start_motion(
 
 pub(crate) fn react_to_events(
     time: Res<Time>,
+    run: Res<Run>,
+    hold: crate::Hold,
+    arrived: Option<Res<arch::Arrived>>,
     mut events: MessageReader<GameEvent>,
     mut cams: Query<&mut Animator, With<PlayerCamera>>,
 ) {
@@ -922,9 +965,13 @@ pub(crate) fn react_to_events(
     };
     let dt = time.delta_secs();
     anim.shake = (anim.shake - dt).max(0.0);
-    // The dither in keeps to the clamped clock, so it never jumps across
-    // the frame the area was built in.
-    anim.arrived_for += dt.min(arch::FRAME_CLAMP);
+    // The area comes into view once it is up, on the clamped clock, so the
+    // dither never jumps across the frame it was built in; and not while
+    // the game is held (a screen over it).
+    if !hold.holds_the_game() {
+        let shows = arrived.is_none_or(|a| a.shows((run.run_seed, run.depth)));
+        anim.advance_arrival(dt, shows);
+    }
     if let Some(d) = anim.dead_for.as_mut() {
         *d += dt;
     }
@@ -941,6 +988,8 @@ fn animate_camera(
     time: Res<Time>,
     run: Res<Run>,
     ground: Res<GroundHeights>,
+    held: Option<Res<arch::HeldCrossing>>,
+    told: Option<Res<arch::ArchLeadsTo>>,
     mut fade: ResMut<ScreenFade>,
     mut cams: Query<(&Animator, &mut Transform), With<PlayerCamera>>,
 ) {
@@ -955,6 +1004,22 @@ fn animate_camera(
             color,
             announce: anim.announce(),
         };
+        // A tool holding the walk through the arch part way: the eye that
+        // far into its glide, the picture that far dithered into where it
+        // leads.
+        let Some(k) = held.as_ref().and_then(|h| h.0) else {
+            continue;
+        };
+        if run.facing_the_way_on() && !anim.busy() && anim.fade().0 <= 0.0 {
+            let lead = arch::lead(&run, told.as_ref().and_then(|t| t.0));
+            let k = k.clamp(0.0, 1.0);
+            t.translation += grid_dir(run.floor.stairs_dir) * lead.reach * ease(k);
+            *fade = ScreenFade {
+                amount: k,
+                color: arch::field(lead.next),
+                announce: None,
+            };
+        }
     }
 }
 
@@ -1508,6 +1573,76 @@ mod tests {
         let (amount, color) = fade_now(app.world_mut());
         assert!(amount > 0.0);
         assert_eq!(color, own);
+    }
+
+    /// A corridor in a stage whose arch leads on within it.
+    fn stage_corridor(len: i32) -> Game {
+        let mut g = testing::corridor(len);
+        g.floor.place = zrpg_core::Place::Dungeon;
+        g.params.dreams = zrpg_core::Dreams::Off;
+        g.params.ruins_entrance = false;
+        g.depth = 2;
+        g.floor.stage = Some(zrpg_core::stage::stage_for(g.run_seed, 2));
+        g
+    }
+
+    /// Seconds of frames until the picture is clear.
+    fn until_clear(app: &mut App) -> f32 {
+        let mut t = 0.0;
+        while fade_now(app.world_mut()).0 > 0.0 {
+            testing::frame(app, &[]);
+            t += testing::DT;
+            assert!(t < 5.0, "never clears");
+        }
+        t
+    }
+
+    #[test]
+    fn the_arrival_clears_within_a_second() {
+        // A run's start (or a resume): out of its own colour.
+        let mut app = testing::app(testing::corridor(6));
+        assert!(fade_now(app.world_mut()).0 >= 1.0);
+        assert!(until_clear(&mut app) < 1.0);
+        // Through an arch, into a new place and within one: solid through
+        // the hold however long the frame the area was built in, then clear
+        // within a second.
+        for g in [testing::corridor(6), stage_corridor(6)] {
+            let between = arch::lead(&g, None).between();
+            let mut app = testing::app(g);
+            until_clear(&mut app);
+            let (mut frames, from) = (0, depth(&app));
+            while depth(&app) == from {
+                testing::frame(&mut app, &[Action::Forward]);
+                frames += 1;
+                assert!(frames < 300, "never went through");
+            }
+            testing::frame_of(&mut app, &[], 0.5);
+            assert!(
+                fade_now(app.world_mut()).0 >= 1.0,
+                "between {between}: the long frame cleared the field"
+            );
+            assert!(until_clear(&mut app) < 1.0, "between {between}");
+        }
+        // Not until the area is up (built, drawable), however long that
+        // takes, but never for ever.
+        let mut anim = Animator::new(Pose::default(), (0, 1));
+        for _ in 0..60 {
+            anim.advance_arrival(testing::DT, false);
+        }
+        assert!(anim.fade().0 >= 1.0, "cleared before the area was up");
+        let mut t = 0.0;
+        while anim.fade().0 > 0.0 {
+            anim.advance_arrival(testing::DT, true);
+            t += testing::DT;
+        }
+        assert!(t < 1.0, "{t}");
+        let mut stuck = Animator::new(Pose::default(), (0, 1));
+        let mut t = 0.0;
+        while stuck.fade().0 > 0.0 {
+            stuck.advance_arrival(testing::DT, false);
+            t += testing::DT;
+            assert!(t < arch::MOST_HELD + 1.0, "held for ever");
+        }
     }
 
     #[test]

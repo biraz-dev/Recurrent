@@ -203,9 +203,10 @@ pub mod at {
     pub const GRATE_SIZE: f32 = 0.5;
     pub const GRATE_LIGHT: f32 = 0.98;
     /// The way on's arch: its light, this high, this far in from the
-    /// wall's face (inside its own cell).
+    /// wall's face (inside its own cell, and before the members' fronts,
+    /// which stand at most 0.1 and a capital's or keystone's lip proud).
     pub const ARCH_LIGHT: f32 = 0.45;
-    pub const ARCH_LIGHT_OUT: f32 = 0.05;
+    pub const ARCH_LIGHT_OUT: f32 = 0.13;
     /// A window: a slit this wide and tall, centred at this height. Its
     /// light stands this far into the room and shines down into it, this
     /// far below the level (radians), as the sky through a window does: on
@@ -622,9 +623,9 @@ impl Fixture {
             Kind::CeilingLantern => c + Vec3::Y * at::LANTERN_LIGHT,
             Kind::CandleRing => c + Vec3::Y * at::RING_LIGHT,
             Kind::MoonGrate => c + Vec3::Y * at::GRATE_LIGHT,
-            // Just inside its own cell (every light keeps to its cell),
-            // behind the arch's members' fronts: their faces stay dark
-            // against the lit opening; its reveal and pocket are lit.
+            // Just inside its own cell (every light keeps to its cell), in
+            // front of the arch's members' fronts, so one light falls on
+            // wall and frame alike, and into the passage behind.
             Kind::Arch => out(at::ARCH_LIGHT_OUT),
         }
     }

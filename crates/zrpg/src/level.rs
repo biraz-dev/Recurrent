@@ -1385,6 +1385,7 @@ fn rebuild_level(
     mut plain: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut built_for: Local<Option<arch::ArchLeadsTo>>,
+    mut arrived: Option<ResMut<arch::Arrived>>,
 ) {
     let told = told.map(|t| *t).unwrap_or_default();
     let current = roots
@@ -1423,6 +1424,9 @@ fn rebuild_level(
         QuadBuilder,
         Handle<GradedMaterial>,
     )> = None;
+    // In a dream, the arch you arrive through, stood against the room's
+    // wall behind you, in that room's structure.
+    let mut blind: Option<(QuadBuilder, Handle<GradedMaterial>)> = None;
     let geo = match place {
         Place::Dungeon => {
             *ground = GroundHeights::default();
@@ -1530,6 +1534,31 @@ fn rebuild_level(
                     standing_way(&mut geo, &run.floor, &ways::dream_portal(), DREAM_GATE_BACK);
                 gate = Some((members, structure, floor_under, ground_mat));
             }
+            if let Some(back) = run.floor.arrival_arch() {
+                let start = run.floor.start;
+                let (f, r) = (grid_dir(back), grid_dir(back.right()));
+                let face = ways::Plane {
+                    mid: cell_center(start) + f * 0.5,
+                    f,
+                    r,
+                };
+                let (o, style) = ways::dream_portal();
+                let mut members = QuadBuilder::default();
+                ways::add_blind(&mut members, &face, &o, &style);
+                ways::add_afterglow(
+                    &mut geo.afterglow,
+                    &face,
+                    &o,
+                    false,
+                    AFTERGLOW_NEAR_TALL,
+                    ways::BLIND_SEAL,
+                );
+                let structure = dream
+                    .as_ref()
+                    .map(|b| b.way_skin(&dream_assets, start).1)
+                    .unwrap_or(skin.walls[0].clone());
+                blind = Some((members, structure));
+            }
             geo
         }
     };
@@ -1553,11 +1582,24 @@ fn rebuild_level(
             ..default()
         })
     });
-    // Came through an arch: the light of the place you came from lingers a
-    // beat round the sealed arch behind you.
-    let came_from = (run.depth > 1)
-        .then(|| zrpg_core::dungeon::whereabouts(run.run_seed, run.depth - 1, &run.params))
+    // Came through an arch (not a resume, a restart or a tool's floor): the
+    // light of the place you came from lingers a beat round the sealed arch
+    // behind you.
+    let floor_id = (run.run_seed, run.depth);
+    let came_through = arrived.as_ref().is_some_and(|a| a.came_through(floor_id));
+    // The floor before this one: before the one a tool's arch leads from,
+    // where a tool says.
+    let (from_seed, from_n) = told
+        .0
+        .map_or((run.run_seed, run.depth.saturating_sub(1)), |(s, n)| {
+            (s, n.saturating_sub(2))
+        });
+    let came_from = (came_through && from_n >= 1)
+        .then(|| zrpg_core::dungeon::whereabouts(from_seed, from_n, &run.params))
         .flatten();
+    if let Some(a) = arrived.as_mut() {
+        a.built = Some(floor_id);
+    }
     commands
         .spawn((
             LevelRoot {
@@ -1574,6 +1616,13 @@ fn rebuild_level(
                     dreamscape::spawn(parent, built, &torch_assets, &mut plain)
                 }
                 _ => {}
+            }
+            if let Some((members, material)) = blind.filter(|(b, _)| !b.is_empty()) {
+                parent.spawn((
+                    Mesh3d(meshes.add(members.into_mesh())),
+                    MeshMaterial3d(material),
+                    bevy::light::NotShadowCaster,
+                ));
             }
             if let Some((members, members_mat, floor_under, floor_mat)) = gate {
                 for (builder, material) in [(members, members_mat), (floor_under, floor_mat)] {
@@ -1715,10 +1764,12 @@ fn rebuild_level(
 
 /// How strong the afterglow of the place you came from is (linear, added
 /// over the stone), before it cools.
-const AFTERGLOW_LIGHT: f32 = 0.35;
+const AFTERGLOW_LIGHT: f32 = 0.2;
 /// Where the first view first shows the floor ahead of a dungeon's start
 /// (from its centre): the afterglow is laid from there.
 const AFTERGLOW_NEAR: f32 = 0.62;
+/// ...and of a dream's, whose eye stands higher.
+const AFTERGLOW_NEAR_TALL: f32 = 1.1;
 /// The ruins' gate stands with its back this far in from the way on's far
 /// edge (against the dais); a dream's portal is centred on the closed edge.
 const RUINS_GATE_BACK: f32 = 0.0;
@@ -1857,7 +1908,7 @@ fn glimpse_scene(run: &Run, lead: &arch::Lead, told: Option<(u64, u32)>) -> glim
         );
         (
             o.half,
-            o.height(),
+            o.passage_height(),
             1.5 + crate::view::EYE_BACK + ways::PASSAGE,
             0.5,
         )
@@ -2881,7 +2932,7 @@ impl LevelGeometry {
         };
         if way.exit {
             ways::add_exit(into, &plane, &o, &style, &light, seed, cell, way_light);
-            let outline = o.outline();
+            let outline = o.passage_outline();
             ways::add_card(
                 &mut self.card,
                 &plane,
@@ -2889,7 +2940,7 @@ impl LevelGeometry {
                 ways::PASSAGE,
                 ways::card_square(&o),
             );
-            self.card_light = Some(plane.at(0.0, o.height() * 0.6, ways::PASSAGE - 0.004));
+            self.card_light = Some(plane.at(0.0, o.passage_height() * 0.6, ways::PASSAGE - 0.004));
         } else {
             ways::add_arrival(into, &plane, &o, &style, &light, seed, cell);
             let niche = Facing::ALL
@@ -2897,7 +2948,14 @@ impl LevelGeometry {
                 .filter(|&d| map.is_walkable(cell + d))
                 .count()
                 == 1;
-            ways::add_afterglow(&mut self.afterglow, &plane, &o, niche, AFTERGLOW_NEAR);
+            ways::add_afterglow(
+                &mut self.afterglow,
+                &plane,
+                &o,
+                niche,
+                AFTERGLOW_NEAR,
+                ways::SEAL,
+            );
         }
     }
 
@@ -3630,6 +3688,66 @@ pub fn cell_center(p: GridPos) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Going through a standing arch, the eye glides up to it (the ruins'
+    /// gate, every dream's portal or the sanctum's ring, a gate on a floor
+    /// too small for a pocket) and stops short of its members and of the
+    /// glimpse in it, near plane and all.
+    #[test]
+    fn the_eye_stops_short_of_every_card() {
+        let mut floors: Vec<Floor> = vec![zrpg_core::ruins::floor()];
+        floors.extend((0..zrpg_core::dream::count() as u8).map(zrpg_core::dream::floor));
+        let tiny = zrpg_core::dungeon::GenParams {
+            width: 5,
+            height: 5,
+            max_rooms: 2,
+            room_min: 2,
+            room_max: 3,
+            ..zrpg_core::dungeon::GenParams::default()
+        };
+        let free: Vec<Floor> = (0..60u64)
+            .map(|s| zrpg_core::dungeon::generate(s, &tiny))
+            .filter(Floor::way_on_stands_free)
+            .collect();
+        assert!(!free.is_empty(), "no floor too small for a pocket");
+        floors.extend(free);
+        let ring = dreamscape::measure_ring().expect("the ring");
+        for floor in floors {
+            let mut g = zrpg_core::Game::new(0);
+            g.floor = floor.clone();
+            g.player.pos = floor.stairs;
+            g.player.facing = floor.stairs_dir;
+            let lead = arch::lead(&g, None);
+            let f = grid_dir(floor.stairs_dir);
+            // How far along the way in from the way-on cell's centre the
+            // glimpse stands, and what stands before it.
+            let (card, before) = if floor.place == Place::Dream(zrpg_core::dream::SANCTUM) {
+                let at = (ring.centre - cell_center(floor.stairs)).dot(f);
+                (at, at)
+            } else {
+                let back = if floor.place == Place::Ruins {
+                    RUINS_GATE_BACK
+                } else {
+                    DREAM_GATE_BACK
+                };
+                let plane = 0.5 - back - ways::GATE_DEPTH * 0.5;
+                (plane, plane - ways::GATE_DEPTH * 0.5)
+            };
+            assert!(
+                lead.reach <= arch::REACH_STANDING + 1e-4,
+                "{:?}",
+                floor.place
+            );
+            // The eye stands a quarter cell behind its pose; its near plane
+            // a little before it.
+            let eye = lead.reach - crate::view::EYE_BACK + 0.05;
+            assert!(
+                eye < before - 0.02 && eye < card,
+                "{:?}: the eye reaches {eye}, the arch stands at {before}",
+                floor.place
+            );
+        }
+    }
 
     /// Every quad of every wall variant, as (centre, normal).
     fn wall_quads(geo: &LevelGeometry) -> Vec<(Vec3, Vec3)> {

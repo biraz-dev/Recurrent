@@ -256,13 +256,13 @@ no more than 45k triangles. `cargo run -p zrpg --example visit -- --depth 2
 --dream N` starts a run in dream N (0 is the sanctum). Runs saved before
 the dreams keep their floor numbers.
 
-## The ruins and what lives below
+## The ruins and what lives beyond
 
 A run starts in sunlit sandstone ruins: a roofed corridor, an open junction,
 a bridge over a pool (or wade through the pool's southern half), and a statue
-chamber where a stair at the statue's feet leads down. Two smouldering undead
-keep watch. Below, every floor is generated, and each brings creatures from a
-growing cast: zombie and skeleton warrior from floor 2, mummy and undead
+chamber where a gate at the statue's feet leads on. Two smouldering undead
+keep watch. Beyond it, every area is generated, and each brings creatures
+from a growing cast: zombie and skeleton warrior from floor 2, mummy and undead
 from 3, ember skeleton and wraith from 4, skeleton knight, inner demon and
 royal mummy from 5, demon knight from 6. Each kind has its own health, pace
 and blows.
@@ -284,11 +284,11 @@ frame by frame (`--shots DIR` saves them).
 
 ## Stages, levels and abilities
 
-**Stages.** Below the ruins, every four floors is a new stage: the Crypt, the
+**Stages.** Beyond the ruins, every four areas is a new stage: the Crypt, the
 Catacombs, the Tombs, the Ember Deep, the Haunted Halls or the Fallen Keep.
 Each run shuffles their order. Each stage has its own inhabitants, haze,
-torchlight and wall dressing, and is announced as you arrive. Floors grow
-larger and busier the deeper you go.
+torchlight and wall dressing, and is announced as you arrive. Areas grow
+larger and busier the further you go.
 
 **Levels.** Kills give XP (more for tougher creatures and deeper floors), up
 to level 36. The bar under Chi fills towards the next level.

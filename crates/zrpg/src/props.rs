@@ -4428,11 +4428,13 @@ mod tests {
             let (map, taken, bays) = (&case.floor.map, &case.taken, &case.bays);
             let stairs = case.floor.stairs;
             let before = stairs + case.floor.stairs_dir.back();
+            let niche = case.floor.start;
             for p in &case.props.pieces {
                 let name = format!("{}: {p:?}", case.name);
-                // The stairs' cell, the cell before it, the arch.
+                // The way on's cell, the cell before it (its mouth), and the
+                // niche you arrive in, before its arch.
                 for cell in [p.cell, cell_at(p.at())] {
-                    assert!(cell != stairs && cell != before, "{name}");
+                    assert!(cell != stairs && cell != before && cell != niche, "{name}");
                 }
                 let along = p
                     .wall
