@@ -59,8 +59,9 @@
 //! leave bare one in three takes no loose thing either. What is dark is
 //! drawn in the kit's dark class and stands against a light: the rows and
 //! the start's hanger always have one well beyond them; within a cell of
-//! a light nothing is dark. What stands in an arrangement or a row throws
-//! one shadow away from its light (`prop_view::thrown`).
+//! a light nothing is dark, and within a cell of a flame nothing hangs.
+//! What stands in an arrangement or a row throws one shadow away from its
+//! light (`prop_view::thrown`).
 //!
 //! `ZRPG_PROPS=0` leaves every floor bare, for a picture of the place
 //! before its props.
@@ -164,7 +165,8 @@ pub const BRAZIER_CLEAR: f32 = 0.28;
 /// A dark piece hangs or stands at least this many cells nearer you than
 /// the light it is seen against, and no further than [`DARK_NEAR`] from
 /// where its line is looked down from; within [`LIT_NEAR`] of any light
-/// a piece is drawn lit, whatever it is.
+/// a piece is drawn lit, whatever it is, and nothing hangs that near a
+/// flame.
 pub const DARK_BEFORE: f32 = 1.5;
 pub const DARK_NEAR: f32 = 2.5;
 pub const LIT_NEAR: f32 = 1.0;
@@ -1253,6 +1255,14 @@ impl Planner<'_> {
         near_fixture(self.map, self.rig, p, within, true)
     }
 
+    /// Whether what hangs (`hang`) from `p` would hang by a flame: within
+    /// [`LIT_NEAR`] of one, in its sight. Hanging art is painted dark, to
+    /// stand as a shape before a light; drawn lit beside a flame it is
+    /// still dark, and with the flame beyond it, black: a hole by the fire.
+    fn by_a_flame(&self, p: Vec2, hang: bool) -> bool {
+        hang && self.flame_near(p, LIT_NEAR)
+    }
+
     /// Whether a fern stands or vines hang within a cell of `p`.
     fn overgrown(&self, p: Vec2) -> bool {
         self.taken
@@ -1392,7 +1402,7 @@ impl Planner<'_> {
                                     && !(hang && self.taken.ceilings.contains(&c))
                             });
                         let c = Vec2::new(vx as f32, vy as f32);
-                        if !ok || !self.clear(c, w, y, 0.0, PI, spot) {
+                        if !ok || self.by_a_flame(c, hang) || !self.clear(c, w, y, 0.0, PI, spot) {
                             continue;
                         }
                         out.push(Cand {
@@ -1447,7 +1457,7 @@ impl Planner<'_> {
                         let c = m + diagonal * inset;
                         let home = yaw_of(-diagonal);
                         let swing = if card { CORNER_SWING } else { 0.0 };
-                        if !self.clear(c, w, y, home, swing, spot) {
+                        if self.by_a_flame(c, hang) || !self.clear(c, w, y, home, swing, spot) {
                             continue;
                         }
                         let form = if card {
@@ -1657,7 +1667,7 @@ impl Planner<'_> {
                                 continue;
                             }
                             let c = m + dir2(dir) * 0.5 + dir2(side) * (0.5 - WALL_GAP - w * 0.5);
-                            if !self.clear(c, w, y, 0.0, PI, spot) {
+                            if self.by_a_flame(c, hang) || !self.clear(c, w, y, 0.0, PI, spot) {
                                 continue;
                             }
                             out.push(Cand {
@@ -3879,6 +3889,56 @@ mod tests {
 
     fn share(n: usize, of: usize) -> f32 {
         n as f32 / of.max(1) as f32
+    }
+
+    /// The first floor of the lookbook's `stage`th stage (from 0) on `run`,
+    /// and the seed it is dressed with as the lookbook's view number `view`
+    /// (`examples/lookbook.rs`).
+    fn lookbook_floor(run: u64, stage: u32, view: u32) -> (Floor, u64) {
+        use zrpg_core::dungeon::{Slot, slot};
+        let params = GenParams::default();
+        let want = Slot::Generated(2 + 4 * stage);
+        let depth = (2..100)
+            .find(|&d| slot(d, &params) == want)
+            .expect("every stage has a first floor");
+        (
+            Floor::for_depth(run, depth, &params),
+            rig::floor_seed(run, 1000 + view),
+        )
+    }
+
+    #[test]
+    fn nothing_hangs_by_a_flame() {
+        // Hanging art is painted dark, to stand as a shape before a light.
+        // Within a cell of a flame it would be drawn lit and still be
+        // dark, and with the flame beyond it, black: on run 11 the
+        // lookbook's walk down the crypt passed a chain hung at a sconce.
+        let check = |name: &str, floor: &Floor, rig: &[Fixture], props: &Props| {
+            let hung: Vec<&Piece> = props.pieces.iter().filter(|p| p.hangs()).collect();
+            for p in &hung {
+                assert!(
+                    !near_fixture(&floor.map, rig, p.at(), LIT_NEAR, true),
+                    "{name}: {p:?} hangs by a flame"
+                );
+            }
+            hung.len()
+        };
+        let mut hung = 0;
+        for case in cases() {
+            hung += check(&case.name, &case.floor, &case.rig, &case.props);
+        }
+        assert!(hung >= 300, "{hung} hanging pieces");
+        let (floor, seed) = lookbook_floor(11, 5, 80);
+        let theme = floor.stage.expect("a stage").theme;
+        let rig = rig::plan(&floor, seed, theme);
+        let props = plan_floor(&floor, seed).expect("a stage floor");
+        assert!(props.of(Role::Row).count() > 0, "{}", props.census());
+        check(
+            "run 11's crypt as the lookbook walks it",
+            &floor,
+            &rig,
+            &props,
+        );
     }
 
     #[test]
