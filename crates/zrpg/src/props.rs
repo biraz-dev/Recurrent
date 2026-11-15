@@ -2270,7 +2270,9 @@ impl Planner<'_> {
     /// from your way and the arrangement is whole (its chief piece in the
     /// host's own light, nothing green about it, its small lit piece by
     /// it); failing that, where it is seen; failing that, at the first
-    /// host that has room.
+    /// host that has room. Its chief piece always stands where its host's
+    /// light falls: out of the pool, a chief piece "a step brighter" is
+    /// murk against a dark wall.
     fn signature(&mut self) {
         let hosts = self.hosts();
         let names = self.cast.signature[0].names.len();
@@ -2312,11 +2314,14 @@ impl Planner<'_> {
             // In the light: where the host's light falls on the floor,
             // not only within its reach (the moon through a grate lights
             // half a cell).
+            // Whole or not, where the host's light falls (in the pool a
+            // lantern casts under its cone, not only within its reach).
+            let pooled = me.lights(host, c.at()) || far <= LIT_NEAR;
             let lit = if whole {
                 ((me.lights(host, c.at()) && far <= HERO_LIT) || far <= LIT_NEAR)
                     && !me.overgrown(c.at())
             } else {
-                far <= host.light.range * LIT_WITHIN
+                pooled
             };
             // A smaller piece at a wall's foot stands to one side of
             // its face: the next stands beside it.
@@ -4715,6 +4720,20 @@ mod tests {
                 let is_whole = has && lit && bright && !green;
                 whole += usize::from(is_whole);
                 t[6] += usize::from(is_whole);
+                // Whole or not, it stands where its own light falls: in
+                // the pool under a lantern's cone, not out at the edge of
+                // its reach in the dark.
+                let host = case
+                    .rig
+                    .iter()
+                    .find(|f| Some(f.light_at()) == hero.order.shadow_from)
+                    .expect("the signature's host");
+                assert!(
+                    lights(map, host, hero.at())
+                        || flat(host.light_at()).distance(hero.at()) <= LIT_NEAR + 1e-3,
+                    "{}: {hero:?} stands out of {host:?}'s light",
+                    case.name
+                );
             } else {
                 assert_eq!(props.of(Role::Signature).count(), 0, "{}", case.name);
             }
