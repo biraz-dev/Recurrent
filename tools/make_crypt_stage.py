@@ -32,17 +32,23 @@ block. It writes, under crates/zrpg/assets/stages/crypt-catacombs/:
                                whose first course (the rows under V 0.5,
                                `MEMBER_BAND`) is what a member up to a
                                fifth of a metre wide shows
-    detail.png     128 x 128   the grave slab, a skull over crossed bones
+    detail.png     128 x 128   a cell of the wall with a ledger stone set
+                               into its middle three courses (`LEDGER`):
+                               a worn slab of the same stone, a raised
+                               border whose inner edge is shaded, a plain
+                               cross cut in its head and lines of an
+                               inscription worn past reading; set into
+                               the floor, the slab alone (`level.rs`)
     arch.png       128 x 128   the stairs' arch: the wall, its doorway
                                ringed by jamb blocks and voussoirs
 
-The grave slab alone is a painting (tools/paint.py; its prompt and
-provenance are kept beside it under art/generated/stage-crypt-slab),
-reduced with a box filter and redrawn in the ramp's colours. The wall,
-floor and ceiling first painted for the crypt (stage-crypt-wall, -floor,
--floor2, -ceiling, kept under art/generated/ with their provenance) are no
-longer used: reduced to the game's size their joints wandered and their
-faces were brushwork without edges.
+The paintings first made for the crypt (stage-crypt-wall, -floor, -floor2,
+-ceiling, and the grave slab with a skull over crossed bones,
+stage-crypt-slab; all kept under art/generated/ with their provenance) are
+no longer used: reduced to the game's size the stone's joints wandered and
+its faces were brushwork without edges, and the slab's emblem was too
+much (no skull or crossed bones as decoration: death is told by age, dust
+and quiet).
 
 The output is deterministic: a second run changes nothing. Requires NumPy
 and Pillow. The table in crates/zrpg/src/stage_kits.rs is written by
@@ -63,11 +69,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import make_stage_kits as kits  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-ART = ROOT / "art/generated"
 OUT = ROOT / "crates/zrpg/assets/stages/crypt-catacombs"
 # Texels per metre (a cell is a metre).
 PX = 128
-SLAB = "stage-crypt-slab/stage-crypt-slab-20261114-165840-1.png"
 
 # The crypt's stone, dark to light: joints, shade that turns blue, the
 # lavender stone, and highlights that warm as they pale.
@@ -95,6 +99,19 @@ CROSS = 0
 # The bottom V of the band of the dressed stone that the trims and the
 # members show (tools/make_stage_kits.py writes it into the kit's table).
 MEMBER_BAND = kits.OWN_BAND["crypt-catacombs"]
+# The wall's courses, from the top of a metre down (their bed joints are
+# each one's last row), and its stones' values (tone, share).
+COURSES = (26, 25, 26, 25, 26)
+WALL_VALUES = ((5, 0.16), (6, 0.38), (7, 0.32), (8, 0.14))
+# The ledger stone set into a wall face (`detail.png`, a cell of wall): the
+# columns of its joints at either side and the rows of the bed joints over
+# and under it, so it fills the middle three courses (clear of the crown
+# and the skirting); the floor's slabs show just this, joints and all
+# (`level.rs` reads it as `LEDGER`). Its value: the tone of its face, and
+# how far in from its edge the raised border's inner edge lies.
+LEDGER = (31, 25, 96, 101)
+LEDGER_TONE = 7
+LEDGER_BORDER = 7
 
 
 class Sheet:
@@ -391,12 +408,13 @@ def damp(s: Sheet, count: int, longest: int) -> None:
                     s.put(x + j, y + i, s.get(x + j, y + i) - 1)
 
 
-def wall() -> np.ndarray:
-    """Coursed ashlar: five courses to the metre, two metres of it."""
+def wall_sheet() -> Sheet:
+    """Coursed ashlar: five courses to the metre (`COURSES`), two metres of
+    it, its stones of the values in `WALL_VALUES`."""
     s = Sheet(2 * PX, PX, 1407)
-    courses(s, (26, 25, 26, 25, 26), 26, 60, ((5, 0.16), (6, 0.38), (7, 0.32), (8, 0.14)), foot=0.75)
+    courses(s, COURSES, 26, 60, WALL_VALUES, foot=0.75)
     damp(s, 9, 30)
-    return s.pixels()
+    return s
 
 
 def ground() -> np.ndarray:
@@ -685,25 +703,144 @@ def vault() -> np.ndarray:
     return out.pixels()
 
 
-def slab() -> np.ndarray:
-    """The grave slab: the painting reduced to a metre at 128 px with a box
-    filter, then redrawn in the ramp's colours: each texel takes the tone
-    whose lightness is nearest its own (pulled a little apart about the
-    middle so the carving reads), and no texel is left alone among others."""
-    im = Image.open(ART / SLAB).convert("RGB").resize((PX, PX), Image.BOX)
-    l = kits.luma(np.asarray(im, dtype=np.float64))
-    l = np.clip((l - l.mean()) * 1.25 + l.mean(), 0, 255)
-    ramp_l = kits.luma(RAMP.astype(np.float64))
-    tone = np.abs(l[..., None] - ramp_l[None, None, :]).argmin(-1)
-    tone = settle(tone)
-    return RAMP[tone]
+def incise(s: Sheet, cut: np.ndarray, field: np.ndarray, deep: int) -> None:
+    """Cut the texels of `cut` (a mask over the sheet) into the stone, as
+    a chisel cuts a line, lit from the upper left: in the cut, a texel the
+    stone overhangs above or to its left is in its shade, `deep` tones
+    under the stone of `field` (its tones before the cut), the rest a tone
+    lighter; outside it, the cut's lower and right lips catch the light."""
+    h, w = cut.shape
+    up = np.zeros_like(cut)
+    up[1:] = cut[:-1]
+    left = np.zeros_like(cut)
+    left[:, 1:] = cut[:, :-1]
+    for y, x in zip(*np.nonzero(cut)):
+        shaded = not up[y, x] or not left[y, x]
+        s.put(x, y, field[y, x] - deep if shaded else field[y, x] - deep + 1)
+    lip = (up | left) & ~cut
+    for y, x in zip(*np.nonzero(lip)):
+        if 0 < y < h - 1 and 0 < x < w - 1:
+            s.put(x, y, field[y, x] + 1)
+
+
+def ledger(wall_s: Sheet) -> np.ndarray:
+    """A cell of wall with a ledger stone set into it (`detail.png`): the
+    wall's own first metre, so its courses run on from the faces either
+    side, its middle three courses relaid about one slab of the same stone
+    that fills them, joint for joint (`LEDGER`). The slab, its arrises and
+    joints the wall's: a raised border round a field sunk a little into
+    it, the border's inner edge in shade along the top and left, where it
+    overhangs the light, and catching it along the bottom and right; a
+    plain cross cut in the field's head, and under it lines of an
+    inscription worn past reading, fainter where feet and hands have worn
+    the middle smooth. No emblem: age and wear say what it is. Every texel
+    one of the wall's tones."""
+    s = Sheet(PX, PX, 6607)
+    s.t[:] = wall_s.t[:, :PX]
+    s.joint[:] = wall_s.joint[:, :PX]
+    rng = s.rng
+    x0, y0, x1, y1 = LEDGER
+    assert y0 == COURSES[0] - 1 and y1 == sum(COURSES[:4]) - 1, "the slab fills the middle courses"
+    # The middle three courses relaid: a stone either side of the slab in
+    # each, the course ending in a joint at the cell's edges.
+    tones = [v for v, _ in WALL_VALUES]
+    shares = np.array([p for _, p in WALL_VALUES])
+    shares = shares / shares.sum()
+    y = y0 + 1
+    for h in COURSES[1:4]:
+        for a, b in ((0, x0), (x1, PX - 1)):
+            stone(s, a + 1, y, b - a, h, int(rng.choice(tones, p=shares)), foot=0.75)
+        for yy in range(y, y + h):
+            s.cut(0, yy, CROSS if yy == y + h - 1 else JOINT)
+        y += h
+    # The slab: one stone, flatter than the wall's, chipped and cracked.
+    base = LEDGER_TONE
+    stone(s, x0 + 1, y0 + 1, x1 - x0, y1 - y0, base, planes=0.55, crack=0.6, chip=0.8, pits=3)
+    # Its face (inside its arrises), and the field inside the border.
+    fx0, fy0, fx1, fy1 = x0 + 1, y0 + 1, x1 - 2, y1 - 2
+    b = LEDGER_BORDER
+    X0, Y0, X1, Y1 = fx0 + b, fy0 + b, fx1 - b, fy1 - b
+    face = s.t.copy()
+    # The field is sunk: a tone under the border, and its own wear.
+    for yy in range(Y0, Y1 + 1):
+        for xx in range(X0, X1 + 1):
+            s.put(xx, yy, face[yy, xx] - 1)
+    field = s.t.copy()
+    # The border's inner edge: shaded where it overhangs the light (its
+    # top and left), its shadow falling on the field below them in runs;
+    # lit along its bottom and right, where it faces the light.
+    shadow = smooth(rng, X1 - X0 + 1, Y1 - Y0 + 1, 6) > -0.2
+    for xx in range(X0, X1 + 1):
+        s.put(xx, Y0, base - 3)
+        if shadow[1, xx - X0]:
+            s.put(xx, Y0 + 1, min(field[Y0 + 1, xx], base - 2))
+        s.put(xx, Y1, base + 1)
+    for yy in range(Y0, Y1 + 1):
+        s.put(X0, yy, base - 3)
+        if shadow[yy - Y0, 1]:
+            s.put(X0 + 1, yy, min(field[yy, X0 + 1], base - 2))
+        if yy > Y0:
+            s.put(X1, yy, base)
+    s.put(X1, Y1, base)
+    field = s.t.copy()
+    cut = np.zeros((PX, PX), dtype=bool)
+    # A plain cross in the head of the field.
+    cx = (X0 + X1) // 2
+    top = Y0 + 6
+    cut[top : top + 22, cx - 1 : cx + 1] = True
+    cut[top + 6 : top + 8, cx - 7 : cx + 7] = True
+    incise(s, cut, field, 3)
+    # Lines of an inscription under it: words of short strokes, worn away
+    # toward the field's middle, some strokes only a shallow scratch left.
+    cut[:] = False
+    faint = np.zeros((PX, PX), dtype=bool)
+    mid_x, mid_y = (X0 + X1) / 2, (Y0 + Y1) / 2
+    lines = (0.62, 0.86, 0.74, 0.8, 0.5)
+    first = top + 26
+    for i, share in enumerate(lines):
+        ly = first + 6 * i
+        if ly + 2 > Y1 - 3:
+            break
+        width = int((X1 - X0 - 6) * share)
+        x = cx - width // 2
+        end = x + width
+        letters = 0
+        while x < end:
+            wide = int(rng.choice([1, 2, 2, 2, 3]))
+            tall = 3 if rng.random() < 0.2 else 2
+            # Worn: the nearer the middle of the field, the likelier a
+            # stroke is gone, or only a scratch.
+            near = 1.0 - min(1.0, math.hypot((x - mid_x) / (X1 - X0), (ly - mid_y) / (Y1 - Y0)) * 2.2)
+            r = rng.random()
+            if r > 0.3 + 0.45 * near:
+                rows = slice(ly - (tall - 2), ly + 2)
+                if r < 0.42 + 0.45 * near:
+                    faint[rows, x : x + wide] = True
+                else:
+                    cut[rows, x : x + wide] = True
+            x += wide + 1
+            letters += 1
+            if letters >= int(rng.integers(3, 7)):
+                x += 2
+                letters = 0
+    incise(s, cut, field, 2)
+    for yy, xx in zip(*np.nonzero(faint)):
+        s.put(xx, yy, field[yy, xx] - 1)
+    return s.pixels()
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--preview", type=Path, help="also write each surface tiled 2 x 2 and enlarged, to look at its seams")
     a = p.parse_args()
-    out = {"wall": wall(), "ground": ground(), "ceiling": vault(), "structure": dressed(), "detail": slab()}
+    stone_wall = wall_sheet()
+    out = {
+        "wall": stone_wall.pixels(),
+        "ground": ground(),
+        "ceiling": vault(),
+        "structure": dressed(),
+        "detail": ledger(stone_wall),
+    }
     # The stairs' arch: the first metre of the wall, its doorway ringed.
     out["arch"] = arch(out["wall"][:, :PX])
     for name, pixels in out.items():

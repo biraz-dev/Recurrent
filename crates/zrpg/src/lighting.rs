@@ -780,7 +780,7 @@ fn parts(fixture: &Fixture) -> Vec<Part> {
                     )
                 })
                 .collect();
-            parts.push(halo(at, 0.3));
+            parts.push(halo(at, 0.26));
             parts
         }
         // A small flame inside the cage: the lantern's hot core.
@@ -848,7 +848,9 @@ pub fn spawn_fixture(
         (
             materials.add(flame_material(&assets.flame_images, light.color)),
             materials.add(halo_material(
-                if fixture.kind == Kind::CandleLedge {
+                // Candles' glow, laid in steps (a ledge's cluster, a
+                // ring's), never airbrushed.
+                if matches!(fixture.kind, Kind::CandleLedge | Kind::CandleRing) {
                     &assets.halo_stepped
                 } else {
                     &assets.halo_image

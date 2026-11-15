@@ -236,10 +236,11 @@ pub mod at {
     /// hangs by is the coffer's own. The candles are burnt low, so that
     /// their flames burn in the coffer's mouth, seen from across a room
     /// (tall, they stood up behind its lip, and only the nearest ring
-    /// showed its flames). Its light burns this high in the ring's middle:
-    /// well below the candles, so the pool on the flags under it is as
-    /// bright as the vault over it, and the coffer glows with the flames
-    /// in it.
+    /// showed its flames): from four cells off, at least three show over
+    /// the lip (`depth.rs` has the test). Its light burns this high in the
+    /// ring's middle: well below the candles, so the pool on the flags
+    /// under it is as bright as the vault over it; the coffer's stone and
+    /// the ring's iron show by the flames in it as well.
     pub const RING_WIDTH: f32 = 0.42;
     pub const RING_BOTTOM: f32 = 0.973;
     pub const RING_BAND: f32 = 0.02;
@@ -248,14 +249,14 @@ pub mod at {
     pub const RING_COFFER: f32 = 0.76;
     pub const RING_ROOF: f32 = 1.32;
     pub const RING_CANDLES: [(f32, f32); 8] = [
-        (0.03, 0.42),
-        (0.016, 0.36),
-        (0.036, 0.44),
-        (0.008, 0.34),
-        (0.024, 0.4),
-        (0.04, 0.45),
-        (0.012, 0.36),
-        (0.02, 0.4),
+        (0.016, 0.56),
+        (0.008, 0.5),
+        (0.02, 0.6),
+        (0.004, 0.48),
+        (0.012, 0.54),
+        (0.024, 0.62),
+        (0.006, 0.5),
+        (0.01, 0.54),
     ];
     pub const RING_CANDLE_WIDTH: f32 = 0.034;
     pub const RING_LIGHT: f32 = 0.62;
