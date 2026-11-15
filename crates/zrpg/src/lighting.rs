@@ -63,6 +63,8 @@ const WINDOW_HALO_RADIUS: f32 = 0.25;
 const GHOST_HALO_RADIUS: f32 = 0.18;
 /// The halo texture's size, in pixels.
 const HALO_PX: u32 = 32;
+const STEPPED_PX: u32 = 20;
+const STEPPED_RINGS: u32 = 4;
 /// A hooded hand torch (`HandTorch::cone`) is aimed this far below where
 /// you look (radians): level, so a wall you face is lit as evenly above
 /// your eye as below it.
@@ -115,6 +117,9 @@ pub struct TorchAssets {
     /// A unit card, scaled to each halo's size.
     halo_mesh: Handle<Mesh>,
     halo_image: Handle<Image>,
+    /// The glow of a cluster of candles: the same falloff laid in a few
+    /// flat rings that meet in a dither, as painted.
+    halo_stepped: Handle<Image>,
     /// Plain torches' halo, in the place's torch colour.
     torch_halo: Handle<StandardMaterial>,
     /// A moonbeam's crossed cards (`level::shaft_mesh`) and the picture
@@ -249,6 +254,7 @@ fn load_assets(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let halo_image = images.add(halo_image());
+    let halo_stepped = images.add(stepped_halo_image());
     let torch_halo = materials.add(halo_material(&halo_image, TORCH_COLOR));
     let flame_images = Flames {
         warm: images.add(textures::embedded(env::FLAME)),
@@ -258,6 +264,7 @@ fn load_assets(
     commands.insert_resource(TorchAssets {
         halo_mesh: meshes.add(Rectangle::new(1.0, 1.0)),
         halo_image,
+        halo_stepped,
         torch_halo,
         flame_mesh: meshes.add(Rectangle::new(FLAME_SIZE.x, FLAME_SIZE.y)),
         flame_images,
@@ -381,6 +388,32 @@ fn halo_image() -> Image {
             let dy = (y as f32 + 0.5) / n as f32 * 2.0 - 1.0;
             let k = (1.0 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
             data.extend_from_slice(&[255, 255, 255, (k * k * 255.0) as u8]);
+        }
+    }
+    rgba_image(n, n, data)
+}
+
+/// A candle cluster's glow: the halo's falloff in `STEPPED_RINGS` flat
+/// rings, each pixel of the picture taking the ring inside or outside it
+/// by a 4 x 4 ordered dither where two meet. `STEPPED_PX` square: coarse,
+/// so its pixels are near the size of the picture's own.
+fn stepped_halo_image() -> Image {
+    const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+    let n = STEPPED_PX;
+    let mut data = Vec::with_capacity((n * n * 4) as usize);
+    for y in 0..n {
+        for x in 0..n {
+            let dx = (x as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+            let dy = (y as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+            let k = (1.0 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
+            let threshold = (BAYER[(y % 4) as usize][(x % 4) as usize] as f32 + 0.5) / 16.0;
+            let rings = STEPPED_RINGS as f32;
+            // Dithered over the middle half of each ring's edge.
+            let e = k * k * rings;
+            let up = ((e.fract() - 0.25) * 2.0).clamp(0.0, 1.0);
+            let level = e.floor() + if up > threshold { 1.0 } else { 0.0 };
+            let a = (level / rings).min(1.0);
+            data.extend_from_slice(&[255, 255, 255, (a * 255.0) as u8]);
         }
     }
     rgba_image(n, n, data)
@@ -658,6 +691,14 @@ enum Part {
     Shaft { at: Vec3 },
 }
 
+/// The way a wall fixture's wall lies from its cell's middle.
+fn wall_dir(fixture: &Fixture) -> Vec3 {
+    match fixture.mount {
+        Mount::Wall(dir) | Mount::Corner(dir) => grid_dir(dir),
+        Mount::Floor | Mount::Ceiling => Vec3::NEG_Z,
+    }
+}
+
 /// What a fixture draws, by kind: its flames, crystal, halo or moonbeam.
 fn parts(fixture: &Fixture) -> Vec<Part> {
     let at = fixture.anchor();
@@ -697,7 +738,51 @@ fn parts(fixture: &Fixture) -> Vec<Part> {
                 halo(on_cup(CANDLE_FLAME), 0.17),
             ]
         }
+        Kind::CandleLedge => {
+            // A small flame on each candle's wick, each at its own pace,
+            // and one glow over the cluster.
+            let (c, f) = (cell_center(fixture.cell), wall_dir(fixture));
+            let along = f.cross(Vec3::Y);
+            let foot = c + f * (0.5 - rig::at::LEDGE_CANDLES_OUT) + Vec3::Y * rig::at::LEDGE_TOP;
+            let mut parts: Vec<Part> = rig::at::LEDGE_CANDLES
+                .iter()
+                .enumerate()
+                .map(|(i, &(x, tall, size))| {
+                    let wick = foot + along * x + Vec3::Y * tall;
+                    flame(
+                        wick + Vec3::Y * rig::at::FLAME_BASE * size,
+                        size,
+                        1.0 + 0.09 * i as f32,
+                        i == 2,
+                    )
+                })
+                .collect();
+            parts.push(halo(at - Vec3::Y * 0.03, 0.18));
+            parts
+        }
         Kind::Brazier => vec![flame(at, 1.5, 0.9, true), halo(at + Vec3::Y * 0.04, 0.28)],
+        Kind::CandleRing => {
+            // A flame on each candle of the ring, each at its own pace,
+            // and one glow over them all.
+            let c = cell_center(fixture.cell).with_y(0.0);
+            let top = rig::at::RING_BOTTOM + rig::at::RING_BAND + rig::at::RING_PAN;
+            let mut parts: Vec<Part> = rig::at::RING_CANDLES
+                .iter()
+                .enumerate()
+                .map(|(i, &(tall, size))| {
+                    let (x, z) = rig::at::ring_corner(i);
+                    let wick = c + Vec3::new(x, top + tall, z);
+                    flame(
+                        wick + Vec3::Y * rig::at::FLAME_BASE * size,
+                        size,
+                        0.95 + 0.07 * i as f32,
+                        i == 0,
+                    )
+                })
+                .collect();
+            parts.push(halo(at, 0.26));
+            parts
+        }
         // A small flame inside the cage: the lantern's hot core.
         Kind::CeilingLantern => vec![flame(at, 0.5, 1.0, false), halo(at, 0.16)],
         Kind::GhostLight => vec![flame(at, 0.9, 0.3, false), halo(at, GHOST_HALO_RADIUS)],
@@ -708,6 +793,39 @@ fn parts(fixture: &Fixture) -> Vec<Part> {
         Kind::MoonGrate => vec![Part::Shaft {
             at: cell_center(fixture.cell),
         }],
+    }
+}
+
+/// A candle stub's flame is this size against a torch's.
+const STUB_FLAME: f32 = 0.3;
+
+/// The flames of the candle stubs left burning in a stage's recesses, on
+/// their `wicks`: small wax-candle flames, each at its own pace, with no
+/// light of their own (their light on the stone is baked, `depth.rs`).
+pub fn spawn_stub_flames(
+    parent: &mut ChildSpawnerCommands,
+    assets: &TorchAssets,
+    materials: &mut Assets<StandardMaterial>,
+    wicks: &[Vec3],
+) {
+    if wicks.is_empty() {
+        return;
+    }
+    let material = materials.add(flame_material(&assets.flame_images, rig::WAX_CANDLE));
+    for (i, &wick) in wicks.iter().enumerate() {
+        let at = wick + Vec3::Y * rig::at::FLAME_BASE * STUB_FLAME;
+        parent.spawn((
+            Flame {
+                foot: wick,
+                phase: 1.7 * i as f32,
+                size: STUB_FLAME,
+                pace: 0.8 + 0.07 * (i % 5) as f32,
+                crackles: false,
+            },
+            Mesh3d(assets.flame_mesh.clone()),
+            MeshMaterial3d(material.clone()),
+            Transform::from_translation(at).with_scale(Vec3::splat(STUB_FLAME)),
+        ));
     }
 }
 
@@ -729,7 +847,16 @@ pub fn spawn_fixture(
     } else {
         (
             materials.add(flame_material(&assets.flame_images, light.color)),
-            materials.add(halo_material(&assets.halo_image, light.color)),
+            materials.add(halo_material(
+                // Candles' glow, laid in steps (a ledge's cluster, a
+                // ring's), never airbrushed.
+                if matches!(fixture.kind, Kind::CandleLedge | Kind::CandleRing) {
+                    &assets.halo_stepped
+                } else {
+                    &assets.halo_image
+                },
+                light.color,
+            )),
         )
     };
     let motion = match fixture.kind.motion() {
@@ -1133,6 +1260,32 @@ mod tests {
     }
 
     #[test]
+    fn a_candle_clusters_glow_is_a_few_flat_rings() {
+        // The stepped halo holds only its rings' levels (and nothing at
+        // its rim), the plain one a smooth falloff of many.
+        let levels = |image: &Image| -> std::collections::BTreeSet<u8> {
+            image
+                .data
+                .as_ref()
+                .unwrap()
+                .chunks_exact(4)
+                .map(|p| p[3])
+                .collect()
+        };
+        let stepped = levels(&stepped_halo_image());
+        assert!(stepped.len() <= STEPPED_RINGS as usize + 1, "{stepped:?}");
+        assert!(stepped.contains(&0) && stepped.len() >= 3);
+        assert!(levels(&halo_image()).len() > 30);
+        // Its corners are clear: a card's edge never shows.
+        let image = stepped_halo_image();
+        let data = image.data.as_ref().unwrap();
+        let n = STEPPED_PX as usize;
+        for (x, y) in [(0, 0), (n - 1, 0), (0, n - 1), (n - 1, n - 1), (n / 2, 0)] {
+            assert_eq!(data[(y * n + x) * 4 + 3], 0, "({x}, {y})");
+        }
+    }
+
+    #[test]
     fn halos_never_cut_into_their_walls() {
         // Every halo round a light that stands out from its wall, seen from
         // all round: its glow, spread across as it turns to face you, stays
@@ -1262,6 +1415,44 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn ledge_flames_stand_on_their_wicks() {
+        // A candle ledge's flames: one to a candle, each with its foot on
+        // its candle's top, over the ledge and no wider than it, and far
+        // enough out that a flame turning to face you never cuts into the
+        // wall behind it. Only one of them crackles.
+        let north = zrpg_core::Facing::North;
+        let mut fixture = Fixture::classic_torch(zrpg_core::GridPos::new(3, 4), north);
+        fixture.kind = Kind::CandleLedge;
+        let wall = cell_center(fixture.cell) + grid_dir(north) * 0.5;
+        let flames: Vec<(Vec3, f32, bool)> = parts(&fixture)
+            .into_iter()
+            .filter_map(|p| match p {
+                Part::Flame {
+                    at, size, crackles, ..
+                } => Some((at, size, crackles)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(flames.len(), rig::at::LEDGE_CANDLES.len());
+        assert_eq!(flames.iter().filter(|f| f.2).count(), 1);
+        for ((at, size, _), (along, tall, flame)) in flames.iter().zip(rig::at::LEDGE_CANDLES) {
+            assert_eq!(*size, flame);
+            let foot = at.y - rig::at::FLAME_BASE * size;
+            assert!((foot - (rig::at::LEDGE_TOP + tall)).abs() < 1e-5, "{foot}");
+            let out = (wall - *at).dot(grid_dir(north));
+            assert!((out - rig::at::LEDGE_CANDLES_OUT).abs() < 1e-5);
+            assert!(out > FLAME_SIZE.x * size * 0.5, "a flame cuts its wall");
+            assert!(out < rig::at::LEDGE_DEPTH, "a flame hangs off the ledge");
+            let across = (*at - wall).dot(grid_dir(north.right()));
+            assert!((across - along).abs() < 1e-5);
+            assert!(across.abs() + rig::at::CANDLE_WIDTH * 0.5 < rig::at::LEDGE_WIDTH * 0.5);
+        }
+        // The fixture's heart is its tallest candle's flame.
+        let tallest = flames.iter().map(|f| f.0.y).fold(0.0, f32::max);
+        assert!((fixture.anchor().y - tallest).abs() < 1e-5);
     }
 
     #[test]

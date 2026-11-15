@@ -28,6 +28,12 @@ wall and ground), and writes:
                                                 one-off patch)
     crates/zrpg/src/stage_kits.rs               the table (generated; do not edit)
 
+The crypt is the exception: its wall, floor, ceiling and grave slab were
+painted for it and tools/make_crypt_stage.py reduces them (and draws its
+dressed stone and its arch) to crates/zrpg/assets/stages/crypt-catacombs/.
+Those files are read here as they stand, for the table and the gains; run
+that tool first.
+
 and prints, per stage, which band of which texture the trims use (with the
 structure texture's wrap ratio: how much worse its left and right edges meet
 than its neighbouring pixels do), and brightness gains that would bring each
@@ -108,6 +114,12 @@ CHROMA_WEIGHT = 2.0
 # wrap: the bone cavern's rib bone runs in long warm striations, which along
 # a trim read as a wooden beam.
 TRIM_FROM_WALL = ("bone-cavern",)
+# Kits whose stage textures are made elsewhere (tools/make_crypt_stage.py):
+# the files under OUT are read as they stand, a ceiling among them.
+PAINTED = ("crypt-catacombs",)
+# ...and the band of their structure their trims and members show (its
+# bottom V): drawn for it, not looked for.
+OWN_BAND = {"crypt-catacombs": 0.5}
 LUMA = np.array([0.2126, 0.7152, 0.0722])
 
 
@@ -390,6 +402,38 @@ def vent() -> None:
         shutil.copyfile(src, dst)
 
 
+POOL_HELPER = """use crate::dream_pool::THEMES;
+
+/// A kit the dream pool already embeds: its textures, not a second copy.
+const fn pooled(id: &str) -> [&'static [u8]; 4] {
+    let mut i = 0;
+    while i < THEMES.len() {
+        if eq(THEMES[i].id, id) {
+            return THEMES[i].textures;
+        }
+        i += 1;
+    }
+    panic!("a pooled stage kit is missing from the dream pool");
+}
+
+const fn eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+"""
+
+
 def main() -> None:
     kits = []
     for theme, kid in STAGES:
@@ -404,11 +448,14 @@ def main() -> None:
             with Image.open(path) as im:
                 assert im.size == (SIZE, SIZE), (kid, role, im.size)
             files[role] = path
-        pooled = kid in POOL
+        own = kid in PAINTED
+        pooled = kid in POOL and not own
         assert not (pooled and kid in CALM), f"{kid}: the dreams share its textures as painted"
-        painted = {r: load(files[r]) for r in ROLES}
+        painted = {r: load(OUT / f"{kid}/{r}.png" if own else files[r]) for r in ROLES}
         calmed = calm(painted) if kid in CALM else {}
-        if pooled:
+        if own:
+            assert (OUT / f"{kid}/ceiling.png").exists() and (OUT / f"{kid}/arch.png").exists(), f"{kid}: run its own tool first"
+        elif pooled:
             # Already embedded for the dreams: the very same files, reused.
             for role in ROLES:
                 same = ASSETS / f"dream/themes/{kid}/{role}.png"
@@ -424,12 +471,15 @@ def main() -> None:
         for role, a in calmed.items():
             print(f"{theme:10s} {kid:22s} {role} calmed: noise {noise(painted[role]):.3f} -> {noise(a.astype(float)):.3f}")
         wall, ground, structure, detail = ({**painted, **calmed}[r].astype(float) for r in ROLES)
-        save_png(Image.fromarray(arch(wall, structure)), OUT / f"{kid}/arch.png")
+        if not own:
+            save_png(Image.fromarray(arch(wall, structure)), OUT / f"{kid}/arch.png")
         band, ratio = best_band(structure)
-        from_wall = ratio > WRAP_LIMIT or kid in TRIM_FROM_WALL
+        if own:
+            band = OWN_BAND[kid]
+        from_wall = not own and (ratio > WRAP_LIMIT or kid in TRIM_FROM_WALL)
         if from_wall:
             band = busiest_band(wall)
-        kits.append((theme, kid, pooled, band, from_wall))
+        kits.append((theme, kid, pooled, band, from_wall, own))
         trim_lum = luminance(wall if from_wall else structure)
         gains = {
             "wall": TARGETS["wall"] / luminance(wall),
@@ -449,34 +499,41 @@ def main() -> None:
     vent()
 
     entries = []
-    for theme, kid, pooled, band, from_wall in kits:
+    for theme, kid, pooled, band, from_wall, own in kits:
         if pooled:
             textures = f'pooled("{kid}")'
         else:
             textures = "[" + ", ".join(f'include_bytes!("../assets/stages/{kid}/{r}.png")' for r in ROLES) + "]"
+        ceiling = f'Some(include_bytes!("../assets/stages/{kid}/ceiling.png"))' if own else "None"
         entries.append(
             f"""    // Theme::{theme}
     StageKit {{
         id: "{kid}",
         textures: {textures},
+        ceiling: {ceiling},
         arch: include_bytes!("../assets/stages/{kid}/arch.png"),
         trim_band: {band:.4f},
         trim_from_wall: {"true" if from_wall else "false"},
     }},
 """
         )
+    # The helper that shares a kit's textures with the dream pool, only
+    # where a stage still wears one of the pool's kits as painted.
+    pool = POOL_HELPER if any(k[2] for k in kits) else ""
     source = f"""//! The dungeon stages' painted kits, one per Theme in Theme::ALL order.
-//! Generated by tools/make_stage_kits.py from the Dreamscape theme kits;
-//! do not edit. Diffuse art only: no normal, ORM, height or emission maps
-//! are derived from the kits' colours.
+//! Generated by tools/make_stage_kits.py from the Dreamscape theme kits
+//! (the crypt's own stone is tools/make_crypt_stage.py's); do not edit.
+//! Diffuse art only: no normal, ORM, height or emission maps are derived
+//! from the kits' colours.
 
-use crate::dream_pool::THEMES;
-
-/// A stage's kit: its four 128 px textures (wall, ground, structure,
-/// detail), its stairs' arch, and where its trims read their band.
+/// A stage's kit: its four textures (wall, ground, structure, detail; 128 px
+/// a cell), its stairs' arch, and where its trims read their band.
 pub struct StageKit {{
     pub id: &'static str,
     pub textures: [&'static [u8]; 4],
+    /// A ceiling painted for the stage; without one a ceiling is cut from
+    /// the wall or the structure (`level.rs`).
+    pub ceiling: Option<&'static [u8]>,
     pub arch: &'static [u8],
     /// The bottom V of the band the trims show (they span TRIM_SPAN above it).
     pub trim_band: f32,
@@ -486,34 +543,7 @@ pub struct StageKit {{
     pub trim_from_wall: bool,
 }}
 
-/// A kit the dream pool already embeds: its textures, not a second copy.
-const fn pooled(id: &str) -> [&'static [u8]; 4] {{
-    let mut i = 0;
-    while i < THEMES.len() {{
-        if eq(THEMES[i].id, id) {{
-            return THEMES[i].textures;
-        }}
-        i += 1;
-    }}
-    panic!("a pooled stage kit is missing from the dream pool");
-}}
-
-const fn eq(a: &str, b: &str) -> bool {{
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    if a.len() != b.len() {{
-        return false;
-    }}
-    let mut i = 0;
-    while i < a.len() {{
-        if a[i] != b[i] {{
-            return false;
-        }}
-        i += 1;
-    }}
-    true
-}}
-
-pub const KITS: [StageKit; 6] = [
+{pool}pub const KITS: [StageKit; 6] = [
 {"".join(entries)}];
 
 /// Vines and fern for the stages, 64 px with hard alpha.

@@ -24,16 +24,19 @@
 //! where the blow is raised highest); in the stages also the tall kinds four
 //! cells off, under the ribs between, three kinds as a blow lands on them
 //! and as one staggers them, and a resident under a ceiling lantern, where
-//! the stage hangs them. Then, where a stage hangs lanterns, one of
-//! them from three cells off: how it sits in its coffer, seen from down a
-//! corridor. Last, the rune gauntlets in hand (`gauntlets` in each name),
-//! in the crypt's and the haunted stage's corridors with a resident a cell
-//! ahead, the blows thrown through the game as a player throws them: at
-//! rest, with both runes lit, each jab and the heavy double punch at
-//! contact and the heavy's sparks after, a jab into the air, and the
-//! lightning fists of the psionic state (the charged guard, a jab and the
-//! heavy); and strips of each blow, a picture every other frame
-//! (`NN-name-KK.png`; with `--steady`, every 33 ms).
+//! the stage hangs them. Then, where a stage hangs lanterns, one of them
+//! from three cells off: how it sits in its coffer, seen from down a
+//! corridor. Then, where a stage hangs candle rings (the crypt), one ring,
+//! one grave slab carved into a wall and one set into the floor, each from
+//! one, two and three cells off (the ring from four as well, where it can
+//! be). Last, the rune gauntlets in hand (`gauntlets` in each name), in the
+//! crypt's and the haunted stage's corridors with a resident a cell ahead,
+//! the blows thrown through the game as a player throws them: at rest, with
+//! both runes lit, each jab and the heavy double punch at contact and the
+//! heavy's sparks after, a jab into the air, and the lightning fists of the
+//! psionic state (the charged guard, a jab and the heavy); and strips of
+//! each blow, a picture every other frame (`NN-name-KK.png`; with
+//! `--steady`, every 33 ms).
 //!
 //! `--only a,b` visits just the views whose names contain one of those
 //! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
@@ -451,6 +454,21 @@ fn views(seed: u64) -> Vec<View> {
         let view = out.len();
         out.extend(lantern_from_afar(name, seed, view, floor));
     }
+    // Where a stage hangs candle rings (the crypt): one of its rings, one
+    // of the grave slabs carved into its walls and one set into its floor,
+    // each from one, two and three cells off, as you come up to it. All of
+    // them on one dressing of the floor.
+    for (name, _, floor) in &stages {
+        let first = out.len();
+        out.extend(
+            come_up_to(name, seed, first, floor)
+                .into_iter()
+                .map(|mut v| {
+                    v.dress_as = Some(first);
+                    v
+                }),
+        );
+    }
     // The gauntlets, in the crypt's and the haunted stage's corridors.
     for (name, _, floor) in &stages {
         if floor
@@ -458,6 +476,72 @@ fn views(seed: u64) -> Vec<View> {
             .is_some_and(|s| matches!(s.theme, Theme::Crypt | Theme::Haunted))
         {
             out.extend(gauntlets(name, floor));
+        }
+    }
+    out
+}
+
+/// Where `floor` (dressed as view `view` is) hangs candle rings: one of
+/// them, one of the panels carved into its walls and one of those set into
+/// its floor, each seen from one, two and three cells off down a straight
+/// line (`-ring-`, `-wall-slab-`, `-floor-slab-`, then the cells off), and
+/// the ring from four as well where a line that long leads to one.
+/// Nothing where the stage hangs no rings.
+fn come_up_to(name: &str, seed: u64, view: usize, floor: &Floor) -> Vec<View> {
+    let Some(theme) = floor.stage.map(|s| s.theme) else {
+        return Vec::new();
+    };
+    let dressed = rig::floor_seed(seed, depth_of(view));
+    let plan = rig::plan(floor, dressed, theme);
+    let rings: Vec<GridPos> = plan
+        .iter()
+        .filter(|f| f.kind == Kind::CandleRing)
+        .map(|f| f.cell)
+        .collect();
+    if rings.is_empty() {
+        return Vec::new();
+    }
+    let (walls, floors) = zrpg::depth::panels(floor, dressed, theme, &plan);
+    let map = &floor.map;
+    let back = |cell: GridPos, dir: Facing, k: i32| (0..k).fold(cell, |p, _| p + dir.back());
+    // The first of `targets` (a cell, and the way you face it) with `n`
+    // open cells before it in a straight line, none of them the stairs.
+    let line = |targets: &[(GridPos, Facing)], n: i32| {
+        targets.iter().copied().find(|&(cell, dir)| {
+            (1..=n).all(|k| {
+                let at = back(cell, dir, k);
+                map.is_walkable(at) && map.get(at) != Tile::StairsDown
+            }) && reach(map, back(cell, dir, n), dir) >= n
+        })
+    };
+    let every_way = |cells: &[GridPos]| -> Vec<(GridPos, Facing)> {
+        cells
+            .iter()
+            .flat_map(|&c| Facing::ALL.map(|dir| (c, dir)))
+            .collect()
+    };
+    let rings = every_way(&rings);
+    let ring = line(&rings, 4)
+        .map(|found| (found, 4))
+        .or_else(|| line(&rings, 3).map(|found| (found, 3)));
+    let mut out = Vec::new();
+    for (what, found) in [
+        ("ring", ring),
+        ("wall-slab", line(&walls, 3).map(|found| (found, 3))),
+        (
+            "floor-slab",
+            line(&every_way(&floors), 3).map(|found| (found, 3)),
+        ),
+    ] {
+        if let Some(((cell, dir), far)) = found {
+            out.extend((1..=far).map(|k| {
+                View::new(
+                    format!("{name}-{what}-{k}"),
+                    floor.clone(),
+                    back(cell, dir, k),
+                    dir,
+                )
+            }));
         }
     }
     out

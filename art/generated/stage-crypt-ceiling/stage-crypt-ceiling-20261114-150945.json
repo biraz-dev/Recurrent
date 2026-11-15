@@ -1,0 +1,64 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T15:10:29+00:00",
+ "api_created": 1794668987,
+ "request_id": "req_cd650c4f28944ac4aefcc097c14dc45d",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "mainline_instructions": "Call the image tool once. Its prompt is the user's text, passed on as written: do not summarise, reorder or reword it, and add nothing to it, above all no genre, game, studio, artist or franchise names or labels.",
+ "response_id": "resp_0ea87cc53d32565f006af879baec2487d1bd4b4c80bf8a92a5",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1024x1024",
+ "quality": "high",
+ "background": "opaque",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Hand-painted pixel art texture: a flat material swatch of the underside of an old burial-crypt vault, seen from exactly straight below (flat, square-on: no perspective, no curvature, no walls, no frame). The picture is only the stone surface, filling the whole image edge to edge.\n\nMasonry: long, narrow, roughly dressed limestone vault stones laid in running courses: exactly eight horizontal courses of equal height, each one eighth of the image height, their joints running dead straight across the full width (one along the very top edge of the image). In each course, stones of varied length, each between one eighth and one third of the image width, their end joints staggered from course to course. Each stone clearly its own.\n\nThe vault is darker and cooler than the crypt's walls: slate-violet and blue-grey stones, a few paler lavender-grey ones, several darkened by old soot; each stone a slightly different value from its neighbours, with a thin lighter edge along its top and left and a darker edge along its bottom and right; joints deep violet-dark, crisp and narrow. Age with restraint: pale lime streaks dribbling a short way from four or five joints, two hairline cracks crossing a few courses, a few chipped ends, one or two small patches of dull grey-green lichen.\n\nThe texture tiles seamlessly in both directions: stones cut by the left edge continue exactly at the right edge, and the course along the bottom edge is followed exactly by the course along the top.\n\nStyle: as if painted by hand at a small size and enlarged: chunky visible square pixels, crisp edges, flat painterly planes of colour with a few deliberate brush marks per stone; no speckle, no noise, no grain, no dithering, no smooth gradients, no blur, no soft haze. About 24 colours in the whole image: a ramp of lavender-greys from pale to deep violet shadow, a few blue-greys, a couple of muted warm greys, two dull lichen greens. Even, neutral, shadowless light across the whole image: no light pool, no vignette, no dark corners, the same brightness at every edge. No text, letters, numerals, glyphs, symbols, carvings, emblems or objects. The reference image shows the place this surface belongs to: take its stone colours and its paint handling only; do not copy its scene, its perspective or its lighting.",
+ "references": [
+  {
+   "path": "/home/user/Recurant/art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Essentials/themes/crypt-catacombs/concept/reference_native_320x240.png",
+   "sha256": "2bdb11a8e221bdca6f965112f8c7bc007ba4dfb8d0560a81c21e042a05e17526",
+   "size": [
+    320,
+    240
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/stage-crypt-ceiling/stage-crypt-ceiling-20261114-150945-1.png",
+   "sha256": "9ff14055991b1a4b45e5b72e9e7bb0fc9559cd44c1ee96c2dfed1ea1e403018c",
+   "size": [
+    1024,
+    1024
+   ],
+   "revised_prompt": "Hand-painted pixel art texture: a flat material swatch of the underside of an old burial-crypt vault, seen from exactly straight below (flat, square-on: no perspective, no curvature, no walls, no frame). The picture is only the stone surface, filling the whole image edge to edge.\n\nMasonry: long, narrow, roughly dressed limestone vault stones laid in running courses: exactly eight horizontal courses of equal height, each one eighth of the image height, their joints running dead straight across the full width (one along the very top edge of the image). In each course, stones of varied length, each between one eighth and one third of the image width, their end joints staggered from course to course. Each stone clearly its own.\n\nThe vault is darker and cooler than the crypt's walls: slate-violet and blue-grey stones, a few paler lavender-grey ones, several darkened by old soot; each stone a slightly different value from its neighbours, with a thin lighter edge along its top and left and a darker edge along its bottom and right; joints deep violet-dark, crisp and narrow. Age with restraint: pale lime streaks dribbling a short way from four or five joints, two hairline cracks crossing a few courses, a few chipped ends, one or two small patches of dull grey-green lichen.\n\nThe texture tiles seamlessly in both directions: stones cut by the left edge continue exactly at the right edge, and the course along the bottom edge is followed exactly by the course along the top.\n\nStyle: as if painted by hand at a small size and enlarged: chunky visible square pixels, crisp edges, flat painterly planes of colour with a few deliberate brush marks per stone; no speckle, no noise, no grain, no dithering, no smooth gradients, no blur, no soft haze. About 24 colours in the whole image: a ramp of lavender-greys from pale to deep violet shadow, a few blue-greys, a couple of muted warm greys, two dull lichen greens. Even, neutral, shadowless light across the whole image: no light pool, no vignette, no dark corners, the same brightness at every edge. No text, letters, numerals, glyphs, symbols, carvings, emblems or objects. The reference image shows the place this surface belongs to: take its stone colours and its paint handling only; do not copy its scene, its perspective or its lighting."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 2765,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cache_write_tokens_details": {
+    "ttl_12h_tokens": 0,
+    "ttl_30m_tokens": 0
+   },
+   "cached_tokens": 0
+  },
+  "output_tokens": 528,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 3293
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 43.8
+}

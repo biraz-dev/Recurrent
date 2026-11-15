@@ -208,7 +208,7 @@ you where you are (`tools/make_stage_kits.py`):
 
 | Stage | Kit | What you see |
 |---|---|---|
-| Crypt | crypt-catacombs | grey-lavender limestone, lavender slate, a leaf frieze, rosette panels |
+| Crypt | crypt-catacombs | lavender-grey ashlar, small bevelled flagstones, dressed-stone ribs and trims, carved grave slabs (painted for it: `tools/make_crypt_stage.py`) |
 | Catacombs | bone-cavern | deep teal rock, teal tiles inlaid with ivory, ribs of bone |
 | Tombs | desert-life-sanctuary | ochre glyph ashlar, terracotta flags, gilded tree-of-life panels |
 | EmberDeep | volcanic-wildlands | basalt over glowing lava paving, a pumice ceiling |
@@ -458,6 +458,14 @@ of heat round the ember deep's vents (`mist.rs`), dust glitters in
 moonbeams and under lanterns, and down there the torch in your hand is
 hooded: it lights what is ahead of you and only spills on the walls beside
 you, a dimmer frame to look through.
+
+The crypt goes further. All its light is wax candles: clusters on stone
+ledges, and stubs left burning in most of its burial shelves, whose stone
+shows by their light. Its light is laid in steps that meet in an ordered
+dither on the picture's own pixels (`depth_grade.wgsl`), so a pool of
+candlelight is rings of cream and violet as painted, not a smooth bloom;
+and the walls, jambs and pilasters right beside you keep a quarter of
+their light, a dark frame round the candlelight you walk toward.
 
 ## Status
 

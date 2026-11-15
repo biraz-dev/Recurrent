@@ -1352,37 +1352,57 @@ mod tests {
     }
 
     #[test]
-    fn every_kind_stands_clear_of_a_lantern_in_its_cell() {
+    fn every_kind_stands_clear_of_a_lantern_or_a_candle_ring_in_its_cell() {
         use crate::rig::{self, Kind};
         use zrpg_core::dungeon::GenParams;
         // A lantern hangs over the middle of its cell, where a creature
         // stands, and a creature's picture turns to face you: its paint as
         // near its middle as the cage's corners are could meet the cage.
-        let reach = rig::at::LANTERN_WIDTH * 0.5 * std::f32::consts::SQRT_2;
-        let foot = rig::at::LANTERN_BOTTOM;
+        // A candle ring hangs there too, wider: its iron's outer edge, and
+        // the drip pans on its corners, are as far from the middle as its
+        // paint could reach under it; its band's underside is its foot.
+        let lantern = (
+            rig::at::LANTERN_WIDTH * 0.5 * std::f32::consts::SQRT_2,
+            rig::at::LANTERN_BOTTOM,
+            rig::at::LANTERN_LIGHT,
+        );
+        let ring = (
+            rig::at::RING_WIDTH * 0.5 + rig::at::RING_CANDLE_WIDTH,
+            rig::at::RING_BOTTOM,
+            rig::at::RING_LIGHT,
+        );
         let params = GenParams::default();
-        let (mut lanterns, mut themes) = (0, Vec::new());
+        let (mut lanterns, mut rings, mut themes) = (0, 0, Vec::new());
         for run in 0..24 {
             for depth in [3, 8, 13, 18, 23, 28] {
                 let floor = Floor::for_depth(run, depth, &params);
                 let theme = floor.stage.expect("a generated floor has a stage").theme;
                 let rig = rig::plan(&floor, rig::floor_seed(run, depth), theme);
                 let headroom = Headroom::of(&floor);
-                for f in rig.iter().filter(|f| f.kind == Kind::CeilingLantern) {
-                    lanterns += 1;
-                    if !themes.contains(&theme) {
-                        themes.push(theme);
-                    }
-                    // The cage is over the cell's middle, all of it at or
+                for f in rig
+                    .iter()
+                    .filter(|f| matches!(f.kind, Kind::CeilingLantern | Kind::CandleRing))
+                {
+                    let (reach, foot, light) = if f.kind == Kind::CandleRing {
+                        rings += 1;
+                        ring
+                    } else {
+                        lanterns += 1;
+                        if !themes.contains(&theme) {
+                            themes.push(theme);
+                        }
+                        lantern
+                    };
+                    // It hangs over the cell's middle, all of it at or
                     // above its foot; its light is where it always was.
                     let middle = cell_center(f.cell);
                     assert_eq!(f.anchor().with_y(0.0), middle);
                     assert!(f.anchor().y > foot);
-                    assert_eq!(f.light_at(), middle + Vec3::Y * rig::at::LANTERN_LIGHT);
+                    assert_eq!(f.light_at(), middle + Vec3::Y * light);
                     for kind in EnemyKind::ALL {
                         let o = outline(kind);
                         let st = Stance::of(&o, hovers(kind), &headroom);
-                        let what = format!("{kind:?} under a lantern of {theme:?}: {st:?}");
+                        let what = format!("{kind:?} under a {:?} of {theme:?}: {st:?}", f.kind);
                         // Standing, walking and at full wind-up (the zombie
                         // reared up and tilted), at the top of its bob: no
                         // paint within the cage's reach comes nearer its
@@ -1408,11 +1428,13 @@ mod tests {
                 }
             }
         }
-        // The catacombs and the fallen keep hang lanterns.
+        // The catacombs and the fallen keep hang lanterns; the crypt hangs
+        // its rings of candles.
         assert!(
             lanterns > 20 && themes.len() >= 2,
             "{lanterns} in {themes:?}"
         );
+        assert!(rings > 10, "only {rings} candle rings");
     }
 
     /// Shoulder height: what hangs over a creature is above this.
