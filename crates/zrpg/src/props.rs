@@ -186,8 +186,11 @@ pub const HERO_TURNED: f32 = 28.0 * PI / 180.0;
 /// seated slab is a box painted face on, and seen at 28 degrees (its 12
 /// degree turn and 16 of the view's) the crypt's bier was a flat card at a
 /// slant, its lid sheared into the wall (it now lies square along its
-/// wall: `Planner::foot_cand`). It is seen from your way on fewer floors
-/// so: 11 of the 80 test floors, from 16 or more.
+/// wall: `Planner::foot_cand`). Seen nearly along its wall from anywhere,
+/// on your way or off it, it was still a flat card, thinned to
+/// see-through: it stands at a wall's foot only where no cell that sees it
+/// sees less of its face than this (`Planner::sliver_from_way`), which in
+/// a room's wall is nowhere, and otherwise free on a vertex.
 pub const SEATED_WIDE_TURNED: f32 = 40.0 * PI / 180.0;
 /// What stands with it keeps left of this bearing, where your blade does
 /// not cover it (the blade covers the lower right of the frame, near or
@@ -702,11 +705,17 @@ const TOMBS: Cast = Cast {
 const CRYPT: Cast = Cast {
     place: "crypt",
     host: (rig::Kind::Candles, rig::Role::Key),
-    // A bier alone in its light, at a wall's foot (across a corner its
-    // ends would sink into both skirtings), and dust. (The bier is a
+    // A bier alone in its light, at a wall's foot where nothing sees it
+    // along its wall (seen so it was a flat card at a slant, thinned to
+    // see-through), or else free on a vertex under its room's ring, a
+    // card that faces you whichever way you come (across a corner its
+    // ends would sink into both skirtings); and dust. (The bier is a
     // coffin, never a pile of skulls: skulls lie only as remains, a few on
     // the floor.)
-    signature: &[part(&["coffin"], &[Foot]), part(&["cobweb"], &[Web])],
+    signature: &[
+        part(&["coffin"], &[Foot, Vertex]),
+        part(&["cobweb"], &[Web]),
+    ],
     row_vertex: &[],
     row_side: &[],
     start: None,
@@ -2216,20 +2225,33 @@ impl Planner<'_> {
 
     /// Whether a piece at a wall's foot shows as a sliver from your way:
     /// from a cell of it within two cells, looking any way (you may turn
-    /// back), in view and turned less than [`HERO_TURNED`] toward the eye
-    /// ([`SEATED_WIDE_TURNED`] where the stage seats its pieces). A wide
-    /// piece never stands where it would: walking along its wall you would
-    /// see a slab end on.
+    /// back), in view and turned less than [`HERO_TURNED`] toward the eye.
+    /// A wide piece never stands where it would: walking along its wall you
+    /// would see a slab end on. Where the stage seats its pieces, a seated
+    /// slab is a box painted face on, and seen nearly along its wall from
+    /// anywhere, on your way or off it, near or as far as anything is seen
+    /// ([`SEES_FAR`]), it is a flat card at a slant, so thin its cut-out
+    /// thins to see-through (the crypt's bier along a room's wall, run 5):
+    /// it stands only where no cell that sees it sees it turned less than
+    /// [`SEATED_WIDE_TURNED`] toward the eye.
     fn sliver_from_way(&self, cand: &Cand) -> bool {
-        let least = if self.seats() {
-            SEATED_WIDE_TURNED
-        } else {
-            HERO_TURNED
-        };
+        if self.seats() {
+            let reach = SEES_FAR.ceil() as i32;
+            return (-reach..=reach).any(|dy| {
+                (-reach..=reach).any(|dx| {
+                    let cell = GridPos::new(cand.cell.x + dx, cand.cell.y + dy);
+                    self.walk(cell)
+                        && Facing::ALL.into_iter().any(|facing| {
+                            Self::turned(cand, cell, facing) < SEATED_WIDE_TURNED
+                                && self.shows(cell, facing, cand.at()).is_some()
+                        })
+                })
+            });
+        }
         self.path.iter().any(|&cell| {
             chebyshev(cell, cand.cell) <= 2
                 && Facing::ALL.into_iter().any(|facing| {
-                    Self::turned(cand, cell, facing) < least
+                    Self::turned(cand, cell, facing) < HERO_TURNED
                         && self.shows(cell, facing, cand.at()).is_some()
                 })
         })
@@ -5282,25 +5304,16 @@ mod tests {
              {arrivals} ({dim} more have no light far enough in view)"
         );
         assert!(share(signed, n) >= 0.8, "signatures: {signed} of {n}");
-        // The crypt's bier is seen face on less often than the other
-        // stages' chief pieces: its light is rings over its rooms' middles
-        // and ledges that end its long views, too low for a bier to stand
-        // under, so it stands face on to your way only where a room's far
-        // wall is lit; and, a seated slab, it is seen only nearly face on
-        // (`SEATED_WIDE_TURNED`: seen along its wall, most of the biers
-        // seen were flat cards at a slant). It has its own measure (fewer
-        // since you arrive in a niche in a room's wall, its way first laid
-        // along that wall); the other stages keep theirs.
+        // Every stage's chief piece is seen from your way, the crypt's bier
+        // as well: standing free on a vertex under its room's ring (no
+        // longer at a wall's foot, where, a seated slab, it was seen along
+        // its wall as a flat card at a slant, so it stood face on to your
+        // way on one floor in ten), it is seen on 77 of the 80 test floors.
+        assert!(share(seen, n) >= 0.8, "signatures seen: {seen} of {n}");
         let crypt = by_theme[Theme::Crypt as usize][1];
         let crypt_n = n / Theme::ALL.len();
         assert!(
-            share(seen - crypt, n - crypt_n) >= 0.8,
-            "signatures seen: {} of {} besides the crypt's",
-            seen - crypt,
-            n - crypt_n
-        );
-        assert!(
-            share(crypt, crypt_n) >= 0.1,
+            share(crypt, crypt_n) >= 0.9,
             "the crypt's biers seen: {crypt} of {crypt_n}"
         );
         assert!(share(whole, signed) >= 0.8, "whole: {whole} of {signed}");
@@ -5514,15 +5527,16 @@ mod tests {
     fn no_wide_piece_is_a_sliver_from_your_way() {
         // A slab at a wall's foot seen along its wall is a sliver: from no
         // cell of your way within two, looking any way (you may turn back),
-        // is one in view turned less than HERO_TURNED toward you.
-        let mut wide = 0;
+        // is one in view turned less than HERO_TURNED toward you. A seated
+        // slab (the crypt's bier), a box painted face on, shows more of its
+        // face (SEATED_WIDE_TURNED) from every cell that sees it, on your
+        // way or off it: seen nearly along its wall it was a flat card at a
+        // slant, thinned to see-through.
+        let (mut wide, mut seated, mut seen_seated) = (0, 0, 0);
         for case in cases() {
             let map = &case.floor.map;
             let solids = case.bays.solids(case.seed);
-            let looks: Vec<(GridPos, Facing)> = path(&case.floor)
-                .into_iter()
-                .flat_map(|cell| Facing::ALL.map(|facing| (cell, facing)))
-                .collect();
+            let way = path(&case.floor);
             for p in case
                 .props
                 .pieces
@@ -5530,33 +5544,47 @@ mod tests {
                 .filter(|p| p.spot == Spot::Foot && p.size.x >= WIDE)
             {
                 wide += 1;
+                let seats = prop_view::INTO_STONE.contains(&p.order.place);
+                seated += usize::from(seats);
                 let wall = dir2(p.wall.expect("a wall"));
-                for &(cell, facing) in &looks {
-                    if chebyshev(cell, p.cell) > 2
-                        || shows(map, &solids, cell, facing, p.at()).is_none()
-                    {
+                let mut seen = 0;
+                for cell in map.positions().filter(|&c| map.is_walkable(c)) {
+                    let near = if seats {
+                        true
+                    } else {
+                        way.contains(&cell) && chebyshev(cell, p.cell) <= 2
+                    };
+                    if !near {
                         continue;
                     }
-                    let eye = mid(cell) - dir2(facing) * EYE_BACK;
-                    let ray = (p.at() - eye).normalize();
-                    let turned = (ray.dot(wall).abs().asin() + p.swing()).min(FRAC_PI_2);
-                    // A seated slab (the crypt's bier) shows more of its
-                    // face still.
-                    let least = if prop_view::INTO_STONE.contains(&p.order.place) {
-                        SEATED_WIDE_TURNED
-                    } else {
-                        HERO_TURNED
-                    };
-                    assert!(
-                        turned >= least - 1e-4,
-                        "{}: {p:?} is a sliver from {cell:?} looking {facing:?}",
-                        case.name
-                    );
+                    for facing in Facing::ALL {
+                        if shows(map, &solids, cell, facing, p.at()).is_none() {
+                            continue;
+                        }
+                        seen += 1;
+                        let eye = mid(cell) - dir2(facing) * EYE_BACK;
+                        let ray = (p.at() - eye).normalize();
+                        let turned = (ray.dot(wall).abs().asin() + p.swing()).min(FRAC_PI_2);
+                        let least = if seats {
+                            SEATED_WIDE_TURNED
+                        } else {
+                            HERO_TURNED
+                        };
+                        assert!(
+                            turned >= least - 1e-4,
+                            "{}: {p:?} is a sliver from {cell:?} looking {facing:?}",
+                            case.name
+                        );
+                    }
                 }
+                seen_seated += usize::from(seats && seen > 0);
             }
         }
-        println!("{wide} wide pieces at a wall's foot");
-        assert!(wide >= 100, "{wide} wide pieces");
+        // (The crypt's bier stands at a wall's foot only where no cell
+        // sees it along its wall: on the test floors, nowhere; it stands
+        // free on a room's vertex instead, `the_crypt_is_furnished_quietly`.)
+        println!("{wide} wide pieces at a wall's foot, {seated} seated ({seen_seated} seen)");
+        assert!(wide >= 50, "{wide} wide pieces");
     }
 
     #[test]
@@ -5911,6 +5939,17 @@ mod tests {
                     "{name}: {p:?}"
                 );
                 biers += usize::from(p.hero);
+                // The bier stands free on a vertex, a card that turns to
+                // face you whichever way you come (never seen along it,
+                // never thinned to see-through), or at a wall's foot only
+                // where nothing sees it along its wall
+                // (`no_wide_piece_is_a_sliver_from_your_way`).
+                if p.hero {
+                    assert!(
+                        (p.spot == Spot::Vertex && p.swing() >= PI) || p.spot == Spot::Foot,
+                        "{name}: {p:?}"
+                    );
+                }
                 if p.role == Role::Vignette {
                     vignettes += 1;
                     assert_eq!(p.spot, Spot::Foot, "{name}: {p:?}");
