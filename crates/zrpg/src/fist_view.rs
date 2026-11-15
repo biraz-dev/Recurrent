@@ -297,30 +297,43 @@ pub fn cell_origin(canvas: Vec2) -> Vec2 {
     Vec2::new(x, y)
 }
 
-/// Lightning's colours as the light shader recolours to them: a white and
-/// a hue (linear; the hue's brightest channel 1), from a bolt's core and
-/// halo as the tool draws them.
-fn recolour(core: [u8; 3], halo: [u8; 3]) -> (Vec4, Vec4) {
-    let white = Color::srgb_u8(core[0], core[1], core[2]).to_linear();
-    let hue = Color::srgb_u8(halo[0], halo[1], halo[2]).to_linear();
-    let top = hue.red.max(hue.green).max(hue.blue);
-    (
-        Vec4::new(white.red, white.green, white.blue, 0.0),
-        Vec4::new(hue.red / top, hue.green / top, hue.blue / top, 0.0),
-    )
+/// A colour as linear light.
+fn linear(c: [u8; 3]) -> Vec3 {
+    let c = Color::srgb_u8(c[0], c[1], c[2]).to_linear();
+    Vec3::new(c.red, c.green, c.blue)
 }
 
-/// The violet the double punch's arcs take as lightning fists: the
-/// psionic bolts' (`tools/fist_view.json`, lightning colours).
+/// What the light shader recolours one bolt colour scheme to another with
+/// (`fist_light.wgsl`): the light's colour (over its white) takes the new
+/// hue, the new halo's (brightest channel 1), and its white the new white,
+/// chosen so the old core turns into the new core exactly. Each scheme is
+/// a bolt's core and halo as the tool draws them.
+fn recolour(from: ([u8; 3], [u8; 3]), to: ([u8; 3], [u8; 3])) -> (Vec4, Vec4) {
+    let hue = linear(to.1) / linear(to.1).max_element();
+    let core = linear(from.0);
+    let (white, strength) = (
+        core.min_element(),
+        (core - Vec3::splat(core.min_element())).max_element(),
+    );
+    let new_white = (linear(to.0) - strength * hue) / white;
+    (new_white.extend(0.0), hue.extend(0.0))
+}
+
+/// The bolts' colours (`tools/fist_view.json`, lightning colours): the
+/// double punch's cyan, the psionic violet; core and halo.
+const CYAN: ([u8; 3], [u8; 3]) = ([225, 248, 255], [45, 150, 230]);
+const VIOLET: ([u8; 3], [u8; 3]) = ([242, 226, 255], [140, 70, 232]);
+
+/// The violet the double punch's cyan arcs take as lightning fists.
 pub fn violet() -> (Vec4, Vec4) {
-    recolour([242, 226, 255], [140, 70, 232])
+    recolour(CYAN, VIOLET)
 }
 
 /// The cyan of the runes and the double punch's own arcs: the charged
-/// guard's bolts take it on a hand whose rune is lit, so the string shows
-/// while the rune plates are turned away.
+/// guard's violet bolts take it on a hand whose rune is lit, so the string
+/// shows while the rune plates are turned away.
 pub fn cyan() -> (Vec4, Vec4) {
-    recolour([225, 248, 255], [45, 150, 230])
+    recolour(VIOLET, CYAN)
 }
 
 /// The light the runes, the lightning and the sparks add.
@@ -771,12 +784,10 @@ mod tests {
 
     #[test]
     fn violet_and_cyan_are_the_bolts_colours() {
-        let (white, hue) = violet();
+        let (_, hue) = violet();
         assert!(hue.z == 1.0 && hue.x > hue.y, "{hue}");
-        assert!(white.z >= white.x && white.x > white.y);
-        let (white, hue) = cyan();
+        let (_, hue) = cyan();
         assert!(hue.z == 1.0 && hue.y > hue.x, "{hue}");
-        assert!(white.z >= white.y && white.y > white.x);
     }
 
     #[test]

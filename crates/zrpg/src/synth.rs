@@ -2316,6 +2316,36 @@ mod tests {
     }
 
     #[test]
+    fn the_heavy_double_punch_sounds_heavier_than_a_jab() {
+        // The share of a sound's energy under 300 Hz: how much weight it has.
+        let low = |s: &[f32]| {
+            let mut lp = LowPass::new(300.0);
+            let (mut under, mut all) = (0.0f32, 0.0f32);
+            for &x in s {
+                let y = lp.run(x);
+                under += y * y;
+                all += x * x;
+            }
+            under / all.max(1e-9)
+        };
+        for (what, jab, heavy) in [
+            ("a miss", fist_whoosh(38), heavy_whoosh(39)),
+            ("stone", knuckles(40), heavy_knuckles(41)),
+            ("a creature", smack(42), heavy_smack(43)),
+        ] {
+            assert!(heavy.len() > jab.len(), "{what}: no longer");
+            assert!(
+                low(&heavy) > low(&jab),
+                "{what}: {:.3} under 300 Hz against {:.3}",
+                low(&heavy),
+                low(&jab)
+            );
+        }
+        // The crackle is bright: little of it low.
+        assert!(low(&fist_crackle(44)) < 0.2);
+    }
+
+    #[test]
     fn sounds_are_reproducible() {
         assert_eq!(hit(6), hit(6));
         assert_ne!(footstep(1, 1.0), footstep(2, 1.0));

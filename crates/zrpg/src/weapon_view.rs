@@ -524,6 +524,9 @@ const SPARK_JITTER: f32 = 2.0;
 const GUARD_SECS: f32 = 0.15;
 /// The right hand's breath is this far behind the left's: never in step.
 const RIGHT_HAND_LAG: f32 = 1.7;
+/// Light drawn as made: each channel at its own brightness (rgb), and none
+/// of it recoloured (a; see `fist_light.wgsl`).
+const AS_MADE: Vec4 = Vec4::new(1.0, 1.0, 1.0, 0.0);
 
 /// The frame as painted, in canvas pixels.
 const FRAME: UVec2 = UVec2::new(screen::WIDTH, screen::HEIGHT);
@@ -1941,6 +1944,19 @@ enum Tint {
     Cyan(f32),
 }
 
+impl Tint {
+    /// How the light shader draws it (`fist_light.wgsl`): the gain (each
+    /// channel at its own brightness, and how far it is recoloured) and
+    /// the white and hue it is recoloured to.
+    fn light(self) -> (Vec4, (Vec4, Vec4)) {
+        match self {
+            Tint::AsMade => (AS_MADE, (Vec4::ZERO, Vec4::ZERO)),
+            Tint::Violet => (AS_MADE.with_w(1.0), fist_view::violet()),
+            Tint::Cyan(k) => (AS_MADE.with_w(k.clamp(0.0, 1.0)), fist_view::cyan()),
+        }
+    }
+}
+
 impl WeaponView {
     /// The gauntlets' `side` hand at `t` seconds (the breath's clock).
     fn hand_pose(&self, side: usize, t: f32) -> HandPose {
@@ -2061,9 +2077,6 @@ fn carry_hands(
     // Each hand's cell corner on the canvas.
     let corner = |side: usize| (origin + poses[side].offset + Vec2::Y * down).round();
     let runes = view.rune_light();
-    let (violet, cyan) = (fist_view::violet(), fist_view::cyan());
-    // Light as made: nothing recoloured.
-    let made = (Vec4::ONE, (Vec4::ZERO, Vec4::ZERO));
 
     for (layer, image, material, mut node, mut visibility) in &mut layers {
         // What this layer draws: the cut of its sheet, where its cell's
@@ -2077,22 +2090,18 @@ fn carry_hands(
                 .then(|| art.runes[side].uv(poses[side].cell as usize))
                 .flatten()
                 .map(|(uv, cut)| {
-                    let gain = Vec4::new(runes[side], runes[side], runes[side], 0.0);
-                    (cut, corner(side), Some((uv, (gain, made.1))))
+                    // As made, as bright as the string has it.
+                    let (gain, colours) = Tint::AsMade.light();
+                    let gain = (gain.truncate() * runes[side]).extend(gain.w);
+                    (cut, corner(side), Some((uv, (gain, colours))))
                 }),
             FistLayer::Bolts(side) => {
                 let pose = poses[side];
                 pose.bolts
                     .and_then(|b| art.bolts[side].uv(b as usize))
                     .map(|(uv, cut)| {
-                        let (amount, colours) = match pose.tint {
-                            Tint::AsMade => (0.0, made.1),
-                            Tint::Violet => (1.0, violet),
-                            Tint::Cyan(k) => (k, cyan),
-                        };
                         let at = (corner(side) + pose.bolts_shift).round();
-                        let gain = Vec4::new(1.0, 1.0, 1.0, amount);
-                        (cut, at, Some((uv, (gain, colours))))
+                        (cut, at, Some((uv, pose.tint.light())))
                     })
             }
             FistLayer::Sparks => view
@@ -2102,7 +2111,7 @@ fn carry_hands(
                 .map(|(b, (uv, cut))| {
                     let half = fist_view::SPARK_CELL.as_vec2() / 2.0;
                     let at = (origin + b.at - half).round();
-                    (cut, at, Some((uv, made)))
+                    (cut, at, Some((uv, Tint::AsMade.light())))
                 }),
         };
         let want = match drawn {
@@ -3102,6 +3111,44 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// What the light shader adds for light `lit` (linear) drawn with
+    /// `tint`, as `fist_light.wgsl` works it out.
+    fn shade(lit: Vec3, tint: Tint) -> Vec3 {
+        let (gain, (white, hue)) = tint.light();
+        let w = lit.min_element();
+        let strength = (lit - Vec3::splat(w)).max_element();
+        let recoloured = w * white.truncate() + strength * hue.truncate();
+        lit.lerp(recoloured, gain.w) * gain.truncate()
+    }
+
+    #[test]
+    fn light_is_drawn_as_made_or_turned_to_the_arts_colours() {
+        let lin = |r: u8, g: u8, b: u8| {
+            let c = Color::srgb_u8(r, g, b).to_linear();
+            Vec3::new(c.red, c.green, c.blue)
+        };
+        // As made: exactly the light, whatever it is (sparks, runes).
+        for lit in [lin(255, 225, 120), lin(205, 250, 255), lin(40, 150, 215)] {
+            assert!(shade(lit, Tint::AsMade).distance(lit) < 1e-6);
+        }
+        // The double punch's cyan arcs, turned violet: core, halo and rim
+        // land near the psionic bolts' own (fist_view.json).
+        let near = |a: Vec3, b: Vec3| (a - b).abs().max_element() < 0.06;
+        for (cyan, violet) in [
+            ((225, 248, 255), (242, 226, 255)),
+            ((45, 150, 230), (140, 70, 232)),
+            ((20, 58, 92), (62, 30, 100)),
+        ] {
+            let got = shade(lin(cyan.0, cyan.1, cyan.2), Tint::Violet);
+            let want = lin(violet.0, violet.1, violet.2);
+            assert!(near(got, want), "{cyan:?}: {got} against {want}");
+        }
+        // And the guard's violet bolts turned the runes' cyan, all the way.
+        let got = shade(lin(140, 70, 232), Tint::Cyan(1.0));
+        assert!(near(got, lin(45, 150, 230)), "{got}");
+        assert!(shade(lin(140, 70, 232), Tint::Cyan(0.5)).y > lin(140, 70, 232).y);
     }
 
     #[test]

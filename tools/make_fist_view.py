@@ -32,8 +32,8 @@ This writes, into crates/zrpg/assets/weapons/:
     fists_sparks.png
         the spark burst for a blow that lands, as light, in small cells
 
-How they are drawn (the engine's part; weapon_view.rs does not draw the
-gauntlets yet). Every hand, glow and lightning cell is 576 x 240: the video
+How they are drawn (the engine's part: crates/zrpg/src/fist_view.rs and
+weapon_view.rs). Every hand, glow and lightning cell is 576 x 240: the video
 frame at a third of its size (426.7 x 240) centred in it, and each forearm
 carried on to the cell's edges along its own line. Each is drawn centred on
 the canvas, at its bottom (centred up and down on a canvas shorter than 240,
