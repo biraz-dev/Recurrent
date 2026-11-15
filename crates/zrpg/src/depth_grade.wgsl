@@ -55,6 +55,9 @@ struct DepthGrade {
     // (0 = none), w how far its emission follows its own picture (0 = a flat
     // glow, 1 = darks stay dark).
     air: vec4<f32>,
+    // A prop drawn as a card: x how much of the light on its card's own
+    // face it keeps where its rounded sides turn from that light (0: none).
+    fill: vec4<f32>,
 }
 
 // Where on a sprite blows land, in its quad's UVs: about the chest.
@@ -137,6 +140,11 @@ fn fragment(
     // A blow bends the picture before it is sampled.
     var bent_in = in;
     var impact_glow = 0.0;
+#ifndef PREPASS_PIPELINE
+    // Which way the surface itself faces, from how it runs across the
+    // screen (asked before any pixel is discarded): for a prop, its card.
+    let face = normalize(cross(dpdx(in.world_position.xyz), dpdy(in.world_position.xyz)));
+#endif
 #ifdef VERTEX_UVS_A
     // How far the quad's UVs move across one pixel of the screen (asked
     // before any pixel is discarded).
@@ -204,6 +212,27 @@ fn fragment(
     let weights = vec3<f32>(0.2126, 0.7152, 0.0722);
     if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
         out.color = apply_pbr_lighting(pbr_input);
+        // A prop's card is modelled round by its normals, turned 45
+        // degrees out to either side: a light beside it lights one flank
+        // and turns the other from it, and with nothing to fill it that
+        // flank went black by a fire. It keeps `fill.x` of the light its lit
+        // flank takes (the stone round it, bounced). Light straight ahead
+        // lights both flanks alike and models them as before; the flanks
+        // look no further round than the card's own normals do, so no light
+        // reaches it that its normals could not.
+        if (grade.fill.x > 0.0) {
+            let n = select(-face, face, dot(face, pbr_input.V) >= 0.0);
+            let across = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), n));
+            var flank = pbr_input;
+            flank.material.emissive = vec4<f32>(0.0, 0.0, 0.0, pbr_input.material.emissive.a);
+            flank.N = normalize(n - across);
+            flank.world_normal = flank.N;
+            let one = apply_pbr_lighting(flank).rgb;
+            flank.N = normalize(n + across);
+            flank.world_normal = flank.N;
+            let other = apply_pbr_lighting(flank).rgb;
+            out.color = vec4<f32>(max(out.color.rgb, max(one, other) * grade.fill.x), out.color.a);
+        }
         // How lit this pixel is, against its own paint: albedo and baked
         // shading cancel out, so dark paint is never taken for shadow.
         let paint = max(dot(pbr_input.material.base_color.rgb, weights), 1e-3);

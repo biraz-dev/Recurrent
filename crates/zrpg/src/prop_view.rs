@@ -25,7 +25,9 @@
 //! like the stone around them, in a few strengths ([`Class`]): as bright
 //! as the walls, a step brighter for an arrangement's chief piece, a dark
 //! one for pieces meant to stand as shapes before a light, and one for
-//! flats; a blended one for floor art; and a plain dark one for far
+//! flats (what stands lit keeps a share of its lit flank's light on its
+//! shaded one, [`CARD_FILL`], so no side of it goes black beside a fire);
+//! a blended one for floor art; and a plain dark one for far
 //! silhouettes. What stands is tied to the floor: a card by a pool of
 //! shade under it, a fixed flat by a strip of shade along its foot, and a
 //! piece with a light of its own (`Order::shadow_from`) by one shadow
@@ -65,6 +67,13 @@ pub const DECALS_FIRST: f32 = -300.0;
 /// hangs (its art is painted dark already, with its modelling) less so.
 pub const FRAME_GAIN: f32 = 0.55;
 pub const HUNG_GAIN: f32 = 0.7;
+/// A lit card is modelled round ([`Normals::Fan`]): a light beside it lights
+/// one flank, and the other, turned from it, would go black, as nothing
+/// else fills it. That flank keeps this share of the light the lit flank
+/// takes (the light the stone round it takes, bounced). A light straight
+/// ahead lights both flanks alike, so it models them as before. The dark
+/// classes keep none: they are shapes before a light.
+pub const CARD_FILL: f32 = 0.5;
 /// A thrown shadow is no longer than this, and one shorter than
 /// [`SHADOW_LEAST`] is not drawn.
 pub const SHADOW_MOST: f32 = 0.6;
@@ -449,13 +458,15 @@ enum Paint {
     Silhouette,
 }
 
-/// A material: a place's sheet, a paint, and how strongly it glows (the
-/// bits of an `f32`).
+/// A material: a place's sheet, a paint, how strongly it glows (the bits
+/// of an `f32`), and whether what wears it stands up modelled round
+/// ([`Normals::Fan`]: a card or a flat, not a decal).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct PaintKey {
     place: &'static str,
     paint: Paint,
     glow: u32,
+    rounded: bool,
 }
 
 /// One prop's quad about its pivot, in its own frame (x across it, y up,
@@ -467,6 +478,17 @@ struct Quad {
     normals: [Vec3; 4],
     uvs: [[f32; 2]; 4],
     shade: [f32; 4],
+}
+
+/// How much of the light on its lit flank a piece wearing `key` keeps on
+/// its shaded one ([`CARD_FILL`]): what stands lit and modelled round, yes;
+/// what is drawn dark, and what lies flat on a wall or the floor (it takes
+/// the light as its surface does), no.
+fn fill_of(key: PaintKey) -> f32 {
+    match key.paint {
+        Paint::Cut(Class::Lit | Class::Hero | Class::Flat) if key.rounded => CARD_FILL,
+        _ => 0.0,
+    }
 }
 
 /// Whether an order lies on the floor: a decal of floor art.
@@ -586,6 +608,7 @@ fn paint_of(order: &Order, art: &PropArt) -> PaintKey {
         place: order.place,
         paint,
         glow: glow.to_bits(),
+        rounded: order.form != Form::Decal && order.normals == Normals::Fan,
     }
 }
 
@@ -1037,7 +1060,7 @@ impl PropPictures {
             base.emissive = LinearRgba::rgb(glow, glow, glow);
             base.emissive_texture = Some(mask.clone());
         }
-        let material = graded.add(look.graded_prop(base));
+        let material = graded.add(look.graded_prop(base, fill_of(key)));
         place.graded.insert(key, material.clone());
         Some(Wear::Graded(material))
     }
@@ -1637,6 +1660,28 @@ mod tests {
             assert!(g.frame < g.hung && g.hung < g.lit, "{theme:?}");
             assert_eq!(g.flat, g.lit);
         }
+        // What stands lit and modelled round keeps a share of its lit
+        // flank's light on its shaded one; what is dark, and what lies on
+        // a surface, none.
+        let key = |paint: Paint, rounded: bool| PaintKey {
+            place: "crypt",
+            paint,
+            glow: 0,
+            rounded,
+        };
+        for class in [Class::Lit, Class::Hero, Class::Flat] {
+            assert_eq!(fill_of(key(Paint::Cut(class), true)), CARD_FILL);
+            assert_eq!(fill_of(key(Paint::Cut(class), false)), 0.0);
+        }
+        for paint in [
+            Paint::Cut(Class::Frame),
+            Paint::Hung,
+            Paint::Soft,
+            Paint::Silhouette,
+        ] {
+            assert_eq!(fill_of(key(paint, true)), 0.0);
+        }
+        const { assert!(CARD_FILL > 0.0 && CARD_FILL < 1.0) };
         // The thrown shadows blend, after the decals and before the
         // pools of shade.
         let shade = shadow_material(Handle::<Image>::default());
@@ -1780,10 +1825,11 @@ mod tests {
         let children = app.world().get::<Children>(furniture[0]).expect("children");
         assert_eq!(children.len(), 6);
         // One sheet and the shade's picture; three graded materials (flat,
-        // lit, soft) and the lit one again for the candles, the dark one
-        // for the chain.
+        // lit, soft), the lit one modelled round for the candles (a card
+        // keeps its lit flank's fill, the plaque on its wall does not), and
+        // the dark one for the chain.
         assert_eq!(app.world().resource::<Assets<Image>>().len(), 2);
-        assert_eq!(app.world().resource::<Assets<GradedMaterial>>().len(), 4);
+        assert_eq!(app.world().resource::<Assets<GradedMaterial>>().len(), 5);
         // New orders replace the old furniture; none clear it.
         app.world_mut().resource_mut::<Orders>().0.truncate(3);
         app.update();

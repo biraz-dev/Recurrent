@@ -153,6 +153,7 @@ impl Look {
             shade: NO_TINT,
             key: NO_TINT,
             air: Vec4::ZERO,
+            fill: Vec4::ZERO,
         },
         ambient_color: crate::lighting::AMBIENT_COLOR,
         ambient_brightness: 30.0,
@@ -184,6 +185,7 @@ impl Look {
             shade: NO_TINT,
             key: NO_TINT,
             air: Vec4::ZERO,
+            fill: Vec4::ZERO,
         },
         // Daylight bounced from the sunlit court fills the roofed corridor:
         // there is no torch here, so the fill carries the shade.
@@ -225,6 +227,7 @@ impl Look {
             shade: NO_TINT,
             key: NO_TINT,
             air: Vec4::ZERO,
+            fill: Vec4::ZERO,
         },
         ambient_color: Color::srgb(0.72, 0.62, 0.98),
         ambient_brightness: 30.0,
@@ -451,12 +454,15 @@ impl Look {
     /// For props: the split tone at 0.7 of its strength and colours as
     /// painted. A prop belongs to its room, so it takes most of the tone
     /// the stone round it takes, but its own paint (an ochre jar, a red
-    /// banner) is not drained with the walls'.
-    pub fn graded_prop(&self, base: StandardMaterial) -> GradedMaterial {
+    /// banner) is not drained with the walls'. A prop drawn as a card keeps
+    /// `fill` of the light on its card's face where its rounded sides turn
+    /// from that light (`depth_grade.wgsl`).
+    pub fn graded_prop(&self, base: StandardMaterial, fill: f32) -> GradedMaterial {
         let mut look = self.clone();
         look.grade.shade.w *= 0.7;
         look.grade.key.w *= 0.7;
         look.grade.surface.x = 1.0;
+        look.grade.fill.x = fill;
         look.graded(base)
     }
 
@@ -562,6 +568,10 @@ pub struct DepthGradeUniform {
     /// (0: none), w how far its emission follows its own picture (0: a flat
     /// glow, as everywhere else; 1: its darks stay dark).
     air: Vec4,
+    /// For a prop drawn as a card (`prop_view`): x is how much of the light
+    /// on its card's own face it keeps where its rounded sides turn away
+    /// from that light (0: none, as everywhere else).
+    fill: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -641,7 +651,25 @@ mod tests {
 
     #[test]
     fn the_uniform_keeps_whole_rows() {
-        assert_eq!(DepthGradeUniform::min_size().get(), 112);
+        assert_eq!(DepthGradeUniform::min_size().get(), 128);
+    }
+
+    #[test]
+    fn only_a_prop_keeps_a_fill() {
+        // Walls, creatures and mist are lit as Bevy lights them; a prop's
+        // card is floored by the light on its own face, as asked.
+        let base = StandardMaterial::default;
+        for look in every_look() {
+            assert_eq!(look.grade.fill, Vec4::ZERO);
+            assert_eq!(look.graded(base()).extension.grade.fill, Vec4::ZERO);
+            assert_eq!(look.graded_actor(base()).extension.grade.fill, Vec4::ZERO);
+            let prop = look.graded_prop(base(), 0.7).extension.grade;
+            assert_eq!(prop.fill, Vec4::new(0.7, 0.0, 0.0, 0.0));
+            assert_eq!(
+                look.graded_prop(base(), 0.0).extension.grade.fill,
+                Vec4::ZERO
+            );
+        }
     }
 
     #[test]
