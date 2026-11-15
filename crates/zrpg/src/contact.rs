@@ -92,6 +92,12 @@ pub struct GlowPool {
 
 /// A glow's pool is this much wider than its shade's would be.
 const GLOW_WIDE: f32 = 1.6;
+/// A glow's place among blended things: just before the pools, so its
+/// owner's shade lies over it (dark at the heart, the pale light showing
+/// round the shade's rim). The two are as near the eye as each other, so
+/// without it they would be drawn in whichever order they happened to be
+/// made.
+const GLOWS_FIRST: f32 = POOLS_FIRST - 0.01;
 
 pub struct ContactPlugin;
 
@@ -188,7 +194,8 @@ fn load(
 
 /// Keep a glow's pool under everything that throws one, and take away the
 /// pools of things that have gone. Additive and outside the fog, as a
-/// halo is; drawn among the pools, before the mist.
+/// halo is; drawn just before the pools ([`GLOWS_FIRST`]), and so before
+/// the mist.
 #[allow(clippy::too_many_arguments)]
 fn follow_glows(
     mut commands: Commands,
@@ -225,7 +232,7 @@ fn follow_glows(
             alpha_mode: AlphaMode::Add,
             unlit: true,
             fog_enabled: false,
-            depth_bias: POOLS_FIRST,
+            depth_bias: GLOWS_FIRST,
             ..default()
         });
         let pool = commands
@@ -414,7 +421,8 @@ mod tests {
         };
         let eye = Vec3::new(4.5, 0.5, 10.5);
         let place = glow_under(&glow, Vec3::new(4.5, 0.25, 7.5), 0.0, eye);
-        // Just over the shade it would throw, so it lies on top of it.
+        // Just over the shade it would throw, clear of the floor (it is
+        // drawn before the shade, `GLOWS_FIRST`, which lies over its heart).
         assert!(place.translation.y > LIFT && place.translation.y < LIFT * 2.0);
         assert!((place.translation.xz() - Vec2::new(4.5, 7.5)).length() < 1e-6);
         let (shade, _) = pool_under(&ContactShadow::new(0.3), Vec3::new(4.5, 0.0, 7.5), 0.0, eye);
