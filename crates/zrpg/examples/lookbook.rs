@@ -46,7 +46,7 @@
 //! beside it on its wall first) and from three (`panel`, `panel-far`), and a
 //! panel set into its floor from the cell before it (`inset`). After them,
 //! for each stage, what a kill leaves (a pool of gold with a potion in it)
-//! two cells ahead on its longest corridor (`loot`).
+//! a cell ahead on its longest corridor (`loot`).
 //!
 //! `--only a,b` visits just the views whose names contain one of those
 //! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
@@ -517,14 +517,14 @@ fn views(seed: u64) -> Vec<View> {
         out.extend(over_an_inset(name, seed, view, floor));
     }
     // What a kill leaves, on each stage's longest corridor (dressed as its
-    // walk is): a pool of gold with a potion standing in it, two cells
-    // ahead of the walk's second step.
+    // walk is): a pool of gold with a potion standing in it, a cell ahead
+    // of the walk's second step, where a creature struck down falls.
     for (name, _, floor) in &stages {
         let walk_first = out.iter().position(|v| v.name == format!("{name}-walk-0"));
         let step = out.iter().find(|v| v.name == format!("{name}-walk-1"));
         if let (Some(first), Some(step)) = (walk_first, step) {
             let map = &floor.map;
-            let at = (0..2).fold(step.at, |p, _| p + step.facing);
+            let at = step.at + step.facing;
             if map.is_walkable(at) && map.in_sight(step.at, at) {
                 let view = View::new(format!("{name}-loot"), floor.clone(), step.at, step.facing);
                 out.push(View {
