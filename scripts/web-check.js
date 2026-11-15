@@ -218,12 +218,20 @@ async function check(browser, helper, { name, prefix, touch, insets, opts }) {
   else if (state === 'error') problems.push(`the page shows an error: ${status.error}`);
   else if (!status.firstFrame) problems.push('the page gave up waiting to see the game draw');
   await sleep(2000); // the card fades out; let a few frames settle
-  const first = await page.screenshot({ path: `${out}/${prefix}-0.png`, scale: 'css' });
+  let first = await page.screenshot({ path: `${out}/${prefix}-0.png`, scale: 'css' });
 
   if (state === 'running') {
     const where = await page.evaluate(layout);
     const area = { x: where.view.x + 4, y: where.view.y + 4, w: where.view.w - 8, h: where.view.h - 8 };
-    const { dominant } = await measure(helper, first, area);
+    // The place dithers in out of its own colour as a run starts: give it
+    // a little while, frames being slow in software WebGL, before calling
+    // the view blank.
+    let { dominant } = await measure(helper, first, area);
+    for (const t0 = Date.now(); dominant > 0.9 && Date.now() - t0 < 30000; ) {
+      await sleep(2000);
+      first = await page.screenshot({ path: `${out}/${prefix}-0.png`, scale: 'css' });
+      ({ dominant } = await measure(helper, first, area));
+    }
     const { w, h } = where.view;
     const { picture } = where;
     console.log(`${name}: running after ${seconds} s; stage ${where.stage[2]}x${where.stage[3]} at ${where.stage[0]},${where.stage[1]}; ` +
