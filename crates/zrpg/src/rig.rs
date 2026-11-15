@@ -233,10 +233,13 @@ pub mod at {
     /// build (nothing of the level's fixtures stands above the ceiling);
     /// the wax candle on each corner (how tall, how big its flame against
     /// a torch's), this thick, stands up into the coffer, and the chain it
-    /// hangs by is the coffer's own. Its light burns this high in the
-    /// ring's middle: well below the candles, so the pool on the flags
-    /// under it is as bright as the vault over it, and the coffer glows
-    /// with the flames in it.
+    /// hangs by is the coffer's own. The candles are burnt low, so that
+    /// their flames burn in the coffer's mouth, seen from across a room
+    /// (tall, they stood up behind its lip, and only the nearest ring
+    /// showed its flames). Its light burns this high in the ring's middle:
+    /// well below the candles, so the pool on the flags under it is as
+    /// bright as the vault over it, and the coffer glows with the flames
+    /// in it.
     pub const RING_WIDTH: f32 = 0.42;
     pub const RING_BOTTOM: f32 = 0.973;
     pub const RING_BAND: f32 = 0.02;
@@ -245,14 +248,14 @@ pub mod at {
     pub const RING_COFFER: f32 = 0.76;
     pub const RING_ROOF: f32 = 1.32;
     pub const RING_CANDLES: [(f32, f32); 8] = [
-        (0.08, 0.42),
-        (0.05, 0.36),
-        (0.095, 0.44),
-        (0.035, 0.34),
-        (0.07, 0.4),
-        (0.1, 0.45),
-        (0.045, 0.36),
-        (0.06, 0.4),
+        (0.03, 0.42),
+        (0.016, 0.36),
+        (0.036, 0.44),
+        (0.008, 0.34),
+        (0.024, 0.4),
+        (0.04, 0.45),
+        (0.012, 0.36),
+        (0.02, 0.4),
     ];
     pub const RING_CANDLE_WIDTH: f32 = 0.034;
     pub const RING_LIGHT: f32 = 0.62;
@@ -518,7 +521,7 @@ impl Fixture {
             Kind::LavaVent => c + up(DECAL_OFFSET),
             Kind::CeilingLantern => c + up(at::LANTERN_FLAME),
             // The middle of the ring, as high as its flames burn.
-            Kind::CandleRing => c + up(at::RING_BOTTOM + at::RING_BAND + 0.1),
+            Kind::CandleRing => c + up(at::RING_BOTTOM + at::RING_BAND + at::RING_PAN + 0.06),
             Kind::MoonGrate => c + up(level::WALL_HEIGHT - DECAL_OFFSET),
         }
     }

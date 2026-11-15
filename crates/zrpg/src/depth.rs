@@ -1769,7 +1769,7 @@ const COFFER_REACH: (f32, f32) = (0.1, 0.75);
 /// strongly they tint its stone (`Glow::Candle`'s tint, at its strongest);
 /// and its chain is this much darker than a lantern's hook (iron, not
 /// stone, seen against the lit roof).
-const RING_FLAMES: f32 = 1.07;
+const RING_FLAMES: f32 = 1.05;
 const RING_GLOW: f32 = 0.45;
 const RING_CHAIN: f32 = 0.5;
 /// A candle ring's chain is this thick: two pixels of iron against the

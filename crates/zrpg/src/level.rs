@@ -1414,6 +1414,12 @@ pub(crate) fn mid_wall(map: &Map, p: GridPos, dir: Facing) -> bool {
 /// warm line along the dark hoop) and its underside.
 const RING_IRON: [f32; 2] = [0.15, 0.6];
 const RING_UNDER: f32 = 0.14;
+/// The top of the hoop, this deep, where its candles' light catches it.
+/// No light of the place's falls there (the ring's own burns below it), so
+/// it glows as their wax does, this much: a warm line along the dark hoop
+/// from whichever side you see it.
+const RING_RIM: f32 = 0.006;
+const RING_RIM_GLOW: f32 = 0.35;
 /// Lantern parts: the cage's lid and floor are this thick, and its corner
 /// posts this wide; the chain is this wide.
 const LANTERN_PLATE: f32 = 0.03;
@@ -2062,26 +2068,28 @@ impl LevelGeometry {
         };
         let uv = [[0.2, 0.3], [0.3, 0.3], [0.3, 0.2], [0.2, 0.2]];
         let (up0, up1) = (Vec3::Y * y0, Vec3::Y * y1);
-        let iron = &mut self.walls[2];
+        let (iron, wax) = (&mut self.walls[2], &mut self.wax);
         // A bar from `a` to `b`, `half` thick each way: its two flanks
-        // (dark below, their upper edge catching the candles over it) and
-        // its underside.
-        let mut bar = |a: Vec3, b: Vec3, half: f32, shade: [f32; 2]| {
+        // (dark below, their upper edge catching the candles over it, the
+        // top `rim` of them lit by the candles) and its underside.
+        let mut bar = |a: Vec3, b: Vec3, half: f32, shade: [f32; 2], rim: f32| {
             let n = Vec3::Y.cross(b - a).normalize() * half;
+            let lip = up1 - Vec3::Y * rim;
             for side in [n, -n] {
-                iron.quad_shaded(
+                let flank = |lo: Vec3, hi: Vec3| {
                     facing(
-                        [
-                            a + side + up0,
-                            b + side + up0,
-                            b + side + up1,
-                            a + side + up1,
-                        ],
+                        [a + side + lo, b + side + lo, b + side + hi, a + side + hi],
                         side,
-                    ),
+                    )
+                };
+                iron.quad_shaded(
+                    flank(up0, lip),
                     uv,
                     [shade[0], shade[0], shade[1], shade[1]],
                 );
+                if rim > 0.0 {
+                    wax.quad_shaded(flank(lip, up1), uv, [RING_RIM_GLOW; 4]);
+                }
             }
             iron.quad_shaded(
                 facing(
@@ -2092,11 +2100,24 @@ impl LevelGeometry {
                 [RING_UNDER; 4],
             );
         };
+        // The hoop, its top lit; the spokes, dark.
         for i in 0..8 {
-            bar(corner(i), corner(i + 1), at::RING_THICK * 0.5, RING_IRON);
+            bar(
+                corner(i),
+                corner(i + 1),
+                at::RING_THICK * 0.5,
+                RING_IRON,
+                RING_RIM,
+            );
         }
         for i in 0..4 {
-            bar(corner(i), corner(i + 4), at::RING_THICK * 0.3, RING_IRON);
+            bar(
+                corner(i),
+                corner(i + 4),
+                at::RING_THICK * 0.3,
+                RING_IRON,
+                0.0,
+            );
         }
         // The hub, up to the ceiling, where the coffer's chain takes it.
         add_box(
