@@ -128,13 +128,20 @@ LEDGER_TONE = 7
 LEDGER_BORDER = 7
 # How much grain the stones of the walls take (`stone_grain`): a little
 # more than the vault's and the ledger's, as they fill most of a view. The
-# floor and the dressed members take less, so their grain measures about a
-# quarter under what it was (median |Laplacian| over the local mean inside
-# their blocks: the flags 0.92 to 0.69, the members 0.78 to 0.60): they are
-# the nearest stone in most views (a pilaster at your shoulder, the flags at
-# your feet), drawn large, where the walls' grain read busy.
+# dressed members take less, so their grain measures about a quarter under
+# what it was (median |Laplacian| over the local mean inside their blocks,
+# 0.78 to 0.60): they are the nearest stone in most views (a pilaster at
+# your shoulder), drawn large, where the walls' grain read busy. The floor
+# keeps the walls' measure of grit, and a share of its grain
+# (`GROUND_DEEPER`) a step deeper: cut a quarter (to 0.65), the flags at
+# your feet measured 0.049 on screen (the same measure at the canvas's
+# own pixels, the near floor of the crypt's walk on run 11), under the
+# owner's 0.06 inside blocks; and `stone_grain` saturates near this grit
+# (0.058 at 1.75), so the last of it comes from depth, not spread. They
+# now measure 0.060 on screen (1.01 in the texture).
 WALL_GRIT = 1.2
-GROUND_GRIT = 0.65
+GROUND_GRIT = 1.25
+GROUND_DEEPER = 0.16
 MEMBER_GRIT = 0.7
 
 
@@ -497,6 +504,11 @@ def ground() -> np.ndarray:
         pits=5,
         grit=GROUND_GRIT,
     )
+    # A share of its grain a step deeper (`GROUND_DEEPER`), drawn on the
+    # grain's own generator after the rest: the stones and their marks lie
+    # where they did.
+    deeper = s.grng.random(s.gv.shape) < GROUND_DEEPER
+    s.gv = np.where(deeper, np.clip(2 * s.gv, -5, 3), s.gv)
     return s.pixels()
 
 

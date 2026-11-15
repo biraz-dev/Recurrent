@@ -143,3 +143,64 @@ pub const HAUNTED_CANDELABRUM: &[u8] =
 /// grille, 64 x 64, its openings the only texels dark enough to glow,
 /// drawn by tools/make_haunted_stage.py.
 pub const HAUNTED_GRATE: &[u8] = include_bytes!("../assets/stages/gothic-night-castle/grate.png");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zrpg_core::Theme;
+
+    /// The grain inside a square, wrapping texture's blocks: the median of
+    /// |4-neighbour Laplacian| over the local (3 x 3) mean, in linear
+    /// luminance, over texels with no joint-dark texel (its darkest twelfth
+    /// and a half) in the 3 x 3 round them.
+    fn grain(png: &[u8]) -> f32 {
+        let colors = crate::textures::opaque_colors(png);
+        let side = (colors.len() as f32).sqrt().round() as usize;
+        assert_eq!(side * side, colors.len(), "a square, opaque texture");
+        let l: Vec<f32> = colors
+            .iter()
+            .map(|c| c.dot(bevy::math::Vec3::new(0.2126, 0.7152, 0.0722)))
+            .collect();
+        let at = |x: usize, y: usize, dx: isize, dy: isize| {
+            let (x, y) = (
+                (x as isize + dx).rem_euclid(side as isize) as usize,
+                (y as isize + dy).rem_euclid(side as isize) as usize,
+            );
+            l[y * side + x]
+        };
+        let mut sorted = l.clone();
+        sorted.sort_by(f32::total_cmp);
+        let dark = sorted[sorted.len() * 8 / 100];
+        let mut ratios = Vec::new();
+        for y in 0..side {
+            for x in 0..side {
+                let round = (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (dx, dy)));
+                if round.clone().any(|(dx, dy)| at(x, y, dx, dy) < dark) {
+                    continue;
+                }
+                let mean = round.map(|(dx, dy)| at(x, y, dx, dy)).sum::<f32>() / 9.0;
+                let lap = (4.0 * at(x, y, 0, 0)
+                    - at(x, y, 1, 0)
+                    - at(x, y, -1, 0)
+                    - at(x, y, 0, 1)
+                    - at(x, y, 0, -1))
+                .abs();
+                ratios.push(lap / mean.max(1e-6));
+            }
+        }
+        ratios.sort_by(f32::total_cmp);
+        ratios[ratios.len() / 2]
+    }
+
+    #[test]
+    fn the_crypts_flags_carry_the_owners_grain() {
+        // Cut a quarter (`tools/make_crypt_stage.py`), the flags at your
+        // feet measured 0.049 on screen inside their blocks, under the
+        // owner's 0.06; a texture grain of 1.0 shows as 0.06 there (the
+        // near floor of the crypt's walk, run 11, at the canvas's own
+        // pixels). They carry that, and not much more: their grain was
+        // cut because it read busy.
+        let flags = grain(KITS[Theme::Crypt as usize].textures[1]);
+        assert!((1.0..=1.1).contains(&flags), "{flags:.3}");
+    }
+}
