@@ -3517,6 +3517,9 @@ pub fn near_fixture(map: &Map, rig: &[Fixture], p: Vec2, within: f32, flames: bo
             f.kind,
             rig::Kind::WallTorch
                 | rig::Kind::Candles
+                | rig::Kind::CandleLedge
+                | rig::Kind::CandleRing
+                | rig::Kind::Candelabrum
                 | rig::Kind::Brazier
                 | rig::Kind::CeilingLantern
         );
