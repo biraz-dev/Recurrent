@@ -289,6 +289,9 @@ struct Style {
     /// Its structure walls are a blind arcade with candle stubs on the
     /// sills of its niches (`NICHE_WICKS`), each burning.
     niche_candles: bool,
+    /// How strongly the vault round a moon grate is baked with the night's
+    /// light (`Glow::Cold`'s tint; 0: not at all).
+    grate_spill: f32,
 }
 
 impl Style {
@@ -361,6 +364,7 @@ fn style(theme: Theme) -> Style {
             ground_span: 1.0,
             rib_soffit: RIB_UNDER,
             niche_candles: false,
+            grate_spill: 0.0,
         },
         // Teal rock: rough ribs on lumps of it, rough shelves, wet floors.
         Theme::Catacombs => Style {
@@ -386,6 +390,7 @@ fn style(theme: Theme) -> Style {
             ground_span: 1.0,
             rib_soffit: RIB_UNDER,
             niche_candles: false,
+            grate_spill: 0.0,
         },
         // Ochre stone: heavy lintels on battered piers, offering niches,
         // half of them lit from within; sand-dark low on the walls.
@@ -414,6 +419,7 @@ fn style(theme: Theme) -> Style {
             ground_span: 1.0,
             rib_soffit: RIB_UNDER,
             niche_candles: false,
+            grate_spill: 0.0,
         },
         // Basalt: teeth across the ceiling on short columns, fissures with
         // embers in them; ash low on the walls.
@@ -442,6 +448,7 @@ fn style(theme: Theme) -> Style {
             ground_span: 1.0,
             rib_soffit: RIB_UNDER,
             niche_candles: false,
+            grate_spill: 0.0,
         },
         // Silver-blue ashlar: pointed ribs on tall pilasters, built of the
         // walls' own stone in drums and voussoirs, barred grates with the
@@ -466,12 +473,13 @@ fn style(theme: Theme) -> Style {
             lancet_spill: 1.0,
             grime: (0.4, [0.7, 0.78, 0.92]),
             damp: 0.12,
-            ceiling: 0.5,
+            ceiling: 0.62,
             votives: 12,
             flame_bake: 1.0,
             ground_span: 2.0,
             rib_soffit: 0.75,
             niche_candles: true,
+            grate_spill: 0.6,
         },
         // Slate and oak: joists on posts with knee braces, barred cells.
         Theme::FallenKeep => Style {
@@ -498,6 +506,7 @@ fn style(theme: Theme) -> Style {
             ground_span: 1.0,
             rib_soffit: RIB_UNDER,
             niche_candles: false,
+            grate_spill: 0.0,
         },
     }
 }
@@ -1975,6 +1984,9 @@ const DAMP_RADIUS: (f32, f32) = (0.24, 0.4);
 /// reaches from the glass.
 const LANCET_SPILL: [f32; 3] = [0.34, 0.42, 0.62];
 const LANCET_REACH: f32 = 0.3;
+/// The night's light round a moon grate reaches this far over the vault
+/// from the grate's middle.
+const GRATE_SPILL_REACH: f32 = 0.95;
 
 /// The flames on a stage's walls bake their light into the stone and the
 /// flags round them (`Style::flame_bake` times; the light of
@@ -2016,6 +2028,9 @@ pub(crate) struct Shade<'a> {
     /// The walls a lancet is set in (where the stage bakes their light on
     /// the stone round them, `Style::lancet_spill`).
     lancets: Vec<(GridPos, Facing)>,
+    /// The cells a moon grate is set in the ceiling of (where the stage bakes
+    /// the night's light on the vault round it, `Style::grate_spill`).
+    grates: Vec<GridPos>,
     /// The flames on its walls whose light it bakes (`Style::flame_bake`):
     /// the rig's candelabra and the votives, each the heart of its middle
     /// flame, and the candles in the arcades' niches; each with its share
@@ -2097,6 +2112,11 @@ impl<'a> Shade<'a> {
         } else {
             Vec::new()
         };
+        let grates = rig
+            .iter()
+            .filter(|f| f.kind == Kind::MoonGrate && style.grate_spill > 0.0)
+            .map(|f| f.cell)
+            .collect();
         Some(Shade {
             map,
             bays,
@@ -2106,8 +2126,25 @@ impl<'a> Shade<'a> {
             damp,
             coffers,
             lancets,
+            grates,
             flames,
         })
+    }
+
+    /// What the moon through a grate adds to the vault round it (a tint
+    /// over the baked light, `Style::grate_spill`): the stone round the
+    /// opening catches the night, so a grate sits in a pale ring of vault,
+    /// never in black.
+    fn grate_spill(&self, q: Vec3) -> Vec3 {
+        let k: f32 = self
+            .grates
+            .iter()
+            .map(|&g| {
+                let d = (q - cell_center(g)).with_y(0.0).length();
+                1.0 - smoothstep(rig::at::GRATE_SIZE * 0.5, GRATE_SPILL_REACH, d)
+            })
+            .fold(0.0, f32::max);
+        Glow::Cold.spill() * self.style.grate_spill * k
     }
 
     /// The light the flames on the walls bake into a surface at `q` that
@@ -2342,7 +2379,8 @@ impl<'a> Shade<'a> {
                 * ribs
                 * self.sooted(q)
                 * self.style.ceiling;
-            (self.drift(q, 1) * light)
+            (self.drift(q, 1) * light * (Vec3::ONE + self.grate_spill(q)))
+                .min(Vec3::splat(BAKE_MOST))
                 .extend(1.0 + self.flame_light(q, Vec3::NEG_Y))
                 .to_array()
         };
@@ -3362,6 +3400,34 @@ mod tests {
                 case.name()
             );
             assert_eq!(shade.flame_light(at + Vec3::new(500.0, 0.0, 500.0), n), 0.0);
+        }
+    }
+
+    #[test]
+    fn the_vault_round_a_moon_grate_catches_the_night() {
+        // In the haunted halls the vault right by a grate is baked bluer
+        // than it would be without the grate; no other stage bakes any.
+        for case in cases() {
+            assert_eq!(case.style().grate_spill > 0.0, case.theme == Theme::Haunted);
+            if case.theme != Theme::Haunted {
+                continue;
+            }
+            let Some(grate) = case.rig.iter().find(|f| f.kind == Kind::MoonGrate) else {
+                continue;
+            };
+            let blue = |rig: &[Fixture]| {
+                let shade = Shade::new(&case.floor.map, &case.bays, case.seed, rig).unwrap();
+                let mut ceiling = QuadBuilder::default();
+                shade.ceiling(&mut ceiling, grate.cell);
+                ceiling
+                    .colors
+                    .iter()
+                    .map(|c| c[2] - c[0])
+                    .fold(f32::MIN, f32::max)
+            };
+            let without: Vec<Fixture> = case.rig.iter().filter(|f| *f != grate).copied().collect();
+            let (with, bare) = (blue(&case.rig), blue(&without));
+            assert!(with > bare + 0.05, "{}: {with} against {bare}", case.name());
         }
     }
 

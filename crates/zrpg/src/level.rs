@@ -88,6 +88,13 @@ const TUNNEL_END_LIGHT: f32 = 0.03;
 /// the stone right round it is this (linear, added).
 const STAIRS_LAMP_IN: f32 = 0.1;
 const STAIRS_LAMP_GLOW: [f32; 3] = [0.22, 0.08, 0.016];
+/// ...and its light baked into the stone round it (`add_stairs`): from its
+/// flame's heart, this far over its foot, out to this far; the stone's own
+/// shade there lifted to this much at the flame, and the light this strong.
+const STAIRS_LAMP_UP: f32 = 0.08;
+const STAIRS_LAMP_REACH: f32 = 0.65;
+const STAIRS_LAMP_PAINT: f32 = 0.55;
+const STAIRS_LAMP_HEAT: f32 = 6.0;
 const TREAD_SHADOW: f32 = 0.6;
 const NOSING: f32 = 0.035;
 const NOSING_LIGHT: f32 = 2.0;
@@ -2362,6 +2369,23 @@ impl LevelGeometry {
                 [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
                 [c0, c0, c1, c1].map(|c| c.to_array()),
             );
+            // Its light baked into the stone round it, as the halls' flames
+            // are (`depth::Shade`, in each vertex's alpha above 1): the
+            // tunnel's end, the last of its walls and its last steps come
+            // out of the dark round it, in the steps the light is laid in.
+            let flame = at(end - STAIRS_LAMP_IN, 0.0, lowest) + Vec3::Y * STAIRS_LAMP_UP;
+            for b in [&mut self.stair_walls, &mut self.stairs] {
+                for (p, c) in b.positions.iter().zip(b.colors.iter_mut()) {
+                    let d = Vec3::from(*p).distance(flame);
+                    let k = 1.0 - smoothstep(0.05, STAIRS_LAMP_REACH, d);
+                    if k > 0.0 {
+                        for v in &mut c[..3] {
+                            *v = v.max(STAIRS_LAMP_PAINT * k);
+                        }
+                        c[3] = c[3].max(1.0 + STAIRS_LAMP_HEAT * k * k);
+                    }
+                }
+            }
         }
     }
 }
@@ -3077,6 +3101,18 @@ mod tests {
                 assert!((lamp.y - lowest).abs() < 1e-5, "{lamp:?}");
                 let along = (lamp - cell_center(p)).dot(grid_dir(dir));
                 assert!((along - (end - STAIRS_LAMP_IN)).abs() < 1e-4, "{along}");
+            }
+            // Its light is baked into the stone round it (alpha above 1),
+            // the tunnel's end and its last steps; nowhere else is.
+            let baked = |b: &QuadBuilder| b.colors.iter().filter(|c| c[3] > 1.0).count();
+            let (walls, steps) = (baked(&geo.stair_walls), baked(&geo.stairs));
+            assert_eq!(
+                walls > 0 && steps > 0,
+                haunted,
+                "{theme:?}: {walls}, {steps}"
+            );
+            for c in geo.stair_walls.colors.iter().chain(&geo.stairs.colors) {
+                assert!((1.0..=1.0 + STAIRS_LAMP_HEAT).contains(&c[3]), "{c:?}");
             }
         }
     }

@@ -57,7 +57,7 @@ use bevy::prelude::*;
 use zrpg_core::{Enemy, EnemyId, EnemyKind, EnemyState, Event, Floor, Place, Theme};
 
 use crate::atmosphere::{GradedMaterial, Look};
-use crate::contact::ContactShadow;
+use crate::contact::{ContactShadow, GlowPool};
 use crate::level::{GroundHeights, WALL_HEIGHT, cell_center};
 use crate::view::PlayerCamera;
 use crate::weapon_view::Shown;
@@ -151,6 +151,9 @@ pub const HEAD_MARGIN: f32 = 0.015;
 /// The pool of shade under a creature (`contact.rs`) reaches this far from
 /// under its feet, as a share of its height.
 const SHADOW_REACH: f32 = 0.45;
+/// The pale cold light a hovering creature throws on the haunted halls'
+/// floor (`contact::GlowPool`), at its heart (linear, added).
+const HOVER_GLOW: LinearRgba = LinearRgba::rgb(0.07, 0.085, 0.13);
 
 /// One action on a sheet: a row of six frames.
 pub struct Clip {
@@ -747,6 +750,15 @@ fn sync_roster(
         ));
         if grounded {
             sprite.insert(ContactShadow::new(height * SHADOW_REACH));
+            // In the haunted halls what hovers glows: its pale light lies
+            // on the flags under it, so it is in the place, not on it.
+            let haunted = run.floor.stage.is_some_and(|s| s.theme == Theme::Haunted);
+            if haunted && art.sheet.is_some_and(Sheet::hovers) {
+                sprite.insert(GlowPool {
+                    radius: height * SHADOW_REACH,
+                    color: HOVER_GLOW,
+                });
+            }
         }
     }
     // Keep only this floor's sheets decoded: each is a few megabytes of
