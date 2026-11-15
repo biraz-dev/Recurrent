@@ -11,12 +11,17 @@ warmer and a shade colder, iron, the gold of the damask's thread and the
 damask's crimson. Light falls from the upper left: every stone has a lit
 arris along its top and its left end and a shaded foot and right end, its
 own value, and a face mottled in clusters of two or three tones (lighter
-toward the lit corner, darker toward the shaded one), never single specks
-and never a smooth blend; and here and there a chipped corner, a hairline
-crack, a pit, a vein, damp run down from a joint and dried to a line of
-salt, a crust of nitre low on the wall, a stone sunk or replaced. Nothing
-is filtered, scaled or dithered: whatever is on a surface was put there,
-and at the game's 320 x 240 a stone is still a stone, one you can count.
+toward the lit corner, darker toward the shaded one), never a smooth
+blend; and here and there a chipped corner, a hairline crack, a pit, a
+vein, damp run down from a joint and dried to a line of salt, a crust of
+nitre low on the wall, a stone sunk or replaced. Over every stone's face
+lies its grain (tools/stone_grain.py): speckle, pits, flecks and mottle a
+texel or two across, in half steps of its ramp and its warmer and colder
+twins, each block's its own and balanced so the block keeps its value;
+its arrises take only a sparse grain and its joints none, so the stones
+stay as crisp and as countable as before, only no longer flat fills.
+Nothing is filtered, scaled or dithered: whatever is on a surface was put
+there, and at the game's 320 x 240 a stone is still a stone.
 It writes, under crates/zrpg/assets/stages/gothic-night-castle/:
 
     wall.png       128 x 128   coursed ashlar, seven courses between the
@@ -84,6 +89,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import make_stage_kits as kits  # noqa: E402
+import stone_grain as grain  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "crates/zrpg/assets/stages/gothic-night-castle"
@@ -156,6 +162,13 @@ WAX = [(118, 104, 92), (160, 148, 128), (200, 190, 168), (228, 220, 200), (248, 
 RAMPS = [STONE, IRON, GOLD, CRIMSON, STONE_WARM, STONE_COLD, MOSS, WAX]
 S, I, G, C, SW, SC, MO, WX = range(8)
 TOP = {r: len(RAMPS[r]) - 1 for r in range(len(RAMPS))}
+# Each ramp in half steps (`stone_grain.fine_ramp`): the grain moves a
+# texel half a tone at a time.
+FINE = [grain.fine_ramp(r) for r in RAMPS]
+# The ramps the grain lies on (stone, and the moss on it), and the stone's
+# three twins from colder to warmer, which its grain's hue moves along.
+GRAINED = (S, SW, SC, MO)
+TWINS = (SC, S, SW)
 # A joint's tone, and the tone where two joints cross.
 JOINT = 1
 CROSS = 0
@@ -186,13 +199,24 @@ GAP_TONE = 2
 
 class Sheet:
     """A surface being drawn: a ramp and a tone in it for every texel,
-    wrapping at its edges."""
+    wrapping at its edges, and the grain over it (`stone_grain`): how
+    many half steps each texel of stone is lighter or darker than its tone
+    (`gv`), and whether it is a texel of the stone's colder or warmer twin
+    (`gh`). The grain draws on a generator of its own, so the stones, their
+    joints and their marks lie where they did without it. A grained texel
+    never falls below `floor` half steps (or its own tone, if that is
+    lower): where a texel this dark would read as a gap (the arcade's and
+    the grate's, `GAP_TONE`), the grain keeps above it."""
 
     def __init__(self, w: int, h: int, ramp: int, tone: int, seed: int):
         self.w, self.h = w, h
         self.r = np.full((h, w), ramp, dtype=np.int64)
         self.t = np.full((h, w), tone, dtype=np.int64)
+        self.gv = np.zeros((h, w), dtype=np.int64)
+        self.gh = np.zeros((h, w), dtype=np.int64)
+        self.floor = 2 * (JOINT + 1)
         self.rng = np.random.default_rng(seed)
+        self.grng = np.random.default_rng([seed, 1])
 
     def put(self, x: int, y: int, tone: int, ramp: int = S) -> None:
         y, x = y % self.h, x % self.w
@@ -209,12 +233,29 @@ class Sheet:
         """Move a texel `by` tones along its own ramp."""
         self.put(x, y, self.get(x, y) + by, self.ramp(x, y))
 
+    def grain(self, x0: int, y0: int, value: np.ndarray, hue: np.ndarray) -> None:
+        """Lay grain (`stone_grain`) over the texels from (x0, y0)."""
+        h, w = value.shape
+        ys = (y0 + np.arange(h)) % self.h
+        xs = (x0 + np.arange(w)) % self.w
+        self.gv[np.ix_(ys, xs)] = value
+        self.gh[np.ix_(ys, xs)] = hue
+
     def pixels(self) -> np.ndarray:
+        """Each texel's colour: its tone in its ramp, moved by its grain
+        where it is stone (or moss) lighter than a joint."""
+        on = np.isin(self.r, GRAINED) & (self.t > JOINT + 1)
+        ramp = self.r.copy()
+        twin = np.isin(self.r, TWINS) & on
+        at = np.select([self.r == SC, self.r == S], [0, 1], 2)
+        ramp[twin] = np.array(TWINS)[np.clip(at + self.gh, 0, 2)][twin]
+        fine = 2 * self.t
+        moved = np.maximum(fine + self.gv, np.minimum(fine, self.floor))
+        fine = np.where(on, moved, fine)
         out = np.zeros((self.h, self.w, 3), dtype=np.uint8)
-        for r, ramp in enumerate(RAMPS):
-            pal = np.array(ramp, dtype=np.uint8)
-            m = self.r == r
-            out[m] = pal[np.clip(self.t[m], 0, len(ramp) - 1)]
+        for r, pal in enumerate(FINE):
+            m = ramp == r
+            out[m] = pal[np.clip(fine[m], 0, len(pal) - 1)]
         return out
 
 
@@ -300,6 +341,7 @@ def stone(
     lit: tuple[int, int, int, int] = (3, 2, -1, -2),
     pillow: bool = False,
     cracks: float = 0.28,
+    coarse: int = 1,
 ) -> None:
     """One dressed stone, its upper left corner at (x0, y0), w by h with
     its joint (the last row and column): a lit arris along its top and its
@@ -312,7 +354,8 @@ def stone(
     stone's). `pillow`: its face is lit as a block is, a tone paler in a
     ragged band toward its lit corner and a tone darker toward the other,
     with a fine grain of pits and flecks, rather than mottled in dabs.
-    `cracks`: how often it holds a crack."""
+    `cracks`: how often it holds a crack. `coarse`: its grain's texels a
+    grain (2 on a vault, seen aslant)."""
     rng = s.rng
     fw, fh = w - 1, h - 1
     for x in range(w):
@@ -370,6 +413,9 @@ def stone(
     for y in range(fh):
         for x in range(fw):
             s.put(x0 + x, y0 + y, int(tone[y, x]), ramp)
+    # Its grain: speckle, pits and mottle over its face, sparse on its
+    # arrises and foot (`stone_grain`).
+    s.grain(x0, y0, *grain.face(s.grng, fh, fw, scale=coarse))
     if features <= 0:
         return
     # A chipped corner: the joint bites into it, and the break's upper
@@ -443,6 +489,7 @@ def ashlar(
     prev: list[int] | None = None,
     pillow: bool = False,
     cracks: float = 0.28,
+    coarse: int = 1,
 ) -> list[int]:
     """Lay courses of stones between `rows` (each course from one row to
     the next), their upright joints broken from one course to the next.
@@ -458,7 +505,7 @@ def ashlar(
         for n in ls:
             base = int(rng.choice(bases))
             ramp = int(rng.choice([S, S, S, S, S, SW, SC, SC, SC]))
-            stone(s, x, top, n, height, base, ramp=ramp, pillow=pillow, cracks=cracks)
+            stone(s, x, top, n, height, base, ramp=ramp, pillow=pillow, cracks=cracks, coarse=coarse)
             if top >= nitre_from and rng.random() < 0.45:
                 nitre(s, x, top, n, height)
             x += n
@@ -610,6 +657,8 @@ def flag(s: Sheet, x0: int, y0: int, w: int, h: int, base: int, ramp: int) -> No
     for y in range(fh):
         for x in range(fw):
             s.put(x0 + x, y0 + y, int(tone[y, x]), ramp)
+    # Its grain, two texels a grain: a floor is seen aslant, mostly far off.
+    s.grain(x0, y0, *grain.face(s.grng, fh, fw, scale=2))
     if rng.random() < 0.3:
         corner = int(rng.integers(0, 4))
         cw, ch = int(rng.integers(3, 8)), int(rng.integers(2, 5))
@@ -686,7 +735,7 @@ def ceiling() -> Sheet:
     below and a few tones darker than the walls, so the ribs' lit soffits
     stand out against it."""
     s = Sheet(PX, PX, S, 4, seed=4303)
-    ashlar(s, list(range(0, PX + 1, 32)), 36, 72, (3, 4, 4, 5, 5, 6), pillow=True, cracks=0.12)
+    ashlar(s, list(range(0, PX + 1, 32)), 36, 72, (3, 4, 4, 5, 5, 6), pillow=True, cracks=0.12, coarse=2)
     return s
 
 
@@ -713,6 +762,9 @@ def structure() -> Sheet:
     # The panel's stone: courses as the wall's, a little paler (dressed
     # finer), behind the openings and the mouldings.
     ashlar(s, [0, 18, 32, 46, 60, 74, 88, 106], 22, 48, (7, 7, 8, 8, 9))
+    # What the panel's stones are before the arcade is cut and carved in
+    # them: where the carving changes a texel, its grain is a moulding's.
+    laid_t, laid_r = s.t.copy(), s.r.copy()
     spring, radius, sill = 58, 40, 98
     lancets = [(12, 52), (76, 116)]
     hole = np.zeros((PX, PX), dtype=bool)
@@ -832,6 +884,15 @@ def structure() -> Sheet:
     for i, tone in enumerate(band):
         for x in range(PX):
             s.put(x, 106 + i, tone)
+    # The grain: the panel's stones keep theirs; the mouldings, the sill,
+    # the colonnette and the band take a moulding's sparse grain, so their
+    # profiles stay crisp; the openings (and the niches' backs in them)
+    # take none, and no grained texel falls dark enough to read as a gap.
+    carved = (s.t != laid_t) | (s.r != laid_r)
+    ev, eh = grain.edge(s.grng, PX, PX)
+    s.gv = np.where(gap, 0, np.where(carved, ev, s.gv))
+    s.gh = np.where(gap, 0, np.where(carved, eh, s.gh))
+    s.floor = 2 * (GAP_TONE + 2)
     return s
 
 
@@ -871,6 +932,8 @@ def damask(wall_sheet: Sheet) -> Sheet:
     s = Sheet(PX, PX, S, 7, seed=4505)
     s.r[:] = wall_sheet.r
     s.t[:] = wall_sheet.t
+    s.gv[:] = wall_sheet.gv
+    s.gh[:] = wall_sheet.gh
     field = damask_field()
     left, right, top, foot = 12, 116, 26, 104
     width = right - left
@@ -1006,6 +1069,10 @@ def arch(wall_sheet: Sheet) -> Sheet:
     s = Sheet(PX, PX, S, 7, seed=4606)
     s.r[:] = wall_sheet.r
     s.t[:] = wall_sheet.t
+    s.gv[:] = wall_sheet.gv
+    s.gh[:] = wall_sheet.gh
+    # The ring's stones grained as blocks, their arrises as edges.
+    body, edges = grain.block(s.grng, PX, PX), grain.edge(s.grng, PX, PX)
     half, spring = 20 / 64 * PX, 30 / 64 * PX
     ring = 13
     c = PX / 2
@@ -1041,6 +1108,9 @@ def arch(wall_sheet: Sheet) -> Sheet:
                 s.put(x, y, 2)
             else:
                 s.put(x, y, 9 if across < 0.45 else 8)
+            plain = joint or across < 0.12 or across > 0.9
+            s.gv[y, x] = (edges if plain else body)[0][y, x]
+            s.gh[y, x] = (edges if plain else body)[1][y, x]
     return s
 
 
@@ -1305,6 +1375,14 @@ def grate() -> Sheet:
         for x in range(n):
             if gap[y, x] and ((x + 1) % 8 < 2 or (y + 1) % 8 < 2):
                 s.put(x, y, 3 if (x + 1) % 8 < 2 else 4, I)
+    # The stone's grain: a block's in the frame's field, a moulding's on its
+    # mouldings, the ring and the lip; none in the openings (nor on the
+    # iron), and none dark enough to read as one.
+    (bv, bh), (ev, eh) = grain.block(s.grng, n, n), grain.edge(s.grng, n, n)
+    field = s.t == 6
+    s.gv = np.where(gap, 0, np.where(field, bv, ev))
+    s.gh = np.where(gap, 0, np.where(field, bh, eh))
+    s.floor = 2 * (GAP_TONE + 2)
     return s
 
 

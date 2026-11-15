@@ -10,9 +10,14 @@ straight lines a texel wide, every stone has a lit arris along its top and
 its left end and a shaded foot and right end (the light falls from the
 upper left), its own value, a face modelled in two or three flat planes
 with hard edges, and here and there a chipped corner, a crack, a pit, a
-streak of damp. Nothing is filtered, scaled or dithered: whatever is on a
-surface was put there, and at the game's 320 x 240 a block is still a
-block. It writes, under crates/zrpg/assets/stages/crypt-catacombs/:
+streak of damp. Over every stone's face lies its grain
+(tools/stone_grain.py): speckle, pits, flecks and mottle a texel or two
+across, in half steps of the ramp and of its warmer and colder twins, each
+block's its own and balanced so the block keeps its value; arrises and
+mouldings take only a sparse grain, joints and cut lines none. Nothing is
+filtered, scaled or dithered: whatever is on a surface was put there, and
+at the game's 320 x 240 a block is still a block. It writes, under
+crates/zrpg/assets/stages/crypt-catacombs/:
 
     wall.png       256 x 128   coursed ashlar, five courses to the metre,
                                repeating every two cells along a wall
@@ -67,6 +72,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import make_stage_kits as kits  # noqa: E402
+import stone_grain as grain  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "crates/zrpg/assets/stages/crypt-catacombs"
@@ -93,6 +99,14 @@ RAMP = np.array(
     dtype=np.uint8,
 )
 TOP = len(RAMP) - 1
+# The same stone a shade colder (blued by the damp) and a shade warmer,
+# and each of the three in half steps (`stone_grain.fine_ramp`): the
+# grain moves a texel half a tone at a time, and along them in hue.
+TWINS = [
+    np.clip(RAMP.astype(int) + d, 0, 255).astype(np.uint8)
+    for d in ((-5, -2, 6), (0, 0, 0), (5, 2, -3))
+]
+FINE = np.stack([grain.fine_ramp(r) for r in TWINS])
 # A joint's tone, and the tone where two joints cross.
 JOINT = 1
 CROSS = 0
@@ -112,17 +126,41 @@ WALL_VALUES = ((5, 0.16), (6, 0.38), (7, 0.32), (8, 0.14))
 LEDGER = (31, 25, 96, 101)
 LEDGER_TONE = 7
 LEDGER_BORDER = 7
+# How much grain the stones of the walls and the members take
+# (`stone_grain`), and the floor's: a little more than the vault's and the
+# ledger's, as they fill most of a view.
+WALL_GRIT = 1.2
+GROUND_GRIT = 1.25
+
+
+def colours(t: np.ndarray, gv: np.ndarray, gh: np.ndarray, joint: np.ndarray | None = None) -> np.ndarray:
+    """The colours of tones `t` (indices into RAMP) under their grain
+    (`stone_grain`): `gv` half steps lighter or darker, `gh` a texel of the
+    colder (-1) or warmer (+1) twin. Joints, and texels as dark as a joint's
+    shoulder, take no grain, and the grain takes no texel down to one."""
+    t = np.clip(t, 0, TOP)
+    on = t > JOINT + 1
+    if joint is not None:
+        on &= ~joint
+    fine = np.where(on, np.maximum(2 * t + gv, np.minimum(2 * t, 2 * (JOINT + 1))), 2 * t)
+    hue = np.where(on, np.clip(gh, -1, 1) + 1, 1)
+    return FINE[hue, np.clip(fine, 0, 2 * TOP)]
 
 
 class Sheet:
     """A surface being drawn: a tone (an index into RAMP) for every texel,
-    wrapping at its edges, and which texels are joints."""
+    wrapping at its edges, which texels are joints, and the grain over it
+    (`colours`). The grain draws on a generator of its own, so the stones,
+    their joints and their marks lie where they did without it."""
 
     def __init__(self, w: int, h: int, seed: int):
         self.w, self.h = w, h
         self.t = np.full((h, w), 5, dtype=np.int64)
         self.joint = np.zeros((h, w), dtype=bool)
+        self.gv = np.zeros((h, w), dtype=np.int64)
+        self.gh = np.zeros((h, w), dtype=np.int64)
         self.rng = np.random.default_rng(seed)
+        self.grng = np.random.default_rng([seed, 1])
 
     def put(self, x: int, y: int, tone: int) -> None:
         self.t[y % self.h, x % self.w] = int(np.clip(tone, 0, TOP))
@@ -138,8 +176,21 @@ class Sheet:
         self.put(x, y, tone)
         self.joint[y % self.h, x % self.w] = True
 
+    def grain(self, x0: int, y0: int, value: np.ndarray, hue: np.ndarray) -> None:
+        """Lay grain (`stone_grain`) over the texels from (x0, y0)."""
+        h, w = value.shape
+        ys = (y0 + np.arange(h)) % self.h
+        xs = (x0 + np.arange(w)) % self.w
+        self.gv[np.ix_(ys, xs)] = value
+        self.gh[np.ix_(ys, xs)] = hue
+
+    def plain(self, mask: np.ndarray) -> None:
+        """No grain on these texels (a cut line, an incised letter)."""
+        self.gv[mask] = 0
+        self.gh[mask] = 0
+
     def pixels(self) -> np.ndarray:
-        return RAMP[np.clip(self.t, 0, TOP)]
+        return colours(self.t, self.gv, self.gh, self.joint)
 
 
 def smooth(rng: np.random.Generator, w: int, h: int, cell: int) -> np.ndarray:
@@ -185,6 +236,7 @@ def stone(
     pits: int = 2,
     planes: float = 1.0,
     t: int = 1,
+    grit: float = 1.0,
 ) -> None:
     """One stone, its upper left corner at (x0, y0), w by h with its joint
     (the last `t` rows and columns): a lit arris along its top and left, a
@@ -192,7 +244,8 @@ def stone(
     the foot is a row deeper), its face in flat planes (lighter toward the
     upper left; `worn`: a pale patch worn in its middle instead, as a
     flag's is), and maybe a chipped corner, a crack, a few pits. `t` is 2
-    for stone drawn at twice the texels a metre."""
+    for stone drawn at twice the texels a metre. `grit`: how much grain
+    its face takes (more on a floor, seen aslant and so mostly far off)."""
     rng = s.rng
     fw, fh = w - t, h - t
     # The joint: its bed below, its end to the right.
@@ -248,6 +301,11 @@ def stone(
     for y in range(fh):
         for x in range(fw):
             s.put(x0 + x, y0 + y, tone[y, x])
+    # Its grain: speckle, pits and mottle over its face, sparse on its
+    # arrises and foot (`stone_grain`). Drawn at twice the texels, its grain
+    # is as fine as its texels: a member is often the nearest thing in view,
+    # drawn large, where a grain two texels square reads as a mosaic.
+    s.grain(x0, y0, *grain.face(s.grng, fh, fw, rim=t, amount=grit))
     if t > 1:
         # Drawn finer, a stone has more on it: its corners are rounded by
         # a texel, tool marks run across its face in short level strokes.
@@ -412,7 +470,7 @@ def wall_sheet() -> Sheet:
     """Coursed ashlar: five courses to the metre (`COURSES`), two metres of
     it, its stones of the values in `WALL_VALUES`."""
     s = Sheet(2 * PX, PX, 1407)
-    courses(s, COURSES, 26, 60, WALL_VALUES, foot=0.75)
+    courses(s, COURSES, 26, 60, WALL_VALUES, foot=0.75, grit=WALL_GRIT)
     damp(s, 9, 30)
     return s
 
@@ -432,6 +490,7 @@ def ground() -> np.ndarray:
         crack=0.34,
         chip=0.7,
         pits=5,
+        grit=GROUND_GRIT,
     )
     return s.pixels()
 
@@ -463,7 +522,7 @@ def dressed() -> np.ndarray:
         first = first or ends
         for j, e in enumerate(ends):
             w = (ends[(j + 1) % len(ends)] - e - 1) % n + 1
-            stone(s, e + 2, y, w, h, int(rng.choice([5, 6, 6, 7])), crack=0.15, chip=0.5, pits=2, planes=0.8, t=2)
+            stone(s, e + 2, y, w, h, int(rng.choice([5, 6, 6, 7])), crack=0.15, chip=0.5, pits=2, planes=0.8, t=2, grit=WALL_GRIT)
     band = int(MEMBER_BAND * n)
     assert s.joint[band].all() and not s.joint[band - 50 : band].all(1).any()
     return s.pixels()
@@ -540,9 +599,20 @@ def arch(wall_px: np.ndarray) -> np.ndarray:
         if stones[y, x] and stones[y + 1, x + 1] and 3 < across[y, x] < ring_w - 3 and tone[y, x] == base[y, x]:
             tone[y, x] = base[y, x] - 2
             tone[y + 1, x + 1] = base[y, x] + 1
+    # The grain: each stone its own over its face, a sparse one on its
+    # edges (lit, shaded, the reveal), none in its joints.
+    grng = np.random.default_rng([4409, 1])
+    gv, gh = grain.edge(grng, s, s)
+    face = stones & ~joint & ~outer_edge & ~inner_edge & ~first & ~last
+    for i in range(2 * jambs + voussoirs):
+        ys, xs = np.nonzero(face & (which == i))
+        if len(ys):
+            v, c = grain.block(grng, ys.max() - ys.min() + 1, xs.max() - xs.min() + 1)
+            gv[ys, xs] = v[ys - ys.min(), xs - xs.min()]
+            gh[ys, xs] = c[ys - ys.min(), xs - xs.min()]
     # A dark line round the ring where it meets the wall.
     edge = stones & ~np.roll(stones | inside, 1, 0) | stones & ~np.roll(stones | inside, -1, 1)
-    ringed = RAMP[np.clip(tone, 0, TOP)]
+    ringed = colours(tone, gv, gh, joint)
     out[stones] = ringed[stones]
     # The wall just outside the ring, below and to the right of it, is in
     # its shade.
@@ -587,6 +657,9 @@ def vault() -> np.ndarray:
             # stones 14 to 24 long, each its own value.
             web = np.zeros((n, n), dtype=np.int64)
             jt = np.zeros((n, n), dtype=bool)
+            # Which web stone each texel is, for its grain.
+            wid = np.full((n, n), -1, dtype=np.int64)
+            stones = 0
             strip_w = 8
             for strip in range(n // strip_w):
                 for upright in (True, False):
@@ -596,6 +669,7 @@ def vault() -> np.ndarray:
                     while pos < n:
                         length = int(rng.integers(14, 25))
                         base = int(rng.choice([3, 4, 4, 5])) - (0 if upright else 1)
+                        stones += 1
                         for i in range(max(pos, 0), min(pos + length, n)):
                             for j in range(strip * strip_w, (strip + 1) * strip_w):
                                 y, x = (i, j) if upright else (j, i)
@@ -606,6 +680,7 @@ def vault() -> np.ndarray:
                                 # texel; across it, the strip's last.
                                 end = i == pos + length - 1
                                 side = b == strip_w - 1
+                                wid[y, x] = stones
                                 if end or side:
                                     jt[y, x] = True
                                     web[y, x] = 2 if not (end and side) else 1
@@ -633,6 +708,7 @@ def vault() -> np.ndarray:
                 | ((to_boss < 3) & (d2 > 0))
             )
             t = np.where(lee, np.maximum(t - 1, 2), t)
+            webs = t.copy()
             # A few stones of the webs darker with damp, one or two paler.
             # The ribs along the cell's edges: half a moulding each (the
             # other half is the next bay's). Lit on the half that faces
@@ -699,7 +775,19 @@ def vault() -> np.ndarray:
             )
             t = np.where(r < boss_r, boss, t)
             del west
+            # The grain: each web stone its own; the ribs and the boss a
+            # moulding's sparse grain, so their profiles stay crisp.
+            gv, gh = grain.edge(out.grng, n, n)
+            on_web = (t == webs) & (wid >= 0) & ~jt
+            for k in np.unique(wid[on_web]):
+                ys, xs = np.nonzero(on_web & (wid == k))
+                y0, x0 = ys.min(), xs.min()
+                v, c = grain.block(out.grng, ys.max() - y0 + 1, xs.max() - x0 + 1, scale=2)
+                gv[ys, xs] = v[ys - y0, xs - x0]
+                gh[ys, xs] = c[ys - y0, xs - x0]
             out.t[by * n : (by + 1) * n, bx * n : (bx + 1) * n] = t
+            out.gv[by * n : (by + 1) * n, bx * n : (bx + 1) * n] = gv
+            out.gh[by * n : (by + 1) * n, bx * n : (bx + 1) * n] = gh
     return out.pixels()
 
 
@@ -721,6 +809,8 @@ def incise(s: Sheet, cut: np.ndarray, field: np.ndarray, deep: int) -> None:
     for y, x in zip(*np.nonzero(lip)):
         if 0 < y < h - 1 and 0 < x < w - 1:
             s.put(x, y, field[y, x] + 1)
+    # A cut is crisp: no grain in it or on its lips.
+    s.plain(cut | lip)
 
 
 def ledger(wall_s: Sheet) -> np.ndarray:
@@ -738,6 +828,8 @@ def ledger(wall_s: Sheet) -> np.ndarray:
     s = Sheet(PX, PX, 6607)
     s.t[:] = wall_s.t[:, :PX]
     s.joint[:] = wall_s.joint[:, :PX]
+    s.gv[:] = wall_s.gv[:, :PX]
+    s.gh[:] = wall_s.gh[:, :PX]
     rng = s.rng
     x0, y0, x1, y1 = LEDGER
     assert y0 == COURSES[0] - 1 and y1 == sum(COURSES[:4]) - 1, "the slab fills the middle courses"
@@ -749,7 +841,7 @@ def ledger(wall_s: Sheet) -> np.ndarray:
     y = y0 + 1
     for h in COURSES[1:4]:
         for a, b in ((0, x0), (x1, PX - 1)):
-            stone(s, a + 1, y, b - a, h, int(rng.choice(tones, p=shares)), foot=0.75)
+            stone(s, a + 1, y, b - a, h, int(rng.choice(tones, p=shares)), foot=0.75, grit=WALL_GRIT)
         for yy in range(y, y + h):
             s.cut(0, yy, CROSS if yy == y + h - 1 else JOINT)
         y += h
@@ -782,6 +874,13 @@ def ledger(wall_s: Sheet) -> np.ndarray:
         if yy > Y0:
             s.put(X1, yy, base)
     s.put(X1, Y1, base)
+    # The border's inner edge is a cut line: crisp, no grain on it.
+    edge = np.zeros((PX, PX), dtype=bool)
+    edge[Y0 : Y0 + 2, X0 : X1 + 1] = True
+    edge[Y0 : Y1 + 1, X0 : X0 + 2] = True
+    edge[Y1, X0 : X1 + 1] = True
+    edge[Y0 : Y1 + 1, X1] = True
+    s.plain(edge)
     field = s.t.copy()
     cut = np.zeros((PX, PX), dtype=bool)
     # A plain cross in the head of the field.
@@ -826,6 +925,18 @@ def ledger(wall_s: Sheet) -> np.ndarray:
     incise(s, cut, field, 2)
     for yy, xx in zip(*np.nonzero(faint)):
         s.put(xx, yy, field[yy, xx] - 1)
+    s.plain(faint)
+    # Every texel one of the wall's own colours (`level.rs` checks it): where
+    # the slab's grain makes one the wall has nowhere, that texel drops its
+    # grain's value, and then if need be its hue.
+    own = {tuple(c) for c in wall_s.pixels().reshape(-1, 3)}
+
+    def strays() -> np.ndarray:
+        return np.array([[tuple(c) not in own for c in row] for row in s.pixels()])
+
+    for plane in (s.gv, s.gh):
+        plane[strays()] = 0
+    assert not strays().any(), "a colour not the wall's"
     return s.pixels()
 
 
