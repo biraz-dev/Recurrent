@@ -209,7 +209,7 @@ you where you are (`tools/make_stage_kits.py`):
 | Stage | Kit | What you see |
 |---|---|---|
 | Crypt | crypt-catacombs | grey-lavender limestone, lavender slate, a leaf frieze, rosette panels |
-| Catacombs | bone-cavern | deep teal rock, teal tiles inlaid with ivory, ribs of bone |
+| Catacombs | bone-cavern | deep teal rock, teal tiles inlaid with ivory, panels carved in the rock itself |
 | Tombs | desert-life-sanctuary | ochre glyph ashlar, terracotta flags, gilded tree-of-life panels |
 | EmberDeep | volcanic-wildlands | basalt over glowing lava paving, a pumice ceiling |
 | Haunted | gothic-night-castle | silver-blue ashlar, grid tiles, tracery, crimson damask |
@@ -219,6 +219,23 @@ Carved panels hang only on a whole stretch of wall, never where a torch
 might, and some open floors carry a panel set into them; the stairs open
 under an arch built from each kit's wall and structure, and the trims are
 cut from a band of the kit that wraps without a seam.
+
+Every piece takes the light, hue and value of what it sits on, as the
+pieces of the fallen keep's corridors do: no panel, trim, arch or glow
+carries a light, a colour or a brightness of its own. The kit tool caps
+each piece's gain so it is no lighter than its wall (in perceived
+lightness), recolours the catacombs' carvings and members into their rock,
+with its grain and its own colours, and cuts each arch's ring in its
+members' value. In the stages whose own loops are done, the carved panels
+are set a little way into their walls in a frame of the wall's stone with
+a shaded joint (the keep's riveted iron panels keep their whole face, their
+ends shaded where they meet the stone), floor panels are cut into the
+floor's light with a dark hem, the trims, the arch, vines and ferns take
+the baked light of the wall or floor they belong to, and what glows in a
+niche or a fissure lights the stone round it in two steps and is graded
+with distance like that stone. The fallen keep's windows are set back in a
+reveal of their stone, its cold light on them (`piece_rule.rs` holds the
+tests).
 
 `tools/make_patchwork.py` builds the patchworks (and `make_dreamscape.py`
 the sanctum) from the kits' modules, following their contract: metres and

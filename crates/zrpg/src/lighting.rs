@@ -713,13 +713,15 @@ fn parts(fixture: &Fixture) -> Vec<Part> {
 
 /// A fixture's flames, crystal, glow and light, as children of the level
 /// (its solid parts are the level's own geometry). `phase` sets it out of
-/// step with its neighbours.
+/// step with its neighbours. Without `halo`, it wears none (a window set
+/// back in a reveal, where the cold light on the stone is its glow).
 pub fn spawn_fixture(
     parent: &mut ChildSpawnerCommands,
     assets: &TorchAssets,
     materials: &mut Assets<StandardMaterial>,
     fixture: &Fixture,
     phase: f32,
+    halo: bool,
 ) {
     let light = &fixture.light;
     // A plain torch burns the place's colour, in the shared materials; a
@@ -783,6 +785,7 @@ pub fn spawn_fixture(
                     Transform::from_translation(at),
                 ));
             }
+            Part::Halo { .. } if !halo => {}
             Part::Halo { at, radius } => {
                 let halo = Halo {
                     at,

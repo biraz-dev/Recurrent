@@ -31,6 +31,8 @@ mod palettes;
 mod pause;
 mod persist;
 mod picker;
+#[cfg(test)]
+pub(crate) mod piece_rule;
 mod platform;
 pub mod rig;
 mod ruins;
