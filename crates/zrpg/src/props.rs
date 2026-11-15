@@ -1029,6 +1029,9 @@ struct Planner<'a> {
     /// asked: part after part tries the same anchors, and the answer
     /// hangs only on the floor.
     clears: RefCell<HashMap<[u32; 8], bool>>,
+    /// The lines along which the candle flames on the walls are seen from
+    /// your way ([`flame_lines`]): nothing stands across them.
+    flames: Vec<(Vec3, Vec3)>,
 }
 
 /// A prop that could be placed.
@@ -1094,7 +1097,9 @@ pub fn plan(
         vignette_tier: 0,
         under: Cell::new(None),
         clears: RefCell::new(HashMap::new()),
+        flames: Vec::new(),
     };
+    planner.flames = flame_lines(map, rig, bays, &planner.looks);
     planner.signature();
     planner.vignette();
     planner.rows();
@@ -1321,6 +1326,7 @@ impl Planner<'_> {
         if let Some(&known) = self.clears.borrow().get(&key) {
             return known;
         }
+        let hang = y.1 >= level::WALL_HEIGHT - 1e-3;
         let clear = upright_clear(
             self.map,
             &self.solids,
@@ -1332,10 +1338,11 @@ impl Planner<'_> {
                 home,
                 swing,
                 vertex,
-                hang: y.1 >= level::WALL_HEIGHT - 1e-3,
+                hang,
             },
         )
-        .is_ok();
+        .is_ok()
+            && (hang || !hides_a_flame(&self.flames, c, w * 0.5, y.1));
         self.clears.borrow_mut().insert(key, clear);
         clear
     }
@@ -3528,6 +3535,90 @@ pub fn near_fixture(map: &Map, rig: &[Fixture], p: Vec2, within: f32, flames: bo
     })
 }
 
+/// The lines along which the candle flames on a floor's walls (candles in
+/// a sconce, on a ledge, on a candelabrum's arms, the rig's or a votive's
+/// with no light of its own: `Bays::votives`) are seen from your way: from
+/// the eye in each of `looks` ([`looks`]) to each flame in its frame,
+/// within [`SEES_FAR`], whose cell it sees. (A torch's flame is tall and is
+/// seen over or round what stands before it; a candle's is a few pixels,
+/// and a piece before it puts it out.)
+pub fn flame_lines(
+    map: &Map,
+    rig: &[Fixture],
+    bays: &Bays,
+    looks: &[(GridPos, Facing)],
+) -> Vec<(Vec3, Vec3)> {
+    let lit = rig.iter().filter_map(|f| {
+        let candles = matches!(
+            f.kind,
+            rig::Kind::Candles | rig::Kind::CandleLedge | rig::Kind::Candelabrum
+        );
+        (candles && matches!(f.mount, Mount::Wall(_))).then(|| (f.cell, f.anchor()))
+    });
+    let votives = bays.votives.iter().map(|&(cell, wall)| {
+        let flame = rig::wicks(cell, wall)[1] + Vec3::Y * rig::at::FLAME_BASE;
+        (cell, flame)
+    });
+    let flames: Vec<(GridPos, Vec3)> = lit.chain(votives).collect();
+    let mut out = Vec::new();
+    for &(cell, facing) in looks {
+        let eye = mid(cell) - dir2(facing) * EYE_BACK;
+        for &(at, flame) in &flames {
+            let ahead = (flat(flame) - eye).dot(dir2(facing));
+            let line = (up(eye, EYE_HEIGHT), flame);
+            if ahead > 0.0
+                && ahead <= SEES_FAR
+                && bearing(eye, facing, flat(flame)).abs() <= HALF_FRAME
+                && map.in_sight(cell, at)
+                && !out.contains(&line)
+            {
+                out.push(line);
+            }
+        }
+    }
+    out
+}
+
+/// Whether an upright piece standing at `c`, `half` either side of it and
+/// `top` tall, stands between a candle flame on a wall and your way: some
+/// line of `lines` ([`flame_lines`]) passes within `half` of `c` lower
+/// than `top`. A short piece may stand under a light, below those lines;
+/// nothing stands before one (in the haunted halls a torn chair a cell and
+/// a half ahead hid a lit candelabrum on the far wall, in the first view of
+/// the floor).
+pub fn hides_a_flame(lines: &[(Vec3, Vec3)], c: Vec2, half: f32, top: f32) -> bool {
+    lines
+        .iter()
+        .any(|&(eye, flame)| blocks_line(eye, flame, c, half, top))
+}
+
+/// Whether an upright of radius `half` about `c`, from the floor to `top`,
+/// stands across the line from `from` to `to`: some point of the line in
+/// its footprint (short of `to` itself) is lower than its top.
+fn blocks_line(from: Vec3, to: Vec3, c: Vec2, half: f32, top: f32) -> bool {
+    let (a, b) = (flat(from), flat(to));
+    let d = b - a;
+    let len2 = d.length_squared();
+    if len2 < 1e-6 {
+        return false;
+    }
+    // Where the line runs within `half` of `c`: t0..t1 along it.
+    let t = (c - a).dot(d) / len2;
+    let off = (a + d * t).distance(c);
+    if off >= half {
+        return false;
+    }
+    let spread = (half * half - off * off).sqrt() / len2.sqrt();
+    let (t0, t1) = ((t - spread).max(0.0), (t + spread).min(1.0));
+    if t0 >= t1 {
+        return false;
+    }
+    // The line's height is linear in t: its lowest over the span is at an
+    // end of it.
+    let y = |t: f32| from.y + (to.y - from.y) * t;
+    y(t0).min(y(t1)) < top
+}
+
 /// How far a shadow thrown across the floor from `at`, away from a light
 /// at `light`, runs before a wall stops it: at most [`SHADOW_MOST`].
 pub fn shadow_reach(map: &Map, at: Vec2, light: Vec3) -> f32 {
@@ -4048,6 +4139,67 @@ mod tests {
         let props = plan_floor(&floor, seed).expect("a stage floor");
         assert!(!props.pieces.is_empty(), "{}", props.census());
         assert!(!props.pieces.iter().any(Piece::hangs), "{}", props.census());
+    }
+
+    #[test]
+    fn nothing_stands_before_a_flame() {
+        // What stands keeps off the lines along which the candle flames on
+        // the walls are seen from your way: a short piece may stand under a
+        // sconce, never in front of one.
+        let standing = |p: &&Piece| p.upright() && !p.hangs() && !on_wall(p.spot);
+        let check = |name: &str, floor: &Floor, rig: &[Fixture], bays: &Bays, props: &Props| {
+            let lines = flame_lines(&floor.map, rig, bays, &looks(floor, &path(floor)));
+            let pieces: Vec<&Piece> = props.pieces.iter().filter(standing).collect();
+            for p in &pieces {
+                assert!(
+                    !hides_a_flame(&lines, p.at(), p.size.x * 0.5, p.size.y),
+                    "{name}: {p:?} stands before a flame"
+                );
+            }
+            (pieces.len(), lines.len())
+        };
+        let (mut stood, mut lines) = (0, 0);
+        for case in cases() {
+            let (s, l) = check(&case.name, &case.floor, &case.rig, &case.bays, &case.props);
+            stood += s;
+            lines += l;
+        }
+        assert!(
+            stood >= 1200 && lines >= 2000,
+            "{stood} standing, {lines} lines"
+        );
+        // The haunted halls' start on run 11 (the lookbook's): the torn
+        // chair, a cell and a half ahead, stood before a lit candelabrum on
+        // the far wall.
+        let (floor, seed) = lookbook_floor(11, 1, 4);
+        assert_eq!(floor.stage.expect("a stage").theme, Theme::Haunted);
+        let rig = rig::plan(&floor, seed, Theme::Haunted);
+        let bays = depth::plan(&floor, seed, Theme::Haunted, &rig);
+        let props = plan_floor(&floor, seed).expect("a stage floor");
+        check("haunted run 11", &floor, &rig, &bays, &props);
+        // And the rule bites: a piece as tall as the chair, a cell out
+        // before a candelabrum on its wall, hides it from the cells that
+        // face it; one under the flame's line does not.
+        let (f, wall) = rig
+            .iter()
+            .find_map(|f| match f.mount {
+                Mount::Wall(wall) if f.kind == rig::Kind::Candelabrum => Some((f, wall)),
+                _ => None,
+            })
+            .expect("the halls hang a candelabrum");
+        let out = -dir2(wall);
+        let before = flat(f.anchor()) + out * 1.2;
+        let lines: Vec<(Vec3, Vec3)> = (1..4)
+            .scan(f.cell, |c, _| {
+                *c = *c + wall.back();
+                Some(*c)
+            })
+            .take_while(|&c| floor.map.is_walkable(c))
+            .flat_map(|c| flame_lines(&floor.map, &rig, &bays, &[(c, wall)]))
+            .collect();
+        assert!(!lines.is_empty());
+        assert!(hides_a_flame(&lines, before, 0.17, 0.65));
+        assert!(!hides_a_flame(&lines, before, 0.17, 0.2));
     }
 
     #[test]
