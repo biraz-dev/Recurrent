@@ -4,7 +4,7 @@
 
 ZRPG is an open-source, minimalist, first-person dungeon crawler roguelike in
 the spirit of Dungeon Hack, Lands of Lore, Eye of the Beholder and Anvil of
-Dawn: grid movement, 90° turns, real-time combat, and endless seeded floors.
+Dawn: grid movement, 90° turns, real-time combat, and an endless seeded labyrinth.
 Pick it up, play a floor, put it down.
 
 ![A zombie shambles down a sandstone corridor (seed 7)](docs/screenshot.png)
@@ -111,8 +111,8 @@ full health: it would be wasted, so it stays in the bag).
 
 Walk over a pool to take everything in it (up to nine potions). Your
 purse shows beside your level and your potions on the belt above it, with
-the key that uses them. Loot left behind stays behind when you take the
-stairs. Auto mode picks up nearby loot it has room for and uses items when
+the key that uses them. Loot left behind stays behind when you pass through
+an arch. Auto mode picks up nearby loot it has room for and uses items when
 they help.
 
 ## Spells
@@ -201,7 +201,8 @@ the mindglass sanctum and more) chained through ordinary doorways.
   dream alike and none repeats until a run has seen them all.
 
 One is hand-laid from a single kit: the **Mindglass Sanctum**, dark violet
-stone and crystal, where an astral ring stands over the way down.
+stone and crystal, where an astral ring at the end of its long hall is the
+way on.
 
 The dungeon's six stages wear kits too, one each, so a single glance tells
 you where you are (`tools/make_stage_kits.py`):
@@ -216,9 +217,9 @@ you where you are (`tools/make_stage_kits.py`):
 | FallenKeep | armory | slate ashlar, crazy-paved flags, an oak-and-iron ceiling, gunmetal panels |
 
 Carved panels hang only on a whole stretch of wall, never where a torch
-might, and some open floors carry a panel set into them; the stairs open
-under an arch built from each kit's wall and structure, and the trims are
-cut from a band of the kit that wraps without a seam.
+might, and some open floors carry a panel set into them; every area's way
+on is an arch cut from the place's own wall and built of its own members,
+and the trims are cut from a band of the kit that wraps without a seam.
 
 Every piece takes the light, hue and value of what it sits on, as the
 pieces of the fallen keep's corridors do: no panel, trim, arch or glow
@@ -255,13 +256,13 @@ no more than 45k triangles. `cargo run -p zrpg --example visit -- --depth 2
 --dream N` starts a run in dream N (0 is the sanctum). Runs saved before
 the dreams keep their floor numbers.
 
-## The ruins and what lives below
+## The ruins and what lives beyond
 
 A run starts in sunlit sandstone ruins: a roofed corridor, an open junction,
 a bridge over a pool (or wade through the pool's southern half), and a statue
-chamber where a stair at the statue's feet leads down. Two smouldering undead
-keep watch. Below, every floor is generated, and each brings creatures from a
-growing cast: zombie and skeleton warrior from floor 2, mummy and undead
+chamber where a gate at the statue's feet leads on. Two smouldering undead
+keep watch. Beyond it, every area is generated, and each brings creatures
+from a growing cast: zombie and skeleton warrior from floor 2, mummy and undead
 from 3, ember skeleton and wraith from 4, skeleton knight, inner demon and
 royal mummy from 5, demon knight from 6. Each kind has its own health, pace
 and blows.
@@ -283,11 +284,11 @@ frame by frame (`--shots DIR` saves them).
 
 ## Stages, levels and abilities
 
-**Stages.** Below the ruins, every four floors is a new stage: the Crypt, the
+**Stages.** Beyond the ruins, every four areas is a new stage: the Crypt, the
 Catacombs, the Tombs, the Ember Deep, the Haunted Halls or the Fallen Keep.
 Each run shuffles their order. Each stage has its own inhabitants, haze,
-torchlight and wall dressing, and is announced as you arrive. Floors grow
-larger and busier the deeper you go.
+torchlight and wall dressing, and is announced as you arrive. Areas grow
+larger and busier the further you go.
 
 **Levels.** Kills give XP (more for tougher creatures and deeper floors), up
 to level 36. The bar under Chi fills towards the next level.
@@ -309,19 +310,34 @@ waiting level-ups included. Death ends the run and its save: everything
 starts again from level 1. Runs with a chosen seed or a script don't save
 unless `ZRPG_SAVE_DIR` names a folder for them.
 
-## Going deeper
+## The way on
 
-Every floor has one staircase, as far from the start as the floor allows,
-marked by an archway over steps leading down. Walk onto it to descend; there
-is no button to press. Each new floor heals 5 Health. Floors never run out,
-and a seed always produces the same sequence of floors.
+There is no going down: the labyrinth goes on, on the level, one area after
+another. Every area ends in an arch at the back of a short pocket, as far
+from where you came in as the area allows, picked for the longest straight
+approach. It is built from the place's own wall and members (`ways.rs`),
+lit in the colour of where it leads, and through it you glimpse the next
+place's stone and its light.
+
+Walk into the arch to go through: a step into its cell toward it carries
+you on in, as does pressing forward while standing in it facing it; backing,
+strafing or turning in never does, and once you have started through, a
+blow wound up beside you misses. The picture dithers away into one flat
+colour, the next place's, and the next area dithers in out of it: briskly
+within a place, with a beat and a slower glide into a new one. You arrive
+in a niche, the arch you came through sealed at your back, the old place's
+light lingering on it a moment. Coming into a new place (a stage's first
+area, or a dream) its name rises as the colour clears; within a place only
+the colour tells you. Each arch you pass through heals 5 Health. The
+labyrinth never runs out, and a seed always gives the same areas.
 
 ## Sound
 
 Every sound is synthesized in code, from oscillators, noise and filters
 (`crates/zrpg/src/synth.rs`); no audio files ship with the game. Footsteps on
 stone, the sword's whoosh and its impact on bone, a tired breath when you're
-out of Chi, footsteps echoing down the stairs, and torches that crackle.
+out of Chi, two steps into an arch's passage with a rush of air through it
+(and every arch breathing where it stands), and torches that crackle.
 Zombie sounds come from where the zombie is (panned, fading with distance): a
 hiss when one notices you, a shuffle as it comes, and a rasping groan for
 exactly as long as its wind-up, so you can dodge by ear.
@@ -347,14 +363,15 @@ little, with no period). What comes now and then is played at random
 moments, in varied takes, pitch and loudness, from somewhere around you, far
 ones duller: never more than two at once, never the same take twice
 running, so nothing repeats on a beat. The beds are quiet, 11 dB or more
-under a footstep. Taking the stairs cross-fades one place's bed into the
+under a footstep. Passing through an arch cross-fades one place's bed into the
 next over a second and a half; a pause stops the bed and resuming brings it
 back; M mutes it with everything else. On the web it starts, from silence,
 with the first key or tap, as all sound does there.
 
 The effects are synthesized at startup. A bed is synthesized when its place
 is entered (10 to 50 ms on a desktop, 20 to 110 ms in a browser, while the
-screen is dark on the stairs) and let go once the next has taken over, so
+picture is one flat colour in the arch) and let go once the next has taken
+over, so
 only one is held: 26 to 65 seconds of sound, 2.3 to 5.7 MB as 32-bit
 samples.
 
@@ -366,7 +383,7 @@ and so on, in stereo), each bed's loop and each of its one-shots.
 
 Press P (gamepad: Y) and the game plays for you: it hunts awake enemies
 while healthy, staggers wind-ups and backs out of blows it can't stop, and
-heads for the stairs when hurt. It picks itself up after dying. Press any key
+heads for the way on when hurt, turning to face its arch and walking in. It picks itself up after dying. Press any key
 that plays (a move, an attack, a spell, the bow or a potion) to take over
 again; press P to hand back. The bot lives in
 `zrpg_core::auto` and only issues the same commands a player can.
@@ -427,7 +444,7 @@ Art is made from the references in `art/` (see [art/README.md](art/README.md)):
 - `make_textures.py` samples colour ramps from the environment reference's
   texture palette and generates seamless 64×64 tiles from them: sandstone
   walls (plain, mossy, cracked, carved), diamond floor tiles, ceiling slabs,
-  dressed stone for trim, steps, the stairs archway, vine and fern cutouts,
+  dressed stone for trim and sills, vine and fern cutouts,
   and wall torches. Each
   texture comes with a height field, from which it derives a **normal map**
   and an **ORM map** (ambient occlusion + roughness): matte sandstone, worn
@@ -508,7 +525,7 @@ first-person sword from the asset kits.
 - [x] Keyboard and gamepad
 - [x] Billboard enemy that approaches and attacks
 - [x] Player attack, Health and Energy (now Chi) HUD
-- [x] Stairs to the next floor
+- [x] An arch on to the next area
 - [x] Death and instant restart
 
 ## License

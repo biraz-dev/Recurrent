@@ -15,7 +15,7 @@ use bevy::audio::{
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use zrpg_core::archery::Missile;
-use zrpg_core::{Blow, EnemyKind, Event, Floor, Gear, GridPos, Met, Place, Spell, Theme, Tile};
+use zrpg_core::{Blow, EnemyKind, Event, Floor, Gear, GridPos, Met, Place, Spell, Theme};
 
 use crate::input::{Action, Actions};
 use crate::level::cell_center;
@@ -42,7 +42,9 @@ mod mix {
     pub const CRUMBLE: f32 = 0.8;
     pub const DEATH: f32 = 0.8;
     pub const BREATH: f32 = 0.35;
-    pub const STAIRS: f32 = 0.5;
+    pub const THROUGH: f32 = 0.45;
+    pub const DRAUGHT: f32 = 0.25;
+    pub const ARCH_AIR: f32 = 0.12;
     pub const CRACKLE: f32 = 0.3;
     pub const LEVEL_UP: f32 = 0.6;
     pub const PERK: f32 = 0.5;
@@ -162,7 +164,9 @@ impl Plugin for SoundPlugin {
                 (
                     (toggle_mute, play_beds).chain(),
                     play_event_sounds,
+                    play_crossing,
                     crackle_torches,
+                    voice_arches,
                 )
                     .in_set(Frame::Present),
             );
@@ -187,7 +191,9 @@ struct Sounds {
     crumble: Handle<AudioSource>,
     death: Handle<AudioSource>,
     breath: Handle<AudioSource>,
-    stairs: Handle<AudioSource>,
+    through: Handle<AudioSource>,
+    draught: Handle<AudioSource>,
+    arch_air: Handle<AudioSource>,
     crackle: Handle<AudioSource>,
     level_up: Handle<AudioSource>,
     perk: Handle<AudioSource>,
@@ -241,7 +247,9 @@ fn synthesize(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) 
         crumble: add(synth::crumble(11)),
         death: add(synth::death(12)),
         breath: add(synth::breath(13)),
-        stairs: add(synth::stairs(14)),
+        through: add(synth::through(14)),
+        draught: add(synth::draught(15)),
+        arch_air: add(synth::arch_air(17)),
         crackle: add(synth::crackle(16)),
         level_up: add(synth::level_up(17)),
         perk: add(synth::perk(18)),
@@ -379,9 +387,6 @@ fn play_event_sounds(
             play(&mut commands, sound, gain, speed, at, muted)
         };
         match *event {
-            Event::Moved { to, .. } if run.floor.map.get(to) == Tile::StairsDown => {
-                sfx(&sounds.stairs, mix::STAIRS, None)
-            }
             Event::Moved { .. } => {
                 let step = &sounds.steps[*count as usize % sounds.steps.len()];
                 sfx(step, mix::STEP, None)
@@ -520,6 +525,66 @@ fn fist_hurts(events: &[Event]) -> Vec<bool> {
     out
 }
 
+/// Going through an arch: two steps into its passage, and the draught
+/// through it, pitched by the place it leads to.
+fn play_crossing(
+    mut commands: Commands,
+    mut crossings: MessageReader<crate::arch::CrossingBegan>,
+    sounds: Res<Sounds>,
+    muted: Res<Muted>,
+) {
+    use zrpg_core::{Place, Theme};
+    for c in crossings.read() {
+        let speed = match (c.next.place, c.next.theme) {
+            (Place::Dream(_), _) => 1.2,
+            (_, Some(Theme::EmberDeep)) => 0.8,
+            (_, Some(Theme::FallenKeep)) => 0.9,
+            (_, Some(Theme::Catacombs)) => 0.95,
+            (_, Some(Theme::Crypt)) => 1.05,
+            (_, Some(Theme::Haunted)) => 1.12,
+            _ => 1.0,
+        };
+        play(
+            &mut commands,
+            &sounds.through,
+            mix::THROUGH,
+            1.0,
+            None,
+            muted.0,
+        );
+        play(
+            &mut commands,
+            &sounds.draught,
+            mix::DRAUGHT,
+            speed,
+            None,
+            muted.0,
+        );
+    }
+}
+
+/// Every arch breathes where it stands: air over a low tone, from its
+/// opening.
+fn voice_arches(
+    mut commands: Commands,
+    arches: Query<Entity, Added<crate::arch::ArchAir>>,
+    sounds: Res<Sounds>,
+    muted: Res<Muted>,
+) {
+    for arch in &arches {
+        let mut settings = PlaybackSettings {
+            mode: PlaybackMode::Loop,
+            volume: Volume::Linear(mix::ARCH_AIR),
+            ..PlaybackSettings::LOOP
+        }
+        .with_spatial(true);
+        settings.muted = muted.0;
+        commands
+            .entity(arch)
+            .insert((AudioPlayer::new(sounds.arch_air.clone()), settings));
+    }
+}
+
 /// Every new fire (a torch, a brazier, a pair of candles) gets its own
 /// crackle, started at a different point in the loop so neighbouring fires
 /// don't crackle in unison. Ghost lights and lantern flames are quiet.
@@ -578,8 +643,8 @@ fn toggle_mute(
 // entered and let go when the next is, so only one is held (and, while two
 // cross, what of the last is still sounding).
 
-/// Seconds to cross from one place's bed to the next. (The screen fades to
-/// black and back over the stairs meanwhile.)
+/// Seconds to cross from one place's bed to the next. (The screen dithers
+/// through the next place's colour and back meanwhile, under its name.)
 const CROSSFADE: f32 = 1.5;
 /// Seconds for the beds to fall silent on a pause, or to duck under a screen
 /// that holds the world, and to come back.

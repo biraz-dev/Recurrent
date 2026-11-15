@@ -44,9 +44,20 @@
 //! each stage, how its pieces sit in what holds them: one of its carved
 //! panels face on from a cell or two off (one with a torch or candles
 //! beside it on its wall first) and from three (`panel`, `panel-far`), and a
-//! panel set into its floor from the cell before it (`inset`). After them,
-//! for each stage, what a kill leaves (a pool of gold with a potion in it)
-//! a cell ahead on its longest corridor (`loot`).
+//! panel set into its floor from the cell before it (`inset`).
+//!
+//! After those, the arches (`arch` and `arrival` in each name): each
+//! stage's way on from as far down its line as four cells and from in its
+//! cell, the sealed arch you arrive through (from the cell before it,
+//! looking back), and its grand arch into a dream (its fourth floor's, from
+//! the cell before it); then the ruins' gate and the sanctum's ring from in
+//! their cells, and where you arrive in the sanctum and the dreams; and for
+//! each stage the walk through its arch held half way (`crossing`), and the
+//! beat as you arrive, from the niche looking out, as the field clears
+//! (`arrival-beat`). Every view's arch leads where its floor's really does
+//! in the lookbook's run. Last of all, for each stage, what a kill leaves (a
+//! pool of gold with a potion in it) a cell ahead on its longest corridor
+//! (`loot`).
 //!
 //! `--only a,b` visits just the views whose names contain one of those
 //! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
@@ -70,6 +81,11 @@ use zrpg_core::{
 /// Seconds per view, and when in it to take the picture (after the fade in).
 const STAY: f32 = 3.0;
 const SHOT_AT: f32 = 2.4;
+/// A crossing view's walk held this far through its glide and dither; an
+/// arrival's beat taken this soon (as the field clears, the afterglow of
+/// where you came from at two thirds).
+const CROSSING_HELD: f32 = 0.5;
+const BEAT_AT: f32 = 0.42;
 /// When a view's residents begin a wind-up, how far through it they are
 /// held (the third of an attack's frames, where every kind's raised blow
 /// stands tallest), and how long before the picture a blow lands on them.
@@ -105,6 +121,15 @@ struct View {
     fists: Option<Fists>,
     /// A kill's leavings lying here: a pool of gold with a potion in it.
     loot: Option<GridPos>,
+    /// The floor of the lookbook's run its arch leads to (its own floor's
+    /// next), so its glimpse and light show where it really goes.
+    leads_to: Option<u32>,
+    /// The walk through its arch held this far through (a crossing view).
+    crossing: Option<f32>,
+    /// Come into through an arch (its afterglow lingers), and its picture
+    /// taken this many seconds in instead (an arrival's beat).
+    came_through: bool,
+    shot_at: f32,
 }
 
 /// The gauntlets in hand: as lightning fists (the psionic state) or not,
@@ -145,6 +170,10 @@ impl View {
             pose: Pose::Still,
             fists: None,
             loot: None,
+            leads_to: None,
+            crossing: None,
+            came_through: false,
+            shot_at: SHOT_AT,
         }
     }
 }
@@ -234,7 +263,7 @@ fn longest(map: &Map, p: GridPos) -> Facing {
 }
 
 /// The walkable cell with the most walkable cells around it, never the
-/// stairs: standing on them takes them, down to another floor.
+/// way on (kept as it always was, so every view keeps its place).
 fn most_open(map: &Map) -> GridPos {
     let open = |p: GridPos| {
         let mut n = 0;
@@ -274,7 +303,7 @@ fn facing_a_vent(name: &str, seed: u64, view: usize, floor: &Floor) -> Option<Vi
     })
 }
 
-/// The way down of `floor`, from the cell before it.
+/// The way on of `floor` (its arch), from the cell before it.
 fn facing_the_stairs(name: &str, floor: &Floor) -> View {
     View::new(
         format!("{name}-stairs"),
@@ -516,6 +545,101 @@ fn views(seed: u64) -> Vec<View> {
         let view = out.len();
         out.extend(over_an_inset(name, seed, view, floor));
     }
+    // The arches: each stage's way on from far down its line, from in its
+    // cell, the sealed arch you arrive through, and a stage's grand arch
+    // into a dream (its fourth floor's); the ruins' gate, the sanctum's
+    // ring, and where you arrive in the dreams.
+    for (stage, (name, _, floor)) in stages.iter().enumerate() {
+        let map = &floor.map;
+        let mouth = floor.stairs + floor.stairs_dir.back();
+        let mut far = mouth;
+        for _ in 0..4 {
+            if !map.can_step(far, floor.stairs_dir.back()) {
+                break;
+            }
+            far = far + floor.stairs_dir.back();
+        }
+        out.push(View::new(
+            format!("{name}-arch-far"),
+            floor.clone(),
+            far,
+            floor.stairs_dir,
+        ));
+        out.push(View::new(
+            format!("{name}-arch-near"),
+            floor.clone(),
+            floor.stairs,
+            floor.stairs_dir,
+        ));
+        out.push(View::new(
+            format!("{name}-arrival"),
+            floor.clone(),
+            floor.start + floor.start_facing,
+            floor.start_facing.back(),
+        ));
+        if let Some(fourth) = stage_floor(stage as u32, 3) {
+            out.push(View::new(
+                format!("{name}-arch-grand"),
+                fourth.clone(),
+                fourth.stairs + fourth.stairs_dir.back(),
+                fourth.stairs_dir,
+            ));
+        }
+    }
+    let ruins = zrpg_core::ruins::floor();
+    out.push(View::new(
+        "ruins-arch-near",
+        ruins.clone(),
+        ruins.stairs,
+        ruins.stairs_dir,
+    ));
+    let sanctum = zrpg_core::dream::sanctum();
+    out.push(View::new(
+        "sanctum-arch-near",
+        sanctum.clone(),
+        sanctum.stairs,
+        sanctum.stairs_dir,
+    ));
+    out.push(View::new(
+        "sanctum-arrival",
+        sanctum.clone(),
+        sanctum.start + sanctum.start_facing,
+        sanctum.start_facing.back(),
+    ));
+    for id in DREAMS {
+        let dream = zrpg_core::dream::floor(id);
+        out.push(View::new(
+            format!("dream{id:02}-arrival"),
+            dream.clone(),
+            dream.start + dream.start_facing,
+            dream.start_facing.back(),
+        ));
+    }
+    // Then, for each stage, the walk through its arch, held half way (the
+    // eye part way in, the picture half dithered into where it leads), and
+    // the beat as you arrive: from the niche, looking out, as the field
+    // clears and the afterglow of where you came from lingers behind you.
+    for (name, _, floor) in &stages {
+        out.push(View {
+            crossing: Some(CROSSING_HELD),
+            ..View::new(
+                format!("{name}-crossing"),
+                floor.clone(),
+                floor.stairs,
+                floor.stairs_dir,
+            )
+        });
+        out.push(View {
+            came_through: true,
+            shot_at: BEAT_AT,
+            ..View::new(
+                format!("{name}-arrival-beat"),
+                floor.clone(),
+                floor.start,
+                floor.start_facing,
+            )
+        });
+    }
     // What a kill leaves, on each stage's longest corridor (dressed as its
     // walk is): a pool of gold with a potion standing in it, a cell ahead
     // of the walk's second step, where a creature struck down falls.
@@ -535,7 +659,21 @@ fn views(seed: u64) -> Vec<View> {
             }
         }
     }
+    // Where each view's arch leads: the floor after the view's own, in the
+    // lookbook's run (each view is shown as floor 1000 and more).
+    for view in &mut out {
+        view.leads_to = real_depth(seed, &view.floor).map(|d| d + 1);
+    }
     out
+}
+
+/// Which floor of run `seed` `floor` is, if it is one of its first 120.
+fn real_depth(seed: u64, floor: &Floor) -> Option<u32> {
+    let params = GenParams::default();
+    (1..120).find(|&d| {
+        let f = Floor::for_depth(seed, d, &params);
+        f.place == floor.place && f.start == floor.start && f.stairs == floor.stairs
+    })
 }
 
 /// Where `floor` (dressed as view `view` is) hangs candle rings: one of
@@ -973,11 +1111,15 @@ fn lived_in(name: &str, open_view: usize, floor: &Floor) -> View {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn show(
     mut commands: Commands,
     time: Res<Time>,
     mut book: ResMut<Book>,
     mut run: ResMut<Run>,
+    mut leads: ResMut<zrpg::arch::ArchLeadsTo>,
+    mut held: ResMut<zrpg::arch::HeldCrossing>,
+    mut arrived: ResMut<zrpg::arch::Arrived>,
     mut events: MessageWriter<GameEvent>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -1005,6 +1147,11 @@ fn show(
             None => seed,
         };
         run.floor = view.floor.clone();
+        // Its arch leads where the floor's really does, set with the floor.
+        leads.0 = view.leads_to.map(|n| (seed, n));
+        // A crossing held part way; an arrival come through an arch.
+        held.0 = view.crossing;
+        arrived.through = view.came_through.then_some((run.run_seed, run.depth));
         run.player.pos = view.at;
         run.player.facing = view.facing;
         info!("lookbook: {name} at {:?} facing {:?}", view.at, view.facing);
@@ -1106,7 +1253,8 @@ fn show(
         p.energy = p.max_energy * 0.6;
     }
     book.frames = if first { 0 } else { book.frames + 1 };
-    let shots = fists.map_or(Shots::At(SHOT_AT), |f| f.shots);
+    let shot_at = book.views[book.next].1.shot_at;
+    let shots = fists.map_or(Shots::At(shot_at), |f| f.shots);
     let shot = match shots {
         Shots::At(at) => crossed(at).then(|| format!("{number:02}-{name}")),
         Shots::Strip(from, to) => (clock >= from && clock <= to && book.frames.is_multiple_of(2))

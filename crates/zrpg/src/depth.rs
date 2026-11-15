@@ -40,7 +40,13 @@
 //!
 //! [`plan`] is pure, like the light rig's: the same floor, seed and stage
 //! always give the same bays. Its rolls use salts from 100 up, clear of the
-//! dressing's (below 60) and the rig's (60 to 89).
+//! dressing's (below 60) and the rig's (60 to 89): the bays 100 to 199, the
+//! props 200 to 259 (`props.rs`), the arches 300 to 319 (`ways.rs`).
+//!
+//! The way on and the niche you arrive in are left alone: no rib, pilaster,
+//! post, recess, panel or damp patch in them. Their arches are
+//! [`Bays::ways`], cut into their walls ([`Bays::hole`]) and built by
+//! `ways.rs`, in the stage's own form and member surface ([`way_style`]).
 //!
 //! Everything stays out of the lane you walk down. Ribs hang no lower than
 //! [`CLEAR_LANE`] over the lane and [`CLEAR_MIDDLE`] over its middle, close
@@ -184,6 +190,99 @@ impl Surface {
     }
 }
 
+/// The form a place's arches take: its ribs' (see [`way_style`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WayForm {
+    Round,
+    Pointed,
+    Lintel,
+    Rough,
+    Jagged,
+    Timber,
+}
+
+/// How a place builds its arches: in its ribs' form, its members' surface,
+/// standing as proud of the wall as its pilasters, with capitals if theirs
+/// have them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct WayStyle {
+    pub form: WayForm,
+    pub surface: Surface,
+    pub proud: f32,
+    pub capital: bool,
+}
+
+/// How the arches of a stage (or, with none, the original dungeon) are
+/// built: read from its style, so a place that changes its ribs changes its
+/// arches with them.
+pub(crate) fn way_style(theme: Option<Theme>) -> WayStyle {
+    let Some(theme) = theme else {
+        return WayStyle {
+            form: WayForm::Round,
+            surface: Surface::Wall,
+            proud: 0.08,
+            capital: true,
+        };
+    };
+    let s = style(theme);
+    WayStyle {
+        form: match s.form {
+            Form::Round => WayForm::Round,
+            Form::Pointed => WayForm::Pointed,
+            Form::Lintel => WayForm::Lintel,
+            Form::Rough => WayForm::Rough,
+            Form::Jagged => WayForm::Jagged,
+            Form::Timber => WayForm::Timber,
+        },
+        surface: s.surface,
+        proud: s.proud[0].max(s.proud[1]).clamp(0.06, 0.1),
+        capital: s.capital,
+    }
+}
+
+/// An arch: the way on's, or the sealed one you arrive through, on the
+/// wall of `cell` toward `dir`. A way on that `standing` stands free (no
+/// rock to cut into); a stage's into a dream is `grand` (set by the level,
+/// which knows where it leads).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Way {
+    pub cell: GridPos,
+    pub dir: Facing,
+    pub exit: bool,
+    pub standing: bool,
+    pub grand: bool,
+}
+
+/// The arches of a floor: its way on, and the sealed arch behind its start.
+pub fn ways_of(floor: &Floor) -> Vec<Way> {
+    let mut ways = vec![Way {
+        cell: floor.stairs,
+        dir: floor.stairs_dir,
+        exit: true,
+        standing: floor.way_on_stands_free(),
+        grand: false,
+    }];
+    if let Some(dir) = floor.arrival_arch() {
+        ways.push(Way {
+            cell: floor.start,
+            dir,
+            exit: false,
+            standing: false,
+            grand: false,
+        });
+    }
+    ways
+}
+
+/// The niche you arrive in, when you do (a cell with one way out).
+fn niche(floor: &Floor) -> Option<GridPos> {
+    let open = Facing::ALL
+        .into_iter()
+        .filter(|&d| floor.map.is_walkable(floor.start + d))
+        .count();
+    (open == 1 && floor.arrival_arch().is_some()).then_some(floor.start)
+}
+
 /// The form a stage's ribs take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Form {
@@ -321,6 +420,9 @@ pub(crate) struct Hole {
     pub sill: f32,
     pub head: f32,
     pub contact: bool,
+    /// An arch's: the wall darkens toward its round head (springing this
+    /// high, as wide as the hole) rather than toward the hole's corners.
+    pub arch: Option<f32>,
 }
 
 /// What shows at the back of a recess.
@@ -923,6 +1025,8 @@ pub struct Bays {
     pub panels: Vec<Recess>,
     /// The cells with a damp patch on their floor.
     pub damp: Vec<GridPos>,
+    /// The arches: the way on's and the one you arrive through.
+    pub ways: Vec<Way>,
     /// The walls a candelabrum burns on with no light of its own (the
     /// haunted halls'): the wall of a cell toward a side, its candelabrum
     /// in the middle (`rig::wicks`), the stone round it baked with its
@@ -1245,12 +1349,17 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
     let map = &floor.map;
     let style = style(theme);
     let stairs = floor.stairs;
-    let open = |p: GridPos| map.is_walkable(p) && p != stairs;
+    let niche = niche(floor);
+    let open = |p: GridPos| map.is_walkable(p) && p != stairs && Some(p) != niche;
     let rock = |p: GridPos| !map.is_walkable(p);
     let mut bays = Bays {
         theme: Some(theme),
+        ways: ways_of(floor),
         ..default()
     };
+    // Nothing is set into an arch's wall.
+    let ways = bays.ways.clone();
+    let arched = |p: GridPos, dir: Facing| ways.iter().any(|w| w.cell == p && w.dir == dir);
 
     // Corridors: a cell is part of a lane along an axis when rock stands on
     // both its sides. Each straight run of them gets a frame at every open
@@ -1403,7 +1512,10 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
                 break;
             }
         }
-        for &p in room.iter().filter(|&&p| p != stairs) {
+        // (None where you arrive: the arch at its back needs the whole
+        // face, niche or not.)
+        let arrived = floor.arrival_arch().map(|_| floor.start);
+        for &p in room.iter().filter(|&&p| p != stairs && Some(p) != arrived) {
             for dir in Facing::ALL {
                 let taken = rig
                     .iter()
@@ -1435,6 +1547,7 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
         .flat_map(|p| Facing::ALL.into_iter().map(move |dir| (p, dir)))
         .filter(|&(p, dir)| {
             rock(p + dir)
+                && !arched(p, dir)
                 && level::mid_wall(map, p, dir)
                 && level::dress_face(map, p, dir, seed, &dressing).kind == 0
                 && !rig.iter().any(|f| f.cell == p)
@@ -1565,6 +1678,7 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
                 let plain = face.kind <= 1
                     || (face.panel && view(p, dir) >= RECESS_VIEW && reach(p, dir) >= 200);
                 rock(p + dir)
+                    && !arched(p, dir)
                     && plain
                     && bays.recess(p, dir).is_none()
                     && !held(p, dir)
@@ -1632,6 +1746,7 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
                     .iter()
                     .any(|f| f.cell == p && f.mount == Mount::Wall(dir));
                 if !rock(p + dir)
+                    || arched(p, dir)
                     || held
                     || bays.recess(p, dir).is_some()
                     || level::dress_face(map, p, dir, seed, &dressing).kind != 2
@@ -1696,8 +1811,11 @@ pub fn carved_faces(
 fn carved(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Vec<(GridPos, Facing)> {
     let (map, d) = (&floor.map, Dressing::for_theme(theme));
     let integrates = integrates(theme);
+    // Never in an arch's wall.
+    let ways = ways_of(floor);
     map.positions()
         .flat_map(|p| Facing::ALL.map(|dir| (p, dir)))
+        .filter(|&(p, dir)| !ways.iter().any(|w| w.cell == p && w.dir == dir))
         .filter(|&(p, dir)| {
             level::panel_at(map, p, dir, floor.stairs_dir, seed, &d, rig, integrates)
         })
@@ -1805,6 +1923,23 @@ impl Bays {
     /// The hole cut in the wall of `cell` toward `dir` for what is set into
     /// it: a recess, or a panel its stage sets in (`PanelForm::Recessed`).
     pub(crate) fn hole(&self, cell: GridPos, dir: Facing) -> Option<Hole> {
+        if let Some(way) = self.way(cell, dir) {
+            let style = way_style(self.theme);
+            let o = crate::ways::opening(&style, way.grand, 0, cell);
+            // Round, pointed, rough heads shade the wall toward their
+            // curve; a lintel's or a beam's toward its rectangle.
+            let curved = matches!(
+                style.form,
+                WayForm::Round | WayForm::Pointed | WayForm::Rough
+            );
+            return Some(Hole {
+                half: o.hole,
+                sill: 0.0,
+                head: o.top,
+                contact: true,
+                arch: curved.then_some(o.jamb_top),
+            });
+        }
         let recessed = self.theme.map(panel_form) == Some(PanelForm::Recessed);
         self.recess(cell, dir)
             .or_else(|| self.panel(cell, dir).filter(|_| recessed))
@@ -1813,7 +1948,13 @@ impl Bays {
                 sill: r.sill,
                 head: r.head,
                 contact: false,
+                arch: None,
             })
+    }
+
+    /// The arch on the wall of `cell` toward `dir`, if there is one.
+    pub fn way(&self, cell: GridPos, dir: Facing) -> Option<&Way> {
+        self.ways.iter().find(|w| w.cell == cell && w.dir == dir)
     }
 
     /// The box every rib, pilaster and post fills (a tapered one's, at its
@@ -2685,11 +2826,22 @@ impl WallBake<'_, '_> {
             .fold(f32::MAX, f32::min);
         let behind = 1.0 + (BEHIND_PILASTER - 1.0) * (1.0 - smoothstep(0.0, END_REACH, pilaster));
         // A member standing proud round a hole shades the wall beside it.
+        // (Nothing at the wall's own ends, so it meets its neighbours.)
+        let ends = smoothstep(0.0, 0.1, u.min(1.0 - u));
         let contact = self.hole.filter(|h| h.contact).map_or(1.0, |h| {
             let side = ((u - 0.5).abs() - h.half).max(0.0);
-            let above = (y - h.head).max(0.0);
-            let d = if y <= h.head { side } else { side.max(above) };
-            1.0 + (BEHIND_PILASTER - 1.0) * (1.0 - smoothstep(0.0, END_REACH, d))
+            let d = match h.arch {
+                // Round an arch's head: from its curve.
+                Some(spring) if y > spring => {
+                    (Vec2::new(u - 0.5, y - spring).length() - h.half).max(0.0)
+                }
+                Some(_) => side,
+                None => {
+                    let above = (y - h.head).max(0.0);
+                    if y <= h.head { side } else { side.max(above) }
+                }
+            };
+            1.0 + (BEHIND_PILASTER - 1.0) * (1.0 - smoothstep(0.0, END_REACH, d)) * ends
         });
         let [before, mine, after] = self.faces;
         let (a, b, k) = if u < 0.5 {
@@ -2910,7 +3062,8 @@ impl<'a> Shade<'a> {
                     | Kind::MoonGrate
                     | Kind::ColdWindow
                     | Kind::GhostLight
-                    | Kind::Crystal => return None,
+                    | Kind::Crystal
+                    | Kind::Arch => return None,
                 };
                 Some(Soot {
                     at,
@@ -3035,6 +3188,7 @@ impl<'a> Shade<'a> {
             sill: WINDOW_MIDDLE - WINDOW_HEIGHT * 0.5,
             head: WINDOW_MIDDLE + WINDOW_HEIGHT * 0.5,
             contact: false,
+            arch: None,
         })
     }
 
@@ -3813,18 +3967,31 @@ impl<'a> Shade<'a> {
     /// `tiles`: the face shows the stage's own wall, whose painting may
     /// cover more cells than one (a panel is always a cell's).
     pub fn wall(&self, into: &mut QuadBuilder, p: GridPos, dir: Facing, tiles: bool) {
-        let r = grid_dir(dir.right());
-        // Where along its painting this face lies: on by one for each cell
-        // to the right along the wall.
-        let du = if tiles {
-            Self::step(
-                p.x * r.x.round() as i32 + p.y * r.z.round() as i32,
-                self.style.paintings.wall,
-            )
-        } else {
-            0.0
-        };
+        let du = if tiles { self.face_du(p, dir) } else { 0.0 };
         self.build_wall(into, &self.wall_bake(p, dir), du);
+    }
+
+    /// Where along its painting the wall of `p` toward `dir` lies: on by
+    /// one for each cell to the right along the wall.
+    pub(crate) fn face_du(&self, p: GridPos, dir: Facing) -> f32 {
+        let r = grid_dir(dir.right());
+        Self::step(
+            p.x * r.x.round() as i32 + p.y * r.z.round() as i32,
+            self.style.paintings.wall,
+        )
+    }
+
+    /// The colour [`wall`](Self::wall) bakes at `u` across the face of `p`
+    /// toward `dir` and `y` up it (for what is built flush in it: an
+    /// arch's spandrels).
+    pub(crate) fn wall_color(&self, p: GridPos, dir: Facing, u: f32, y: f32) -> [f32; 4] {
+        let bake = self.wall_bake(p, dir);
+        let n = -grid_dir(dir);
+        let at = bake.left + bake.r * u + Vec3::Y * y;
+        (bake.light(u, y) * bake.stepped(u, y))
+            .min(Vec3::splat(BAKE_MOST))
+            .extend(1.0 + self.flame_light(at, n))
+            .to_array()
     }
 
     /// A carved panel laid over the whole wall of `p` toward `dir`
@@ -4263,6 +4430,7 @@ mod tests {
                 (lo.with_y(foot - 0.04), hi.with_y(head + 0.04))
             }
             Kind::GhostLight => around(Vec3::splat(0.1)),
+            Kind::Arch => around(Vec3::splat(0.05)),
             Kind::Crystal => {
                 let (lo, hi) = around(Vec3::splat(rig::at::SHELF_WIDTH * 0.5));
                 (lo.with_y(rig::at::SHELF_TOP - 0.04), hi)
@@ -4466,6 +4634,36 @@ mod tests {
                 case.name()
             );
             assert!(!case.bays.damp.contains(&stairs), "{}", case.name());
+            // And the sealed arch you arrive through, at the back of the
+            // niche: nothing stands before its face, and nothing is set
+            // into it.
+            let (start, back) = (case.floor.start, case.floor.start_facing.back());
+            let f = grid_dir(back);
+            let r = grid_dir(back.right());
+            let face = cell_center(start) + f * 0.5;
+            // As wide as the hole its frame needs (a pilaster in the
+            // niche's corner may flank it).
+            let o = crate::ways::opening(&way_style(Some(case.theme)), false, case.seed, start);
+            let w = o.hole - 0.02;
+            let corners = [face - r * w - f * 0.12, face + r * w + Vec3::Y * 0.85];
+            let before_it = (
+                corners[0].min(corners[1]).with_y(0.0),
+                corners[0].max(corners[1]),
+            );
+            for solid in case.bays.solids(case.seed) {
+                assert!(
+                    !overlap(&solid, &before_it),
+                    "{}: {solid:?} before the arch you arrive through",
+                    case.name()
+                );
+            }
+            for set_in in case.bays.recesses.iter().chain(&case.bays.panels) {
+                assert!(
+                    (set_in.cell, set_in.dir) != (start, back),
+                    "{}: set into the arch you arrive through",
+                    case.name()
+                );
+            }
         }
     }
 

@@ -4202,24 +4202,29 @@ mod tests {
         // And the rule bites: a piece as tall as the chair, a cell out
         // before a candelabrum on its wall, hides it from the cells that
         // face it; one under the flame's line does not.
-        let (f, wall) = rig
+        let (f, lines) = rig
             .iter()
-            .find_map(|f| match f.mount {
-                Mount::Wall(wall) if f.kind == rig::Kind::Candelabrum => Some((f, wall)),
-                _ => None,
+            .filter(|f| f.kind == rig::Kind::Candelabrum)
+            .find_map(|f| {
+                let Mount::Wall(wall) = f.mount else {
+                    return None;
+                };
+                let lines: Vec<(Vec3, Vec3)> = (1..4)
+                    .scan(f.cell, |c, _| {
+                        *c = *c + wall.back();
+                        Some(*c)
+                    })
+                    .take_while(|&c| floor.map.is_walkable(c))
+                    .flat_map(|c| flame_lines(&floor.map, &rig, &bays, &[(c, wall)]))
+                    .collect();
+                (!lines.is_empty()).then_some((f, lines))
             })
-            .expect("the halls hang a candelabrum");
+            .expect("the halls hang a candelabrum seen down a line of cells");
+        let Mount::Wall(wall) = f.mount else {
+            unreachable!()
+        };
         let out = -dir2(wall);
         let before = flat(f.anchor()) + out * 1.2;
-        let lines: Vec<(Vec3, Vec3)> = (1..4)
-            .scan(f.cell, |c, _| {
-                *c = *c + wall.back();
-                Some(*c)
-            })
-            .take_while(|&c| floor.map.is_walkable(c))
-            .flat_map(|c| flame_lines(&floor.map, &rig, &bays, &[(c, wall)]))
-            .collect();
-        assert!(!lines.is_empty());
         assert!(hides_a_flame(&lines, before, 0.17, 0.65));
         assert!(!hides_a_flame(&lines, before, 0.17, 0.2));
     }
@@ -4625,11 +4630,13 @@ mod tests {
             let (map, taken, bays) = (&case.floor.map, &case.taken, &case.bays);
             let stairs = case.floor.stairs;
             let before = stairs + case.floor.stairs_dir.back();
+            let niche = case.floor.start;
             for p in &case.props.pieces {
                 let name = format!("{}: {p:?}", case.name);
-                // The stairs' cell, the cell before it, the arch.
+                // The way on's cell, the cell before it (its mouth), and the
+                // niche you arrive in, before its arch.
                 for cell in [p.cell, cell_at(p.at())] {
-                    assert!(cell != stairs && cell != before, "{name}");
+                    assert!(cell != stairs && cell != before && cell != niche, "{name}");
                 }
                 let along = p
                     .wall
@@ -4982,7 +4989,9 @@ mod tests {
         }
         let share = share(empty, rooms);
         println!("empty rooms: {empty} of {rooms} ({share:.2})");
-        assert!(share >= 1.0 / 3.0, "{share} of the rooms are empty");
+        // (Since you arrive in a niche in the first room's wall, a little
+        // under a third: the rooms you look across stay as furnished.)
+        assert!(share >= 0.3, "{share} of the rooms are empty");
     }
 
     #[test]
@@ -5243,8 +5252,9 @@ mod tests {
         // under, so it stands face on to your way only where a room's far
         // wall is lit; and, a seated slab, it is seen only nearly face on
         // (`SEATED_WIDE_TURNED`: seen along its wall, most of the biers
-        // seen were flat cards at a slant). It has its own measure; the
-        // other stages keep theirs.
+        // seen were flat cards at a slant). It has its own measure (fewer
+        // since you arrive in a niche in a room's wall, its way first laid
+        // along that wall); the other stages keep theirs.
         let crypt = by_theme[Theme::Crypt as usize][1];
         let crypt_n = n / Theme::ALL.len();
         assert!(
@@ -5254,7 +5264,7 @@ mod tests {
             n - crypt_n
         );
         assert!(
-            share(crypt, crypt_n) >= 0.13,
+            share(crypt, crypt_n) >= 0.1,
             "the crypt's biers seen: {crypt} of {crypt_n}"
         );
         assert!(share(whole, signed) >= 0.8, "whole: {whole} of {signed}");

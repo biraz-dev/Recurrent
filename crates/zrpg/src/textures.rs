@@ -41,7 +41,6 @@ pub mod env {
     pub const FLOORS: [Maps; 2] = [maps!("floor"), maps!("floor_mossy")];
     pub const CEILING: Maps = maps!("ceiling");
     pub const STAIRS: Maps = maps!("stairs");
-    pub const ARCH: Maps = maps!("arch");
     pub const TRIM: Maps = maps!("trim");
     pub const VINES: Maps = maps!("vines");
     pub const FERN: Maps = maps!("fern");
@@ -559,7 +558,8 @@ fn glows(c: Vec3) -> f32 {
 
 /// A 4 x 4 ordered dither: the order in which the texels of each 4 x 4
 /// block are taken, spread evenly over it.
-const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+pub(crate) const BAYER: [[u8; 4]; 4] =
+    [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
 #[cfg(test)]
 mod tests {

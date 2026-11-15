@@ -259,7 +259,8 @@ impl LitDust {
             | Kind::LavaVent
             | Kind::ColdWindow
             | Kind::GhostLight
-            | Kind::Crystal => None,
+            | Kind::Crystal
+            | Kind::Arch => None,
         }
     }
 }

@@ -958,6 +958,8 @@ fn parts(fixture: &Fixture) -> Vec<Part> {
         Kind::CeilingLantern => vec![flame(at, 0.5, 1.0, false), halo(at, 0.16)],
         Kind::GhostLight => vec![flame(at, 0.9, 0.3, false), halo(at, GHOST_HALO_RADIUS)],
         Kind::Crystal => vec![Part::Crystal { at }, halo(at, 0.3)],
+        // Its glimpse is its source (`arch.rs` spawns its core and halo).
+        Kind::Arch => Vec::new(),
         Kind::ColdWindow => vec![halo(at, WINDOW_HALO_RADIUS)],
         // The vent's rock glows by itself.
         Kind::LavaVent => Vec::new(),
@@ -1097,6 +1099,34 @@ impl Small {
         }
     }
 }
+
+/// The light at the end of an arch's glimpse: a small hot core, fog-free
+/// like a flame, in where it leads's colour. (The glimpse round it takes
+/// the fog; a halo round the core swelled into a disc as you walked in.)
+pub fn spawn_arch_core(
+    parent: &mut ChildSpawnerCommands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    at: Vec3,
+    color: LinearRgba,
+) {
+    let c = Vec3::new(color.red, color.green, color.blue).lerp(Vec3::ONE, 0.3) * FLAME_HDR;
+    let hot = LinearRgba::rgb(c.x, c.y, c.z);
+    parent.spawn((
+        Mesh3d(meshes.add(Sphere::new(ARCH_CORE * 0.5))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::LinearRgba(hot.with_alpha(1.0)),
+            unlit: true,
+            fog_enabled: false,
+            ..default()
+        })),
+        Transform::from_translation(at),
+        bevy::light::NotShadowCaster,
+    ));
+}
+
+/// The arch's light: its core's size.
+const ARCH_CORE: f32 = 0.028;
 
 /// Small flames of `kind`, with no light of their own, standing on their
 /// `feet` (the wicks they burn on).
@@ -1292,7 +1322,7 @@ pub fn spawn_fixture(
     }
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn flicker(
     time: Res<Time>,
     run: Res<Run>,
@@ -1317,10 +1347,15 @@ fn flicker(
         Without<PointLight>,
     >,
     mut held: Query<&mut Transform, With<HandTorchLight>>,
+    screen: Option<Res<crate::view::ScreenFade>>,
 ) {
     let t = time.elapsed_secs();
     // The dead see no torchlight.
     let fade = if run.player.is_alive() { 1.0 } else { 0.35 };
+    // The torch in your hand dims as the picture dithers into an arch's
+    // colour: held at your chest by the passage's wall, its spill would
+    // flare there.
+    let held_fade = fade * (1.0 - screen.map_or(0.0, |s| s.amount));
     // Each place burns its own colour, and sizes and holds the torch in
     // your hand its own way.
     let look = Look::of(&run.floor);
@@ -1343,7 +1378,7 @@ fn flicker(
             (true, None) => (look.hand_torch.lumens, look.hand_torch.range),
             (true, Some(_)) => (spill, spill_range),
         };
-        light.intensity = base * f.factor(t) * fade;
+        light.intensity = base * f.factor(t) * if hand { held_fade } else { fade };
         if hand {
             visibility.set_if_neq(lit(base > 0.0));
             if light.range != range {
@@ -1368,7 +1403,7 @@ fn flicker(
         let Some((inner, outer)) = hood else {
             continue;
         };
-        light.intensity = look.hand_torch.lumens * f.factor(t) * fade;
+        light.intensity = look.hand_torch.lumens * f.factor(t) * held_fade;
         if light.range != look.hand_torch.range {
             light.range = look.hand_torch.range;
         }

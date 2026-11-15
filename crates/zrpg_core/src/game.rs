@@ -67,7 +67,9 @@ pub enum Command {
     Step(Step),
     Turn(Turn),
     Attack,
-    /// Take the stairs down. Only works while standing on them.
+    /// Go through the way on's arch into the next area. Only works while
+    /// standing in the way-on cell. (The front-end and the bot only ask
+    /// once you have walked into the arch, or pressed on facing it.)
     Descend,
     /// Take ability `n` (0..3) of the oldest level-up still waiting.
     Choose(u8),
@@ -129,7 +131,7 @@ pub enum Event {
         at: GridPos,
     },
     PlayerDied,
-    /// Arrived on a freshly generated floor.
+    /// Came through an arch into the next area.
     Descended {
         depth: u32,
     },
@@ -487,6 +489,10 @@ pub struct Game {
     pub flights: Vec<Flight>,
     pub(crate) next_flight: u32,
     pub(crate) rng: Rng,
+    /// Going through the way on's arch (see [`Game::begin_crossing`]):
+    /// a blow wound up beside you misses. Not saved: a run resumed
+    /// mid-crossing goes through at the next press on.
+    pub crossing: bool,
 }
 
 impl Game {
@@ -510,16 +516,34 @@ impl Game {
             flights: Vec::new(),
             next_flight: 0,
             rng: Rng::new(mix64(run_seed ^ 0xC0FF_EE00)),
+            crossing: false,
         }
     }
 
+    /// Standing in the way-on cell, before its arch.
     pub fn on_stairs(&self) -> bool {
         self.floor.map.get(self.player.pos) == Tile::StairsDown
     }
 
-    /// Generate the next floor and place the player at its start. Health,
-    /// Energy and the run's RNG carry over.
+    /// Standing in the way-on cell facing its arch: a press on goes through.
+    pub fn facing_the_way_on(&self) -> bool {
+        self.on_stairs() && self.player.facing == self.floor.stairs_dir
+    }
+
+    /// Start through the arch (the front-end calls this as the walk into it
+    /// begins, and `Descend` when it ends): from now until the next area,
+    /// a blow wound up beside you misses. Only facing the way on; returns
+    /// whether the crossing began.
+    pub fn begin_crossing(&mut self) -> bool {
+        self.crossing = self.facing_the_way_on();
+        self.crossing
+    }
+
+    /// Generate the next area and place the player at its start, the
+    /// sealed arch at their back. Health, Energy and the run's RNG carry
+    /// over.
     fn descend(&mut self) {
+        self.crossing = false;
         self.depth += 1;
         self.floor = Floor::for_depth(self.run_seed, self.depth, &self.params);
         self.enemies = spawn_enemies(&self.floor, self.run_seed, self.depth);
@@ -1255,6 +1279,9 @@ impl Game {
         if !self.player.is_alive() {
             return;
         }
+        if self.crossing && !self.facing_the_way_on() {
+            self.crossing = false;
+        }
         let p = &mut self.player;
         p.attack_cooldown = (p.attack_cooldown - dt).max(0.0);
         p.bow_cooldown = (p.bow_cooldown - dt).max(0.0);
@@ -1325,7 +1352,7 @@ impl Game {
                     .filter(|&d| self.is_open(from, d))
                     .map(|d| from + d)
                     .filter(|&n| n != player_pos)
-                    // Stairs are for the player; enemies stay on solid ground.
+                    // The way on is the player's; creatures keep out of it.
                     .filter(|&n| map.get(n) != Tile::StairsDown)
                     .filter_map(|n| dist[map.index(n)].map(|d| (d, n)))
                     .filter(|&(d, _)| walk_dist.is_none_or(|w| d < w))
@@ -1346,7 +1373,9 @@ impl Game {
                 let p = &self.player;
                 let evasion = p.stacks(Perk::Evasion) as u32 * perk_tuning::EVASION_PERCENT;
                 let iron = perk_tuning::IRON_SKIN * p.stacks(Perk::IronSkin) as i32;
-                let damage = if !adjacent {
+                // Nor does a blow land once you have started through the
+                // arch.
+                let damage = if !adjacent || self.crossing {
                     0
                 } else if evasion > 0 && self.rng.chance(evasion) {
                     out.push(Event::Dodged { id });
@@ -2784,6 +2813,59 @@ mod stairs_tests {
         walk_to_stairs(&mut g);
         g.apply(Command::Descend, &mut Vec::new());
         assert_eq!(g.player.hp, 3 + tuning::DESCEND_HEAL);
+    }
+
+    #[test]
+    fn facing_the_way_on_takes_the_cell_and_the_facing() {
+        let mut g = Game::new(11);
+        walk_to_stairs(&mut g);
+        for f in Facing::ALL {
+            g.player.facing = f;
+            assert_eq!(g.facing_the_way_on(), f == g.floor.stairs_dir);
+        }
+        g.player.pos = g.floor.start;
+        g.player.facing = g.floor.stairs_dir;
+        assert!(!g.facing_the_way_on());
+        assert!(!g.begin_crossing());
+    }
+
+    #[test]
+    fn a_blow_wound_up_as_you_go_through_misses() {
+        use crate::map::Map;
+        // A corridor ending in the way on at x=5, entered eastward; a
+        // creature at the mouth winds up as you start through.
+        let strike = |crossing: bool| {
+            let mut g = Game::new(0);
+            let mut map = Map::filled(8, 3, Tile::Wall);
+            for x in 1..5 {
+                map.set(GridPos::new(x, 1), Tile::Floor);
+            }
+            map.set(GridPos::new(5, 1), Tile::StairsDown);
+            g.floor.map = map;
+            g.floor.stairs = GridPos::new(5, 1);
+            g.floor.stairs_dir = Facing::East;
+            g.player = Player::new(GridPos::new(5, 1), Facing::East);
+            let mut e = Enemy::new(7, GridPos::new(4, 1));
+            e.state = EnemyState::WindUp { left: 0.05 };
+            g.enemies = alloc::vec![e];
+            if crossing {
+                assert!(g.begin_crossing());
+            }
+            let mut out = Vec::new();
+            for _ in 0..12 {
+                g.tick(1.0 / 60.0, &mut out);
+            }
+            (g.player.hp, out)
+        };
+        let (hp, out) = strike(false);
+        assert!(hp < tuning::MAX_HP, "standing there, it lands");
+        assert!(
+            out.iter()
+                .any(|e| matches!(e, Event::EnemyStruck { damage, .. } if *damage > 0))
+        );
+        let (hp, out) = strike(true);
+        assert_eq!(hp, tuning::MAX_HP, "going through, it misses");
+        assert!(out.contains(&Event::EnemyStruck { id: 7, damage: 0 }));
     }
 
     #[test]

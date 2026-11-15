@@ -93,6 +93,8 @@ pub struct DreamAssets {
     /// Where the sanctum's crystal lights are (game units), their colour
     /// and lumens.
     sanctum_glows: Vec<(Vec3, Color, f32)>,
+    /// The sanctum's astral ring, measured from its module: the way on.
+    ring: Option<Ring>,
     library: Library,
     /// Four per pool theme, in role order.
     theme_materials: Vec<Handle<GradedMaterial>>,
@@ -236,25 +238,126 @@ pub fn load(
             .map(|(mesh, mat)| (meshes.add(mesh), mat))
             .collect(),
         sanctum_glows,
+        ring: measure_ring(),
         library: Library::parse(MODULES),
         theme_materials,
     });
 }
 
+/// The sanctum's astral ring: its middle, the way it faces (toward you, as
+/// you come up to it), and the radius of the disc inside it (to its tube,
+/// and a hair into it, so no rim of the world shows round the glimpse).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ring {
+    pub centre: Vec3,
+    pub normal: Vec3,
+    pub radius: f32,
+}
+
+/// The disc runs this far into the ring's tube.
+const RING_OUTSET: f32 = 0.01;
+
+impl DreamAssets {
+    /// The sanctum's astral ring, if it could be measured.
+    pub fn ring(&self) -> Option<Ring> {
+        self.ring
+    }
+}
+
+/// Measure the astral ring in the sanctum's level: the module standing in
+/// the cell beyond the way on, its middle, and the inner edge of its tube
+/// (the nearest of its vertices to its axis, past the lowest tenth, which
+/// is its stand).
+pub(crate) fn measure_ring() -> Option<Ring> {
+    let (per, _) = kit_level::parse(LEVEL, 4096, |_, i| i as usize);
+    let sanctum = zrpg_core::dream::sanctum();
+    let cell = sanctum.stairs + sanctum.stairs_dir;
+    let inside = |p: Vec3| {
+        p.x > cell.x as f32 + 0.15
+            && p.x < cell.x as f32 + 0.85
+            && p.z > cell.y as f32 + 0.15
+            && p.z < cell.y as f32 + 0.85
+    };
+    let ring = per
+        .iter()
+        .filter(|m| !m.positions.is_empty())
+        .filter(|m| {
+            let n = m.positions.len() as f32;
+            let c = m
+                .positions
+                .iter()
+                .fold(Vec3::ZERO, |a, p| a + Vec3::from(*p))
+                / n;
+            inside(c)
+        })
+        .max_by_key(|m| m.positions.len())?;
+    let pts: Vec<Vec3> = ring.positions.iter().map(|p| Vec3::from(*p)).collect();
+    let (lo, hi) = pts
+        .iter()
+        .fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+    let normal = -crate::level::grid_dir(sanctum.stairs_dir);
+    // The ring itself: its upper part, clear of any stand.
+    let floor = lo.y + (hi.y - lo.y) * 0.1;
+    let upper: Vec<Vec3> = pts.iter().copied().filter(|p| p.y > floor).collect();
+    let (ulo, uhi) = upper
+        .iter()
+        .fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+    let centre = Vec3::new(
+        (ulo.x + uhi.x) * 0.5,
+        uhi.y - (uhi.x - ulo.x) * 0.5,
+        (lo.z + hi.z) * 0.5,
+    );
+    // The tube's inner edge: the nearest of its points to the axis, past
+    // whatever hangs in the ring's middle (its focus).
+    let outer = (uhi.x - ulo.x) * 0.5;
+    let inner = upper
+        .iter()
+        .map(|p| {
+            let d = *p - centre;
+            (d - normal * d.dot(normal)).length()
+        })
+        .filter(|&d| d > outer * 0.6)
+        .fold(outer, f32::min);
+    let radius = (inner + RING_OUTSET).clamp(0.1, 0.7);
+    info!(
+        "the astral ring: at {centre}, the disc in it {radius} across its middle ({lo} to {hi}, {} points)",
+        pts.len()
+    );
+    Some(Ring {
+        centre,
+        normal,
+        radius,
+    })
+}
+
 /// A dream floor ready to spawn.
 pub struct Built {
     parts: Vec<(Handle<Mesh>, Handle<GradedMaterial>)>,
-    glows: Vec<(Vec3, Color, f32)>,
+    pub(crate) glows: Vec<(Vec3, Color, f32)>,
     /// For a patchwork: which theme each cell is in.
     pub cells: Option<DreamCells>,
 }
 
 impl Built {
-    /// What the way down at `stairs` wears, from the dream's own kit: its
-    /// ground for the steps and its structure for the sides of their pit and
-    /// the tunnel they go on down in (a patchwork's, those of the room the
-    /// stairs are in).
-    pub fn stairs_skin(
+    /// The sanctum's ring light (the crystal light nearest the ring, which
+    /// `load` brightens) burns where the way on leads.
+    pub fn light_the_ring(&mut self, _assets: &DreamAssets, light: LinearRgba) {
+        let sanctum = zrpg_core::dream::sanctum();
+        let ring = crate::level::cell_center(sanctum.stairs);
+        let flat = |p: Vec3| p.with_y(0.0);
+        if let Some(nearest) = self.glows.iter_mut().min_by(|a, b| {
+            flat(a.0)
+                .distance(flat(ring))
+                .total_cmp(&flat(b.0).distance(flat(ring)))
+        }) {
+            nearest.1 = Color::LinearRgba(light);
+        }
+    }
+
+    /// What the way on at `stairs` wears, from the dream's own kit: its
+    /// ground for the slab under it and its structure for its portal (a
+    /// patchwork's, those of the room it is in).
+    pub fn way_skin(
         &self,
         assets: &DreamAssets,
         stairs: GridPos,
@@ -270,6 +373,35 @@ impl Built {
         };
         (role(GROUND), role(STRUCTURE))
     }
+}
+
+/// The pool theme of `cell` in dream `id` (the sanctum is theme 0), read
+/// straight from its floor's bytes: past its instances (a module, a theme
+/// and a placement of 12 floats each) and its lights (7 floats each) to
+/// the table of which theme every cell is in.
+pub fn theme_at(id: DreamId, cell: GridPos) -> usize {
+    if id == SANCTUM {
+        return 0;
+    }
+    let bytes = FLOORS[id as usize - 1];
+    let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let mut at = 4;
+    at += 4 + u32_at(at) * (4 + 4 + 12 * 4);
+    at += 4 + u32_at(at) * 7 * 4;
+    let (w, h) = (u32_at(at) as i32, u32_at(at + 4) as i32);
+    at += 8;
+    if cell.x < 0 || cell.y < 0 || cell.x >= w || cell.y >= h {
+        return 0;
+    }
+    match bytes[at + (cell.y * w + cell.x) as usize] {
+        255 => 0,
+        t => t as usize,
+    }
+}
+
+/// The pool theme of the room you arrive in, in dream `id`.
+pub fn start_theme(id: DreamId) -> usize {
+    theme_at(id, zrpg_core::dream::floor(id).start)
 }
 
 /// Build dream `id`: the sanctum as loaded, or a patchwork placed now.
@@ -450,6 +582,26 @@ mod tests {
     /// Every patchwork floor places cleanly and agrees with its map: the
     /// cell grids match, every walkable cell is in a theme, and every room
     /// is lit.
+    #[test]
+    fn a_cells_theme_is_read_from_the_floor() {
+        let library = Library::parse(MODULES);
+        for (k, bytes) in FLOORS.iter().enumerate() {
+            let (_, mut r) = library.place(bytes, THEMES.len());
+            read_glows(&mut r);
+            let (w, h) = (r.u32() as i32, r.u32() as i32);
+            let themes = r.bytes((w * h) as usize).to_vec();
+            let id = k as DreamId + 1;
+            for y in 0..h {
+                for x in 0..w {
+                    let t = themes[(y * w + x) as usize];
+                    let want = if t == 255 { 0 } else { t as usize };
+                    assert_eq!(theme_at(id, GridPos::new(x, y)), want);
+                }
+            }
+        }
+        assert_eq!(start_theme(SANCTUM), 0);
+    }
+
     #[test]
     fn patchworks_agree_with_their_maps() {
         let library = Library::parse(MODULES);

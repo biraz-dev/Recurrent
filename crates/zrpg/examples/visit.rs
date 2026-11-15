@@ -1,6 +1,6 @@
 //! Start a run on any floor, to look around it: `cargo run -p zrpg --example
 //! visit -- --depth 2`. You arrive at the floor's start as if you had taken
-//! the stairs down to it; then it plays as usual (with `ZRPG_SCRIPT`, the
+//! the arch on to it; then it plays as usual (with `ZRPG_SCRIPT`, the
 //! scripted input drives it; see `script.rs`). `--calm` keeps the floor's
 //! residents asleep, for pictures. `--dream N` picks a run whose floor 2 is
 //! dream N (0 the sanctum, then the patchworks). Never saves.
@@ -52,7 +52,7 @@ fn arrive(mut visit: ResMut<Visit>, mut run: ResMut<Run>, mut events: MessageWri
         return;
     }
     visit.arrived = true;
-    // Stand on the stairs of the floor above and go down.
+    // Stand in the way on of the area before and go through its arch.
     run.depth = visit.depth - 1;
     let map = &run.floor.map;
     let stairs = map.positions().find(|&p| map.get(p) == Tile::StairsDown);

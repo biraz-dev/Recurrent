@@ -16,7 +16,8 @@
 //! fades, so the weapon is seen in front of it, not cut by it; the vitals
 //! (Health and Chi) stay whole over the gauntlets, whose left arm sweeps
 //! through the column on every left jab and heavy. Also here:
-//! the vignette, the hurt flash, the floor banner, the fade between floors,
+//! the vignette, the hurt flash, the place's name as you come into it, the
+//! dithered fade through an arch,
 //! the AUTO label and the death screen. All of it is drawn into the canvas,
 //! so it gets the same chunky pixels as the world. The weapon in hand is
 //! `weapon_view.rs`; the keys the hints name come from the bindings
@@ -68,8 +69,10 @@ const LEVEL_FLASH: Color = Color::srgb(0.92, 0.8, 0.52);
 const LEVEL_FLASH_SECS: f32 = 1.2;
 const HURT_FLASH_SECS: f32 = 0.3;
 const EXHAUSTED_FLASH_SECS: f32 = 0.3;
-/// How long the "FLOOR N" banner stays up after descending.
-const BANNER_SECS: f32 = 1.6;
+/// The place's name, come into it through an arch: it rises as the field
+/// clears (over the crossing's dither in), holds, then fades.
+const BANNER_HOLD: f32 = 1.5;
+const BANNER_FADE: f32 = 0.5;
 /// How faint a row of the columns gets while the weapon passes over it (at
 /// once, on the first frame it is there, as if hidden by it), and how long
 /// it takes to come back after.
@@ -121,7 +124,6 @@ impl Plugin for HudPlugin {
 struct HudFx {
     hurt: f32,
     exhausted: f32,
-    banner: f32,
     level_flash: f32,
 }
 
@@ -386,6 +388,9 @@ pub(crate) fn spawn_hud(
         return;
     };
     let vignette = images.add(vignette_image());
+    let tiles: [Handle<Image>; 17] = std::array::from_fn(|k| images.add(fade_tile(k)));
+    let clear = tiles[0].clone();
+    commands.insert_resource(FadeTiles(tiles));
     let coin = images.add(coin_image());
     let weapons: Vec<Handle<Image>> = crate::weapon_view::WEAPONS
         .iter()
@@ -587,7 +592,22 @@ pub(crate) fn spawn_hud(
                         plate.spawn((AutoLabel, Repainted, tiny(auto_text(false), INK)));
                     });
             });
-            root.spawn((FadeOverlay, full(), BackgroundColor(Color::NONE)));
+            // The dither between areas, on the canvas's own pixels: tile 0
+            // (clear) from the start, so the tiled drawing is ready before
+            // the first crossing.
+            root.spawn((
+                FadeOverlay,
+                full(),
+                BackgroundColor(Color::NONE),
+                ImageNode {
+                    image_mode: NodeImageMode::Tiled {
+                        tile_x: true,
+                        tile_y: true,
+                        stretch_value: 1.0,
+                    },
+                    ..ImageNode::new(clear)
+                },
+            ));
             root.spawn(Node {
                 justify_content: JustifyContent::Center,
                 top: px(40),
@@ -642,6 +662,73 @@ pub(crate) fn spawn_hud(
 
 /// Black, clear in the middle and deepening towards the corners: an oval
 /// falloff, eased so the centre of the view is untouched.
+/// The 4 x 4 tiles of the dither between areas: tile `k` is white where
+/// the ordered matrix has taken `k` of its 16 texels, clear elsewhere.
+#[derive(Resource)]
+struct FadeTiles([Handle<Image>; 17]);
+
+fn fade_tile(k: usize) -> Image {
+    let mut data = Vec::with_capacity(64);
+    for row in crate::textures::BAYER {
+        for b in row {
+            let a = if (b as usize) < k { 255 } else { 0 };
+            data.extend_from_slice(&[255, 255, 255, a]);
+        }
+    }
+    rgba_image(4, 4, data)
+}
+
+/// Which tile of the dither shows at `amount` (0 clear, 16 solid).
+fn fade_level(amount: f32) -> usize {
+    (amount.clamp(0.0, 1.0) * 16.0).round() as usize
+}
+
+/// The name a floor announces as you come into it through an arch: a
+/// stage's name on its first floor, a dream's (the room you arrive in);
+/// nothing within a stage, in the ruins or on the original dungeon's
+/// floors. Never a number.
+pub(crate) fn banner_text(floor: &zrpg_core::Floor) -> Option<&'static str> {
+    match floor.place {
+        zrpg_core::Place::Dream(id) => Some(dream_name(crate::dreamscape::start_theme(id))),
+        zrpg_core::Place::Dungeon => floor
+            .stage
+            .filter(|s| s.first_floor)
+            .map(|s| s.theme.name()),
+        zrpg_core::Place::Ruins => None,
+    }
+}
+
+/// The dream rooms' names, by their pool theme (`dream_pool::THEMES`), from
+/// the rooms' own titles.
+fn dream_name(theme: usize) -> &'static str {
+    match crate::dream_pool::THEMES[theme].id {
+        "mindglass-sanctum" => "THE MINDGLASS SANCTUM",
+        "aquatic-living-laboratory" => "THE LIVING LABORATORY",
+        "sunflower-sanctuary" => "THE SUNFLOWER SANCTUARY",
+        "tatami-house" => "THE TATAMI HOUSE",
+        "clockwork" => "THE CLOCKWORKS",
+        "golden-plains" => "THE GOLDEN PLAINS",
+        "lost-toy-world" => "THE LOST TOY WORLD",
+        "alabaster-temple" => "THE ALABASTER TEMPLE",
+        "crypt-catacombs" => "THE GALLERY OF URNS",
+        "enchanted-forest" => "THE ENCHANTED FOREST",
+        "embroidered-world" => "THE EMBROIDERED WORLD",
+        "tavern-inn" => "THE TAVERN",
+        _ => "THE DREAMING",
+    }
+}
+
+/// How visible the place's name is, `t` seconds after the field began to
+/// clear: rising as it clears, held, then fading.
+fn banner_alpha(t: f32) -> f32 {
+    let out = crate::arch::BETWEEN.out;
+    if t < out {
+        t / out
+    } else {
+        (1.0 - (t - out - BANNER_HOLD) / BANNER_FADE).clamp(0.0, 1.0)
+    }
+}
+
 fn vignette_image() -> Image {
     let (w, h) = (crate::screen::WIDTH, crate::screen::HEIGHT);
     let mut data = Vec::with_capacity((w * h * 4) as usize);
@@ -812,7 +899,6 @@ fn react_to_events(shown: Res<crate::weapon_view::Shown>, mut fx: ResMut<HudFx>)
         match event {
             Event::EnemyStruck { damage, .. } if *damage > 0 => fx.hurt = HURT_FLASH_SECS,
             Event::Exhausted => fx.exhausted = EXHAUSTED_FLASH_SECS,
-            Event::Descended { .. } => fx.banner = BANNER_SECS,
             Event::LeveledUp { .. } => fx.level_flash = LEVEL_FLASH_SECS,
             _ => {}
         }
@@ -914,30 +1000,41 @@ fn update_hud(
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn update_transition(
-    time: Res<Time>,
     run: Res<Run>,
     fade: Res<ScreenFade>,
-    mut fx: ResMut<HudFx>,
-    mut overlay: Query<&mut BackgroundColor, With<FadeOverlay>>,
+    tiles: Option<Res<FadeTiles>>,
+    mut overlay: Query<(&mut BackgroundColor, &mut ImageNode), With<FadeOverlay>>,
     mut banner: Query<(&mut Text, &mut TextColor, &mut TextShadow), With<FloorBanner>>,
 ) {
-    fx.banner = (fx.banner - time.delta_secs()).max(0.0);
-    for mut c in &mut overlay {
-        c.0 = Color::srgba(0.0, 0.0, 0.0, fade.0);
-    }
-    // Hold, then fade out over the last half second.
-    let alpha = (fx.banner / 0.5).min(1.0);
-    for (mut text, mut color, mut shade) in &mut banner {
-        // A new stage is announced by name.
-        let label = match run.floor.stage {
-            Some(stage) if stage.first_floor => {
-                format!("FLOOR {}\n{}", run.depth, stage.theme.name())
+    // Dithered through the field on the canvas's own pixels; solid, a plain
+    // colour.
+    let level = fade_level(fade.amount);
+    if let Some(tiles) = tiles {
+        for (mut back, mut image) in &mut overlay {
+            let solid = level >= 16;
+            let want = &tiles.0[if solid { 0 } else { level }];
+            if image.image != *want {
+                image.image = want.clone();
             }
-            _ => format!("FLOOR {}", run.depth),
-        };
+            image.color = fade.color;
+            back.0 = if solid { fade.color } else { Color::NONE };
+        }
+    }
+    // The place's name, come into it through an arch (looked up only then:
+    // a dream's is read from its map).
+    let name = fade
+        .announce
+        .is_some()
+        .then(|| banner_text(&run.floor))
+        .flatten()
+        .zip(fade.announce);
+    let alpha = name.map_or(0.0, |(_, t)| banner_alpha(t));
+    for (mut text, mut color, mut shade) in &mut banner {
+        let label = name.map_or("", |(n, _)| n);
         if text.0 != label {
-            text.0 = label;
+            text.0 = label.to_string();
         }
         color.0 = Color::srgba(0.86, 0.8, 0.7, alpha);
         // Its shadow fades with it.
@@ -1084,6 +1181,45 @@ fn make_way(
 mod tests {
     use super::*;
     use crate::weapon_view::{WEAPONS, rest_top_at_right};
+
+    /// The owner's complaint was a banner advertising the next floor: the
+    /// banner names the place, only on coming into a new one (a stage's
+    /// first floor, or a dream), never with a number or a floor.
+    #[test]
+    fn the_banner_names_the_place_and_never_a_number() {
+        use zrpg_core::{Command, Dreams, Game, GenParams, Place};
+        let mut named = 0;
+        for dreams in [Dreams::Off, Dreams::Sanctum, Dreams::Interludes] {
+            for seed in 0..8u64 {
+                let params = GenParams {
+                    dreams,
+                    ..GenParams::default()
+                };
+                let mut g = Game::with_params(seed, params);
+                for _ in 0..30 {
+                    let f = &g.floor;
+                    let want = match f.place {
+                        Place::Dream(_) => true,
+                        Place::Dungeon => f.stage.is_some_and(|s| s.first_floor),
+                        Place::Ruins => false,
+                    };
+                    let name = banner_text(f);
+                    assert_eq!(name.is_some(), want, "{seed} {}: {name:?}", g.depth);
+                    if let Some(n) = name {
+                        named += 1;
+                        assert!(!n.is_empty());
+                        assert!(!n.chars().any(|c| c.is_ascii_digit()), "{n}");
+                        assert!(!n.to_uppercase().contains("FLOOR"), "{n}");
+                        assert!(!n.to_uppercase().contains("LEVEL"), "{n}");
+                    }
+                    g.player.pos = g.floor.stairs;
+                    g.player.facing = g.floor.stairs_dir;
+                    g.apply(Command::Descend, &mut Vec::new());
+                }
+            }
+        }
+        assert!(named > 0);
+    }
 
     /// The ability column: six spells and the bow, with their gaps.
     fn ability_column_bottom() -> f32 {

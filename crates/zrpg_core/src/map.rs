@@ -145,7 +145,7 @@ impl Map {
     }
 }
 
-/// ASCII view for debugging: `#` wall, `.` floor, `>` stairs.
+/// ASCII view for debugging: `#` wall, `.` floor, `>` the way on.
 impl core::fmt::Display for Map {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         for y in 0..self.height {

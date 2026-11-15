@@ -73,7 +73,7 @@ fn stage(
     tour.clock = Some(clock);
 
     if first && depth > 1 {
-        // Stand on the stairs of the floor above and go down.
+        // Stand in the way on of the area before and go through its arch.
         run.depth = depth - 1;
         let map = &run.floor.map;
         let stairs = map.positions().find(|&p| map.get(p) == Tile::StairsDown);

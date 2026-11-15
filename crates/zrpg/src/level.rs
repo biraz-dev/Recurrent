@@ -1,6 +1,11 @@
 //! Turns a `zrpg_core::Map` into geometry: one mesh per material, so a whole
 //! floor costs about a dozen draw calls. The ruins (see `ruins.rs`) are
-//! built from their asset kit instead; only their way down comes from here.
+//! built from their asset kit instead; only their way on comes from here.
+//!
+//! Every area ends in an arch, and you arrive through another, sealed
+//! behind you: both are cut from their walls and built from them
+//! (`ways.rs`), the way on with its passage and the glimpse of where it
+//! leads (`glimpse.rs`).
 //!
 //! World layout: grid cell `(x, y)` spans `x..x+1` on X and `y..y+1` on Z,
 //! floor at height 0, ceiling at `WALL_HEIGHT`.
@@ -13,7 +18,7 @@
 //! ground, carved panels and structure from one Dreamscape theme, graded by
 //! that stage's own [`Look`]. The kits are diffuse art only, so their
 //! surfaces have no normal or roughness maps; only the classic set (the
-//! original dungeon, and the stairs in the ruins and dreams) has them, and
+//! original dungeon) has them, and
 //! the meshes carry tangents so those line up. Every surface is lit (see
 //! `lighting.rs`).
 //!
@@ -35,9 +40,11 @@ use zrpg_core::rng::mix64;
 use zrpg_core::{Facing, Floor, GridPos, Map, Place, Theme, Tile};
 
 use crate::Run;
+use crate::arch;
 use crate::atmosphere::{GradedMaterial, Look};
-use crate::depth::{self, Bays, PanelForm, Shade, Surface};
+use crate::depth::{self, Bays, PanelForm, Shade, Surface, Way};
 use crate::dreamscape::{self, DreamAssets};
+use crate::glimpse;
 use crate::lighting::{self, TorchAssets};
 use crate::prop_view::Orders;
 use crate::props::{self, Taken};
@@ -45,61 +52,9 @@ use crate::rig::{self, Fixture, Kind, Mount, at};
 use crate::ruins::{self, RuinsAssets};
 use crate::stage_kits::{self, KITS, StageKit};
 use crate::textures::{self, Maps, env};
+use crate::ways;
 
 pub const WALL_HEIGHT: f32 = 1.0;
-/// Stairs: a flight of steps going down from the near edge of their cell,
-/// a quarter of a cell deep each: this many in the cell, a pit as wide as
-/// it, then this many more on under its far side, in a tunnel that fades
-/// into the dark. Through a doorway each is this much lower, a gentle
-/// flight: seen from the cells before them, each step hides most of the
-/// next, and at 0.05 the pit's showed as one lit sill from two cells off,
-/// the tunnel's as a dark hole from one (a steeper flight drops out of
-/// sight under the doorway's sill). Into the rock under a floor, this
-/// much, so the tunnel's mouth is a doorway's height below the floor and
-/// not a slot.
-const STAIR_STEPS: usize = 4;
-const TUNNEL_STEPS: usize = 4;
-const STAIR_DROP: f32 = 0.035;
-const STEEP_DROP: f32 = 0.1;
-/// The lowest step of a flight under a floor: the ruins' seam fill lies
-/// below it (`ruins::FILL_DEPTH`).
-pub(crate) const UNDERGROUND_BOTTOM: f32 = -((STAIR_STEPS + TUNNEL_STEPS) as f32) * STEEP_DROP;
-/// The tunnel's ceiling comes down this many times as steeply as its
-/// steps: it closes in as it goes down.
-const ROOF_FALL: f32 = 1.5;
-/// The doorway both arch pictures paint (`tools/make_textures.py` and
-/// `tools/make_stage_kits.py`, `arch`), in texture units: half its width,
-/// and where its round head springs, from the top. The tunnel beyond is as
-/// wide as the doorway.
-const DOORWAY_HALF: f32 = 20.0 / 64.0;
-const DOORWAY_SPRING: f32 = 30.0 / 64.0;
-/// Light on the steps, per vertex: full where they start, this much at the
-/// doorway, and this much by the end of the tunnel. Each tread is darker at
-/// its near edge, in the shadow of the step above, and its edge, the
-/// nosing, catches the light: the flight shows as lit edges going down
-/// into the dark, from a cell or two off and in the darkest halls (where
-/// the steps were half as bright, they vanished into the doorway's dark).
-/// The tunnel's walls and ceiling fade from the next value to the last,
-/// its end's: lit to the end, they framed it as a dark door. (The tunnel
-/// cannot go on past its cell of rock, where the next cell may be open.)
-const STAIRS_LIGHT: [f32; 3] = [1.0, 0.9, 0.45];
-const TUNNEL_LIGHT: f32 = 0.6;
-const TUNNEL_END_LIGHT: f32 = 0.03;
-/// Where the stairs hold a lamp (`Dressing::stairs_lamp`): its flame stands
-/// this far short of the tunnel's end, on the last step, and its light on
-/// the stone right round it is this (linear, added).
-const STAIRS_LAMP_IN: f32 = 0.1;
-const STAIRS_LAMP_GLOW: [f32; 3] = [0.22, 0.08, 0.016];
-/// ...and its light baked into the stone round it (`add_stairs`): from its
-/// flame's heart, this far over its foot, out to this far; the stone's own
-/// shade there lifted to this much at the flame, and the light this strong.
-const STAIRS_LAMP_UP: f32 = 0.08;
-const STAIRS_LAMP_REACH: f32 = 0.65;
-const STAIRS_LAMP_PAINT: f32 = 0.55;
-const STAIRS_LAMP_HEAT: f32 = 6.0;
-const TREAD_SHADOW: f32 = 0.6;
-const NOSING: f32 = 0.035;
-const NOSING_LIGHT: f32 = 2.0;
 
 /// Wall variants, in the order of `env::WALLS`: plain, mossy, cracked, carved.
 const WALL_KINDS: usize = 4;
@@ -163,11 +118,6 @@ pub struct Dressing {
     /// Windows are lancets of leaded glass (the haunted halls'), drawn by
     /// their own picture, not a plain slit crossed by mullions.
     lancets: bool,
-    /// A lamp burns at the foot of the stairs, on their last step, and
-    /// lights the end of the tunnel they go down in (the haunted halls'):
-    /// the way down is a warm light at the end of its hall, never a black
-    /// hole.
-    stairs_lamp: bool,
     /// What lies in the floor is a rug (the haunted halls' damask), laid a
     /// little askew, not a panel set square into the floor.
     rugs: bool,
@@ -194,7 +144,6 @@ impl Dressing {
         inset_part: None,
         panels_mid_wall: false,
         lancets: false,
-        stairs_lamp: false,
         rugs: false,
     };
 
@@ -214,7 +163,6 @@ impl Dressing {
             inset_part: None,
             panels_mid_wall: true,
             lancets: false,
-            stairs_lamp: false,
             rugs: false,
         };
         match theme {
@@ -249,7 +197,6 @@ impl Dressing {
             // after cell.
             Theme::Haunted => Dressing {
                 lancets: true,
-                stairs_lamp: true,
                 rugs: true,
                 mossy_wall: HAUNTED_SECOND_WALL,
                 ..kit(0.3, 0.12, 0.3, 0.0, 0.0, 0.06)
@@ -630,31 +577,6 @@ const VINES_CUTS_UP: [f32; 4] = [VINES_BOTTOM, 0.7, 0.87, 1.0];
 /// A fern's top takes its wall's light at this height (about its own).
 const FERN_TOP: f32 = 0.42;
 
-/// What the stairs go down under: a dungeon's arch, through its open
-/// doorway, or (in the ruins and the dreams, whose own walls stand there)
-/// the floor at the pit's far side.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Mouth {
-    Doorway,
-    Underground,
-}
-
-impl Mouth {
-    /// A dungeon's way down from `p` along `dir`: through the arch where
-    /// rock stands beyond the stairs. The stairs are the farthest cell
-    /// from the start, but not always a dead end: where the floor goes on
-    /// past them there is no arch, and a doorway's tunnel would stand in
-    /// that floor as a box, so the flight goes on down under it instead,
-    /// as in the ruins.
-    fn beyond(map: &Map, p: GridPos, dir: Facing) -> Mouth {
-        if map.is_walkable(p + dir) {
-            Mouth::Underground
-        } else {
-            Mouth::Doorway
-        }
-    }
-}
-
 /// Where a vertex of a trim is, for its shade.
 #[derive(Clone, Copy, Debug)]
 struct TrimVertex {
@@ -718,8 +640,9 @@ struct Skin {
     /// Panels set into the floor.
     inset: Handle<GradedMaterial>,
     ceiling: Handle<GradedMaterial>,
+    /// The sill across an arch's opening, where the floor passes through
+    /// (the stage's stairs role, as its kit had it).
     stairs: Handle<GradedMaterial>,
-    arch: Handle<GradedMaterial>,
     trim: Handle<GradedMaterial>,
     vines: Handle<GradedMaterial>,
     fern: Handle<GradedMaterial>,
@@ -894,7 +817,6 @@ struct ClassicImages {
     floors: [EnvImages; FLOOR_KINDS],
     ceiling: EnvImages,
     stairs: EnvImages,
-    arch: EnvImages,
     trim: EnvImages,
     vines: EnvImages,
     fern: EnvImages,
@@ -910,11 +832,6 @@ impl ClassicImages {
             floors,
             ceiling,
             stairs,
-            arch: EnvImages::with_color(
-                doorway_cut(textures::embedded(env::ARCH.color)),
-                env::ARCH,
-                images,
-            ),
             trim,
             vines: EnvImages::decode_cutout(env::VINES, images),
             fern: EnvImages::decode_cutout(env::FERN, images),
@@ -995,7 +912,6 @@ fn classic_skin(
         grate: ceiling.clone(),
         ceiling,
         stairs: make(&i.stairs, false),
-        arch: make(&i.arch, true),
         trim: make(&i.trim, false),
         vines: make(&i.vines, true),
         fern: make(&i.fern, true),
@@ -1072,30 +988,6 @@ fn srgb_to_linear(c: f32) -> f32 {
     } else {
         ((c + 0.055) / 1.055).powf(2.4)
     }
-}
-
-/// Whether the point `(u, v)` of an arch picture (V down from its top) is
-/// in the doorway it paints.
-fn in_doorway(u: f32, v: f32) -> bool {
-    let x = (u - 0.5).abs();
-    x < DOORWAY_HALF && (v > DOORWAY_SPRING || x.hypot(v - DOORWAY_SPRING) < DOORWAY_HALF)
-}
-
-/// An arch picture (decoded RGBA) with its doorway cut out, so the steps
-/// show through it: drawn alpha-masked, the wall keeps only its stones.
-fn doorway_cut(mut image: Image) -> Image {
-    let (w, h) = (image.width() as usize, image.height() as usize);
-    let data = image.data.as_mut().expect("decoded image has data");
-    for (i, p) in data.chunks_exact_mut(4).enumerate() {
-        let (u, v) = (
-            ((i % w) as f32 + 0.5) / w as f32,
-            ((i / w) as f32 + 0.5) / h as f32,
-        );
-        if in_doorway(u, v) {
-            p[3] = 0;
-        }
-    }
-    image
 }
 
 /// The shade a rug lies in: black, as dark as `RUG_SHADE` under the rug
@@ -1271,10 +1163,6 @@ fn kit_skin(
     let per_cell = |slot: usize| Affine2::from_scale(cells[slot].recip());
     // The haunted halls' own pictures besides their kit's four.
     let haunted = theme == Theme::Haunted;
-    let arch_image = images.add(textures::kit_image_of(
-        doorway_cut(textures::embedded(kit.arch)),
-        false,
-    ));
     let sconce = sconce.material(true, &look, materials);
     // The haunted halls' candelabra are wrought iron and wax, lit as the
     // stone round them is.
@@ -1389,11 +1277,6 @@ fn kit_skin(
         dark,
         steps,
     );
-    let arch = surface(&arch_image, Role::Wall, g.wall, dark, plain);
-    // Its doorway is open: the steps go on down through it.
-    if let Some(mut m) = materials.get_mut(&arch) {
-        m.base.alpha_mode = AlphaMode::Mask(0.5);
-    }
     // The members and the trims, where the place frames them harder than
     // its walls (`Look::frames_members`): the nearest of them are what you
     // look past. Where one lies against its wall, the wall shows on the
@@ -1519,7 +1402,6 @@ fn kit_skin(
         inset,
         ceiling,
         stairs,
-        arch,
         trim,
         vines,
         fern,
@@ -1545,6 +1427,7 @@ fn inset_gain(ground_gain: f32, ground: f32, detail: f32) -> f32 {
 fn rebuild_level(
     mut commands: Commands,
     run: Res<Run>,
+    told: Option<Res<arch::ArchLeadsTo>>,
     roots: Query<(Entity, &LevelRoot)>,
     mats: Res<LevelMaterials>,
     torch_assets: Res<TorchAssets>,
@@ -1554,13 +1437,20 @@ fn rebuild_level(
     mut orders: ResMut<Orders>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut plain: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut built_for: Local<Option<arch::ArchLeadsTo>>,
+    mut arrived: Option<ResMut<arch::Arrived>>,
 ) {
+    let told = told.map(|t| *t).unwrap_or_default();
     let current = roots
         .iter()
         .any(|(_, r)| r.run_seed == run.run_seed && r.depth == run.depth);
-    if current {
+    // A tool saying where the arch leads, changed on the same floor, builds
+    // it again (its glimpse and light change).
+    if current && *built_for == Some(told) {
         return;
     }
+    *built_for = Some(told);
     for (entity, _) in &roots {
         commands.entity(entity).despawn();
     }
@@ -1568,11 +1458,29 @@ fn rebuild_level(
     let seed = rig::floor_seed(run.run_seed, run.depth);
     let place = run.floor.place;
     let skin = mats.skin(&run.floor);
+    // Where the way on leads, and its colour.
+    let lead = arch::lead(&run, told.0);
+    let way_light = arch::way_light(lead.next);
     // What stands on this floor: a stage's props, planned below. Every
     // other floor is left bare here; a place that furnishes itself writes
     // its own orders after this (`Rebuild`).
     let mut furnished = Vec::new();
     commands.insert_resource(props::Props::default());
+    let mut dream = match place {
+        Place::Dream(id) => Some(dreamscape::build(id, &dream_assets, &mut meshes)),
+        _ => None,
+    };
+    // A free-standing way on (the ruins' gate, a dream's portal): its
+    // members and the floor under it, in the place's own materials.
+    let mut gate: Option<(
+        QuadBuilder,
+        Handle<GradedMaterial>,
+        QuadBuilder,
+        Handle<GradedMaterial>,
+    )> = None;
+    // In a dream, the arch you arrive through, stood against the room's
+    // wall behind you, in that room's structure.
+    let mut blind: Option<(QuadBuilder, Handle<GradedMaterial>)> = None;
     let geo = match place {
         Place::Dungeon => {
             *ground = GroundHeights::default();
@@ -1580,8 +1488,12 @@ fn rebuild_level(
             match floor.stage {
                 // A stage floor is lit by its rig.
                 Some(stage) => {
-                    let rig = rig::plan(floor, seed, stage.theme);
-                    let bays = depth::plan(floor, seed, stage.theme, &rig);
+                    let mut rig = rig::plan(floor, seed, stage.theme);
+                    arch::light_the_way(&mut rig, way_light);
+                    let mut bays = depth::plan(floor, seed, stage.theme, &rig);
+                    for way in bays.ways.iter_mut().filter(|w| w.exit) {
+                        way.grand = lead.grand;
+                    }
                     info!(
                         "bays: {} ribs, {} pilasters, {} posts, {} recesses",
                         bays.ribs.len(),
@@ -1597,13 +1509,15 @@ fn rebuild_level(
                     } = rig::census(&rig);
                     info!("rig: {keys} keys, {focal} focal, {fill} fill, {accents} accent");
                     let dressing = Dressing::for_theme(stage.theme);
+                    let ways = bays.ways.clone();
                     let geo = LevelGeometry::dress(
                         &floor.map,
-                        floor.stairs_dir,
+                        &ways,
                         seed,
                         &dressing,
                         Some(&rig),
                         Some(&bays),
+                        Some(way_light),
                     );
                     // The stage's props stand where the rig, the bays and
                     // the dressing left room.
@@ -1618,13 +1532,15 @@ fn rebuild_level(
                 }
                 None => {
                     commands.insert_resource(Bays::default());
+                    let ways = depth::ways_of(floor);
                     LevelGeometry::dress(
                         &floor.map,
-                        floor.stairs_dir,
+                        &ways,
                         seed,
                         &Dressing::CLASSIC,
                         None,
                         None,
+                        Some(way_light),
                     )
                 }
             }
@@ -1632,18 +1548,71 @@ fn rebuild_level(
         Place::Ruins => {
             commands.insert_resource(Bays::default());
             *ground = GroundHeights::new(&run.floor.map, ruins::surface);
-            // The way down: dungeon stairs sunk into the ruin's floor.
+            // The way on: a trilithon at the statue's feet, in the ruins'
+            // sandstone, its back against the dais; and a slab under it.
             let mut geo = LevelGeometry::default();
-            geo.add_stairs(run.floor.stairs, run.floor.stairs_dir, Mouth::Underground);
+            let (members, floor_under) =
+                standing_way(&mut geo, &run.floor, &ways::ruins_gate(), RUINS_GATE_BACK);
+            gate = Some((
+                members,
+                ruins_assets.sandstone(),
+                floor_under,
+                ruins_assets.paving(),
+            ));
             geo
         }
-        Place::Dream(_) => {
-            // Level floors; the way down sinks into the reliquary floor, as
-            // in the ruins.
+        Place::Dream(id) => {
             commands.insert_resource(Bays::default());
             *ground = GroundHeights::default();
             let mut geo = LevelGeometry::default();
-            geo.add_stairs(run.floor.stairs, run.floor.stairs_dir, Mouth::Underground);
+            let (ground_mat, structure) = dream
+                .as_ref()
+                .map(|b| b.way_skin(&dream_assets, run.floor.stairs))
+                .unwrap_or((skin.floors[0].clone(), skin.walls[0].clone()));
+            if id == zrpg_core::dream::SANCTUM {
+                // The astral ring is the way on: the glimpse fills its
+                // disc, and its light burns where it leads.
+                let floor_under = slab(&run.floor, DREAM_SLAB);
+                if let Some(ring) = dream_assets.ring() {
+                    ways::add_disc(&mut geo.card, ring.centre, ring.normal, ring.radius);
+                    geo.card_light = Some(ring.centre + ring.normal * 0.004);
+                }
+                if let Some(built) = dream.as_mut() {
+                    built.light_the_ring(&dream_assets, way_light);
+                }
+                gate = Some((QuadBuilder::default(), structure, floor_under, ground_mat));
+            } else {
+                // A patchwork: a portal of the room's own structure across
+                // the way on's far edge (closed in the rules).
+                let (members, floor_under) =
+                    standing_way(&mut geo, &run.floor, &ways::dream_portal(), DREAM_GATE_BACK);
+                gate = Some((members, structure, floor_under, ground_mat));
+            }
+            if let Some(back) = run.floor.arrival_arch() {
+                let start = run.floor.start;
+                let (f, r) = (grid_dir(back), grid_dir(back.right()));
+                let face = ways::Plane {
+                    mid: cell_center(start) + f * 0.5,
+                    f,
+                    r,
+                };
+                let (o, style) = ways::dream_portal();
+                let mut members = QuadBuilder::default();
+                ways::add_blind(&mut members, &face, &o, &style);
+                ways::add_afterglow(
+                    &mut geo.afterglow,
+                    &face,
+                    &o,
+                    false,
+                    AFTERGLOW_NEAR_TALL,
+                    ways::BLIND_SEAL,
+                );
+                let structure = dream
+                    .as_ref()
+                    .map(|b| b.way_skin(&dream_assets, start).1)
+                    .unwrap_or(skin.walls[0].clone());
+                blind = Some((members, structure));
+            }
             geo
         }
     };
@@ -1651,21 +1620,39 @@ fn rebuild_level(
     if orders.0 != furnished {
         orders.0 = furnished;
     }
-    let mut dream = match place {
-        Place::Dream(id) => Some(dreamscape::build(id, &dream_assets, &mut meshes)),
-        _ => None,
-    };
-    // The way down wears the place's own surfaces: in a dream, its kit's
-    // (in a patchwork, those of the room it is in); anywhere else, the
-    // skin's stairs and walls.
-    let (treads, stair_walls) = match &dream {
-        Some(built) => built.stairs_skin(&dream_assets, run.floor.stairs),
-        None => (skin.stairs.clone(), skin.walls[0].clone()),
-    };
     // A patchwork tells the thresholds which room every cell is in.
     match dream.as_mut().and_then(|d| d.cells.take()) {
         Some(cells) => commands.insert_resource(cells),
         None => commands.remove_resource::<dreamscape::DreamCells>(),
+    }
+    // The glimpse of where the way on leads, painted for this floor.
+    let card = (!geo.card.is_empty()).then(|| {
+        let scene = glimpse_scene(&run, &lead, told.0);
+        let image = images.add(textures::kit_image_of(glimpse::paint(&scene), false));
+        plain.add(StandardMaterial {
+            base_color_texture: Some(image),
+            unlit: true,
+            fog_enabled: true,
+            ..default()
+        })
+    });
+    // Came through an arch (not a resume, a restart or a tool's floor): the
+    // light of the place you came from lingers a beat round the sealed arch
+    // behind you.
+    let floor_id = (run.run_seed, run.depth);
+    let came_through = arrived.as_ref().is_some_and(|a| a.came_through(floor_id));
+    // The floor before this one: before the one a tool's arch leads from,
+    // where a tool says.
+    let (from_seed, from_n) = told
+        .0
+        .map_or((run.run_seed, run.depth.saturating_sub(1)), |(s, n)| {
+            (s, n.saturating_sub(2))
+        });
+    let came_from = (came_through && from_n >= 1)
+        .then(|| zrpg_core::dungeon::whereabouts(from_seed, from_n, &run.params))
+        .flatten();
+    if let Some(a) = arrived.as_mut() {
+        a.built = Some(floor_id);
     }
     commands
         .spawn((
@@ -1684,6 +1671,24 @@ fn rebuild_level(
                 }
                 _ => {}
             }
+            if let Some((members, material)) = blind.filter(|(b, _)| !b.is_empty()) {
+                parent.spawn((
+                    Mesh3d(meshes.add(members.into_mesh())),
+                    MeshMaterial3d(material),
+                    bevy::light::NotShadowCaster,
+                ));
+            }
+            if let Some((members, members_mat, floor_under, floor_mat)) = gate {
+                for (builder, material) in [(members, members_mat), (floor_under, floor_mat)] {
+                    if !builder.is_empty() {
+                        parent.spawn((
+                            Mesh3d(meshes.add(builder.into_mesh())),
+                            MeshMaterial3d(material),
+                            bevy::light::NotShadowCaster,
+                        ));
+                    }
+                }
+            }
             let parts = geo
                 .walls
                 .into_iter()
@@ -1692,9 +1697,8 @@ fn rebuild_level(
                 .chain([
                     (geo.insets, &skin.inset),
                     (geo.ceilings, &skin.ceiling),
-                    (geo.stairs, &treads),
-                    (geo.stair_walls, &stair_walls),
-                    (geo.arch, &skin.arch),
+                    (geo.sills, &skin.stairs),
+                    (geo.gate, &skin.walls[0]),
                     (geo.trims, &skin.trim),
                     (geo.vines, &skin.vines),
                     (geo.ferns, &skin.fern),
@@ -1713,6 +1717,45 @@ fn rebuild_level(
                     ));
                 }
             }
+            // The glimpse, and its light's small hot core (fog-free, like a
+            // flame), where the light at its end shows.
+            if let Some(card) = card {
+                parent.spawn((
+                    Mesh3d(meshes.add(geo.card.into_mesh())),
+                    MeshMaterial3d(card),
+                    bevy::light::NotShadowCaster,
+                ));
+                if let Some(at) = geo.card_light {
+                    lighting::spawn_arch_core(parent, &mut meshes, &mut plain, at, way_light);
+                }
+            }
+            if let Some(from) = came_from.filter(|_| !geo.afterglow.is_empty()) {
+                let material = plain.add(StandardMaterial {
+                    base_color: Color::BLACK,
+                    unlit: true,
+                    alpha_mode: AlphaMode::Add,
+                    ..default()
+                });
+                let c = arch::way_light(from);
+                parent.spawn((
+                    Mesh3d(meshes.add(geo.afterglow.into_mesh())),
+                    MeshMaterial3d(material.clone()),
+                    bevy::light::NotShadowCaster,
+                    arch::Afterglow {
+                        since: 0.0,
+                        color: LinearRgba::rgb(c.red, c.green, c.blue) * AFTERGLOW_LIGHT,
+                        material,
+                    },
+                ));
+            }
+            // The air breathing through the way on's arch.
+            let (stairs, dir) = (run.floor.stairs, run.floor.stairs_dir);
+            parent.spawn((
+                arch::ArchAir,
+                Transform::from_translation(
+                    cell_center(stairs) + grid_dir(dir) * 0.5 + Vec3::Y * 0.4,
+                ),
+            ));
             // Window glass makes its own light (unlit), and so does what
             // glows in a recess; graded with the stone round them where the
             // stage has its own (`Skin::glow`), else plain. Lancets wear
@@ -1773,6 +1816,177 @@ fn rebuild_level(
         });
 }
 
+/// How strong the afterglow of the place you came from is (linear, added
+/// over the stone), before it cools.
+const AFTERGLOW_LIGHT: f32 = 0.2;
+/// Where the first view first shows the floor ahead of a dungeon's start
+/// (from its centre): the afterglow is laid from there.
+const AFTERGLOW_NEAR: f32 = 0.62;
+/// ...and of a dream's, whose eye stands higher.
+const AFTERGLOW_NEAR_TALL: f32 = 1.1;
+/// The ruins' gate stands with its back this far in from the way on's far
+/// edge (against the dais); a dream's portal is centred on the closed edge.
+const RUINS_GATE_BACK: f32 = 0.0;
+const DREAM_GATE_BACK: f32 = 0.0;
+/// The slab the kits left out of a dream's or the ruins' way on, at the
+/// height of the floor round it.
+const DREAM_SLAB: f32 = 0.0;
+const RUINS_SLAB: f32 = 0.0;
+
+/// A slab of floor over the way on's cell (the kits left it out), `y` up.
+fn slab(floor: &Floor, y: f32) -> QuadBuilder {
+    let mut b = QuadBuilder::default();
+    let (x0, z0) = (floor.stairs.x as f32, floor.stairs.y as f32);
+    b.quad_shaded(
+        [
+            Vec3::new(x0, y, z0 + 1.0),
+            Vec3::new(x0 + 1.0, y, z0 + 1.0),
+            Vec3::new(x0 + 1.0, y, z0),
+            Vec3::new(x0, y, z0),
+        ],
+        [
+            [x0, z0 + 1.0],
+            [x0 + 1.0, z0 + 1.0],
+            [x0 + 1.0, z0],
+            [x0, z0],
+        ],
+        [0.85; 4],
+    );
+    b
+}
+
+/// A free-standing way on (the ruins' gate, a dream's portal): `o`'s gate
+/// across the way on's far edge, `back` in from it, with its glimpse in
+/// its opening; returns its members and the slab under it.
+fn standing_way(
+    geo: &mut LevelGeometry,
+    floor: &Floor,
+    (o, style): &(ways::Opening, depth::WayStyle),
+    back: f32,
+) -> (QuadBuilder, QuadBuilder) {
+    let (f, r) = (
+        grid_dir(floor.stairs_dir),
+        grid_dir(floor.stairs_dir.right()),
+    );
+    let plane = ways::Plane {
+        mid: cell_center(floor.stairs) + f * (0.5 - back - ways::GATE_DEPTH * 0.5),
+        f,
+        r,
+    };
+    let mut members = QuadBuilder::default();
+    ways::add_standing(&mut members, &plane, o, style);
+    ways::add_card(
+        &mut geo.card,
+        &plane,
+        &o.outline(),
+        0.0,
+        ways::card_square(o),
+    );
+    geo.card_light = Some(plane.at(0.0, o.height() * 0.6, -0.004));
+    let y = if floor.place == Place::Ruins {
+        RUINS_SLAB
+    } else {
+        DREAM_SLAB
+    };
+    (members, slab(floor, y))
+}
+
+/// What the way on's glimpse shows: where it leads's paint, haze and light,
+/// and the line you will look down when you arrive there.
+fn glimpse_scene(run: &Run, lead: &arch::Lead, told: Option<(u64, u32)>) -> glimpse::Scene {
+    use zrpg_core::dungeon::Whereabouts;
+    let (seed, n) = told.unwrap_or((run.run_seed, run.depth + 1));
+    let next = Floor::for_depth(seed, n.max(1), &run.params);
+    let len = {
+        let (mut p, mut k) = (next.start, 0u8);
+        while k < 5 && next.map.can_step(p, next.start_facing) {
+            p = p + next.start_facing;
+            k += 1;
+        }
+        k.max(1)
+    };
+    let paint = |png: &[u8], gain: f32| glimpse::Paint::of(png, gain);
+    let (wall, ground, ceiling, fog, haze, glows) = match lead.next {
+        Whereabouts {
+            place: Place::Dungeon,
+            theme: Some(theme),
+        } => {
+            let kit = &KITS[theme as usize];
+            let look = Look::stage(theme);
+            let fog = look.fog_color().to_srgba();
+            (
+                paint(kit.textures[0], wall_gain(theme)),
+                paint(kit.textures[1], ground_gain(theme)),
+                paint(kit.ceiling.unwrap_or(kit.textures[2]), 0.8),
+                Vec3::new(fog.red, fog.green, fog.blue),
+                0.32,
+                false,
+            )
+        }
+        Whereabouts {
+            place: Place::Dream(id),
+            ..
+        } => {
+            let t = dreamscape::start_theme(id);
+            let theme = &crate::dream_pool::THEMES[t];
+            (
+                paint(theme.textures[0], 1.0),
+                paint(theme.textures[1], 1.0),
+                paint(theme.textures[2], 1.0),
+                Vec3::from(theme.fog),
+                0.22,
+                true,
+            )
+        }
+        _ => {
+            let fog = Look::DUNGEON.fog_color().to_srgba();
+            (
+                paint(env::WALLS[0].color, 1.0),
+                paint(env::FLOORS[0].color, 1.0),
+                paint(env::CEILING.color, 0.6),
+                Vec3::new(fog.red, fog.green, fog.blue),
+                0.3,
+                false,
+            )
+        }
+    };
+    let l = arch::way_light(lead.next);
+    // Where you stand looking in: before a pocket's arch, from the cell
+    // before it; before a gate, from the cell before the way on.
+    let (half, height, back, eye) = if lead.reach >= arch::REACH_PASSAGE {
+        let o = ways::opening(
+            &depth::way_style(lead.here.theme),
+            lead.grand,
+            0,
+            run.floor.stairs,
+        );
+        (
+            o.half,
+            o.passage_height(),
+            1.5 + crate::view::EYE_BACK + ways::PASSAGE,
+            0.5,
+        )
+    } else {
+        (0.32, 1.25, 1.5 + crate::view::EYE_BACK, 0.75)
+    };
+    let card = (half.max(height * 0.5) + 0.02, height * 0.5);
+    glimpse::Scene {
+        wall,
+        ground,
+        ceiling,
+        fog,
+        haze,
+        light: Vec3::new(l.red, l.green, l.blue),
+        len,
+        half,
+        height,
+        eye,
+        back,
+        card,
+        glows,
+    }
+}
+
 const FLOOR_BRIGHTNESS: f32 = 1.0;
 /// Ceilings are dark lids, not bright ones: the light comes from below.
 const CEILING_BRIGHTNESS: f32 = 0.38;
@@ -1814,6 +2028,18 @@ pub(crate) struct QuadBuilder {
 impl QuadBuilder {
     pub(crate) fn is_empty(&self) -> bool {
         self.indices.is_empty()
+    }
+
+    /// Take everything `other` holds.
+    pub(crate) fn append(&mut self, other: QuadBuilder) {
+        let base = self.positions.len() as u32;
+        self.positions.extend(other.positions);
+        self.normals.extend(other.normals);
+        self.tangents.extend(other.tangents);
+        self.uvs.extend(other.uvs);
+        self.colors.extend(other.colors);
+        self.indices
+            .extend(other.indices.into_iter().map(|i| i + base));
     }
 
     /// Corners counter-clockwise as seen from the front:
@@ -1903,13 +2129,17 @@ struct LevelGeometry {
     /// The shade a rug lies in: a little wider than it, dark at its edges.
     rug_shadows: QuadBuilder,
     ceilings: QuadBuilder,
-    /// The steps down...
-    stairs: QuadBuilder,
-    /// ...the sides of their pit and the walls, ceiling and end of the
-    /// tunnel they go on down in, in the place's own walls...
-    stair_walls: QuadBuilder,
-    /// ...and the wall they lead under, its doorway open.
-    arch: QuadBuilder,
+    /// The sills across the arches' openings.
+    sills: QuadBuilder,
+    /// The glimpse in the way on's arch, and where its light's core burns.
+    card: QuadBuilder,
+    card_light: Option<Vec3>,
+    /// The afterglow of the place you came from, round the sealed arch you
+    /// arrive through.
+    afterglow: QuadBuilder,
+    /// A way on standing free (a floor too small for a pocket): its gate,
+    /// in the wall's own stone.
+    gate: QuadBuilder,
     /// Baseboards and crown molding.
     trims: QuadBuilder,
     vines: QuadBuilder,
@@ -1932,8 +2162,6 @@ struct LevelGeometry {
     /// Its windows are lancets (`Dressing::lancets`): one picture of
     /// leaded glass each, no mullion quads.
     lancets: bool,
-    /// A lamp burns at the foot of its stairs (`Dressing::stairs_lamp`).
-    stairs_lamp: bool,
     /// The cold and warm lights at the backs of a stage's recesses
     /// (`depth.rs`); the embers in a fissure are in `vents`.
     glows: QuadBuilder,
@@ -2067,11 +2295,12 @@ pub(crate) fn insets(map: &Map, seed: u64, d: &Dressing, rig: &[Fixture]) -> Vec
 pub(crate) fn taken(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture], bays: &Bays) -> Taken {
     LevelGeometry::dress(
         &floor.map,
-        floor.stairs_dir,
+        &bays.ways,
         seed,
         &Dressing::for_theme(theme),
         Some(rig),
         Some(bays),
+        None,
     )
     .taken
 }
@@ -2132,7 +2361,32 @@ pub(crate) const SHAFT_FOOT: f32 = 0.8;
 impl LevelGeometry {
     #[cfg(test)]
     fn build(map: &Map, stairs_dir: Facing, seed: u64) -> Self {
-        Self::dress(map, stairs_dir, seed, &Dressing::CLASSIC, None, None)
+        Self::dress_map(map, stairs_dir, seed, &Dressing::CLASSIC, None, None)
+    }
+
+    /// Dress `map` with its way on (its `StairsDown` cell, if any) along
+    /// `stairs_dir`, and no arrival arch: for tests that build a map by hand.
+    #[cfg(test)]
+    fn dress_map(
+        map: &Map,
+        stairs_dir: Facing,
+        seed: u64,
+        d: &Dressing,
+        rig: Option<&[Fixture]>,
+        bays: Option<&Bays>,
+    ) -> Self {
+        let ways: Vec<Way> = map
+            .positions()
+            .filter(|&p| map.get(p) == Tile::StairsDown)
+            .map(|cell| Way {
+                cell,
+                dir: stairs_dir,
+                exit: true,
+                standing: map.is_walkable(cell + stairs_dir),
+                grand: false,
+            })
+            .collect();
+        Self::dress(map, &ways, seed, d, rig, bays, Some(LinearRgba::WHITE))
     }
 
     /// Dress a floor: `d` picks its walls, floors, foliage and panels. Its
@@ -2143,19 +2397,27 @@ impl LevelGeometry {
     /// its floor, ceiling and walls cut finer and baked with their shade;
     /// without them every surface is a quad a cell, as in the original
     /// dungeon.
+    ///
+    /// Its arches (`ways`: the way on's and the sealed one you arrive
+    /// through) are cut into their walls and built from them
+    /// (`ways.rs`); `way_light` is where the way on leads's colour.
+    #[allow(clippy::too_many_arguments)]
     fn dress(
         map: &Map,
-        stairs_dir: Facing,
+        ways: &[Way],
         seed: u64,
         d: &Dressing,
         rig: Option<&[Fixture]>,
         bays: Option<&Bays>,
+        way_light: Option<LinearRgba>,
     ) -> Self {
         let mut geo = LevelGeometry {
             lancets: d.lancets,
-            stairs_lamp: d.stairs_lamp,
             ..default()
         };
+        let exit = ways.iter().find(|w| w.exit).copied();
+        let stairs_dir = exit.map_or(Facing::North, |w| w.dir);
+        let way_at = |p: GridPos, dir: Facing| ways.iter().find(|w| w.cell == p && w.dir == dir);
         let h = WALL_HEIGHT;
         let mut torch_spots: Vec<(f32, GridPos, Facing)> = Vec::new();
         // Vines keep off a wall that holds a fixture; ferns and floor panels
@@ -2195,11 +2457,15 @@ impl LevelGeometry {
                 ao(p.x + 1, p.y + 1),
                 ao(p.x, p.y + 1),
             );
-            let stairs = map.get(p) == Tile::StairsDown;
-            if stairs {
-                geo.add_stairs(p, stairs_dir, Mouth::beyond(map, p, stairs_dir));
+            // The way on, and the cell before it, are kept clear; so is the
+            // niche you arrive in.
+            let stairs = ways.iter().any(|w| w.cell == p);
+            if map.get(p) == Tile::StairsDown {
                 geo.taken.cells.extend([p, p + stairs_dir.back()]);
-            } else {
+            } else if stairs {
+                geo.taken.cells.push(p);
+            }
+            {
                 match &shade {
                     // A stage's floor: dry, and wet where a patch is damp.
                     Some(shade) => {
@@ -2278,11 +2544,12 @@ impl LevelGeometry {
                 let (l, r) = (center - right * 0.5, center + right * 0.5);
                 let light = 1.0;
                 let wall = [l, r, r + Vec3::Y * h, l + Vec3::Y * h];
-                // Crown molding runs along every wall; baseboards along every
-                // wall but the arch the stairs lead under.
-                let has_baseboard =
-                    |q: GridPos, d: Facing| !(map.get(q) == Tile::StairsDown && d == stairs_dir);
-                let crown_ends = trim_ends(map, p, dir, |_, _| true);
+                // Crown molding runs along every wall (over an arch, but for
+                // a grand one, whose pilasters rise to the ceiling);
+                // baseboards along every wall but an arch's.
+                let has_baseboard = |q: GridPos, d: Facing| way_at(q, d).is_none();
+                let has_crown = |q: GridPos, d: Facing| !way_at(q, d).is_some_and(|w| w.grand);
+                let crown_ends = has_crown(p, dir).then(|| trim_ends(map, p, dir, has_crown));
                 let base_ends =
                     has_baseboard(p, dir).then(|| trim_ends(map, p, dir, has_baseboard));
                 match baked_trims {
@@ -2301,7 +2568,9 @@ impl LevelGeometry {
                                 light * trim.light[v.segment][v.end]
                             }
                         };
-                        geo.add_trim(p, dir, CORNICE.profile, crown_ends, &cuts, &lit(&CORNICE));
+                        if let Some(ends) = crown_ends {
+                            geo.add_trim(p, dir, CORNICE.profile, ends, &cuts, &lit(&CORNICE));
+                        }
                         if let Some(ends) = base_ends {
                             geo.add_trim(p, dir, SKIRTING.profile, ends, &cuts, &lit(&SKIRTING));
                         }
@@ -2309,21 +2578,17 @@ impl LevelGeometry {
                     None => {
                         let flat =
                             |shade: fn(f32) -> f32| move |v: TrimVertex| Vec3::splat(shade(v.y));
-                        geo.add_trim(p, dir, &CROWN, crown_ends, &[], &flat(crown_shade));
+                        if let Some(ends) = crown_ends {
+                            geo.add_trim(p, dir, &CROWN, ends, &[], &flat(crown_shade));
+                        }
                         if let Some(ends) = base_ends {
                             geo.add_trim(p, dir, &BASEBOARD, ends, &[], &flat(baseboard_shade));
                         }
                     }
                 }
-                if stairs && dir == stairs_dir {
-                    match baked {
-                        // The arch's picture, cut and baked as its wall.
-                        Some(shade) => shade.wall(&mut geo.arch, p, dir, false),
-                        None => {
-                            let (foot, top) = (light * WALL_FOOT_SHADE, light * WALL_TOP_SHADE);
-                            geo.arch.quad_shaded(wall, UV, [foot, foot, top, top]);
-                        }
-                    }
+                if let Some(way) = way_at(p, dir) {
+                    let _ = (wall, light);
+                    geo.add_way(map, way, seed, shade.as_ref(), bays, way_light);
                     geo.taken.dressed.push((p, dir));
                     continue;
                 }
@@ -2448,6 +2713,10 @@ impl LevelGeometry {
                 geo.add_fern(map, p, seed, baked_trims);
             }
         }
+        // A way on with no rock to cut into stands free.
+        if let Some(way) = exit.filter(|w| w.standing) {
+            geo.add_standing_way(&way, seed, bays);
+        }
         // The stage's ribs, pilasters and posts, in its own stone or timber.
         if let Some(bays) = bays {
             let into = match bays.surface() {
@@ -2476,8 +2745,15 @@ impl LevelGeometry {
                     geo.add_fixture(fixture, set_in);
                 }
             }
-            // Torches: the luckiest candidates, kept well apart.
+            // Torches: the luckiest candidates, kept well apart; and the way
+            // on's own light in its arch.
             None => {
+                if let (Some(way), Some(color)) = (exit, way_light)
+                    && let Some(arch) =
+                        Fixture::classic_arch(map, way.cell, way.dir, Color::LinearRgba(color))
+                {
+                    geo.fixtures.push(arch);
+                }
                 torch_spots.sort_by(|a, b| a.0.total_cmp(&b.0));
                 let mut placed: Vec<GridPos> = Vec::new();
                 for (_, p, dir) in torch_spots {
@@ -2633,7 +2909,7 @@ impl LevelGeometry {
             Kind::Candelabrum => self.add_candelabrum(f.cell, wall()),
             Kind::Crystal => self.add_shelf(f.cell, wall()),
             Kind::ColdWindow => self.add_window(f.cell, wall(), set_in),
-            Kind::GhostLight => {}
+            Kind::GhostLight | Kind::Arch => {}
             Kind::Brazier => self.add_brazier(f.cell, wall()),
             Kind::LavaVent => self.add_vent(f.cell),
             Kind::CeilingLantern => self.add_lantern(f.cell),
@@ -2647,6 +2923,117 @@ impl LevelGeometry {
             Mount::Ceiling => self.taken.ceilings.push(f.cell),
         }
         self.fixtures.push(*f);
+    }
+
+    /// An arch on the wall of `way.cell` toward `way.dir`: the wall holed
+    /// for it and built round it (baked by `shade` on a stage floor), its
+    /// members in the stage's member surface, its passage and glimpse (the
+    /// way on) or its seal and afterglow (the one you arrive through).
+    fn add_way(
+        &mut self,
+        map: &Map,
+        way: &Way,
+        seed: u64,
+        shade: Option<&Shade>,
+        bays: Option<&Bays>,
+        way_light: Option<LinearRgba>,
+    ) {
+        let theme = bays.and_then(Bays::theme);
+        let style = depth::way_style(theme);
+        let (cell, dir) = (way.cell, way.dir);
+        let o = ways::opening(&style, way.grand, seed, cell);
+        let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
+        let plane = ways::Plane {
+            mid: cell_center(cell) + f * 0.5,
+            f,
+            r,
+        };
+        let flat = |_: f32, y: f32| {
+            let s = WALL_FOOT_SHADE + (WALL_TOP_SHADE - WALL_FOOT_SHADE) * y;
+            [s, s, s, 1.0]
+        };
+        let baked = |u: f32, y: f32| match shade {
+            Some(s) => s.wall_color(cell, dir, u, y),
+            None => flat(u, y),
+        };
+        match shade {
+            Some(s) => s.wall(&mut self.walls[0], cell, dir, true),
+            None => ways::wall_with_hole(
+                &mut self.walls[0],
+                &plane,
+                &o,
+                WALL_FOOT_SHADE,
+                WALL_TOP_SHADE,
+            ),
+        }
+        let light = ways::WallLight {
+            color: &baked,
+            du: shade.map_or(0.0, |s| s.face_du(cell, dir)),
+        };
+        let [wall, _, structure, _] = &mut self.walls;
+        // The members in the stage's own member surface, where it has one.
+        let members = match (shade.is_some(), style.surface) {
+            (true, Surface::Timber) => Some(structure),
+            (true, Surface::Dressed) => Some(&mut self.trims),
+            _ => None,
+        };
+        let into = ways::WayInto {
+            wall,
+            floor: &mut self.floors[0],
+            members,
+            sill: &mut self.sills,
+            glows: &mut self.glows,
+        };
+        if way.exit {
+            ways::add_exit(into, &plane, &o, &style, &light, seed, cell, way_light);
+            let outline = o.passage_outline();
+            ways::add_card(
+                &mut self.card,
+                &plane,
+                &outline,
+                ways::PASSAGE,
+                ways::card_square(&o),
+            );
+            self.card_light = Some(plane.at(0.0, o.passage_height() * 0.6, ways::PASSAGE - 0.004));
+        } else {
+            ways::add_arrival(into, &plane, &o, &style, &light, seed, cell);
+            let niche = Facing::ALL
+                .into_iter()
+                .filter(|&d| map.is_walkable(cell + d))
+                .count()
+                == 1;
+            ways::add_afterglow(
+                &mut self.afterglow,
+                &plane,
+                &o,
+                niche,
+                AFTERGLOW_NEAR,
+                ways::SEAL,
+            );
+        }
+    }
+
+    /// A way on standing free on a dungeon floor too small for a pocket:
+    /// a gate of the wall's own stone across its far edge, its glimpse in
+    /// its opening.
+    fn add_standing_way(&mut self, way: &Way, seed: u64, bays: Option<&Bays>) {
+        let style = depth::way_style(bays.and_then(Bays::theme));
+        let o = ways::opening(&style, false, seed, way.cell);
+        let (f, r) = (grid_dir(way.dir), grid_dir(way.dir.right()));
+        let plane = ways::Plane {
+            mid: cell_center(way.cell) + f * (0.5 - ways::GATE_DEPTH * 0.5),
+            f,
+            r,
+        };
+        ways::add_standing(&mut self.gate, &plane, &o, &style);
+        ways::add_card(
+            &mut self.card,
+            &plane,
+            &o.outline(),
+            0.0,
+            ways::card_square(&o),
+        );
+        self.card_light = Some(plane.at(0.0, o.height() * 0.6, -0.004));
     }
 
     /// A brazier's fire box in the corner of `p` between its walls toward
@@ -3224,216 +3611,6 @@ impl LevelGeometry {
             }
         }
     }
-
-    /// A flight of steps going down along `dir`: a pit as wide as cell `p`
-    /// with walls on both sides, then on under its far side into the rock,
-    /// in a tunnel as wide as the doorway, fading into the dark. `mouth`
-    /// says what it goes under.
-    fn add_stairs(&mut self, p: GridPos, dir: Facing, mouth: Mouth) {
-        let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
-        let c = cell_center(p);
-        // Cell-local point: `along` runs -0.5 (entry) to 0.5 (the far edge)
-        // and on into the rock.
-        let at = |along: f32, side: f32, y: f32| c + f * along + r * side + Vec3::Y * y;
-        let run = 1.0 / STAIR_STEPS as f32;
-        let end = 0.5 + TUNNEL_STEPS as f32 * run;
-        let [top, door, bottom] = STAIRS_LIGHT;
-        let deep = |along: f32| ((along - 0.5) / (end - 0.5)).clamp(0.0, 1.0);
-        let light = |along: f32| {
-            if along < 0.5 {
-                top + (door - top) * (along + 0.5)
-            } else {
-                door + (bottom - door) * deep(along)
-            }
-        };
-        let tunnel_light =
-            |along: f32| TUNNEL_LIGHT + (TUNNEL_END_LIGHT - TUNNEL_LIGHT) * deep(along);
-        // The tunnel's ceiling: from the top of the doorway (or the floor
-        // above, underground) down, closing in.
-        let (roof, drop) = match mouth {
-            Mouth::Doorway => (
-                WALL_HEIGHT * (1.0 - DOORWAY_SPRING + DOORWAY_HALF),
-                STAIR_DROP,
-            ),
-            Mouth::Underground => (0.0, STEEP_DROP),
-        };
-        let ceiling = |along: f32| roof - (along - 0.5).max(0.0) / run * drop * ROOF_FALL;
-        let lowest = -((STAIR_STEPS + TUNNEL_STEPS) as f32) * drop;
-        // Texture V down a tunnel wall, from its roof to its lowest step.
-        let wall_v = |y: f32| (roof - y) / (roof - lowest);
-        for k in 0..STAIR_STEPS + TUNNEL_STEPS {
-            let (a0, a1) = (k as f32 * run - 0.5, (k + 1) as f32 * run - 0.5);
-            let y = -((k + 1) as f32) * drop;
-            let half = if k < STAIR_STEPS { 0.5 } else { DOORWAY_HALF };
-            // A quarter of the texture's height per step, as wide as the
-            // cell (the tunnel's steps show its middle).
-            let (u0, u1) = (0.5 - half, 0.5 + half);
-            let v0 = (k % 4) as f32 * 0.25;
-            let v = |along: f32| v0 + (a1 - along) / run * 0.25;
-            let nose = a1 - NOSING;
-            let dark = light(a0) * TREAD_SHADOW;
-            self.stairs.quad_shaded(
-                [
-                    at(a0, -half, y),
-                    at(a0, half, y),
-                    at(nose, half, y),
-                    at(nose, -half, y),
-                ],
-                [[u0, v(a0)], [u1, v(a0)], [u1, v(nose)], [u0, v(nose)]],
-                [dark, dark, light(nose), light(nose)],
-            );
-            self.stairs.quad_uv(
-                [
-                    at(nose, -half, y),
-                    at(nose, half, y),
-                    at(a1, half, y),
-                    at(a1, -half, y),
-                ],
-                [[u0, v(nose)], [u1, v(nose)], [u1, v0], [u0, v0]],
-                light(a1) * NOSING_LIGHT,
-            );
-            // A pit step's face, up to the step before it (or the floor):
-            // it faces on down the flight, so it shows only from past the
-            // stairs, where a floor goes on beyond them.
-            if k < STAIR_STEPS {
-                let above = y + drop;
-                self.stairs.quad_shaded(
-                    [
-                        at(a0, half, y),
-                        at(a0, -half, y),
-                        at(a0, -half, above),
-                        at(a0, half, above),
-                    ],
-                    [[u1, v0 + drop], [u0, v0 + drop], [u0, v0], [u1, v0]],
-                    [dark; 4],
-                );
-            }
-            // Walls on both sides: the pit's up to the floor, the tunnel's
-            // up to its ceiling.
-            let (u_a, u_b) = ((a0 + 0.5) % 1.0, (a0 + 0.5) % 1.0 + run);
-            let (shade, h0, h1) = if k < STAIR_STEPS {
-                ([light(a0), light(a1)], 0.0, 0.0)
-            } else {
-                (
-                    [tunnel_light(a0), tunnel_light(a1)],
-                    ceiling(a0),
-                    ceiling(a1),
-                )
-            };
-            let (wv, wv0, wv1) = (wall_v(y), wall_v(h0), wall_v(h1));
-            self.stair_walls.quad_shaded(
-                [
-                    at(a0, -half, y),
-                    at(a1, -half, y),
-                    at(a1, -half, h1),
-                    at(a0, -half, h0),
-                ],
-                [[u_a, wv], [u_b, wv], [u_b, wv1], [u_a, wv0]],
-                [shade[0], shade[1], shade[1], shade[0]],
-            );
-            self.stair_walls.quad_shaded(
-                [
-                    at(a1, half, y),
-                    at(a0, half, y),
-                    at(a0, half, h0),
-                    at(a1, half, h1),
-                ],
-                [[u_b, wv], [u_a, wv], [u_a, wv0], [u_b, wv1]],
-                [shade[1], shade[0], shade[0], shade[1]],
-            );
-        }
-        // The pit's far side, either side of the doorway, down to its last
-        // step.
-        let pit = -(STAIR_STEPS as f32) * drop;
-        let at_door = light(0.5);
-        for (s0, s1) in [(-0.5, -DOORWAY_HALF), (DOORWAY_HALF, 0.5)] {
-            self.stair_walls.quad_uv(
-                [
-                    at(0.5, s0, pit),
-                    at(0.5, s1, pit),
-                    at(0.5, s1, 0.),
-                    at(0.5, s0, 0.),
-                ],
-                [
-                    [s0 + 0.5, -pit],
-                    [s1 + 0.5, -pit],
-                    [s1 + 0.5, 0.],
-                    [s0 + 0.5, 0.],
-                ],
-                at_door,
-            );
-        }
-        // The tunnel's ceiling, and its end, dark, for the fog to take.
-        let h = DOORWAY_HALF;
-        let lit = [tunnel_light(0.5), tunnel_light(end)];
-        self.stair_walls.quad_shaded(
-            [
-                at(0.5, -h, ceiling(0.5)),
-                at(end, -h, ceiling(end)),
-                at(end, h, ceiling(end)),
-                at(0.5, h, ceiling(0.5)),
-            ],
-            [[0.5 - h, 0.], [0.5 - h, 1.], [0.5 + h, 1.], [0.5 + h, 0.]],
-            [lit[0], lit[1], lit[1], lit[0]],
-        );
-        // A hair short of the rock cell's far side, where the next cell's
-        // wall may stand.
-        let e = end - DECAL_OFFSET;
-        self.stair_walls.quad_uv(
-            [
-                at(e, -h, lowest),
-                at(e, h, lowest),
-                at(e, h, ceiling(e)),
-                at(e, -h, ceiling(e)),
-            ],
-            [[0.5 - h, 1.], [0.5 + h, 1.], [0.5 + h, 0.], [0.5 - h, 0.]],
-            TUNNEL_END_LIGHT,
-        );
-        if self.stairs_lamp {
-            // A lamp on the last step, against the tunnel's end, and its
-            // light round it (plain light over the stone): on the end's
-            // foot, dying away a third of the way up, and on the step it
-            // stands on, dying away toward you.
-            self.lamps.push(at(end - STAIRS_LAMP_IN, 0.0, lowest));
-            let g = end - DECAL_OFFSET * 2.0;
-            let up = |k: f32| lowest + (ceiling(g) - lowest) * k;
-            let glow = Vec3::from(STAIRS_LAMP_GLOW);
-            let rows = [(up(0.0), 1.0), (up(0.12), 0.45), (up(0.35), 0.0)];
-            for pair in rows.windows(2) {
-                let [(y0, k0), (y1, k1)] = [pair[0], pair[1]];
-                let (c0, c1) = ((glow * k0).extend(1.0), (glow * k1).extend(1.0));
-                self.glows.quad_rgba(
-                    [at(g, -h, y0), at(g, h, y0), at(g, h, y1), at(g, -h, y1)],
-                    [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
-                    [c0, c0, c1, c1].map(|c| c.to_array()),
-                );
-            }
-            let (near, y) = (end - run * 1.5, lowest + DECAL_OFFSET);
-            let (c0, c1) = (Vec3::ZERO.extend(1.0), (glow * 0.8).extend(1.0));
-            self.glows.quad_rgba(
-                [at(near, -h, y), at(near, h, y), at(g, h, y), at(g, -h, y)],
-                [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
-                [c0, c0, c1, c1].map(|c| c.to_array()),
-            );
-            // Its light baked into the stone round it, as the halls' flames
-            // are (`depth::Shade`, in each vertex's alpha above 1): the
-            // tunnel's end, the last of its walls and its last steps come
-            // out of the dark round it, in the steps the light is laid in.
-            let flame = at(end - STAIRS_LAMP_IN, 0.0, lowest) + Vec3::Y * STAIRS_LAMP_UP;
-            for b in [&mut self.stair_walls, &mut self.stairs] {
-                for (p, c) in b.positions.iter().zip(b.colors.iter_mut()) {
-                    let d = Vec3::from(*p).distance(flame);
-                    let k = 1.0 - smoothstep(0.05, STAIRS_LAMP_REACH, d);
-                    if k > 0.0 {
-                        for v in &mut c[..3] {
-                            *v = v.max(STAIRS_LAMP_PAINT * k);
-                        }
-                        c[3] = c[3].max(1.0 + STAIRS_LAMP_HEAT * k * k);
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// How the trim on the wall of `p` facing `dir` should end on each side
@@ -3566,6 +3743,66 @@ pub fn cell_center(p: GridPos) -> Vec3 {
 mod tests {
     use super::*;
 
+    /// Going through a standing arch, the eye glides up to it (the ruins'
+    /// gate, every dream's portal or the sanctum's ring, a gate on a floor
+    /// too small for a pocket) and stops short of its members and of the
+    /// glimpse in it, near plane and all.
+    #[test]
+    fn the_eye_stops_short_of_every_card() {
+        let mut floors: Vec<Floor> = vec![zrpg_core::ruins::floor()];
+        floors.extend((0..zrpg_core::dream::count() as u8).map(zrpg_core::dream::floor));
+        let tiny = zrpg_core::dungeon::GenParams {
+            width: 5,
+            height: 5,
+            max_rooms: 2,
+            room_min: 2,
+            room_max: 3,
+            ..zrpg_core::dungeon::GenParams::default()
+        };
+        let free: Vec<Floor> = (0..60u64)
+            .map(|s| zrpg_core::dungeon::generate(s, &tiny))
+            .filter(Floor::way_on_stands_free)
+            .collect();
+        assert!(!free.is_empty(), "no floor too small for a pocket");
+        floors.extend(free);
+        let ring = dreamscape::measure_ring().expect("the ring");
+        for floor in floors {
+            let mut g = zrpg_core::Game::new(0);
+            g.floor = floor.clone();
+            g.player.pos = floor.stairs;
+            g.player.facing = floor.stairs_dir;
+            let lead = arch::lead(&g, None);
+            let f = grid_dir(floor.stairs_dir);
+            // How far along the way in from the way-on cell's centre the
+            // glimpse stands, and what stands before it.
+            let (card, before) = if floor.place == Place::Dream(zrpg_core::dream::SANCTUM) {
+                let at = (ring.centre - cell_center(floor.stairs)).dot(f);
+                (at, at)
+            } else {
+                let back = if floor.place == Place::Ruins {
+                    RUINS_GATE_BACK
+                } else {
+                    DREAM_GATE_BACK
+                };
+                let plane = 0.5 - back - ways::GATE_DEPTH * 0.5;
+                (plane, plane - ways::GATE_DEPTH * 0.5)
+            };
+            assert!(
+                lead.reach <= arch::REACH_STANDING + 1e-4,
+                "{:?}",
+                floor.place
+            );
+            // The eye stands a quarter cell behind its pose; its near plane
+            // a little before it.
+            let eye = lead.reach - crate::view::EYE_BACK + 0.05;
+            assert!(
+                eye < before - 0.02 && eye < card,
+                "{:?}: the eye reaches {eye}, the arch stands at {before}",
+                floor.place
+            );
+        }
+    }
+
     /// Every quad of every wall variant, as (centre, normal).
     fn wall_quads(geo: &LevelGeometry) -> Vec<(Vec3, Vec3)> {
         geo.walls
@@ -3648,12 +3885,6 @@ mod tests {
             // quads a wall face.
             assert_eq!(quads(&geo.trims), faces * 7);
         }
-        // The ruins and the dreams build only their way down from here.
-        let mut down = LevelGeometry::default();
-        down.add_stairs(GridPos::new(3, 3), Facing::North, Mouth::Underground);
-        assert!(down.walls.iter().all(|w| w.is_empty()) && down.ceilings.is_empty());
-        assert!(down.floors.iter().all(|f| f.is_empty()) && down.trims.is_empty());
-        assert!(!down.stairs.is_empty() && !down.stair_walls.is_empty());
     }
 
     #[test]
@@ -3666,7 +3897,7 @@ mod tests {
                 ribbed += usize::from(!bays.ribs.is_empty());
                 // Its ribs and posts are in the surface it names, and its
                 // surfaces are cut finer than a quad a cell.
-                let plain = LevelGeometry::dress(
+                let plain = LevelGeometry::dress_map(
                     &room_floor().map,
                     Facing::North,
                     seed,
@@ -3791,7 +4022,7 @@ mod tests {
         let d = Dressing::for_theme(theme);
         let bays = depth::plan(&floor, seed, theme, &rig);
         let geo =
-            LevelGeometry::dress(&floor.map, Facing::North, seed, &d, Some(&rig), Some(&bays));
+            LevelGeometry::dress_map(&floor.map, Facing::North, seed, &d, Some(&rig), Some(&bays));
         (rig, geo)
     }
 
@@ -4211,45 +4442,6 @@ mod tests {
     }
 
     #[test]
-    fn a_lamp_burns_at_the_foot_of_the_haunted_halls_stairs() {
-        // Only the haunted halls light the end of the tunnel their stairs
-        // go down in: a lamp on its last step (a flame with no light of its
-        // own, nothing of the rig's) and its glow on the end's stone.
-        const { assert!(!Dressing::CLASSIC.stairs_lamp) };
-        let (p, dir) = (GridPos::new(3, 3), Facing::North);
-        for theme in Theme::ALL {
-            let mut geo = LevelGeometry {
-                stairs_lamp: Dressing::for_theme(theme).stairs_lamp,
-                ..default()
-            };
-            geo.add_stairs(p, dir, Mouth::Doorway);
-            let haunted = theme == Theme::Haunted;
-            assert_eq!(geo.lamps.len(), usize::from(haunted), "{theme:?}");
-            assert_eq!(geo.glows.is_empty(), !haunted, "{theme:?}");
-            assert!(geo.fixtures.is_empty());
-            let lowest = -((STAIR_STEPS + TUNNEL_STEPS) as f32) * STAIR_DROP;
-            let end = 0.5 + TUNNEL_STEPS as f32 / STAIR_STEPS as f32;
-            for &lamp in &geo.lamps {
-                assert!((lamp.y - lowest).abs() < 1e-5, "{lamp:?}");
-                let along = (lamp - cell_center(p)).dot(grid_dir(dir));
-                assert!((along - (end - STAIRS_LAMP_IN)).abs() < 1e-4, "{along}");
-            }
-            // Its light is baked into the stone round it (alpha above 1),
-            // the tunnel's end and its last steps; nowhere else is.
-            let baked = |b: &QuadBuilder| b.colors.iter().filter(|c| c[3] > 1.0).count();
-            let (walls, steps) = (baked(&geo.stair_walls), baked(&geo.stairs));
-            assert_eq!(
-                walls > 0 && steps > 0,
-                haunted,
-                "{theme:?}: {walls}, {steps}"
-            );
-            for c in geo.stair_walls.colors.iter().chain(&geo.stairs.colors) {
-                assert!((1.0..=1.0 + STAIRS_LAMP_HEAT).contains(&c[3]), "{c:?}");
-            }
-        }
-    }
-
-    #[test]
     fn the_haunted_halls_paint_their_own_ceiling() {
         // The haunted halls' kit has a ceiling of its own: a vault bay a
         // cell, 128 texels square, that tiles. (The crypt's is its own too,
@@ -4453,8 +4645,14 @@ mod tests {
                 }
                 // The same seed dresses the same way, and panels never move
                 // a torch candidate (the rig's fill).
-                let again =
-                    LevelGeometry::dress(&map, Facing::North, seed, &d, Some(&rig), Some(&bays));
+                let again = LevelGeometry::dress_map(
+                    &map,
+                    Facing::North,
+                    seed,
+                    &d,
+                    Some(&rig),
+                    Some(&bays),
+                );
                 let counts = |g: &LevelGeometry| {
                     (
                         g.walls.each_ref().map(|w| w.indices.len()),
@@ -4518,7 +4716,7 @@ mod tests {
             for seed in 0..60 {
                 let rig = rig::plan(&floor, seed, theme);
                 let bays = depth::plan(&floor, seed, theme, &rig);
-                let geo = LevelGeometry::dress(
+                let geo = LevelGeometry::dress_map(
                     &floor.map,
                     floor.stairs_dir,
                     seed,
@@ -4782,163 +4980,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn stairs_go_on_down_through_the_doorway() {
-        // A dead end entered from the south: the steps go down northwards,
-        // through the arch's doorway, on into the rock cell (1, 0).
-        let mut map = Map::filled(3, 4, Tile::Wall);
-        map.set(GridPos::new(1, 1), Tile::StairsDown);
-        map.set(GridPos::new(1, 2), Tile::Floor);
-        let geo = LevelGeometry::build(&map, Facing::North, 3);
-        let floors: usize = geo.floors.iter().map(|b| b.indices.len()).sum();
-        assert_eq!(floors, 6, "only the corridor cell has a floor");
-        // Every tread faces up, each further on and lower than the last,
-        // down to the lowest at the tunnel's end; no black lid closes the
-        // way. The pit's steps' faces face on down the flight (north), where
-        // only someone past the stairs would see them.
-        let quads = || {
-            geo.stairs
-                .positions
-                .chunks(4)
-                .zip(geo.stairs.normals.chunks(4))
-        };
-        let risers = quads().filter(|(_, n)| n[0][2] < -0.999).count();
-        assert_eq!(risers, STAIR_STEPS);
-        assert!(quads().all(|(_, n)| n[0] == [0.0, 1.0, 0.0] || n[0][2] < -0.999));
-        let mut steps: Vec<(f32, f32)> = quads()
-            .filter(|(_, n)| n[0] == [0.0, 1.0, 0.0])
-            .map(|(q, _)| (q.iter().map(|p| p[2]).sum::<f32>() / 4.0, q[0][1]))
-            .collect();
-        steps.sort_by(|a, b| b.0.total_cmp(&a.0));
-        assert!(steps.windows(2).all(|w| w[1].1 <= w[0].1), "{steps:?}");
-        let lowest = steps.last().unwrap().1;
-        let flight = (STAIR_STEPS + TUNNEL_STEPS) as f32;
-        assert!((lowest + flight * STAIR_DROP).abs() < 1e-5, "{lowest}");
-        assert!(
-            (steps.last().unwrap().0 - 0.0).abs() < 0.2,
-            "the tunnel ends in the rock"
-        );
-        // Past the arch (z < 1) nothing is wider than its doorway, and
-        // nothing leaves the stairs' cell or the rock cell beyond it.
-        for b in [&geo.stairs, &geo.stair_walls] {
-            for p in &b.positions {
-                assert!(
-                    (1.0..=2.0).contains(&p[0]) && (0.0..=2.0).contains(&p[2]),
-                    "{p:?}"
-                );
-                if p[2] < 1.0 - 1e-4 {
-                    assert!((p[0] - 1.5).abs() <= DOORWAY_HALF + 1e-5, "{p:?}");
-                }
-            }
-        }
-        // The stairs' walls face in: the pit's and the tunnel's toward the
-        // flight, the pit's far side back to the entrance, the tunnel's
-        // ceiling down onto the steps.
-        for (ps, ns) in geo
-            .stair_walls
-            .positions
-            .chunks(4)
-            .zip(geo.stair_walls.normals.chunks(4))
-        {
-            let mid = ps.iter().map(|p| Vec3::from(*p)).sum::<Vec3>() / 4.0;
-            let n = Vec3::from(ns[0]);
-            let inward = n.x * (1.5 - mid.x) > 0.0;
-            assert!(inward || n.z > 0.99 || n.y < -0.5, "{mid}: {n}");
-        }
-        assert_eq!(geo.arch.indices.len(), 6, "an arch on the north wall");
-        assert_eq!(geo.arch.normals[0], [0.0, 0.0, 1.0]);
-        // Every wall faces into its own cell.
-        for (center, n) in wall_quads(&geo) {
-            let cell = cell_center(GridPos::new(1, if center.z > 2.0 { 2 } else { 1 }));
-            assert!(n.dot(cell - center) > 0.0, "wall at {center} faces out");
-        }
-    }
-
-    #[test]
-    fn stairs_go_on_down_under_a_floor_beyond_them() {
-        // The corridor carries on past the stairs (1, 2), entered from the
-        // south, to (1, 1): no arch stands there, so the flight goes on
-        // down under that floor. Nothing of it stands in the corridor:
-        // outside the stairs' own cell, nothing rises above the floor.
-        let mut map = Map::filled(3, 5, Tile::Wall);
-        map.set(GridPos::new(1, 1), Tile::Floor);
-        map.set(GridPos::new(1, 2), Tile::StairsDown);
-        map.set(GridPos::new(1, 3), Tile::Floor);
-        let geo = LevelGeometry::build(&map, Facing::North, 3);
-        assert!(geo.arch.is_empty(), "an arch over the floor beyond");
-        let floors: usize = geo.floors.iter().map(|b| b.indices.len()).sum();
-        assert_eq!(floors, 12, "the cells either side keep their floors");
-        let in_stairs = |p: &[f32; 3]| (1.0..=2.0).contains(&p[0]) && (2.0..=3.0).contains(&p[2]);
-        let mut beyond = 0;
-        for b in [&geo.stairs, &geo.stair_walls] {
-            for p in &b.positions {
-                assert!(p[1] <= 1e-5, "{p:?} above the floor");
-                if !in_stairs(p) {
-                    assert!(
-                        (1.0..=2.0).contains(&p[0]) && (1.0..2.0).contains(&p[2]),
-                        "{p:?} outside the cell beyond"
-                    );
-                    beyond += 1;
-                }
-            }
-        }
-        assert!(beyond > 0, "the flight goes on under the floor beyond");
-        let lowest = geo
-            .stairs
-            .positions
-            .iter()
-            .map(|p| p[1])
-            .fold(0.0, f32::min);
-        let flight = (STAIR_STEPS + TUNNEL_STEPS) as f32;
-        assert!((lowest + flight * STEEP_DROP).abs() < 1e-5, "{lowest}");
-    }
-
-    #[test]
-    fn the_ruins_seam_fill_lies_below_their_way_down() {
-        // The way down out of the ruins, as `rebuild_level` builds it: every
-        // step, wall and the tunnel's end stand above the seam fill, which
-        // would otherwise cut the tunnel off with a lit floor.
-        let floor = zrpg_core::ruins::floor();
-        let mut geo = LevelGeometry::default();
-        geo.add_stairs(floor.stairs, floor.stairs_dir, Mouth::Underground);
-        let lowest = [&geo.stairs, &geo.stair_walls]
-            .iter()
-            .flat_map(|b| b.positions.iter().map(|p| p[1]))
-            .fold(0.0, f32::min);
-        assert!((lowest - UNDERGROUND_BOTTOM).abs() < 1e-5, "{lowest}");
-        assert!(
-            ruins::FILL_DEPTH < lowest - 0.05,
-            "{} {lowest}",
-            ruins::FILL_DEPTH
-        );
-    }
-
-    #[test]
-    fn arches_open_where_their_doorway_is_painted() {
-        // The classic arch and every stage's: the cut takes the dark opening
-        // they paint, about the doorway's whole area, and leaves the rest.
-        let doorway = 2.0 * DOORWAY_HALF * (1.0 - DOORWAY_SPRING)
-            + std::f32::consts::FRAC_PI_2 * DOORWAY_HALF * DOORWAY_HALF;
-        for png in KITS.iter().map(|k| k.arch).chain([env::ARCH.color]) {
-            let painted = textures::embedded(png);
-            let cut = doorway_cut(textures::embedded(png));
-            let (painted, cut) = (painted.data.unwrap(), cut.data.unwrap());
-            let (mut open, mut dark) = (0, 0);
-            for (p, c) in painted.chunks_exact(4).zip(cut.chunks_exact(4)) {
-                if c[3] == 0 {
-                    open += 1;
-                    let luma = 0.3 * p[0] as f32 + 0.59 * p[1] as f32 + 0.11 * p[2] as f32;
-                    dark += usize::from(luma < 70.0);
-                } else {
-                    assert_eq!(c[3], 255);
-                }
-            }
-            let share = open as f32 / (painted.len() / 4) as f32;
-            assert!((share - doorway).abs() < 0.02, "{share} open, {doorway}");
-            assert!(dark as f32 > open as f32 * 0.97, "{dark} of {open} dark");
-        }
-    }
-
     // The integration rule (`piece_rule.rs`): every piece takes the light,
     // hue and value of what it sits on. The stages that do not integrate
     // (`depth::LOOPS_OPEN`, `depth::HELD_BACK`) are left to their loops.
@@ -5074,60 +5115,6 @@ mod tests {
             catacombs[Role::Structure as usize],
             catacombs[Role::Wall as usize]
         );
-    }
-
-    #[test]
-    fn the_arch_ring_is_cut_in_its_members_value() {
-        use crate::piece_rule::*;
-        // The ring's body (12 texels round the doorway, inside the shadow
-        // line where it meets the wall), and the wall clear of both.
-        let near_doorway = |u: f32, v: f32, grow: f32| {
-            let x = (u - 0.5).abs();
-            x < DOORWAY_HALF + grow
-                && (v > DOORWAY_SPRING || x.hypot(v - DOORWAY_SPRING) < DOORWAY_HALF + grow)
-        };
-        let (body, clear) = (10.0 / 128.0, 14.0 / 128.0);
-        let luminance = |c: Vec3| c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
-        for theme in integrated() {
-            let (kit, style) = (&KITS[theme as usize], &STYLES[theme as usize]);
-            let g = &style.gain;
-            let image = textures::embedded(kit.arch);
-            let w = image.width() as usize;
-            let data = image.data.as_ref().unwrap();
-            let (mut ring, mut wall) = (Vec::new(), Vec::new());
-            for (i, p) in data.chunks_exact(4).enumerate() {
-                let (u, v) = (
-                    ((i % w) as f32 + 0.5) / w as f32,
-                    ((i / w) as f32 + 0.5) / w as f32,
-                );
-                let c = Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32)
-                    .map(|c| srgb_to_linear(c / 255.0));
-                if in_doorway(u, v) {
-                    continue;
-                }
-                if near_doorway(u, v, body) {
-                    ring.push(c);
-                } else if !near_doorway(u, v, clear) {
-                    wall.push(c);
-                }
-            }
-            let mean = |s: &[Vec3]| s.iter().copied().sum::<Vec3>() / s.len() as f32;
-            // The structure's members against the wall, at their gains.
-            let members = Piece::of(kit.textures[Role::Structure as usize], g.structure).mean();
-            let stone = Piece::of(kit.textures[Role::Wall as usize], g.wall).mean();
-            let target = (luminance(members) / luminance(stone)).min(1.05);
-            let r = luminance(mean(&ring)) / luminance(mean(&wall));
-            assert!(
-                r >= target * 0.85 && r <= (target * 1.15).min(1.07),
-                "{theme:?}: the ring is {r:.2} times its wall, its members {target:.2}"
-            );
-            let sat = style.saturation[Role::Wall as usize];
-            let gap = widest_gap((mean(&ring), sat), (mean(&wall), sat), &lights(theme));
-            assert!(
-                gap <= HUE_MOST,
-                "{theme:?}: the ring is {gap:.0} degrees off its wall"
-            );
-        }
     }
 
     #[test]
@@ -5372,56 +5359,6 @@ mod tests {
                 assert!(geo.insets.positions.len() / 4 >= cells.len() * 9);
             }
             assert!(insets > 0, "{theme:?}: no insets");
-        }
-    }
-
-    /// A stage's first floor in run `run`, as the game dresses it: the
-    /// floor, its rig, bays and geometry, and its seed.
-    fn stage_floor(
-        theme: Theme,
-        run: u64,
-    ) -> Option<(Floor, Vec<Fixture>, Bays, LevelGeometry, u64)> {
-        let params = zrpg_core::dungeon::GenParams::default();
-        let depth = (2..60).find(|&d| {
-            Floor::for_depth(run, d, &params)
-                .stage
-                .is_some_and(|s| s.theme == theme)
-        })?;
-        let floor = Floor::for_depth(run, depth, &params);
-        let seed = rig::floor_seed(run, depth);
-        let rig = rig::plan(&floor, seed, theme);
-        let bays = depth::plan(&floor, seed, theme, &rig);
-        let geo = LevelGeometry::dress(
-            &floor.map,
-            floor.stairs_dir,
-            seed,
-            &Dressing::for_theme(theme),
-            Some(&rig),
-            Some(&bays),
-        );
-        Some((floor, rig, bays, geo, seed))
-    }
-
-    #[test]
-    fn the_arch_takes_its_walls_bake() {
-        for theme in integrated() {
-            let mut arches = 0;
-            for run in 0..6 {
-                let Some((floor, rig, bays, geo, seed)) = stage_floor(theme, run) else {
-                    continue;
-                };
-                if Mouth::beyond(&floor.map, floor.stairs, floor.stairs_dir) != Mouth::Doorway {
-                    assert!(geo.arch.is_empty());
-                    continue;
-                }
-                let shade = Shade::new(&floor.map, &bays, seed, &rig).unwrap();
-                let mut own = QuadBuilder::default();
-                shade.wall(&mut own, floor.stairs, floor.stairs_dir, false);
-                assert_eq!(geo.arch.positions, own.positions, "{theme:?}");
-                assert_eq!(geo.arch.colors, own.colors, "{theme:?}");
-                arches += 1;
-            }
-            assert!(arches > 0, "{theme:?}: no arch");
         }
     }
 

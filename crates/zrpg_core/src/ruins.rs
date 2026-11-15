@@ -69,7 +69,7 @@ pub fn floor() -> Floor {
         start,
         start_facing: Facing::North,
         stairs,
-        // Walking up to the statue: the steps lead down beneath it.
+        // Walking up to the statue: its gate stands at the dais.
         stairs_dir: Facing::North,
         enemy_spawns: SENTRIES.to_vec(),
         place: Place::Ruins,
@@ -80,7 +80,7 @@ pub fn floor() -> Floor {
 /// A hand-built floor's map, in the format `tools/make_ruins.py` and
 /// `tools/make_dreamscape.py` and `tools/make_patchwork.py` write: comment
 /// lines, a size line, one row of cells per line, then one row of hex edge
-/// masks per line. Returns the map, the start, the way down, and where
+/// masks per line. Returns the map, the start, the way on, and where
 /// sentries wait (`e` cells, if any).
 pub(crate) fn parse_map(text: &str) -> (Map, GridPos, GridPos, Vec<GridPos>) {
     // Comments come first; map rows start with '#' too, so stop at the size.
@@ -128,7 +128,7 @@ pub(crate) fn parse_map(text: &str) -> (Map, GridPos, GridPos, Vec<GridPos>) {
     (
         map,
         start.expect("map has a start"),
-        stairs.expect("map has a way down"),
+        stairs.expect("map has a way on"),
         sentries,
     )
 }

@@ -55,7 +55,7 @@ pub fn floor(id: DreamId) -> Floor {
             start,
             start_facing: Facing::North,
             stairs,
-            // Up the reliquary to the ring: the steps lead down before it.
+            // Up the reliquary to the ring: the ring is the way on's arch.
             stairs_dir: Facing::North,
             enemy_spawns: SANCTUM_SENTRIES.to_vec(),
             place: Place::Dream(id),
@@ -63,7 +63,10 @@ pub fn floor(id: DreamId) -> Floor {
         };
     }
     let p = &patchwork::FLOORS[id as usize - 1];
-    let (map, start, stairs, sentries) = crate::ruins::parse_map(p.map);
+    let (mut map, start, stairs, sentries) = crate::ruins::parse_map(p.map);
+    // The arch stands on the way on's far edge: nothing passes it, from
+    // either side. (No cell's walkability changes, so saves keep theirs.)
+    map.block(stairs, p.stairs_dir);
     Floor {
         map,
         start,
@@ -182,6 +185,22 @@ mod tests {
             ..p
         };
         assert_eq!(slot(2, &off), Slot::Generated(2));
+    }
+
+    #[test]
+    fn a_dreams_way_on_is_closed_beyond() {
+        for id in 0..count() as DreamId {
+            let f = floor(id);
+            let ahead = f.stairs + f.stairs_dir;
+            if id == SANCTUM {
+                assert!(!f.map.is_walkable(ahead), "the ring stands there");
+            } else {
+                assert!(f.map.is_blocked(f.stairs, f.stairs_dir), "dream {id}");
+                assert!(!f.map.can_step(ahead, f.stairs_dir.back()), "dream {id}");
+            }
+        }
+        let r = crate::ruins::floor();
+        assert!(!r.map.is_walkable(r.stairs + r.stairs_dir), "the dais");
     }
 
     #[test]

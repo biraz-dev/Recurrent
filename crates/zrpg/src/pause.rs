@@ -5,7 +5,7 @@
 //!
 //! Esc first closes the equipment screen or the full map. A pause never
 //! starts over the ability picker or the death screen, and one asked for on
-//! the way down the stairs starts on the next floor. Losing the window while
+//! the way through an arch starts in the next area. Losing the window while
 //! a screen already holds the world changes nothing, nor does it in tools,
 //! scripted runs or runs asked to keep going (see [`StayAwake`]). A
 //! player's run on a seed of their choosing pauses like any other.
@@ -56,8 +56,8 @@ struct Scene {
     sheet: bool,
     full_map: bool,
     dead: bool,
-    /// Standing on the stairs: on the way down.
-    descending: bool,
+    /// Going through an arch.
+    crossing: bool,
 }
 
 impl Scene {
@@ -110,7 +110,7 @@ impl Pause {
     fn settle(&mut self, scene: Scene) {
         if scene.dead {
             self.wanted = false;
-        } else if self.wanted && !scene.descending && !scene.picker {
+        } else if self.wanted && !scene.crossing && !scene.picker {
             self.wanted = false;
             self.paused = true;
         }
@@ -129,13 +129,14 @@ pub(crate) fn watch(
     mut focus: MessageReader<WindowFocused>,
     mut sight: MessageReader<WindowOccluded>,
     awake: Option<Res<StayAwake>>,
+    cams: Query<&crate::view::Animator, With<crate::view::PlayerCamera>>,
 ) {
     let scene = Scene {
         picker: picker.is_open(),
         sheet: sheet.is_open(),
         full_map: *map == MapMode::Full,
         dead: !run.player.is_alive(),
-        descending: run.on_stairs(),
+        crossing: cams.single().is_ok_and(|a| a.crossing()),
     };
     // Read every message, so none is left over for the next frame.
     let unfocused = focus.read().filter(|f| !f.focused).count() > 0;
@@ -220,7 +221,7 @@ mod tests {
         sheet: false,
         full_map: false,
         dead: false,
-        descending: false,
+        crossing: false,
     };
 
     #[test]
@@ -259,15 +260,15 @@ mod tests {
     }
 
     #[test]
-    fn a_pause_on_the_stairs_waits_for_the_next_floor() {
+    fn a_pause_on_the_way_through_an_arch_waits_for_the_next_area() {
         let mut p = Pause::default();
-        let stairs = Scene {
-            descending: true,
+        let arch = Scene {
+            crossing: true,
             ..PLAY
         };
-        assert_eq!(p.escape(stairs), Esc::Asked);
-        p.settle(stairs);
-        assert!(!p.is_paused(), "not mid-descent");
+        assert_eq!(p.escape(arch), Esc::Asked);
+        p.settle(arch);
+        assert!(!p.is_paused(), "not mid-crossing");
         p.settle(PLAY);
         assert!(p.is_paused(), "on arrival");
     }
