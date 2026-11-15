@@ -1650,6 +1650,176 @@ mod tests {
         }
     }
 
+    /// An exit built on the plane every test here uses, with `light` as the
+    /// wall's light round it: (wall, floor, members, sill, card).
+    fn built_exit(
+        s: &WayStyle,
+        grand: bool,
+        light: &WallLight,
+    ) -> (Plane, Opening, [QuadBuilder; 5]) {
+        let p = Plane {
+            mid: Vec3::new(3.5, 0.0, 2.0),
+            f: Vec3::NEG_Z,
+            r: Vec3::X,
+        };
+        let o = opening(s, grand, 3, GridPos::new(3, 2));
+        let (mut wall, mut floor, mut m, mut sill, mut glows, mut card) = Default::default();
+        add_exit(
+            WayInto {
+                wall: &mut wall,
+                floor: &mut floor,
+                members: Some(&mut m),
+                sill: &mut sill,
+                glows: &mut glows,
+            },
+            &p,
+            &o,
+            s,
+            light,
+            7,
+            GridPos::new(3, 2),
+            Some(LinearRgba::WHITE),
+        );
+        add_card(
+            &mut card,
+            &p,
+            &o.passage_outline(),
+            PASSAGE,
+            card_square(&o),
+        );
+        (p, o, [wall, floor, m, sill, card])
+    }
+
+    /// Where (u across, y up, d in) a point lies in the arch's plane.
+    fn in_plane(p: &Plane, v: Vec3) -> Vec3 {
+        let w = v - p.mid;
+        Vec3::new(w.dot(p.r), w.y, w.dot(p.f))
+    }
+
+    /// The members take the wall's own texels (where they are of the wall's
+    /// surface, its planar mapping, so its courses run on across the
+    /// joint; a timber member stays on its plank) and the wall's own light
+    /// where they stand, a value step from it, never a light of their own.
+    #[test]
+    fn members_share_their_walls_texels_and_light() {
+        let wall_light = |u: f32, y: f32| [0.2 + 0.5 * u, 0.3 + 0.4 * y, 0.45, 1.0];
+        let light = WallLight {
+            color: &wall_light,
+            du: 0.3,
+        };
+        let mut walled = 0;
+        for s in styles() {
+            for grand in [false, true] {
+                let (p, _, [_, _, m, _, _]) = built_exit(&s, grand, &light);
+                assert!(!m.positions.is_empty(), "{s:?}");
+                for k in 0..m.positions.len() {
+                    let v = in_plane(&p, Vec3::from(m.positions[k]));
+                    let lit = wall_light(v.x + 0.5, v.y);
+                    for (have, want) in m.colors[k].iter().zip(&lit[..3]) {
+                        let step = have / want;
+                        assert!((0.25..=1.15).contains(&step), "{s:?}: {step} at {v}");
+                    }
+                    let front = Vec3::from(m.normals[k]).dot(-p.f) > 0.99;
+                    let uv = m.uvs[k];
+                    match s.surface {
+                        Surface::Wall if front => {
+                            walled += 1;
+                            let want = [v.x + 0.5 + light.du, 1.0 - v.y];
+                            assert!(
+                                (uv[0] - want[0]).abs() < 1e-4 && (uv[1] - want[1]).abs() < 1e-4,
+                                "{s:?}: {uv:?} at {v}, the wall's is {want:?}"
+                            );
+                        }
+                        Surface::Timber => {
+                            assert!((0.03 - 1e-4..=0.18 + 1e-4).contains(&uv[0]), "{uv:?}")
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert!(walled > 0, "no member of the wall's own surface was seen");
+    }
+
+    /// Where a ray from `o` along `d` meets triangle `t`, if it does.
+    fn meets(o: Vec3, d: Vec3, t: [Vec3; 3]) -> Option<f32> {
+        let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
+        let h = d.cross(e2);
+        let a = e1.dot(h);
+        if a.abs() < 1e-9 {
+            return None;
+        }
+        let s = (o - t[0]) / a;
+        let u = s.dot(h);
+        let q = s.cross(e1);
+        let v = d.dot(q);
+        let t = e2.dot(q);
+        (u >= -1e-5 && v >= -1e-5 && u + v <= 1.0 + 1e-5 && t > 1e-4).then_some(t)
+    }
+
+    /// Whether `v` lies inside the closed outline `poly`.
+    fn within(poly: &[Vec2], v: Vec2) -> bool {
+        let mut inside = false;
+        for i in 0..poly.len() {
+            let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+            if (a.y > v.y) != (b.y > v.y) && v.x < a.x + (v.y - a.y) / (b.y - a.y) * (b.x - a.x) {
+                inside = !inside;
+            }
+        }
+        inside
+    }
+
+    /// Looking into the way on from its cell or the cell before, every
+    /// line of sight through the opening ends on the passage, the frame or
+    /// the glimpse: nothing shows past the card, and no crack lets the dark
+    /// through.
+    #[test]
+    fn nothing_shows_past_the_card() {
+        let light = WallLight {
+            color: &|_, _| [0.5, 0.5, 0.5, 1.0],
+            du: 0.0,
+        };
+        for s in styles() {
+            for grand in [false, true] {
+                let (p, o, parts) = built_exit(&s, grand, &light);
+                let tris: Vec<[Vec3; 3]> = parts
+                    .iter()
+                    .flat_map(|b| b.positions.chunks(4))
+                    .flat_map(|q| {
+                        let v = q.iter().map(|c| Vec3::from(*c)).collect::<Vec<_>>();
+                        [[v[0], v[1], v[2]], [v[0], v[2], v[3]]]
+                    })
+                    .collect();
+                let outline = o.outline();
+                let height = o.height();
+                for back in [0.5, 1.5] {
+                    let eye = p.at(0.0, crate::view::EYE_HEIGHT, -back - crate::view::EYE_BACK);
+                    for j in 0..30 {
+                        for i in 0..30 {
+                            let u = -o.half + (i as f32 + 0.5) / 30.0 * 2.0 * o.half;
+                            let y = (j as f32 + 0.5) / 30.0 * height;
+                            let e = 0.01;
+                            let clear = [(-e, -e), (e, -e), (e, e), (-e, e)]
+                                .iter()
+                                .all(|&(du, dy)| within(&outline, Vec2::new(u + du, y + dy)));
+                            if !clear {
+                                continue;
+                            }
+                            let dir = (p.at(u, y, 0.0) - eye).normalize();
+                            let t = tris
+                                .iter()
+                                .filter_map(|&t| meets(eye, dir, t))
+                                .fold(f32::MAX, f32::min);
+                            assert!(t < f32::MAX, "{s:?}: through ({u}, {y}) nothing");
+                            let d = in_plane(&p, eye + dir * t).z;
+                            assert!(d <= PASSAGE + 1e-3, "{s:?}: ({u}, {y}) sees {d} in");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_toothed_head_is_never_a_pattern() {
         let s = WayStyle {
