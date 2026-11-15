@@ -176,9 +176,9 @@ impl Dressing {
             // Cold gothic halls, not a jungle.
             Theme::Haunted => kit(0.25, 0.1, 0.25, 0.15, 0.08, 0.06),
             // A buried fortress: iron-banded oak, torches on the walls; a
-            // little ivy, but no fern (it was the keep's one green, and
-            // lighter than its flags).
-            Theme::FallenKeep => kit(0.2, 0.15, 0.15, 0.1, 0.0, 0.15),
+            // little ivy, and dry bracken in a corner here and there
+            // (`fern_tint`).
+            Theme::FallenKeep => kit(0.2, 0.15, 0.15, 0.1, 0.04, 0.15),
         }
     }
 }
@@ -266,7 +266,8 @@ const STYLES: [SkinStyle; 6] = [
         ground_glow: 0.0,
         foliage: Color::srgb(0.81, 0.79, 0.63),
     },
-    // Tombs: ochre glyph ashlar, terracotta flags, gilded panels.
+    // Tombs: ochre glyph ashlar, terracotta flags, gilded panels; the
+    // frieze and plinth at their wall's own lightness.
     SkinStyle {
         ceiling: Role::Wall,
         stairs: Role::Structure,
@@ -275,7 +276,7 @@ const STYLES: [SkinStyle; 6] = [
             ground: 0.62,
             structure: 0.95,
             detail: 0.76,
-            trim: 1.03,
+            trim: 1.36,
             ceiling: 0.6,
             stairs: 0.98,
         },
@@ -373,13 +374,64 @@ const CROWN: [Vec2; 5] = [
     Vec2::new(0.05, 0.95),
     Vec2::new(0.05, 1.0),
 ];
-/// Where a stage `integrates`, each segment of a trim takes this share of
-/// its wall's baked light where it runs: the skirting's face, chamfer and
-/// top; the cornice's soffit (in its own shade), lower face, cove and upper
-/// face. Where the skirting meets the floor it is this much darker again.
-const BASEBOARD_LIGHT: [f32; 3] = [1.0, 0.95, 0.9];
-const CROWN_LIGHT: [f32; 4] = [0.55, 0.9, 0.75, 0.85];
-const TRIM_FOOT: f32 = 0.72;
+/// A trim as a stage that `integrates` builds it, in its wall's light.
+struct TrimLight {
+    /// Its profile, cut a thin line short of where it meets the floor or
+    /// the ceiling, for its contact shade.
+    profile: &'static [Vec2],
+    /// The height of the wall beside it whose light it takes: a hand's
+    /// breadth (`TRIM_BESIDE`) above the skirting, below the cornice. A trim
+    /// stands out of the shade the wall has where it meets the floor or the
+    /// ceiling (the trim is what meets them now), so it takes the light the
+    /// stone round it shows, and is dark only along its joints.
+    beside: f32,
+    /// The share of that light each segment of the profile takes at its
+    /// first point and its last (the profile runs from the bottom up, so
+    /// across the skirting's top from its edge in to the wall, and across
+    /// the cornice's soffit from the wall out).
+    light: &'static [[f32; 2]],
+}
+
+/// How far beyond a trim the wall whose light it takes is.
+const TRIM_BESIDE: f32 = 0.1;
+/// The contact lines where a trim meets the floor or the ceiling: this
+/// tall, and this dark at the joint itself.
+const TRIM_LINE: f32 = 0.012;
+const TRIM_CONTACT: f32 = 0.55;
+
+/// The skirting: its contact line with the floor, its face, its chamfer,
+/// and its top, darker where it meets the wall.
+const SKIRTING: TrimLight = TrimLight {
+    profile: &[
+        Vec2::new(0.035, 0.0),
+        Vec2::new(0.035, TRIM_LINE),
+        Vec2::new(0.035, 0.065),
+        Vec2::new(0.02, 0.085),
+        Vec2::new(0.0, 0.085),
+    ],
+    beside: 0.085 + TRIM_BESIDE,
+    light: &[[TRIM_CONTACT, 1.0], [1.0, 1.0], [1.0, 1.0], [0.92, 0.7]],
+};
+/// The cornice: its soffit (in its own shade, darkest at the wall), lower
+/// face, cove, upper face, and its contact line with the ceiling.
+const CORNICE: TrimLight = TrimLight {
+    profile: &[
+        Vec2::new(0.0, 0.86),
+        Vec2::new(0.022, 0.86),
+        Vec2::new(0.022, 0.9),
+        Vec2::new(0.05, 0.95),
+        Vec2::new(0.05, 1.0 - TRIM_LINE),
+        Vec2::new(0.05, 1.0),
+    ],
+    beside: 0.86 - TRIM_BESIDE,
+    light: &[
+        [0.45, 0.6],
+        [1.0, 1.0],
+        [0.9, 0.9],
+        [0.95, 0.95],
+        [0.95, TRIM_CONTACT],
+    ],
+};
 /// Vines take this share of their wall's baked light (their own leaves
 /// shade them), cut where the wall is.
 const VINES_LIGHT: f32 = 0.9;
@@ -388,14 +440,13 @@ const VINES_CUTS_UP: [f32; 4] = [VINES_BOTTOM, 0.7, 0.87, 1.0];
 /// A fern's top takes its wall's light at this height (about its own).
 const FERN_TOP: f32 = 0.42;
 
-/// How much lighter a stage's trims are than their wall's light would make
-/// them: the fallen keep's oak skirting and cornice keep the value they had
-/// on average (the owner's favourite frame has them so), taking only their
-/// wall's shade where it falls; elsewhere they sit in it.
-fn trim_lift(theme: Theme) -> f32 {
+/// The tint of a stage's ferns: its foliage's, but the fallen keep's
+/// bracken has dried to the brown of the flags it grows between (green, it
+/// was the keep's one green, and lighter than its flags).
+fn fern_tint(theme: Theme, style: &SkinStyle) -> Color {
     match theme {
-        Theme::FallenKeep => 1.5,
-        _ => 1.0,
+        Theme::FallenKeep => Color::srgb(0.78, 0.66, 0.5),
+        _ => style.foliage,
     }
 }
 
@@ -422,6 +473,22 @@ impl Mouth {
             Mouth::Doorway
         }
     }
+}
+
+/// Where a vertex of a trim is, for its shade.
+#[derive(Clone, Copy, Debug)]
+struct TrimVertex {
+    /// Across its wall: 0 at the wall's left end, 1 at its right (a mitre
+    /// runs a little past them).
+    u: f32,
+    /// The middle, across the wall, of the piece of the trim it is on.
+    mid: f32,
+    /// Its height.
+    y: f32,
+    /// Which segment of the profile it is on, and at which of its points
+    /// (0 its first, 1 its last).
+    segment: usize,
+    end: usize,
 }
 
 /// How a strip of trim ends at the edge of its wall.
@@ -1009,11 +1076,11 @@ fn kit_skin(
         materials.add(m)
     });
     // Vines and ferns, in the walls' own saturation.
-    let mut cutout = |image: &Handle<Image>| {
+    let mut cutout = |image: &Handle<Image>, tint: Color| {
         let mut look = look.clone();
         look.set_saturation(style.saturation[Role::Wall as usize]);
         materials.add(look.graded(StandardMaterial {
-            base_color: style.foliage,
+            base_color: tint,
             base_color_texture: Some(image.clone()),
             perceptual_roughness: 0.9,
             metallic: 0.0,
@@ -1023,12 +1090,16 @@ fn kit_skin(
             ..default()
         }))
     };
-    let (vines, fern) = (cutout(&foliage[0]), cutout(&foliage[1]));
+    let (vines, fern) = (
+        cutout(&foliage[0], style.foliage),
+        cutout(&foliage[1], fern_tint(theme, style)),
+    );
     // What glows at the back of a recess, and window glass: plain light in
     // their meshes' colours (the glow added over the stone behind it), in
-    // the haze and graded with distance like the stone round them.
+    // the haze and graded with distance like the stone round them, the glow
+    // as light is (it keeps its colour, as a lit pixel does).
     let glow = integrates.then(|| {
-        materials.add(look.graded(StandardMaterial {
+        materials.add(look.graded_light(StandardMaterial {
             base_color: Color::WHITE,
             unlit: true,
             alpha_mode: AlphaMode::Add,
@@ -1571,7 +1642,6 @@ impl LevelGeometry {
             .filter(|_| theme.is_some_and(depth::integrates));
         let form = theme.map_or(PanelForm::Off, depth::panel_form);
         let framed = theme.is_some_and(depth::panel_framed);
-        let lift = theme.map_or(1.0, trim_lift);
         for p in map.positions().filter(|&p| map.is_walkable(p)) {
             let (x0, z0) = (p.x as f32, p.y as f32);
             let (x1, z1) = (x0 + 1.0, z0 + 1.0);
@@ -1650,29 +1720,32 @@ impl LevelGeometry {
                 let base_ends =
                     has_baseboard(p, dir).then(|| trim_ends(map, p, dir, has_baseboard));
                 match baked {
-                    // Each segment of a profile a share of its wall's light
-                    // where it is, darker where it meets the floor.
+                    // Each in the light of the wall beside it, cut where the
+                    // wall is cut, so its corners' shade, its grime and the
+                    // spill of a glow fall across both alike; dark only
+                    // along its joints.
                     Some(shade) => {
                         let bake = shade.wall_bake(p, dir);
-                        let lit = |shares: &'static [f32]| {
+                        let (cuts, _) = bake.cuts();
+                        let lit = |trim: &'static TrimLight| {
                             let bake = &bake;
-                            move |u: f32, y: f32, segment: usize| {
-                                let foot = if y < 0.01 { TRIM_FOOT } else { 1.0 };
-                                bake.light(u.clamp(0.0, 1.0), y) * shares[segment] * lift * foot
+                            move |v: TrimVertex| {
+                                let light = bake.light(v.u.clamp(0.0, 1.0), trim.beside)
+                                    * bake.stepped(v.mid.clamp(0.0, 1.0), trim.beside);
+                                light * trim.light[v.segment][v.end]
                             }
                         };
-                        geo.add_trim(p, dir, &CROWN, crown_ends, &lit(&CROWN_LIGHT));
+                        geo.add_trim(p, dir, CORNICE.profile, crown_ends, &cuts, &lit(&CORNICE));
                         if let Some(ends) = base_ends {
-                            geo.add_trim(p, dir, &BASEBOARD, ends, &lit(&BASEBOARD_LIGHT));
+                            geo.add_trim(p, dir, SKIRTING.profile, ends, &cuts, &lit(&SKIRTING));
                         }
                     }
                     None => {
-                        let flat = |shade: fn(f32) -> f32| {
-                            move |_: f32, y: f32, _: usize| Vec3::splat(shade(y))
-                        };
-                        geo.add_trim(p, dir, &CROWN, crown_ends, &flat(crown_shade));
+                        let flat =
+                            |shade: fn(f32) -> f32| move |v: TrimVertex| Vec3::splat(shade(v.y));
+                        geo.add_trim(p, dir, &CROWN, crown_ends, &[], &flat(crown_shade));
                         if let Some(ends) = base_ends {
-                            geo.add_trim(p, dir, &BASEBOARD, ends, &flat(baseboard_shade));
+                            geo.add_trim(p, dir, &BASEBOARD, ends, &[], &flat(baseboard_shade));
                         }
                     }
                 }
@@ -1830,17 +1903,18 @@ impl LevelGeometry {
         geo
     }
 
-    /// Extrude a trim `profile` along the wall of cell `p` facing `dir`,
-    /// each vertex coloured by `shade` from where it is across the wall (0
-    /// at its left end, 1 at its right; a mitre runs a little past them),
-    /// its height, and which segment of the profile it is on.
+    /// Extrude a trim `profile` along the wall of cell `p` facing `dir`, cut
+    /// across at `cuts` (from 0 at the wall's left end to 1 at its right;
+    /// none: one piece from end to end, its ends its own), each vertex
+    /// coloured by `shade` from where it is ([`TrimVertex`]).
     fn add_trim(
         &mut self,
         p: GridPos,
         dir: Facing,
         profile: &[Vec2],
         ends: [TrimEnd; 2],
-        shade: &dyn Fn(f32, f32, usize) -> Vec3,
+        cuts: &[f32],
+        shade: &dyn Fn(TrimVertex) -> Vec3,
     ) {
         let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
         let wall = cell_center(p) + f * 0.5;
@@ -1862,17 +1936,46 @@ impl LevelGeometry {
             // Texture: U along the wall, V along the profile, 1 unit = 1 tile.
             let len = (b - a).length();
             let (va, vb) = (0.5 - arc, 0.5 - arc - len);
-            let color = |s: f32, pt: Vec2| shade(s + 0.5, pt.y, segment).extend(1.0).to_array();
-            self.trims.quad_rgba(
-                [at(a, al), at(a, ar), at(b, br), at(b, bl)],
-                [
-                    [al + 0.5, va],
-                    [ar + 0.5, va],
-                    [br + 0.5, vb],
-                    [bl + 0.5, vb],
-                ],
-                [color(al, a), color(ar, a), color(br, b), color(bl, b)],
-            );
+            // The pieces along the wall: from each end (a mitre's own at
+            // each point) to the cuts that fall clear inside both.
+            let inner: Vec<f32> = cuts
+                .iter()
+                .map(|c| c - 0.5)
+                .filter(|&s| s > al.max(bl) + 0.005 && s < ar.min(br) - 0.005)
+                .collect();
+            let lefts = std::iter::once((al, bl)).chain(inner.iter().map(|&s| (s, s)));
+            let rights = inner
+                .iter()
+                .map(|&s| (s, s))
+                .chain(std::iter::once((ar, br)));
+            for ((sa0, sb0), (sa1, sb1)) in lefts.zip(rights) {
+                let mid = (sa0 + sb0 + sa1 + sb1) * 0.25 + 0.5;
+                let color = |s: f32, y: f32, end: usize| {
+                    let v = TrimVertex {
+                        u: s + 0.5,
+                        mid,
+                        y,
+                        segment,
+                        end,
+                    };
+                    shade(v).extend(1.0).to_array()
+                };
+                self.trims.quad_rgba(
+                    [at(a, sa0), at(a, sa1), at(b, sb1), at(b, sb0)],
+                    [
+                        [sa0 + 0.5, va],
+                        [sa1 + 0.5, va],
+                        [sb1 + 0.5, vb],
+                        [sb0 + 0.5, vb],
+                    ],
+                    [
+                        color(sa0, a.y, 0),
+                        color(sa1, a.y, 0),
+                        color(sb1, b.y, 1),
+                        color(sb0, b.y, 1),
+                    ],
+                );
+            }
             arc += len;
         }
     }
@@ -3484,16 +3587,27 @@ mod tests {
                 &STYLES[theme as usize],
                 Dressing::for_theme(theme),
             );
-            let tint = style.foliage.to_linear();
-            let tint = Vec3::new(tint.red, tint.green, tint.blue);
             let sat = style.saturation[Role::Wall as usize];
-            let leaves = |png: &[u8]| {
+            let leaves = |png: &[u8], tint: Color| {
+                let tint = Vec3::from_array(tint.to_linear().to_f32_array_no_alpha());
                 let colors = textures::opaque_colors(png).into_iter();
                 Piece::from_colors(colors.map(|c| c * tint).collect())
             };
-            for (what, share, png, host) in [
-                ("vines", d.vines, stage_kits::VINES, Role::Wall),
-                ("fern", d.fern, stage_kits::FERN, Role::Ground),
+            for (what, share, png, tint, host) in [
+                (
+                    "vines",
+                    d.vines,
+                    stage_kits::VINES,
+                    style.foliage,
+                    Role::Wall,
+                ),
+                (
+                    "fern",
+                    d.fern,
+                    stage_kits::FERN,
+                    fern_tint(theme, style),
+                    Role::Ground,
+                ),
             ] {
                 if share <= 0.0 {
                     continue;
@@ -3503,7 +3617,10 @@ mod tests {
                 } else {
                     style.gain.ground
                 };
-                let (piece, host) = (leaves(png), Piece::of(kit.textures[host as usize], gain));
+                let (piece, host) = (
+                    leaves(png, tint),
+                    Piece::of(kit.textures[host as usize], gain),
+                );
                 let r = piece.lightness() / host.lightness();
                 assert!(r <= FOLIAGE_MOST, "{theme:?} {what}: {r:.2} times its host");
                 let gap = widest_gap((piece.mean(), sat), (host.mean(), sat), &lights(theme));
@@ -3534,15 +3651,16 @@ mod tests {
     }
 
     #[test]
-    fn trims_take_their_walls_bake() {
+    fn trims_take_the_light_of_the_wall_beside_them() {
         for theme in integrated() {
-            let lift = trim_lift(theme);
             let mut checked = 0;
             for seed in 0..3 {
                 let floor = room_floor();
                 let (rig, geo) = rigged(theme, seed);
                 let bays = depth::plan(&floor, seed, theme, &rig);
                 let shade = Shade::new(&floor.map, &bays, seed, &rig).unwrap();
+                // Where along each face its trims are cut.
+                let mut cut_at: Vec<(GridPos, Facing, f32)> = Vec::new();
                 let quads = geo
                     .trims
                     .positions
@@ -3554,20 +3672,67 @@ mod tests {
                         continue;
                     };
                     let bake = shade.wall_bake(cell, dir);
+                    let trim = if mid.y < 0.5 { &SKIRTING } else { &CORNICE };
+                    let piece = (mid - left).dot(r).clamp(0.0, 1.0);
                     for (p, c) in quad.iter().zip(colors) {
                         let q = Vec3::from(*p);
-                        let u = (q - left).dot(r).clamp(0.0, 1.0);
-                        let k = c[1] / bake.light(u, q.y).y / lift;
+                        let u = (q - left).dot(r);
+                        cut_at.push((cell, dir, u));
+                        let light = bake.light(u.clamp(0.0, 1.0), trim.beside)
+                            * bake.stepped(piece, trim.beside);
+                        let k = c[1] / light.y;
                         assert!(
                             (0.35..=1.05).contains(&k),
-                            "{theme:?}: a trim at {q} is {k:.2} of its wall's light"
+                            "{theme:?}: a trim at {q} is {k:.2} of its wall's light beside it"
                         );
                         checked += 1;
+                    }
+                }
+                // Cut where its wall is, so a corner's shade stays in the
+                // corner and the light falls along both alike.
+                for &(cell, dir, _) in &cut_at {
+                    let (cuts, _) = shade.wall_bake(cell, dir).cuts();
+                    for c in cuts.into_iter().filter(|c| (0.06..=0.94).contains(c)) {
+                        assert!(
+                            cut_at
+                                .iter()
+                                .any(|&(p, d, u)| p == cell && d == dir && (u - c).abs() < 1e-3),
+                            "{theme:?}: the trim on {cell:?} {dir:?} is not cut at {c}"
+                        );
                     }
                 }
             }
             assert!(checked > 100, "{theme:?}: {checked} trim vertices");
         }
+    }
+
+    /// A trim is the stone round it, dark only along its joints: every
+    /// segment but one that faces down (the cornice's soffit, in its own
+    /// shade) takes nine tenths of the light beside it or more, except
+    /// where it meets the floor, the ceiling or the wall.
+    #[test]
+    fn trims_are_dark_only_along_their_joints() {
+        for trim in [&SKIRTING, &CORNICE] {
+            assert_eq!(trim.light.len(), trim.profile.len() - 1);
+            for (seg, light) in trim.profile.windows(2).zip(trim.light) {
+                let (a, b) = (seg[0], seg[1]);
+                // Out of the wall is +x; a segment faces down when its
+                // outward normal (the profile turned toward the room) does.
+                let facing_down = (-(b - a).perp()).y < -0.5 * (b - a).length();
+                for (pt, share) in [(a, light[0]), (b, light[1])] {
+                    let joint = pt.y <= 0.0 || pt.y >= WALL_HEIGHT || pt.x <= 0.0;
+                    assert!((0.35..=1.05).contains(&share));
+                    if !joint && !facing_down {
+                        assert!(share >= 0.9, "{pt}: {share}");
+                    }
+                }
+            }
+        }
+        // The wall whose light each takes is beside it, clear of the trim.
+        let heights = |t: &TrimLight| t.profile.iter().map(|p| p.y).collect::<Vec<f32>>();
+        let top = heights(&SKIRTING).into_iter().fold(f32::MIN, f32::max);
+        let bottom = heights(&CORNICE).into_iter().fold(f32::MAX, f32::min);
+        assert!(SKIRTING.beside > top && CORNICE.beside < bottom);
     }
 
     #[test]

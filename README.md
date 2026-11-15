@@ -224,18 +224,21 @@ Every piece takes the light, hue and value of what it sits on, as the
 pieces of the fallen keep's corridors do: no panel, trim, arch or glow
 carries a light, a colour or a brightness of its own. The kit tool caps
 each piece's gain so it is no lighter than its wall (in perceived
-lightness), recolours the catacombs' carvings and members into their rock,
-with its grain and its own colours, and cuts each arch's ring in its
-members' value. In the stages whose own loops are done, the carved panels
-are set a little way into their walls in a frame of the wall's stone with
-a shaded joint (the keep's riveted iron panels keep their whole face, their
-ends shaded where they meet the stone), floor panels are cut into the
-floor's light with a dark hem, the trims, the arch, vines and ferns take
-the baked light of the wall or floor they belong to, and what glows in a
-niche or a fissure lights the stone round it in two steps and is graded
-with distance like that stone. The fallen keep's windows are set back in a
-reveal of their stone, its cold light on them (`piece_rule.rs` holds the
-tests).
+lightness), sets each trim's band at its wall's lightness, recolours the
+catacombs' carvings and members into their rock, with its grain and its own
+colours, and cuts each arch's ring in its members' value. In the stages
+whose own loops are done, the carved panels are set a little way into their
+walls in a frame of the wall's stone with a shaded joint (the keep's riveted
+iron panels keep their whole face, their ends shaded where they meet the
+stone), floor panels are cut into the floor's light with a dark hem, the
+arch, vines and ferns take the baked light of the wall or floor they belong
+to, and the trims take the light of the wall beside them, cut where the wall
+is, so a corner's shade stays in the corner and a lit wall's trims are lit;
+they are dark only along their joints. What glows in a niche or a fissure
+lights the stone round it in two steps and is graded with distance as
+light is, keeping its colour. The fallen keep's windows are set back in a
+reveal of their stone, its cold light on them, and its bracken is dry, in
+the brown of its flags (`piece_rule.rs` holds the tests).
 
 `tools/make_patchwork.py` builds the patchworks (and `make_dreamscape.py`
 the sanctum) from the kits' modules, following their contract: metres and

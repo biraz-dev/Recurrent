@@ -1646,7 +1646,7 @@ const BAR_SET: f32 = 0.03;
 /// light dying upward. An ember glow's strength against a vent's rock:
 /// hottest deep at its foot.
 const COLD_GLOW: [[f32; 3]; 2] = [[0.004, 0.007, 0.016], [0.04, 0.075, 0.16]];
-const WARM_GLOW: [[f32; 3]; 2] = [[0.25, 0.09, 0.015], [0.035, 0.01, 0.002]];
+const WARM_GLOW: [[f32; 3]; 2] = [[0.42, 0.15, 0.025], [0.035, 0.01, 0.002]];
 const EMBER_GLOW: [f32; 2] = [1.6, 0.5];
 /// How far a glow's spill reaches over its wall (from the recess's edge)
 /// and out across the floor at its foot, and how much of it the inside of
@@ -1915,6 +1915,7 @@ const WINDOW_REVEAL: [f32; 2] = [0.6, 0.35];
 /// panel's reveal, vines) to take the very same light.
 pub(crate) struct WallBake<'s, 'a> {
     shade: &'s Shade<'a>,
+    cell: GridPos,
     dir: Facing,
     left: Vec3,
     r: Vec3,
@@ -2011,7 +2012,7 @@ impl WallBake<'_, '_> {
     /// [`light`](Self::light), as a tint (1: nothing): a warm or an ember
     /// glow's spill, in its two steps round the opening (`SPILL_STEPS`),
     /// strongest low down; a flush panel's shaded foot and head.
-    fn stepped(&self, u: f32, y: f32) -> Vec3 {
+    pub(crate) fn stepped(&self, u: f32, y: f32) -> Vec3 {
         let mut tint = Vec3::ONE;
         if self.flush && !(FLUSH_BAND..=1.0 - FLUSH_BAND).contains(&y) {
             tint *= FLUSH_BAND_LIGHT;
@@ -2048,6 +2049,49 @@ impl WallBake<'_, '_> {
         let inside = |c: &f32| *c > 0.0 && *c < 1.0;
         across.retain(inside);
         up.retain(inside);
+        (across, up)
+    }
+
+    /// Where [`Shade::wall`] cuts this face, across it and up it, from 0 to
+    /// 1 each: what is built along the face (its trims) is cut where it is,
+    /// so the light falls across both alike.
+    pub(crate) fn cuts(&self) -> (Vec<f32>, Vec<f32>) {
+        let shade = self.shade;
+        let sooty = shade
+            .soot
+            .iter()
+            .any(|s| (s.at - cell_center(self.cell)).with_y(0.0).length() < 0.75);
+        let mut across: Vec<f32> = WALL_CUTS_ACROSS.to_vec();
+        let mut up: Vec<f32> = WALL_CUTS_UP.to_vec();
+        if sooty {
+            across.extend([0.22, 0.36, 0.5, 0.64, 0.78]);
+            up.extend([0.78, 0.94]);
+        } else {
+            // Enough cuts for grime to have an outline.
+            across.extend([0.32, 0.5, 0.68]);
+        }
+        // Cuts too close together merge; a hole's own edges, and the edges
+        // of the steps a glow lights or a flush panel's bands, are kept
+        // exactly, so the hole is the size of what is set in and each piece
+        // of the wall lies in one step.
+        let (mut keep_across, mut keep_up) = self.step_cuts();
+        if let Some(x) = self.hole {
+            keep_across.extend([0.5 - x.half, 0.5 + x.half]);
+            keep_up.extend([x.sill, x.head]);
+        }
+        for (cuts, mut edges) in [(&mut across, keep_across), (&mut up, keep_up)] {
+            // The face's own edges stay where they are: a step's edge that
+            // close to one of them gives way.
+            edges.retain(|e| *e > CUT_APART && *e < 1.0 - CUT_APART);
+            cuts.extend(edges.iter().copied());
+            cuts.sort_by(f32::total_cmp);
+            cuts.dedup_by(|a, b| (*a - *b).abs() < CUT_APART);
+            for edge in edges {
+                if let Some(c) = cuts.iter_mut().find(|c| (**c - edge).abs() < CUT_APART) {
+                    *c = edge;
+                }
+            }
+        }
         (across, up)
     }
 }
@@ -2159,6 +2203,7 @@ impl<'a> Shade<'a> {
         let window = self.window(p, dir);
         WallBake {
             shade: self,
+            cell: p,
             dir,
             left: cell_center(p) + f * 0.5 - r * 0.5,
             r,
@@ -2662,7 +2707,7 @@ impl<'a> Shade<'a> {
     /// window), baked as [`WallBake::light`] has it, and lit in steps round
     /// a warm or an ember glow.
     pub fn wall(&self, into: &mut QuadBuilder, p: GridPos, dir: Facing) {
-        self.build_wall(into, &self.wall_bake(p, dir), p);
+        self.build_wall(into, &self.wall_bake(p, dir));
     }
 
     /// A carved panel laid over the whole wall of `p` toward `dir`
@@ -2670,45 +2715,11 @@ impl<'a> Shade<'a> {
     /// and its foot and head a step darker, where it meets the stone round
     /// it.
     pub(crate) fn flush_panel(&self, into: &mut QuadBuilder, p: GridPos, dir: Facing) {
-        self.build_wall(into, &self.bake_of(p, dir, true), p);
+        self.build_wall(into, &self.bake_of(p, dir, true));
     }
 
-    fn build_wall(&self, into: &mut QuadBuilder, bake: &WallBake, p: GridPos) {
-        let sooty = self
-            .soot
-            .iter()
-            .any(|s| (s.at - cell_center(p)).with_y(0.0).length() < 0.75);
-        let mut across: Vec<f32> = WALL_CUTS_ACROSS.to_vec();
-        let mut up: Vec<f32> = WALL_CUTS_UP.to_vec();
-        if sooty {
-            across.extend([0.22, 0.36, 0.5, 0.64, 0.78]);
-            up.extend([0.78, 0.94]);
-        } else {
-            // Enough cuts for grime to have an outline.
-            across.extend([0.32, 0.5, 0.68]);
-        }
-        // Cuts too close together merge; a hole's own edges, and the edges
-        // of the steps a glow lights or a flush panel's bands, are kept
-        // exactly, so the hole is the size of what is set in and each piece
-        // of the wall lies in one step.
-        let (mut keep_across, mut keep_up) = bake.step_cuts();
-        if let Some(x) = bake.hole {
-            keep_across.extend([0.5 - x.half, 0.5 + x.half]);
-            keep_up.extend([x.sill, x.head]);
-        }
-        for (cuts, mut edges) in [(&mut across, keep_across), (&mut up, keep_up)] {
-            // The face's own edges stay where they are: a step's edge that
-            // close to one of them gives way.
-            edges.retain(|e| *e > CUT_APART && *e < 1.0 - CUT_APART);
-            cuts.extend(edges.iter().copied());
-            cuts.sort_by(f32::total_cmp);
-            cuts.dedup_by(|a, b| (*a - *b).abs() < CUT_APART);
-            for edge in edges {
-                if let Some(c) = cuts.iter_mut().find(|c| (**c - edge).abs() < CUT_APART) {
-                    *c = edge;
-                }
-            }
-        }
+    fn build_wall(&self, into: &mut QuadBuilder, bake: &WallBake) {
+        let (across, up) = bake.cuts();
         let hole = bake.hole;
         for j in 0..up.len() - 1 {
             for i in 0..across.len() - 1 {

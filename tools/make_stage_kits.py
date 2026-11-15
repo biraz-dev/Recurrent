@@ -40,8 +40,10 @@ Every piece takes the light, hue and value of the wall it sits on. For the
 kits in INTEGRATED (the stages whose own loops are done) the gains of the
 pieces (carved panels, structure, the trims' band) are capped so that none
 is lighter than its wall in perceived lightness (mean OKLab L), with no
-floor under them; each piece's lightness, contrast and lit hue against its
-wall are printed, a breach marked `<<` (the Rust tests are the gate). The
+floor under them, and the trims' band is set at its wall's lightness (as
+near as the gain limit lets it: a trim is its wall's own stone); each
+piece's lightness, contrast and lit hue against its wall are printed, a
+breach marked `<<` (the Rust tests are the gate). The
 kits in RECOLOUR have their panels and structure carved from their own
 wall (`recolour`), and the arch's ring is cut in the value the kit's other
 members have (never lifted above it, never above 1.05 times the wall).
@@ -609,9 +611,13 @@ def main() -> None:
         pieces = {"structure": structure, "detail": detail, "trim": trim_rows}
         if kid in INTEGRATED:
             # No piece lighter than its wall: capped against it, and no floor
-            # under the pieces (the floor is what lifted the bone).
+            # under the pieces (the floor is what lifted the bone). A trim is
+            # its wall's own stone, set at its lightness (as near as the gain
+            # limit lets it): darker, it ran along the wall as a dark band.
             for role, piece in pieces.items():
                 own = min(GAIN_LIMITS[1], math.sqrt(gains[role]))
+                if role == "trim":
+                    own = GAIN_LIMITS[1]
                 most = MEMBERS.get(kid, MOST[role]) if role == "structure" else MOST[role]
                 shown[role] = capped(own, piece, wall, shown["wall"], most)
         trims = "wall band" if from_wall else "structure band"
