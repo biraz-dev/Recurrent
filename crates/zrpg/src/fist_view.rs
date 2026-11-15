@@ -297,17 +297,30 @@ pub fn cell_origin(canvas: Vec2) -> Vec2 {
     Vec2::new(x, y)
 }
 
-/// The violet the double punch's arcs take as lightning fists, as the
-/// light shader recolours them: the psionic bolts' white and their hue
-/// (linear; the hue's brightest channel 1).
-pub fn violet() -> (Vec4, Vec4) {
-    let white = Color::srgb_u8(242, 226, 255).to_linear();
-    let hue = Color::srgb_u8(140, 70, 232).to_linear();
+/// Lightning's colours as the light shader recolours to them: a white and
+/// a hue (linear; the hue's brightest channel 1), from a bolt's core and
+/// halo as the tool draws them.
+fn recolour(core: [u8; 3], halo: [u8; 3]) -> (Vec4, Vec4) {
+    let white = Color::srgb_u8(core[0], core[1], core[2]).to_linear();
+    let hue = Color::srgb_u8(halo[0], halo[1], halo[2]).to_linear();
     let top = hue.red.max(hue.green).max(hue.blue);
     (
         Vec4::new(white.red, white.green, white.blue, 0.0),
         Vec4::new(hue.red / top, hue.green / top, hue.blue / top, 0.0),
     )
+}
+
+/// The violet the double punch's arcs take as lightning fists: the
+/// psionic bolts' (`tools/fist_view.json`, lightning colours).
+pub fn violet() -> (Vec4, Vec4) {
+    recolour([242, 226, 255], [140, 70, 232])
+}
+
+/// The cyan of the runes and the double punch's own arcs: the charged
+/// guard's bolts take it on a hand whose rune is lit, so the string shows
+/// while the rune plates are turned away.
+pub fn cyan() -> (Vec4, Vec4) {
+    recolour([225, 248, 255], [45, 150, 230])
 }
 
 /// The light the runes, the lightning and the sparks add.
@@ -757,10 +770,13 @@ mod tests {
     }
 
     #[test]
-    fn violet_is_the_psionic_bolts_colour() {
+    fn violet_and_cyan_are_the_bolts_colours() {
         let (white, hue) = violet();
         assert!(hue.z == 1.0 && hue.x > hue.y, "{hue}");
         assert!(white.z >= white.x && white.x > white.y);
+        let (white, hue) = cyan();
+        assert!(hue.z == 1.0 && hue.y > hue.x, "{hue}");
+        assert!(white.z >= white.y && white.y > white.x);
     }
 
     #[test]

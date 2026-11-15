@@ -37,7 +37,9 @@
 //! short burst for a hit and the whole burst for a stagger or a kill, which
 //! end as the next blow starts. In the psionic state they are lightning
 //! fists: both rise into a raised guard crackling violet, and a blow flares
-//! violet as it lands.
+//! violet as it lands. The guard turns the rune plates away, so a hand
+//! whose rune is lit crackles in the rune's cyan instead: the string still
+//! shows.
 //!
 //! The core lands a blow the instant Attack is pressed; the weapon is seen
 //! to land it a moment later, at its attack's contact frame. So what the
@@ -650,6 +652,9 @@ pub struct WeaponView {
     /// into the charged guard (0..1).
     charged: bool,
     guard: f32,
+    /// The cell each hand last swung in, while it settles back: its rest
+    /// starts with the fist where that left it.
+    settle_from: [Option<u8>; 2],
 }
 
 /// The sparks of a blow that landed: seconds since contact, the whole
@@ -753,6 +758,7 @@ impl WeaponView {
         self.steel_rest = 1.0;
         self.blade_rest = 1.0;
         self.hands_rest = [1.0; 2];
+        self.settle_from = [None; 2];
         self.sparks = None;
         self.flare = None;
     }
@@ -802,6 +808,13 @@ impl WeaponView {
         self.dropped = 0.0;
         self.sparks = None;
         self.flare = None;
+        // A hand that throws this blow leaves from where it is; the other
+        // goes on settling.
+        for side in [LEFT, RIGHT] {
+            if hands && fist_view::SWINGS[attack][side] {
+                self.settle_from[side] = None;
+            }
+        }
         self.playing = Some(Playing {
             weapon,
             attack,
@@ -879,7 +892,16 @@ impl WeaponView {
         if let Some(p) = self.playing.as_mut() {
             p.t += dt;
         }
-        if self.playing.is_some_and(|p| p.frame().is_none()) {
+        if let Some(p) = self.playing.filter(|p| p.frame().is_none()) {
+            // The gauntlets settle back from the attack's last pose.
+            if WEAPONS[p.weapon].hands {
+                let last = p.attack().timeline.last().map_or(0, |s| s.0);
+                for side in [LEFT, RIGHT] {
+                    if fist_view::SWINGS[p.attack][side] {
+                        self.settle_from[side] = Some(fist_view::STEPS[last].hands[side]);
+                    }
+                }
+            }
             self.playing = None;
         }
         if let Some(b) = self.blow.as_mut() {
@@ -1898,16 +1920,25 @@ fn carry(
 }
 
 /// What one of the gauntlets' hands shows: its cell, its lightning (and
-/// whether that is turned violet, as lightning fists), and how far from
-/// its painted place it is drawn (before it is put down), its lightning
-/// further by `bolts_shift`.
+/// its colour), and how far from its painted place it is drawn (before it
+/// is put down), its lightning further by `bolts_shift`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct HandPose {
     cell: u8,
     bolts: Option<u8>,
-    violet: bool,
+    tint: Tint,
     offset: Vec2,
     bolts_shift: Vec2,
+}
+
+/// A hand's lightning: as made, turned violet (lightning fists' arcs), or
+/// turned this far (0..1) toward the runes' cyan (the charged guard's bolts
+/// on a hand whose rune is lit, the plate turned away).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Tint {
+    AsMade,
+    Violet,
+    Cyan(f32),
 }
 
 impl WeaponView {
@@ -1945,7 +1976,11 @@ impl WeaponView {
                 cell,
                 // A lightning fist's arcs go out with the state.
                 bolts: flare.or(step.bolts[side].filter(|_| !p.psionic || self.charged)),
-                violet: p.psionic,
+                tint: if p.psionic {
+                    Tint::Violet
+                } else {
+                    Tint::AsMade
+                },
                 offset: rest * settled + sway,
                 bolts_shift: if flare.is_some() { shift } else { Vec2::ZERO },
             };
@@ -1960,14 +1995,25 @@ impl WeaponView {
         let low = FISTS[side][pose::IDLE as usize] + REST[side];
         let up = FISTS[side][pose::GUARD as usize] + GUARD[side];
         let rest = low.lerp(up, ease(self.guard)) - FISTS[side][cell as usize];
+        // Settling back from a blow: from where its last pose left the
+        // fist (into the guard, as lightning fists, that is a long way).
+        let from = self.settle_from[side].map_or(Vec2::ZERO, |last| {
+            FISTS[side][last as usize] - FISTS[side][cell as usize]
+        });
         let bolts = (self.charged && cell == pose::GUARD)
             .then(|| fist_view::charged_bolts(self.charge_t)[side])
             .flatten();
+        // A lit rune shows in its hand's crackle.
+        let glow = self.rune_glow[side];
         HandPose {
             cell,
             bolts,
-            violet: false,
-            offset: rest * settled + sway,
+            tint: if glow > 0.0 {
+                Tint::Cyan(glow)
+            } else {
+                Tint::AsMade
+            },
+            offset: from.lerp(rest, settled) + sway,
             bolts_shift: Vec2::ZERO,
         }
     }
@@ -2015,7 +2061,9 @@ fn carry_hands(
     // Each hand's cell corner on the canvas.
     let corner = |side: usize| (origin + poses[side].offset + Vec2::Y * down).round();
     let runes = view.rune_light();
-    let (white, hue) = fist_view::violet();
+    let (violet, cyan) = (fist_view::violet(), fist_view::cyan());
+    // Light as made: nothing recoloured.
+    let made = (Vec4::ONE, (Vec4::ZERO, Vec4::ZERO));
 
     for (layer, image, material, mut node, mut visibility) in &mut layers {
         // What this layer draws: the cut of its sheet, where its cell's
@@ -2030,16 +2078,21 @@ fn carry_hands(
                 .flatten()
                 .map(|(uv, cut)| {
                     let gain = Vec4::new(runes[side], runes[side], runes[side], 0.0);
-                    (cut, corner(side), Some((uv, gain)))
+                    (cut, corner(side), Some((uv, (gain, made.1))))
                 }),
             FistLayer::Bolts(side) => {
                 let pose = poses[side];
                 pose.bolts
                     .and_then(|b| art.bolts[side].uv(b as usize))
                     .map(|(uv, cut)| {
-                        let recolour = if pose.violet { 1.0 } else { 0.0 };
+                        let (amount, colours) = match pose.tint {
+                            Tint::AsMade => (0.0, made.1),
+                            Tint::Violet => (1.0, violet),
+                            Tint::Cyan(k) => (k, cyan),
+                        };
                         let at = (corner(side) + pose.bolts_shift).round();
-                        (cut, at, Some((uv, Vec4::new(1.0, 1.0, 1.0, recolour))))
+                        let gain = Vec4::new(1.0, 1.0, 1.0, amount);
+                        (cut, at, Some((uv, (gain, colours))))
                     })
             }
             FistLayer::Sparks => view
@@ -2049,7 +2102,7 @@ fn carry_hands(
                 .map(|(b, (uv, cut))| {
                     let half = fist_view::SPARK_CELL.as_vec2() / 2.0;
                     let at = (origin + b.at - half).round();
-                    (cut, at, Some((uv, Vec4::new(1.0, 1.0, 1.0, 0.0))))
+                    (cut, at, Some((uv, made)))
                 }),
         };
         let want = match drawn {
@@ -2087,7 +2140,7 @@ fn carry_hands(
             }
             reach.0.push((art.masks[side].clone(), cell, at.as_ivec2()));
         }
-        if let (Some((uv, gain)), Some(material)) = (light, material) {
+        if let (Some((uv, (gain, (white, hue)))), Some(material)) = (light, material) {
             let want = fist_view::LightUniform {
                 cut: uv,
                 gain,
@@ -3012,6 +3065,46 @@ mod tests {
     }
 
     #[test]
+    fn a_hand_settles_back_to_rest_without_a_jump() {
+        // Once a blow's last pose has played, each hand eases back to its
+        // rest (or, as lightning fists, the guard) with its fist moving a
+        // little each frame, never leaping from where the blow left it.
+        for charged in [false, true] {
+            for blow in Blow::ALL {
+                let (mut view, mut shown) = gauntlets();
+                if charged {
+                    view.charged = true;
+                    view.guard = 1.0;
+                }
+                let mut events = punch(blow, true, blow.runes_after(), false);
+                for e in &mut events {
+                    if let Event::Punched { charged: c, .. } = e {
+                        *c = charged;
+                    }
+                }
+                view.take_in(&events, 1.0 / 60.0, u8::from(charged), 1, 0.65, &mut shown);
+                let (mut last, mut worst) = ([None::<Vec2>; 2], 0.0f32);
+                for _ in 0..60 {
+                    let ended = view.playing.is_none();
+                    for side in [LEFT, RIGHT] {
+                        let pose = view.hand_pose(side, 0.0);
+                        let fist = fist_view::FISTS[side][pose.cell as usize] + pose.offset;
+                        if let (true, Some(was)) = (ended, last[side]) {
+                            worst = worst.max(was.distance(fist));
+                        }
+                        last[side] = Some(fist);
+                    }
+                    play(&mut view, 1.0 / 60.0, u8::from(charged), &mut shown);
+                }
+                assert!(
+                    worst < 12.0,
+                    "{blow:?}, charged {charged}: a {worst:.1} px leap"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn lightning_fists_rise_into_the_guard_and_go_out_at_once() {
         use fist_view::pose;
         let (mut view, mut shown) = gauntlets();
@@ -3024,7 +3117,11 @@ mod tests {
         for k in 0..60 {
             let pose = view.hand_pose(LEFT, k as f32 / 60.0);
             assert_eq!(pose.cell, pose::GUARD);
-            assert!(!pose.violet, "the guard's bolts are violet as made");
+            assert_eq!(
+                pose.tint,
+                Tint::AsMade,
+                "the guard's bolts are violet as made"
+            );
             seen.insert(pose.bolts);
             play(&mut view, 1.0 / 60.0, 1, &mut shown);
         }
@@ -3035,6 +3132,11 @@ mod tests {
             (pose.offset - fist_view::GUARD[RIGHT]).length() < 3.5,
             "{pose:?}"
         );
+        // A lit rune, its plate turned away, shows in its hand's crackle.
+        view.runes = 1;
+        play(&mut view, 0.1, 1, &mut shown);
+        assert_eq!(view.hand_pose(LEFT, 0.0).tint, Tint::Cyan(1.0));
+        assert_eq!(view.hand_pose(RIGHT, 0.0).tint, Tint::AsMade);
         // The state ends: every bolt goes out at once.
         view.charged = false;
         assert_eq!(view.hand_pose(LEFT, 0.0).bolts, None);

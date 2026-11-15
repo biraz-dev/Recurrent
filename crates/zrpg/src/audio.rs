@@ -1071,6 +1071,34 @@ mod tests {
     use crate::testing;
 
     #[test]
+    fn a_gauntlet_blow_is_heard_once_and_a_spell_beside_it_still_is() {
+        let hurt = |id| Event::EnemyHurt {
+            id,
+            damage: 2,
+            staggered: false,
+        };
+        let punched = |met| Event::Punched {
+            blow: Blow::LeftJab,
+            met,
+            runes: 1,
+            charged: false,
+        };
+        // A spark's strike, then a jab landing, then a jab into the air.
+        let events = [
+            hurt(4),
+            Event::Swung { hit: Some(5) },
+            hurt(5),
+            punched(Met::Creature),
+            Event::Swung { hit: None },
+            punched(Met::Air),
+        ];
+        assert_eq!(
+            fist_hurts(&events),
+            [false, false, true, false, false, false]
+        );
+    }
+
+    #[test]
     fn a_held_button_cannot_stack_a_sound() {
         let mut gate = RateLimit::default();
         // Holding Spark Barrage on empty Chi: a refusal every frame for a
