@@ -864,6 +864,12 @@ const GRATE_GLOW: f32 = 5.0;
 /// stays above it.
 const GAP_DARK: f32 = 0.025;
 const GAP_LIGHT: f32 = 0.035;
+/// Where a place frames its members harder (the crypt's), they are drawn
+/// this far behind what they lie against (a material's `depth_bias`, in the
+/// depth buffer's own steps): where a capital or a springing meets its
+/// wall exactly, on the line they share, the wall shows, whichever of the
+/// two is drawn last.
+const MEMBERS_BEHIND: f32 = -1.0;
 /// How much the stone inside a recess shows by the light of the candle
 /// stub burning in it, against its baked colours (`depth::add_recess`).
 const CANDLELIT: f32 = 0.9;
@@ -1150,11 +1156,13 @@ fn kit_skin(
     }
     // The members and the trims, where the place frames them harder than
     // its walls (`Look::frames_members`): the nearest of them are what you
-    // look past.
+    // look past. Where one lies against its wall, the wall shows on the
+    // very line they meet on (`MEMBERS_BEHIND`).
     if look.frames_members
         && let Some(mut m) = materials.get_mut(&trim)
     {
         m.extension.frame_harder();
+        m.base.depth_bias = MEMBERS_BEHIND;
     }
     // Tracery with the moon behind it: the structure surface, its bars lit
     // as stone (its own light shines down, away from it) and its gaps
