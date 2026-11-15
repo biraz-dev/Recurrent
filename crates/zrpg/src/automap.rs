@@ -32,7 +32,11 @@ const FULL_BORDER: (u32, u32) = (20, 30);
 /// dark dungeon.
 const FLOOR: [u8; 4] = [18, 14, 10, 150];
 const WALL: [u8; 4] = [235, 215, 170, 200];
-const STAIRS: [u8; 4] = [150, 205, 255, 230];
+/// The way on: its cell floor, its arch a bar of one fixed interface
+/// colour along its far edge; the sealed arch you came through, a dim notch
+/// in the middle of the start's back edge.
+const WAY_ON: [u8; 4] = [150, 205, 255, 230];
+const SEALED: [u8; 4] = [120, 110, 95, 220];
 const YOU: [u8; 4] = [242, 191, 74, 255];
 
 pub struct AutomapPlugin;
@@ -314,10 +318,15 @@ fn draw(
         if explored.seen[map.index(at)] {
             let color = match map.get(at) {
                 Tile::Wall => WALL,
-                Tile::Floor => FLOOR,
-                Tile::StairsDown => STAIRS,
+                Tile::Floor | Tile::StairsDown => FLOOR,
             };
             fill(at, color, &mut put);
+        }
+    }
+    for (x, y, c) in arch_marks(&run.floor) {
+        let at = GridPos::new(x.div_euclid(cell), y.div_euclid(cell));
+        if explored.seen[map.index(at)] {
+            put(x, y, c);
         }
     }
     // You: a gold cell, with a tick poking out on the side you face.
@@ -336,9 +345,63 @@ fn draw(
     }
 }
 
+/// The arches on the map, as (pixel x, pixel y, colour): the way on's far
+/// row inside its own cell, and the middle pixel of the start's back row.
+fn arch_marks(floor: &zrpg_core::Floor) -> Vec<(i32, i32, [u8; 4])> {
+    let cell = CELL as i32;
+    // The pixels of `at`'s edge toward `dir`, from one end to the other.
+    let edge = |at: GridPos, dir: Facing| -> Vec<(i32, i32)> {
+        let (x0, y0) = (at.x * cell, at.y * cell);
+        (0..cell)
+            .map(|k| match dir {
+                Facing::North => (x0 + k, y0),
+                Facing::South => (x0 + k, y0 + cell - 1),
+                Facing::West => (x0, y0 + k),
+                Facing::East => (x0 + cell - 1, y0 + k),
+            })
+            .collect()
+    };
+    let mut marks: Vec<(i32, i32, [u8; 4])> = edge(floor.stairs, floor.stairs_dir)
+        .into_iter()
+        .map(|(x, y)| (x, y, WAY_ON))
+        .collect();
+    if let Some(back) = floor.arrival_arch() {
+        let (x, y) = edge(floor.start, back)[(cell / 2) as usize];
+        marks.push((x, y, SEALED));
+    }
+    marks
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_way_on_shows_as_a_lit_edge() {
+        let floor = zrpg_core::Floor::for_depth(4, 4, &zrpg_core::GenParams::default());
+        let marks = arch_marks(&floor);
+        let cell = CELL as i32;
+        let way: Vec<_> = marks.iter().filter(|m| m.2 == WAY_ON).collect();
+        assert_eq!(way.len(), CELL as usize);
+        let (dx, dy) = floor.stairs_dir.delta();
+        for &&(x, y, _) in &way {
+            // In the way on's own cell, on its far side.
+            assert_eq!(
+                (x.div_euclid(cell), y.div_euclid(cell)),
+                (floor.stairs.x, floor.stairs.y)
+            );
+            let (cx, cy) = (floor.stairs.x * cell + 1, floor.stairs.y * cell + 1);
+            assert_eq!((x - cx) * dx + (y - cy) * dy, 1);
+        }
+        let sealed: Vec<_> = marks.iter().filter(|m| m.2 == SEALED).collect();
+        assert_eq!(sealed.len(), 1);
+        let (sx, sy) = (sealed[0].0, sealed[0].1);
+        assert_eq!(
+            (sx.div_euclid(cell), sy.div_euclid(cell)),
+            (floor.start.x, floor.start.y)
+        );
+        assert_ne!(WAY_ON, YOU);
+    }
 
     #[test]
     fn tab_cycles_corner_full_hidden() {

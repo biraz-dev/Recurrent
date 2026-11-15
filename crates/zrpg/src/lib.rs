@@ -5,6 +5,7 @@
 //! can wrap it in its own entry point: `main.rs` on desktop and the web,
 //! `zrpg_android` on Android.
 
+pub mod arch;
 mod archery;
 mod atmosphere;
 pub mod audio;
@@ -228,6 +229,7 @@ fn build(saves: bool) -> App {
         pause::PausePlugin,
     ))
     .add_plugins((
+        arch::ArchPlugin,
         prop_view::PropViewPlugin,
         props::PropsPlugin,
         ruins::RuinsPlugin,
@@ -448,6 +450,7 @@ pub(crate) mod testing {
             .init_resource::<notice::Notice>()
             .init_resource::<Seen>()
             .add_message::<GameEvent>()
+            .add_message::<arch::CrossingBegan>()
             .add_message::<WindowFocused>()
             .add_message::<WindowOccluded>()
             .add_systems(PreUpdate, pause::watch)
@@ -464,6 +467,7 @@ pub(crate) mod testing {
                     loot::use_items,
                     view::drive_player,
                     simulate,
+                    view::react_to_events,
                     collect,
                 )
                     .chain(),
@@ -472,8 +476,9 @@ pub(crate) mod testing {
         app
     }
 
-    /// A corridor along y = 1 from x = 1 to `len`, the stairs at its far
-    /// end, the player at x = 2 facing east down it, nobody else about.
+    /// A corridor along y = 1 from x = 1 to `len`, the way on at its far
+    /// end (its arch on the east), the player at x = 2 facing east down it,
+    /// nobody else about.
     pub fn corridor(len: i32) -> Game {
         use zrpg_core::{Facing, GridPos, Map, Tile};
         let mut g = Game::new(0);
@@ -484,6 +489,7 @@ pub(crate) mod testing {
         map.set(GridPos::new(len, 1), Tile::StairsDown);
         g.floor.map = map;
         g.floor.stairs = GridPos::new(len, 1);
+        g.floor.stairs_dir = Facing::East;
         g.player.pos = GridPos::new(2, 1);
         g.player.facing = Facing::East;
         g.enemies.clear();

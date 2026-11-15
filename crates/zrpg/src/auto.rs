@@ -31,9 +31,9 @@ impl Bot {
     }
 }
 
-/// The key a player presses to give `cmd`. Taking the stairs needs none
-/// (standing on them takes them), nor does choosing an ability (the picker
-/// never opens in auto mode).
+/// The key a player presses to give `cmd`. Going through the way on is
+/// Forward: the bot walks into the arch as a player does. Choosing an
+/// ability needs none (the picker never opens in auto mode).
 pub fn press_for(cmd: Command) -> Option<Action> {
     Some(match cmd {
         Command::Step(Step::Forward) => Action::Forward,
@@ -47,7 +47,8 @@ pub fn press_for(cmd: Command) -> Option<Action> {
         Command::Shoot => Action::Shoot,
         Command::Swap => Action::Swap,
         Command::UseItem(item) => Action::ITEMS[item.index()],
-        Command::Descend | Command::Choose(_) => return None,
+        Command::Descend => Action::Forward,
+        Command::Choose(_) => return None,
     })
 }
 
@@ -153,14 +154,14 @@ mod tests {
         assert_eq!(press_for(Command::Attack), Some(Action::Attack));
         assert_eq!(press_for(Command::Shoot), Some(Action::Shoot));
         assert_eq!(press_for(Command::Swap), Some(Action::Swap));
-        assert_eq!(press_for(Command::Descend), None);
+        assert_eq!(press_for(Command::Descend), Some(Action::Forward));
         assert_eq!(
             Bot(Some(Command::Shoot)).presses(Action::Shoot),
             !Bot(None).presses(Action::Shoot)
         );
     }
 
-    /// A corridor along y = 1, the player at x = 2 facing east, the stairs
+    /// A corridor along y = 1, the player at x = 2 facing east, the way on
     /// out of the way at x = 10.
     fn corridor() -> Game {
         testing::corridor(10)

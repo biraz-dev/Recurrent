@@ -94,7 +94,7 @@ const SKY_RADIUS: f32 = 30.0;
 
 /// Afternoon sun, from high over the east: the corridor's roof and the
 /// court walls throw real shadows, as in the kit's reference.
-const SUN_COLOR: Color = Color::srgb(1.0, 0.88, 0.68);
+pub(crate) const SUN_COLOR: Color = Color::srgb(1.0, 0.88, 0.68);
 const SUN_LUX: f32 = 1400.0;
 /// A firelit doorway at the far end of the view you arrive to, as in the
 /// kit's reference painting: its colour, lumens, reach, how far it stands

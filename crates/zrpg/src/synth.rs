@@ -600,22 +600,45 @@ pub fn breath(seed: u64) -> Vec<f32> {
     )
 }
 
-/// Taking the stairs: footsteps going down and away, in an echoing stairwell.
-pub fn stairs(seed: u64) -> Vec<f32> {
-    let mut buf = vec![0.0; samples(0.9)];
-    for (k, (pitch, gain)) in [(1.0, 1.0), (0.92, 0.8), (0.85, 0.6), (0.78, 0.45)]
-        .into_iter()
-        .enumerate()
-    {
-        mix_in(
-            &mut buf,
-            &footstep(seed + k as u64, pitch),
-            0.14 * k as f32,
-            gain,
-        );
+/// Through an arch: two level footsteps into a narrow passage, the second
+/// softer, dulled, with the passage's quick slap of an echo.
+pub fn through(seed: u64) -> Vec<f32> {
+    let mut buf = vec![0.0; samples(0.7)];
+    mix_in(&mut buf, &footstep(seed, 1.0), 0.0, 1.0);
+    mix_in(&mut buf, &footstep(seed + 1, 0.96), 0.2, 0.6);
+    let mut dull = LowPass::new(2500.0);
+    for x in buf.iter_mut() {
+        *x = dull.run(*x);
     }
-    echo(&mut buf, 0.11, 0.35);
+    echo(&mut buf, 0.045, 0.25);
     finish(buf)
+}
+
+/// The draught through an arch, as you go: a rush of air.
+pub fn draught(seed: u64) -> Vec<f32> {
+    swell(seed, 1.2, 180.0, 1400.0, 0.25)
+}
+
+/// An arch breathing where it stands, looped: air over a low steady tone,
+/// slowly stirring, dull.
+pub fn arch_air(seed: u64) -> Vec<f32> {
+    let mut noise = Noise::new(seed);
+    let mut air = Air::new(150.0, 900.0);
+    let mut stir = Flutter::new(0.6, 0.25);
+    let len = 4.0;
+    let mut buf = looped(len, |_| air.run(noise.next()) * stir.run(noise.next()));
+    hum(&mut buf, 55.0, 0, 0.05);
+    hum(&mut buf, 82.5, 1, 0.03);
+    let mut dull = LowPass::new(1200.0);
+    // Once round to settle the filter on the loop's end, then for real, so
+    // it carries straight on where the loop joins.
+    for &x in &buf {
+        dull.run(x);
+    }
+    for x in buf.iter_mut() {
+        *x = dull.run(*x);
+    }
+    normalize(buf)
 }
 
 /// A torch burning, looped: sparse pops over a soft flutter.
@@ -2258,7 +2281,9 @@ pub fn all() -> Vec<(&'static str, Vec<f32>)> {
         ("crumble", crumble(11)),
         ("death", death(12)),
         ("breath", breath(13)),
-        ("stairs", stairs(14)),
+        ("through", through(14)),
+        ("draught", draught(15)),
+        ("arch_air", arch_air(17)),
         ("crackle", crackle(16)),
         ("level_up", level_up(17)),
         ("perk", perk(18)),
@@ -2306,7 +2331,7 @@ mod tests {
             assert!(rms > 0.02, "{name} nearly silent (rms {rms})");
             // One-shots fade their ends so they never click; loops are
             // checked for a seamless join instead.
-            if name != "crackle" {
+            if name != "crackle" && name != "arch_air" {
                 assert!(
                     s[0].abs() < 0.01 && s[s.len() - 1].abs() < 0.01,
                     "{name} clicks"

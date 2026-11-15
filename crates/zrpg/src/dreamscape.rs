@@ -272,6 +272,35 @@ impl Built {
     }
 }
 
+/// The pool theme of `cell` in dream `id` (the sanctum is theme 0), read
+/// straight from its floor's bytes: past its instances (a module, a theme
+/// and a placement of 12 floats each) and its lights (7 floats each) to
+/// the table of which theme every cell is in.
+pub fn theme_at(id: DreamId, cell: GridPos) -> usize {
+    if id == SANCTUM {
+        return 0;
+    }
+    let bytes = FLOORS[id as usize - 1];
+    let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let mut at = 4;
+    at += 4 + u32_at(at) * (4 + 4 + 12 * 4);
+    at += 4 + u32_at(at) * 7 * 4;
+    let (w, h) = (u32_at(at) as i32, u32_at(at + 4) as i32);
+    at += 8;
+    if cell.x < 0 || cell.y < 0 || cell.x >= w || cell.y >= h {
+        return 0;
+    }
+    match bytes[at + (cell.y * w + cell.x) as usize] {
+        255 => 0,
+        t => t as usize,
+    }
+}
+
+/// The pool theme of the room you arrive in, in dream `id`.
+pub fn start_theme(id: DreamId) -> usize {
+    theme_at(id, zrpg_core::dream::floor(id).start)
+}
+
 /// Build dream `id`: the sanctum as loaded, or a patchwork placed now.
 pub fn build(id: DreamId, assets: &DreamAssets, meshes: &mut Assets<Mesh>) -> Built {
     if id == SANCTUM {
@@ -450,6 +479,26 @@ mod tests {
     /// Every patchwork floor places cleanly and agrees with its map: the
     /// cell grids match, every walkable cell is in a theme, and every room
     /// is lit.
+    #[test]
+    fn a_cells_theme_is_read_from_the_floor() {
+        let library = Library::parse(MODULES);
+        for (k, bytes) in FLOORS.iter().enumerate() {
+            let (_, mut r) = library.place(bytes, THEMES.len());
+            read_glows(&mut r);
+            let (w, h) = (r.u32() as i32, r.u32() as i32);
+            let themes = r.bytes((w * h) as usize).to_vec();
+            let id = k as DreamId + 1;
+            for y in 0..h {
+                for x in 0..w {
+                    let t = themes[(y * w + x) as usize];
+                    let want = if t == 255 { 0 } else { t as usize };
+                    assert_eq!(theme_at(id, GridPos::new(x, y)), want);
+                }
+            }
+        }
+        assert_eq!(start_theme(SANCTUM), 0);
+    }
+
     #[test]
     fn patchworks_agree_with_their_maps() {
         let library = Library::parse(MODULES);

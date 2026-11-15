@@ -559,7 +559,8 @@ fn glows(c: Vec3) -> f32 {
 
 /// A 4 x 4 ordered dither: the order in which the texels of each 4 x 4
 /// block are taken, spread evenly over it.
-const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+pub(crate) const BAYER: [[u8; 4]; 4] =
+    [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
 #[cfg(test)]
 mod tests {
