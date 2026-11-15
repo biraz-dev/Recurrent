@@ -25,7 +25,19 @@
 //! overhead chop and a thrust), the gilded scepter two (a smash and a
 //! sweep). Each swing plays the next of a sequence seeded by the run, never
 //! the same one twice running. The psionic blade swings the sword's cuts in
-//! violet light, whatever is in hand.
+//! violet light, with the sword or the scepter in hand.
+//!
+//! The rune gauntlets are drawn otherwise (`fist_view.rs`): two hands, each
+//! its own layer of cells as wide as the widest canvas, centred, with its
+//! own rest; their light (the runes, the lightning, the sparks) is added to
+//! the picture, not painted over it. Their blows follow the core's runes,
+//! not a sequence: the left jab, the right, then the heavy double punch.
+//! What a blow did shows at its contact frame, as for every weapon: the
+//! rune it lights (or the runes going out), and sparks where it lands, a
+//! short burst for a hit and the whole burst for a stagger or a kill, which
+//! end as the next blow starts. In the psionic state they are lightning
+//! fists: both rise into a raised guard crackling violet, and a blow flares
+//! violet as it lands.
 //!
 //! The core lands a blow the instant Attack is pressed; the weapon is seen
 //! to land it a moment later, at its attack's contact frame. So what the
@@ -58,10 +70,11 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use zrpg_core::archery::{Missile, tuning as arrow_tuning};
 use zrpg_core::game::tuning;
-use zrpg_core::{Command, EnemyId, Event, Gear, GridPos, Place};
+use zrpg_core::{Blow, Command, EnemyId, Event, Gear, GridPos, Place};
 
 use crate::atmosphere::Look;
 use crate::auto::AutoMode;
+use crate::fist_view::{self, FistLight, HandArt, LEFT, RIGHT};
 use crate::input::{Action, Actions};
 use crate::screen::{self, Canvas};
 use crate::view::PlayerCamera;
@@ -159,14 +172,30 @@ pub struct Weapon {
     pub rest: Vec2,
     pub attacks: &'static [Attack],
     /// Seconds from one swing to the next in the core (before Quick Hands):
-    /// every attack is over sooner.
+    /// every attack is over sooner. (The gauntlets' differ by blow: see
+    /// [`Weapon::cooldown_of`].)
     pub cooldown: f32,
+    /// Drawn as two hands (the gauntlets, `fist_view.rs`), not from
+    /// `sheets`: its attacks' timelines number `fist_view::STEPS`.
+    pub hands: bool,
 }
 
 impl Weapon {
     /// The attacks the psionic blade can swing in this weapon's shape.
     fn psionic_attacks(&self) -> impl Iterator<Item = usize> + '_ {
-        (0..self.attacks.len()).filter(|&a| self.sheets[self.attacks[a].sheet].psionic.is_some())
+        (0..self.attacks.len()).filter(|&a| {
+            self.sheets
+                .get(self.attacks[a].sheet)
+                .is_some_and(|s| s.psionic.is_some())
+        })
+    }
+
+    /// Seconds from attack `attack` to the next swing in the core.
+    pub fn cooldown_of(&self, attack: usize) -> f32 {
+        match fist_view::BLOWS.get(attack) {
+            Some(blow) if self.hands => blow.cooldown(),
+            _ => self.cooldown,
+        }
     }
 }
 
@@ -261,6 +290,7 @@ pub const SWORD: Weapon = Weapon {
         },
     ],
     cooldown: tuning::ATTACK_COOLDOWN,
+    hands: false,
 };
 
 /// The scepter's two blows, on `weapons/mace.png`: frames 1-3 the smash,
@@ -320,6 +350,7 @@ pub const SCEPTER: Weapon = Weapon {
         },
     ],
     cooldown: tuning::SCEPTER_COOLDOWN,
+    hands: false,
 };
 
 /// The hunting bow, drawn only while a shot plays (its frame 0 is empty):
@@ -345,11 +376,80 @@ pub const BOW: Weapon = Weapon {
         contact: 1,
     }],
     cooldown: arrow_tuning::COOLDOWN,
+    hands: false,
 };
 
-/// The weapons the right hand can hold. Every right-hand gear needs one
-/// (a test checks); the HUD's weapon icons follow this list.
-pub const WEAPONS: [Weapon; 2] = [SWORD, SCEPTER];
+/// The gauntlets' blows, as `tools/fist_view.json` times them: each a
+/// timeline of `fist_view::STEPS` with contact at 100 ms, on the sword's
+/// beat. A jab: up off its rest, in across the centre, back and home; the
+/// other hand stays at rest.
+const JAB_LEFT: [(usize, f32); 6] = [
+    (0, 0.05),
+    (1, 0.05),
+    (2, 0.07),
+    (3, 0.06),
+    (4, 0.06),
+    (5, 0.05),
+];
+const JAB_RIGHT: [(usize, f32); 6] = [
+    (6, 0.05),
+    (7, 0.05),
+    (8, 0.07),
+    (9, 0.06),
+    (10, 0.06),
+    (11, 0.05),
+];
+/// The heavy: both fists up in a guard crackling with lightning, in,
+/// flying together and meeting at the centre in a flash, the arcs flaring
+/// and holding, then parting and down. Its weight is spent after contact:
+/// the next blow comes later (`zrpg_core::fists`), and the hands settle
+/// back to rest just as it is allowed.
+const DOUBLE_PUNCH: [(usize, f32); 7] = [
+    (12, 0.04),
+    (13, 0.03),
+    (14, 0.03),
+    (15, 0.08),
+    (16, 0.06),
+    (17, 0.07),
+    (18, 0.07),
+];
+
+/// The rune gauntlets (`fist_view.rs`): attacks in the order of
+/// `fist_view::BLOWS`.
+pub const GAUNTLETS: Weapon = Weapon {
+    name: "gauntlets",
+    gear: Gear::Gauntlets,
+    sheets: &[],
+    idle: 0,
+    rest: Vec2::ZERO,
+    attacks: &[
+        Attack {
+            name: "jab_left",
+            sheet: 0,
+            timeline: &JAB_LEFT,
+            contact: 2,
+        },
+        Attack {
+            name: "jab_right",
+            sheet: 0,
+            timeline: &JAB_RIGHT,
+            contact: 2,
+        },
+        Attack {
+            name: "double_punch",
+            sheet: 0,
+            timeline: &DOUBLE_PUNCH,
+            contact: 3,
+        },
+    ],
+    cooldown: zrpg_core::fists::tuning::JAB_COOLDOWN,
+    hands: true,
+};
+
+/// The weapons the right hand can hold, in the order T changes them. Every
+/// right-hand gear needs one (a test checks); the HUD's weapon icons follow
+/// this list.
+pub const WEAPONS: [Weapon; 3] = [SWORD, SCEPTER, GAUNTLETS];
 
 /// Which of [`WEAPONS`] the psionic blade takes the shape of, whatever is
 /// in hand: the sword, whose sheets have violet frames.
@@ -404,6 +504,24 @@ const SOLID: u8 = 128;
 const ATTACK_SALT: u64 = 0x5717_C4E5_A77A_C4E5;
 /// A blow is due once this close: the frames' seconds add up a hair off.
 const DUE_SLACK: f32 = 1e-4;
+/// The gauntlets' runes: seconds to light, and to go out (a heavy's
+/// discharge, a miss); a rune that lights flashes this much brighter
+/// for this long.
+const RUNE_LIGHTS_SECS: f32 = 0.03;
+const RUNE_FADES_SECS: f32 = 0.25;
+const RUNE_FLASH: f32 = 0.8;
+const RUNE_FLASH_SECS: f32 = 0.15;
+/// How bright a lit rune is drawn (its light as made).
+const RUNE_GAIN: f32 = 1.0;
+/// A lightning fist's blow flares this long from contact.
+const FLARE_SECS: f32 = 0.12;
+/// The sparks land within this many pixels of the contact point, either
+/// way, so they never sit at one point of the screen.
+const SPARK_JITTER: f32 = 2.0;
+/// Seconds for the fists to rise into the charged guard, or come down.
+const GUARD_SECS: f32 = 0.15;
+/// The right hand's breath is this far behind the left's: never in step.
+const RIGHT_HAND_LAG: f32 = 1.7;
 
 /// The frame as painted, in canvas pixels.
 const FRAME: UVec2 = UVec2::new(screen::WIDTH, screen::HEIGHT);
@@ -424,7 +542,8 @@ pub struct WeaponViewPlugin;
 
 impl Plugin for WeaponViewPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<WeaponView>()
+        app.add_plugins(fist_view::FistLightPlugin)
+            .init_resource::<WeaponView>()
             .init_resource::<Shown>()
             .init_resource::<Reach>()
             .add_systems(PostStartup, spawn)
@@ -433,7 +552,7 @@ impl Plugin for WeaponViewPlugin {
                 change.after(crate::auto::toggle).before(Frame::Command),
             )
             .add_systems(Update, react.after(Frame::Simulate).before(Frame::Present))
-            .add_systems(Update, carry.in_set(Frame::Present));
+            .add_systems(Update, (carry, carry_hands).chain().in_set(Frame::Present));
     }
 }
 
@@ -478,7 +597,7 @@ impl Playing {
 
 /// What a swing did, waiting to be seen.
 #[derive(Clone, Debug, PartialEq)]
-struct Blow {
+struct Pending {
     /// Seconds until the contact frame shows.
     due: f32,
     events: Vec<Event>,
@@ -515,7 +634,32 @@ pub struct WeaponView {
     /// has gone for it (0 in place, 1 out of view).
     shot: Option<f32>,
     dropped: f32,
-    blow: Option<Blow>,
+    blow: Option<Pending>,
+    /// The gauntlets: how settled each hand is (as `steel_rest`), the runes
+    /// lit as seen and how bright each glows, seconds left of a rune's
+    /// flash, the last blow's sparks, a lightning fist's flare (seconds since
+    /// contact), and seconds into the charged guard's loop.
+    hands_rest: [f32; 2],
+    runes: u8,
+    rune_glow: [f32; 2],
+    rune_flash: [f32; 2],
+    sparks: Option<Burst>,
+    flare: Option<f32>,
+    charge_t: f32,
+    /// Whether they are lightning fists now, and how far they have risen
+    /// into the charged guard (0..1).
+    charged: bool,
+    guard: f32,
+}
+
+/// The sparks of a blow that landed: seconds since contact, the whole
+/// burst (a stagger or a kill) or its start, and where they burst (the
+/// blow's contact point, a little jittered), in cell pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Burst {
+    t: f32,
+    stagger: bool,
+    at: Vec2,
 }
 
 /// Move a rest value on by `dt` seconds: down to 0 (lifted) while its
@@ -570,10 +714,16 @@ impl WeaponView {
     pub fn wield(&mut self, weapon: usize) {
         if weapon < WEAPONS.len() && weapon != self.weapon {
             self.weapon = weapon;
-            if self.playing.is_some_and(|p| !p.psionic) {
+            if self
+                .playing
+                .is_some_and(|p| !p.psionic || p.weapon != PSIONIC_FORM)
+            {
                 self.playing = None;
             }
             self.steel_rest = 1.0;
+            self.hands_rest = [1.0; 2];
+            self.sparks = None;
+            self.flare = None;
         }
     }
 
@@ -585,7 +735,15 @@ impl WeaponView {
 
     /// The psionic blade is swinging.
     fn blade_swings(&self) -> bool {
-        self.playing.is_some_and(|p| p.psionic)
+        self.playing
+            .is_some_and(|p| p.psionic && p.weapon == PSIONIC_FORM)
+    }
+
+    /// Whether the gauntlets' `side` hand is swinging.
+    fn hand_swings(&self, side: usize) -> bool {
+        self.playing.is_some_and(|p| {
+            WEAPONS[p.weapon].hands && fist_view::SWINGS.get(p.attack).is_some_and(|s| s[side])
+        })
     }
 
     /// Stop the attack playing, if any, for a change of weapons or a shot:
@@ -594,15 +752,24 @@ impl WeaponView {
         self.playing = None;
         self.steel_rest = 1.0;
         self.blade_rest = 1.0;
+        self.hands_rest = [1.0; 2];
+        self.sparks = None;
+        self.flare = None;
     }
 
     /// Start the next attack from its first frame (a new swing cuts the last
-    /// one short), to be over `cooldown` seconds on: the psionic blade's,
-    /// or the weapon in hand's.
-    fn strike(&mut self, psionic: bool, seed: u64, cooldown: f32) {
-        let weapon = if psionic { PSIONIC_FORM } else { self.weapon };
+    /// one short, and its sparks with it), to be over `cooldown` seconds
+    /// on: the psionic blade's, or the weapon in hand's. The gauntlets
+    /// throw `blow`, the core's (lightning fists when `psionic`).
+    fn strike(&mut self, psionic: bool, seed: u64, cooldown: f32, blow: Option<Blow>) {
+        let hands = WEAPONS[self.weapon].hands;
+        let weapon = if psionic && !hands {
+            PSIONIC_FORM
+        } else {
+            self.weapon
+        };
         let table = &WEAPONS[weapon];
-        let can: Vec<usize> = if psionic {
+        let can: Vec<usize> = if psionic && !hands {
             table.psionic_attacks().collect()
         } else {
             (0..table.attacks.len()).collect()
@@ -618,12 +785,23 @@ impl WeaponView {
             .last
             .filter(|l| l.0 == weapon)
             .and_then(|l| can.iter().position(|&a| a == l.1));
-        let attack = chosen.unwrap_or_else(|| can[next_attack(can.len(), last, seed, self.swings)]);
+        let thrown = blow
+            .filter(|_| hands)
+            .and_then(|b| fist_view::BLOWS.iter().position(|&x| x == b));
+        let attack = match (thrown, chosen) {
+            (Some(attack), _) | (None, Some(attack)) => attack,
+            // The gauntlets throw what the runes say; with no word from the
+            // core (a tool), a jab.
+            _ if hands => 0,
+            _ => can[next_attack(can.len(), last, seed, self.swings)],
+        };
         self.swings = self.swings.wrapping_add(1);
         self.last = Some((weapon, attack));
-        // A swing puts the bow away at once.
+        // A swing puts the bow away at once, and ends the last one's sparks.
         self.shot = None;
         self.dropped = 0.0;
+        self.sparks = None;
+        self.flare = None;
         self.playing = Some(Playing {
             weapon,
             attack,
@@ -635,7 +813,9 @@ impl WeaponView {
     }
 
     /// The blow waiting is seen to land: what it did is shown, and if it
-    /// struck, the contact frame holds (longer for a stagger).
+    /// struck, the contact frame holds (longer for a stagger). The
+    /// gauntlets' runes show what it left lit, and sparks burst where it
+    /// landed.
     fn land(&mut self, shown: &mut Vec<Event>) {
         let Some(blow) = self.blow.take() else {
             return;
@@ -644,10 +824,54 @@ impl WeaponView {
             Event::EnemyHurt { staggered, .. } => Some(*staggered),
             _ => None,
         });
+        let killed = blow
+            .events
+            .iter()
+            .any(|e| matches!(e, Event::EnemyDied { .. }));
         if let (Some(staggered), Some(p)) = (staggered, self.playing.as_mut()) {
             p.stop = if staggered { STAGGER_STOP } else { HIT_STOP };
         }
+        for event in &blow.events {
+            if let Event::Punched { runes, charged, .. } = *event {
+                self.light_runes(runes);
+                if charged && staggered.is_some() {
+                    self.flare = Some(0.0);
+                }
+            }
+        }
+        let fists = self
+            .playing
+            .filter(|p| WEAPONS[p.weapon].hands && p.weapon == self.weapon);
+        if let (Some(p), Some(staggered)) = (fists, staggered) {
+            // A little off the contact point, a different way each blow.
+            let roll = zrpg_core::rng::mix64(u64::from(self.swings) ^ 0x5BA2_4C5F);
+            let jitter = Vec2::new((roll & 0xFF) as f32, ((roll >> 8) & 0xFF) as f32) / 255.0;
+            self.sparks = Some(Burst {
+                t: 0.0,
+                stagger: staggered || killed,
+                at: fist_view::CONTACT[p.attack] + (jitter * 2.0 - 1.0) * SPARK_JITTER,
+            });
+        }
         shown.extend(blow.events);
+    }
+
+    /// The gauntlets' runes as a blow leaves them: one that lights flashes.
+    fn light_runes(&mut self, runes: u8) {
+        for side in [LEFT, RIGHT] {
+            let was = self.runes > side as u8;
+            if runes > side as u8 && !was {
+                self.rune_flash[side] = RUNE_FLASH_SECS;
+            }
+        }
+        self.runes = runes;
+    }
+
+    /// How bright each hand's rune is drawn now (0: out).
+    pub(crate) fn rune_light(&self) -> [f32; 2] {
+        [LEFT, RIGHT].map(|side| {
+            let flash = RUNE_FLASH * self.rune_flash[side] / RUNE_FLASH_SECS;
+            self.rune_glow[side] * (RUNE_GAIN + flash)
+        })
     }
 
     /// Move everything on by `dt` seconds.
@@ -663,6 +887,27 @@ impl WeaponView {
         }
         self.steel_rest = settle(self.steel_rest, self.steel_swings(), dt);
         self.blade_rest = settle(self.blade_rest, self.blade_swings(), dt);
+        for side in [LEFT, RIGHT] {
+            self.hands_rest[side] = settle(self.hands_rest[side], self.hand_swings(side), dt);
+            let lit = self.runes > side as u8;
+            self.rune_glow[side] = if lit {
+                (self.rune_glow[side] + dt / RUNE_LIGHTS_SECS).min(1.0)
+            } else {
+                (self.rune_glow[side] - dt / RUNE_FADES_SECS).max(0.0)
+            };
+            self.rune_flash[side] = (self.rune_flash[side] - dt).max(0.0);
+        }
+        if let Some(b) = self.sparks.as_mut() {
+            b.t += dt;
+        }
+        if self
+            .sparks
+            .is_some_and(|b| fist_view::spark_at(b.t, b.stagger).is_none())
+        {
+            self.sparks = None;
+        }
+        self.flare = self.flare.map(|f| f + dt).filter(|&f| f < FLARE_SECS);
+        self.charge_t += dt;
         self.step = self.step.map(|s| s + dt).filter(|&s| s < BOB_SECS);
         self.swap = self.swap.map(|s| s + dt).filter(|&s| s < tuning::SWAP_SECS);
         let shot = BOW.attacks[0].duration();
@@ -694,6 +939,7 @@ impl WeaponView {
                 chosen: self.chosen.take(),
                 steel_rest: 1.0,
                 blade_rest: 1.0,
+                hands_rest: [1.0; 2],
                 ..default()
             };
         }
@@ -716,15 +962,24 @@ impl WeaponView {
                         i += 1;
                     }
                     let psionic = blade > 0 || did.contains(&Event::BladeFaded);
-                    self.strike(psionic, seed, cooldown);
+                    // The gauntlets' blow, and whether lightning fists threw
+                    // it: the core says, with what it did.
+                    let punched = did.iter().find_map(|e| match *e {
+                        Event::Punched { blow, charged, .. } => Some((blow, charged)),
+                        _ => None,
+                    });
+                    let psionic = punched.map_or(psionic, |p| p.1);
+                    self.strike(psionic, seed, cooldown, punched.map(|p| p.0));
                     if !did.is_empty() {
                         let due = self.playing.map_or(0.0, |p| p.attack().contact_at());
-                        self.blow = Some(Blow { due, events: did });
+                        self.blow = Some(Pending { due, events: did });
                     }
                 }
                 Event::Swapped { .. } => {
                     self.swap = Some(0.0);
                     self.cut_short();
+                    // Put away, the gauntlets' runes go out.
+                    self.runes = 0;
                     shown.push(event);
                 }
                 Event::Launched {
@@ -779,14 +1034,18 @@ impl WeaponView {
 
 /// Whether `event`, following a swing that struck `hit`, is part of what
 /// the swing did. The core lists those right after the swing: the creature
-/// hurt and perhaps killed, its gold and XP, a level gained, the psionic
-/// blade's last swing.
+/// hurt and perhaps killed (or shoved back), its gold and XP, a level
+/// gained, the gauntlets' blow and their runes, the psionic blade's last
+/// swing.
 fn part_of_the_blow(event: Event, hit: Option<EnemyId>) -> bool {
     match event {
-        Event::EnemyHurt { id, .. } | Event::EnemyDied { id, .. } => hit == Some(id),
+        Event::EnemyHurt { id, .. }
+        | Event::EnemyDied { id, .. }
+        | Event::KnockedBack { id, .. } => hit == Some(id),
         Event::GoldDropped { .. }
         | Event::GainedXp { .. }
         | Event::LeveledUp { .. }
+        | Event::Punched { .. }
         | Event::BladeFaded => true,
         _ => false,
     }
@@ -1075,17 +1334,28 @@ fn rgba(width: u32, height: u32, data: Vec<u8>) -> Image {
     )
 }
 
-/// Which pixels of a padded sheet are painted, to tell where the hands
+/// Where one frame lies on a sheet: its corner and size there, and where
+/// that sits in the frame (a padded cell's whole frame, or a packed cut of
+/// the gauntlets' poses).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Cut {
+    pub at: UVec2,
+    pub size: UVec2,
+    pub offset: IVec2,
+}
+
+/// Which pixels of a sheet's frames are painted, to tell where the hands
 /// are (see [`Reach`]).
-struct Mask {
-    /// Cells across, and the sheet's width in pixels.
-    columns: u32,
+pub(crate) struct Mask {
+    /// The sheet's width in pixels, and each frame's cut of it.
     width: u32,
+    cuts: Vec<Option<Cut>>,
     bits: Vec<u64>,
 }
 
 impl Mask {
-    fn of(image: &Image, grid: (u32, u32)) -> Mask {
+    /// The painted pixels of `image`, whose frames lie as `cuts` say.
+    pub(crate) fn of(image: &Image, cuts: Vec<Option<Cut>>) -> Mask {
         let width = image.width();
         let mut bits = vec![0u64; (width * image.height()) as usize / 64 + 1];
         if let Some(data) = image.data.as_ref() {
@@ -1095,24 +1365,34 @@ impl Mask {
                 }
             }
         }
-        Mask {
-            columns: grid.0,
-            width,
-            bits,
-        }
+        Mask { width, cuts, bits }
     }
 
-    /// Whether frame `frame`'s pixel `p` (within its padded cell) is painted.
-    fn painted(&self, frame: usize, p: IVec2) -> bool {
-        let cell = (FRAME + PAD).as_ivec2();
-        if p.x < 0 || p.y < 0 || p.x >= cell.x || p.y >= cell.y {
+    /// A padded sheet's frames: cells in a grid, each a whole frame.
+    fn of_grid(image: &Image, grid: (u32, u32)) -> Mask {
+        let cell = FRAME + PAD;
+        let cuts = (0..grid.0 * grid.1)
+            .map(|i| {
+                Some(Cut {
+                    at: UVec2::new(i % grid.0, i / grid.0) * cell,
+                    size: cell,
+                    offset: IVec2::ZERO,
+                })
+            })
+            .collect();
+        Mask::of(image, cuts)
+    }
+
+    /// Whether frame `frame`'s pixel `p` (frame pixels) is painted.
+    pub(crate) fn painted(&self, frame: usize, p: IVec2) -> bool {
+        let Some(Some(cut)) = self.cuts.get(frame) else {
+            return false;
+        };
+        let q = p - cut.offset;
+        if q.x < 0 || q.y < 0 || q.x >= cut.size.x as i32 || q.y >= cut.size.y as i32 {
             return false;
         }
-        let corner = IVec2::new(
-            (frame as u32 % self.columns) as i32,
-            (frame as u32 / self.columns) as i32,
-        ) * cell;
-        let at = corner + p;
+        let at = cut.at.as_ivec2() + q;
         let i = at.y as usize * self.width as usize + at.x as usize;
         self.bits
             .get(i / 64)
@@ -1149,6 +1429,17 @@ enum Overlay {
     Steel,
     Psionic,
     Bow,
+}
+
+/// A layer of the gauntlets on screen: a hand (lit by the place), or light
+/// added over the hands (`FistLight`): a hand's rune or its lightning, or
+/// the sparks.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+enum FistLayer {
+    Hand(usize),
+    Rune(usize),
+    Bolts(usize),
+    Sparks,
 }
 
 /// Where the hands are on the canvas this frame, so the HUD can make way
@@ -1206,7 +1497,7 @@ fn load(
                 top = idle_top(&steel, sheet.grid, weapon.idle);
             }
             let (padded_steel, fits) = padded(&steel, &steel, sheet.grid);
-            let mask = Arc::new(Mask::of(&padded_steel, sheet.grid));
+            let mask = Arc::new(Mask::of_grid(&padded_steel, sheet.grid));
             let psionic = sheet
                 .psionic
                 .map(|png| images.add(padded(&textures::embedded(png), &steel, sheet.grid).0));
@@ -1237,10 +1528,12 @@ fn spawn(
     cams: Query<Entity, With<PlayerCamera>>,
     mut images: ResMut<Assets<Image>>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
+    mut lights: ResMut<Assets<FistLight>>,
 ) {
     let Ok(cam) = cams.single() else {
         return;
     };
+    let hands = fist_view::load(&mut images, &mut layouts);
     let sheets = Sheets {
         weapons: WEAPONS
             .iter()
@@ -1291,13 +1584,53 @@ fn spawn(
                     GlobalZIndex(z),
                 ));
             }
+            // The gauntlets: each hand, then the light over them.
+            let unplaced = Node {
+                position_type: PositionType::Absolute,
+                ..default()
+            };
+            for side in [LEFT, RIGHT] {
+                root.spawn((
+                    FistLayer::Hand(side),
+                    ImageNode::from_atlas_image(
+                        hands.hands[side].image.clone(),
+                        TextureAtlas {
+                            layout: hands.layouts[side].clone(),
+                            index: 0,
+                        },
+                    ),
+                    unplaced.clone(),
+                    GlobalZIndex(-3),
+                    Visibility::Hidden,
+                ));
+            }
+            let mut light = |layer: FistLayer, sheet: &Handle<Image>| {
+                let material = lights.add(FistLight {
+                    light: Default::default(),
+                    sheet: sheet.clone(),
+                });
+                root.spawn((
+                    layer,
+                    MaterialNode(material),
+                    unplaced.clone(),
+                    GlobalZIndex(-2),
+                    Visibility::Hidden,
+                ));
+            };
+            for side in [LEFT, RIGHT] {
+                light(FistLayer::Rune(side), &hands.runes[side].image);
+                light(FistLayer::Bolts(side), &hands.bolts[side].image);
+            }
+            light(FistLayer::Sparks, &hands.sparks.image);
         });
     commands.insert_resource(sheets);
+    commands.insert_resource(hands);
 }
 
-/// T (pad RT) changes weapons, on the equipment screen too (which shows
-/// the change), but not while anything else holds the game. In auto mode
-/// the bot fights with the sword, so it takes the sword back up.
+/// T (pad RT) changes weapons (the sword, the scepter, the gauntlets and
+/// round again), on the equipment screen too (which shows the change), but
+/// not while anything else holds the game. In auto mode the bot fights with
+/// the sword or the gauntlets, never the scepter: it changes on from it.
 fn change(
     actions: Res<Actions>,
     auto: Res<AutoMode>,
@@ -1311,8 +1644,8 @@ fn change(
     if held || !run.player.is_alive() {
         return;
     }
-    let bot_wants_the_sword = auto.0 && run.player.weapon() == Some(Gear::Scepter);
-    if actions.just_pressed(Action::Swap) || bot_wants_the_sword {
+    let bot_puts_it_away = auto.0 && run.player.weapon() == Some(Gear::Scepter);
+    if actions.just_pressed(Action::Swap) || bot_puts_it_away {
         run.apply(Command::Swap, &mut buf);
     }
     publish(&mut buf, &mut writer);
@@ -1347,6 +1680,12 @@ fn react(
         cooldown,
         &mut shown.0,
     );
+    // The gauntlets' runes are the core's once every blow is seen (a run
+    // resumed with runes lit shows them lit).
+    if view.blow.is_none() && view.runes != run.player.runes {
+        let runes = run.player.runes;
+        view.light_runes(runes);
+    }
     // The weapon in hand follows the core's, changing hands out of view.
     let want = index_of(run.player.weapon());
     let half = tuning::SWAP_SECS / 2.0;
@@ -1363,6 +1702,15 @@ fn react(
         (view.psionic + dt / BLADE_FORMS_SECS).min(1.0)
     } else {
         (view.psionic - dt / BLADE_FADES_SECS).max(0.0)
+    };
+    // With the gauntlets in hand it makes lightning fists: they rise into
+    // the charged guard, and come down when it ends (their lightning goes
+    // out at once).
+    view.charged = lit && WEAPONS[view.weapon].hands;
+    view.guard = if view.charged {
+        (view.guard + dt / GUARD_SECS).min(1.0)
+    } else {
+        (view.guard - dt / GUARD_SECS).max(0.0)
     };
 }
 
@@ -1445,6 +1793,8 @@ fn carry(
         // sword's in violet; the bow only its shot. A layer whose weapon is
         // not swinging stays at rest.
         let (pose, color) = match *overlay {
+            // The gauntlets draw themselves (`carry_hands`).
+            Overlay::Steel | Overlay::Psionic if WEAPONS[in_hand].hands => (None, Color::NONE),
             Overlay::Steel => {
                 let (sheet, frame) = match view.playing {
                     Some(p) if p.weapon == in_hand => {
@@ -1547,6 +1897,212 @@ fn carry(
     }
 }
 
+/// What one of the gauntlets' hands shows: its cell, its lightning (and
+/// whether that is turned violet, as lightning fists), and how far from
+/// its painted place it is drawn (before it is put down), its lightning
+/// further by `bolts_shift`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct HandPose {
+    cell: u8,
+    bolts: Option<u8>,
+    violet: bool,
+    offset: Vec2,
+    bolts_shift: Vec2,
+}
+
+impl WeaponView {
+    /// The gauntlets' `side` hand at `t` seconds (the breath's clock).
+    fn hand_pose(&self, side: usize, t: f32) -> HandPose {
+        use fist_view::{FISTS, GUARD, REST, pose};
+        let settled = ease(self.hands_rest[side]);
+        let sway = self.sway(t + if side == RIGHT { RIGHT_HAND_LAG } else { 0.0 }) * settled;
+        let swinging = self
+            .playing
+            .filter(|p| p.weapon == self.weapon && WEAPONS[p.weapon].hands)
+            .filter(|_| self.hand_swings(side))
+            .and_then(|p| p.frame().map(|step| (p, step)));
+        if let Some((p, step)) = swinging {
+            let step = fist_view::STEPS[step];
+            let cell = step.hands[side];
+            // Lifted from the rest it left into its painted place.
+            let rest = if self.charged {
+                GUARD[side]
+            } else {
+                REST[side]
+            };
+            // A lightning fist's jab flares violet as it lands: the double
+            // punch's arcs round the wrist, flaring then holding, moved
+            // onto this fist.
+            let flare = self
+                .flare
+                .filter(|_| p.psionic && step.bolts[side].is_none() && self.charged)
+                .map(|f| {
+                    let beat = usize::from(f >= FLARE_SECS / 2.0);
+                    [fist_view::bolt::ARCS_PUNCH, fist_view::bolt::ARCS_HOLD][beat]
+                });
+            let shift = FISTS[side][cell as usize] - FISTS[side][pose::PUNCH as usize];
+            return HandPose {
+                cell,
+                // A lightning fist's arcs go out with the state.
+                bolts: flare.or(step.bolts[side].filter(|_| !p.psionic || self.charged)),
+                violet: p.psionic,
+                offset: rest * settled + sway,
+                bolts_shift: if flare.is_some() { shift } else { Vec2::ZERO },
+            };
+        }
+        // At rest: low at its side, or risen into the charged guard; the
+        // cell changes halfway, the fist kept where it was.
+        let cell = if self.guard >= 0.5 {
+            pose::GUARD
+        } else {
+            pose::IDLE
+        };
+        let low = FISTS[side][pose::IDLE as usize] + REST[side];
+        let up = FISTS[side][pose::GUARD as usize] + GUARD[side];
+        let rest = low.lerp(up, ease(self.guard)) - FISTS[side][cell as usize];
+        let bolts = (self.charged && cell == pose::GUARD)
+            .then(|| fist_view::charged_bolts(self.charge_t)[side])
+            .flatten();
+        HandPose {
+            cell,
+            bolts,
+            violet: false,
+            offset: rest * settled + sway,
+            bolts_shift: Vec2::ZERO,
+        }
+    }
+}
+
+/// The gauntlets: each hand at its pose, lit by the place as every weapon
+/// is; over them, as light, each hand's rune (as bright as the string has
+/// it), its lightning, and the last blow's sparks; and where the hands
+/// are, for the HUD.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn carry_hands(
+    time: Res<Time>,
+    run: Res<Run>,
+    canvas: Res<Canvas>,
+    hold: crate::Hold,
+    map: Res<crate::automap::MapMode>,
+    art: Option<Res<HandArt>>,
+    view: Res<WeaponView>,
+    mut reach: ResMut<Reach>,
+    cams: Query<&AmbientLight, With<PlayerCamera>>,
+    mut layers: Query<(
+        &FistLayer,
+        Option<&mut ImageNode>,
+        Option<&MaterialNode<FistLight>>,
+        &mut Node,
+        &mut Visibility,
+    )>,
+    mut lights: ResMut<Assets<FistLight>>,
+) {
+    let Some(art) = art else {
+        return;
+    };
+    let t = time.elapsed_secs();
+    let look = Look::of(&run.floor);
+    let fill = cams
+        .single()
+        .map_or(look.ambient_color, |ambient| ambient.color);
+    let tint = place_light(&look, run.floor.place == Place::Ruins, fill, t);
+    let busy = hold.covers_the_view() || *map == crate::automap::MapMode::Full;
+    let able = run.player.is_alive() && !busy && WEAPONS[view.weapon].hands;
+    let size = Vec2::new(canvas.width as f32, canvas.height as f32);
+    let origin = fist_view::cell_origin(size);
+    let down = art.drop * view.put_down();
+    let poses = [LEFT, RIGHT].map(|side| view.hand_pose(side, t));
+    // Each hand's cell corner on the canvas.
+    let corner = |side: usize| (origin + poses[side].offset + Vec2::Y * down).round();
+    let runes = view.rune_light();
+    let (white, hue) = fist_view::violet();
+
+    for (layer, image, material, mut node, mut visibility) in &mut layers {
+        // What this layer draws: the cut of its sheet, where its cell's
+        // corner goes, and (for light) how.
+        let drawn = match *layer {
+            FistLayer::Hand(side) => {
+                let cell = poses[side].cell as usize;
+                art.hands[side].cuts[cell].map(|cut| (cut, corner(side), None))
+            }
+            FistLayer::Rune(side) => (runes[side] > 0.001)
+                .then(|| art.runes[side].uv(poses[side].cell as usize))
+                .flatten()
+                .map(|(uv, cut)| {
+                    let gain = Vec4::new(runes[side], runes[side], runes[side], 0.0);
+                    (cut, corner(side), Some((uv, gain)))
+                }),
+            FistLayer::Bolts(side) => {
+                let pose = poses[side];
+                pose.bolts
+                    .and_then(|b| art.bolts[side].uv(b as usize))
+                    .map(|(uv, cut)| {
+                        let recolour = if pose.violet { 1.0 } else { 0.0 };
+                        let at = (corner(side) + pose.bolts_shift).round();
+                        (cut, at, Some((uv, Vec4::new(1.0, 1.0, 1.0, recolour))))
+                    })
+            }
+            FistLayer::Sparks => view
+                .sparks
+                .and_then(|b| fist_view::spark_at(b.t, b.stagger).map(|cell| (b, cell)))
+                .and_then(|(b, cell)| art.sparks.uv(cell as usize).map(|uv| (b, uv)))
+                .map(|(b, (uv, cut))| {
+                    let half = fist_view::SPARK_CELL.as_vec2() / 2.0;
+                    let at = (origin + b.at - half).round();
+                    (cut, at, Some((uv, Vec4::new(1.0, 1.0, 1.0, 0.0))))
+                }),
+        };
+        let want = match drawn {
+            Some(_) if able => Visibility::Inherited,
+            _ => Visibility::Hidden,
+        };
+        if *visibility != want {
+            *visibility = want;
+        }
+        let Some((cut, at, light)) = drawn.filter(|_| able) else {
+            continue;
+        };
+        let place = at + cut.offset.as_vec2();
+        let (left, top, width, height) = (
+            px(place.x),
+            px(place.y),
+            px(cut.size.x as f32),
+            px(cut.size.y as f32),
+        );
+        if node.left != left || node.top != top || node.width != width || node.height != height {
+            node.left = left;
+            node.top = top;
+            node.width = width;
+            node.height = height;
+        }
+        if let (FistLayer::Hand(side), Some(mut image)) = (*layer, image) {
+            let cell = poses[side].cell as usize;
+            if let Some(atlas) = image.texture_atlas.as_mut()
+                && atlas.index != cell
+            {
+                atlas.index = cell;
+            }
+            if image.color != tint {
+                image.color = tint;
+            }
+            reach.0.push((art.masks[side].clone(), cell, at.as_ivec2()));
+        }
+        if let (Some((uv, gain)), Some(material)) = (light, material) {
+            let want = fist_view::LightUniform {
+                cut: uv,
+                gain,
+                white,
+                hue,
+            };
+            if lights.get(&material.0).is_some_and(|m| m.light != want)
+                && let Some(mut m) = lights.get_mut(&material.0)
+            {
+                m.light = want;
+            }
+        }
+    }
+}
+
 /// Where a weapon's idle frame sits at rest on a canvas `canvas` pixels in
 /// size (no sway): its top-left corner, and how it sits.
 #[cfg(test)]
@@ -1564,7 +2120,7 @@ fn rest_corner(weapon: &Weapon, canvas: Vec2) -> (Vec2, Fit) {
 fn placed_pixels(sheet: &Sheet, frame: usize, at: Vec2, canvas: Vec2) -> Vec<(i32, i32)> {
     let steel = textures::embedded(sheet.png);
     let (image, _) = padded(&steel, &steel, sheet.grid);
-    let mask = Mask::of(&image, sheet.grid);
+    let mask = Mask::of_grid(&image, sheet.grid);
     let cell = (FRAME + PAD).as_ivec2();
     let at = at.as_ivec2();
     let mut out = Vec::new();
@@ -1591,6 +2147,85 @@ pub(crate) fn rest_top_at_right(weapon: &Weapon, canvas: Vec2, width: i32) -> Op
         .filter(|&(x, _)| x >= canvas.x as i32 - width)
         .map(|(_, y)| y)
         .min()
+}
+
+/// A gauntlet hand cell's painted pixels, summed (a summed-area table) so
+/// those in any box count at once: cell pixels, the carry either side
+/// included.
+#[cfg(test)]
+pub(crate) struct Painted {
+    sums: Vec<u32>,
+    lo: IVec2,
+    size: IVec2,
+}
+
+#[cfg(test)]
+impl Painted {
+    pub(crate) fn of(mask: &Mask, cell: usize) -> Painted {
+        let carry = fist_view::CARRY as i32;
+        let lo = IVec2::new(-carry, 0);
+        let size = fist_view::CELL.as_ivec2() + IVec2::new(2 * carry, 0);
+        let stride = (size.x + 1) as usize;
+        let mut sums = vec![0u32; stride * (size.y + 1) as usize];
+        for y in 0..size.y as usize {
+            for x in 0..size.x as usize {
+                let p = lo + IVec2::new(x as i32, y as i32);
+                let v = u32::from(mask.painted(cell, p));
+                sums[(y + 1) * stride + x + 1] =
+                    v + sums[y * stride + x + 1] + sums[(y + 1) * stride + x]
+                        - sums[y * stride + x];
+            }
+        }
+        Painted { sums, lo, size }
+    }
+
+    /// Painted pixels `p` with `min <= p < max`, in cell pixels.
+    pub(crate) fn count(&self, min: IVec2, max: IVec2) -> u32 {
+        let (a, b) = (
+            (min - self.lo).clamp(IVec2::ZERO, self.size),
+            (max - self.lo).clamp(IVec2::ZERO, self.size),
+        );
+        if a.x >= b.x || a.y >= b.y {
+            return 0;
+        }
+        let stride = (self.size.x + 1) as usize;
+        let at = |p: IVec2| self.sums[p.y as usize * stride + p.x as usize];
+        at(b) + at(a) - at(IVec2::new(a.x, b.y)) - at(IVec2::new(b.x, a.y))
+    }
+}
+
+/// The gauntlets' art, loaded as the game loads it.
+#[cfg(test)]
+pub(crate) fn hand_art() -> HandArt {
+    let mut images = Assets::<Image>::default();
+    let mut layouts = Assets::<TextureAtlasLayout>::default();
+    fist_view::load(&mut images, &mut layouts)
+}
+
+/// Each of the gauntlets' hands as it rests, low at its side and, as
+/// lightning fists, in the raised guard: its painted pixels and where its
+/// cell is drawn from its place on the canvas, at every whole offset the
+/// sway and the walking bob take it to.
+#[cfg(test)]
+pub(crate) fn gauntlets_at_rest(art: &HandArt) -> Vec<(Painted, Vec<IVec2>)> {
+    use fist_view::{GUARD, REST, pose};
+    // The breath and the step at their widest: across either way, down
+    // only; drawn at the nearest whole pixel.
+    let sway = Vec2::new(SWAY_PX.0 + BOB_PX.0, SWAY_PX.1 + BOB_PX.1);
+    let mut out = Vec::new();
+    for side in [LEFT, RIGHT] {
+        for (cell, rest) in [(pose::IDLE, REST[side]), (pose::GUARD, GUARD[side])] {
+            let (lo, hi) = (
+                (rest + Vec2::new(-sway.x, 0.0)).round().as_ivec2(),
+                (rest + sway).round().as_ivec2(),
+            );
+            let offsets = (lo.x..=hi.x)
+                .flat_map(|x| (lo.y..=hi.y).map(move |y| IVec2::new(x, y)))
+                .collect();
+            out.push((Painted::of(&art.masks[side], cell as usize), offsets));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1624,18 +2259,19 @@ mod tests {
     #[test]
     fn every_attack_lands_early_and_is_over_before_the_next() {
         for weapon in every_weapon() {
-            for attack in weapon.attacks {
+            for (a, attack) in weapon.attacks.iter().enumerate() {
                 let what = format!("{} {}", weapon.name, attack.name);
+                let cooldown = weapon.cooldown_of(a);
                 // Contact shows by about 110 ms, as the core lands the blow
                 // at the press.
                 let contact = attack.contact_at();
                 assert!(contact <= 0.11 + 1e-6, "{what}: contact at {contact}");
                 let total = attack.duration();
-                assert!(total < weapon.cooldown, "{what}: {total} s outlasts it");
+                assert!(total < cooldown, "{what}: {total} s outlasts it");
                 // Even after a stagger's hit-stop, it is over in time.
-                let by = weapon.cooldown - END_MARGIN;
+                let by = cooldown - END_MARGIN;
                 let end = attack.end(STAGGER_STOP, by);
-                assert!(end <= weapon.cooldown, "{what}: ends at {end}");
+                assert!(end <= cooldown, "{what}: ends at {end}");
                 assert_eq!(attack.frame_at(0.0, 0.0, by), Some(attack.timeline[0].0));
                 assert_eq!(
                     attack.frame_at(end + 0.001, STAGGER_STOP, by),
@@ -1650,8 +2286,12 @@ mod tests {
                         assert_eq!(attack.frame_at(t, stop, by), Some(frame), "{what} {t}");
                     }
                 }
-                let sheet = weapon.sheets[attack.sheet];
-                let frames = sheet.grid.0 * sheet.grid.1;
+                let frames = if weapon.hands {
+                    fist_view::STEPS.len() as u32
+                } else {
+                    let sheet = weapon.sheets[attack.sheet];
+                    sheet.grid.0 * sheet.grid.1
+                };
                 assert!(
                     attack.timeline.iter().all(|f| (f.0 as u32) < frames),
                     "{what}: a frame off the sheet"
@@ -1659,6 +2299,10 @@ mod tests {
             }
         }
         assert!((SWORD.attacks[0].contact_at() - 0.11).abs() < 1e-6);
+        // Every gauntlet blow lands on the sword's beat, the heavy too.
+        for attack in GAUNTLETS.attacks {
+            assert!((attack.contact_at() - 0.1).abs() < 1e-6, "{}", attack.name);
+        }
     }
 
     #[test]
@@ -1685,12 +2329,12 @@ mod tests {
             };
             (0..200)
                 .map(|_| {
-                    view.strike(false, seed, 0.5);
+                    view.strike(false, seed, 0.5, None);
                     view.playing.expect("playing").attack
                 })
                 .collect::<Vec<_>>()
         };
-        for (weapon, table) in WEAPONS.iter().enumerate() {
+        for (weapon, table) in WEAPONS.iter().enumerate().filter(|(_, w)| !w.hands) {
             for seed in [1, 5, 99] {
                 let s = sequence(weapon, seed);
                 assert!(s.windows(2).all(|w| w[0] != w[1]), "{}: {s:?}", table.name);
@@ -1729,7 +2373,7 @@ mod tests {
         };
         let mut seen = Vec::new();
         for _ in 0..40 {
-            view.strike(true, 3, 0.5);
+            view.strike(true, 3, 0.5, None);
             let p = view.playing.expect("playing");
             assert_eq!(p.weapon, PSIONIC_FORM, "the blade is the sword's shape");
             assert!(SWORD.sheets[p.attack().sheet].psionic.is_some());
@@ -1744,10 +2388,10 @@ mod tests {
     fn a_chosen_attack_plays_next() {
         let mut view = WeaponView::default();
         view.choose("chop");
-        view.strike(false, 1, 0.5);
+        view.strike(false, 1, 0.5, None);
         assert_eq!(view.playing.map(|p| p.attack().name), Some("chop"));
         view.choose("smash");
-        view.strike(false, 1, 0.5);
+        view.strike(false, 1, 0.5, None);
         assert_ne!(view.playing.map(|p| p.attack().name), Some("smash"));
     }
 
@@ -1995,7 +2639,7 @@ mod tests {
 
     #[test]
     fn every_weapon_rests_low_at_the_right_off_the_vanishing_point() {
-        for weapon in &WEAPONS {
+        for weapon in WEAPONS.iter().filter(|w| !w.hands) {
             for canvas in canvases() {
                 let what = format!("{} on {canvas}", weapon.name);
                 let (at, _) = rest_corner(weapon, canvas);
@@ -2097,8 +2741,9 @@ mod tests {
     fn every_blow_lands_at_the_centre_on_any_canvas() {
         // Mid-swing, each attack's contact frame has the weapon across the
         // canvas's middle columns (centre +- 40), where a creature a square
-        // ahead stands, on wide canvases as on the first.
-        for weapon in &WEAPONS {
+        // ahead stands, on wide canvases as on the first. (The gauntlets'
+        // are checked on every canvas below.)
+        for weapon in WEAPONS.iter().filter(|w| !w.hands) {
             for attack in weapon.attacks {
                 let sheet = &weapon.sheets[attack.sheet];
                 let frame = attack.timeline[attack.contact].0;
@@ -2158,7 +2803,7 @@ mod tests {
         let sheet = &SWORD.sheets[0];
         let steel = textures::embedded(sheet.png);
         let (image, _) = padded(&steel, &steel, sheet.grid);
-        let mask = Arc::new(Mask::of(&image, sheet.grid));
+        let mask = Arc::new(Mask::of_grid(&image, sheet.grid));
         // The kit's draw-back at the first canvas: its fist high at the
         // right, its point near the top.
         let reach = Reach(vec![(mask, 1, IVec2::ZERO)]);
@@ -2181,5 +2826,300 @@ mod tests {
             assert!(c.luminance() > 0.7, "{theme:?}: {c:?}");
         }
         assert_eq!(place_light(&Look::RUINS, true, Color::WHITE, 3.0), SUNLIT);
+    }
+
+    /// The gauntlets' events for a blow: what the core sends.
+    fn punch(blow: Blow, hit: bool, runes: u8, staggered: bool) -> Vec<Event> {
+        use zrpg_core::Met;
+        let mut out = vec![Event::Swung {
+            hit: hit.then_some(3),
+        }];
+        if hit {
+            out.push(Event::EnemyHurt {
+                id: 3,
+                damage: 2,
+                staggered,
+            });
+        }
+        out.push(Event::Punched {
+            blow,
+            met: if hit { Met::Creature } else { Met::Air },
+            runes,
+            charged: false,
+        });
+        out
+    }
+
+    /// A view with the gauntlets in hand, a frame into its run.
+    fn gauntlets() -> (WeaponView, Vec<Event>) {
+        let mut view = WeaponView {
+            weapon: 2,
+            ..default()
+        };
+        let mut shown = Vec::new();
+        view.take_in(&[], 1.0 / 60.0, 0, 1, 0.35, &mut shown);
+        (view, shown)
+    }
+
+    #[test]
+    fn the_gauntlets_throw_the_cores_blow_with_the_hands_it_takes() {
+        assert_eq!(WEAPONS[2].gear, Gear::Gauntlets);
+        assert_eq!(index_of(Some(Gear::Gauntlets)), 2);
+        for (attack, blow) in fist_view::BLOWS.iter().enumerate() {
+            let (mut view, mut shown) = gauntlets();
+            view.take_in(
+                &punch(*blow, true, 1, false),
+                1.0 / 60.0,
+                0,
+                1,
+                0.35,
+                &mut shown,
+            );
+            let p = view.playing.expect("throwing");
+            assert_eq!((p.weapon, p.attack, p.psionic), (2, attack, false));
+            play(&mut view, 0.08, 0, &mut shown);
+            // Only the hands that throw it leave their rest.
+            for side in [LEFT, RIGHT] {
+                let swings = fist_view::SWINGS[attack][side];
+                assert_eq!(view.hands_rest[side] < 1.0, swings, "{blow:?} {side}");
+            }
+            // The overlay weapons stay down: no blade, no steel.
+            assert_eq!(view.blade_rest, 1.0);
+        }
+    }
+
+    #[test]
+    fn the_runes_show_the_string_as_the_blows_land() {
+        let (mut view, mut shown) = gauntlets();
+        // The left jab lands: its rune lights at contact, not before.
+        view.take_in(
+            &punch(Blow::LeftJab, true, 1, false),
+            1.0 / 60.0,
+            0,
+            1,
+            0.35,
+            &mut shown,
+        );
+        assert_eq!(view.runes, 0);
+        play(&mut view, 0.05, 0, &mut shown);
+        assert_eq!(view.rune_light(), [0.0, 0.0]);
+        play(&mut view, 0.1, 0, &mut shown);
+        assert_eq!(view.runes, 1);
+        let [left, right] = view.rune_light();
+        assert!(
+            left > 1.0 && right == 0.0,
+            "the left lights, flashing: {left}"
+        );
+        play(&mut view, 0.3, 0, &mut shown);
+        assert_eq!(view.rune_light(), [RUNE_GAIN, 0.0]);
+        // The right lands: both lit.
+        view.take_in(
+            &punch(Blow::RightJab, true, 2, false),
+            1.0 / 60.0,
+            0,
+            1,
+            0.35,
+            &mut shown,
+        );
+        play(&mut view, 0.4, 0, &mut shown);
+        assert_eq!(view.rune_light(), [RUNE_GAIN; 2]);
+        // The heavy: lit until it lands, then discharged.
+        view.take_in(
+            &punch(Blow::Heavy, true, 0, true),
+            1.0 / 60.0,
+            0,
+            1,
+            0.65,
+            &mut shown,
+        );
+        play(&mut view, 0.05, 0, &mut shown);
+        assert_eq!(view.runes, 2);
+        play(&mut view, 0.1, 0, &mut shown);
+        assert_eq!(view.runes, 0);
+        play(&mut view, RUNE_FADES_SECS + 0.02, 0, &mut shown);
+        assert_eq!(view.rune_light(), [0.0, 0.0]);
+        // A jab into the air: out as it is seen to meet nothing.
+        let (mut view, mut shown) = gauntlets();
+        view.runes = 1;
+        view.rune_glow = [1.0, 0.0];
+        view.take_in(
+            &punch(Blow::RightJab, false, 0, false),
+            1.0 / 60.0,
+            0,
+            1,
+            0.35,
+            &mut shown,
+        );
+        assert_eq!(view.runes, 1, "not before contact");
+        play(&mut view, 0.15, 0, &mut shown);
+        assert_eq!(view.runes, 0);
+    }
+
+    #[test]
+    fn sparks_burst_where_the_blow_lands_and_end_with_the_next() {
+        let (mut view, mut shown) = gauntlets();
+        // A miss: no sparks, no hit-stop.
+        view.take_in(
+            &punch(Blow::LeftJab, false, 0, false),
+            1.0 / 60.0,
+            0,
+            1,
+            0.35,
+            &mut shown,
+        );
+        play(&mut view, 0.15, 0, &mut shown);
+        assert!(view.sparks.is_none());
+        assert_eq!(view.playing.map(|p| p.stop), Some(0.0));
+        // A hit: the short burst at its contact point, over in 0.15 s.
+        view.take_in(
+            &punch(Blow::LeftJab, true, 1, false),
+            1.0 / 60.0,
+            0,
+            1,
+            0.35,
+            &mut shown,
+        );
+        play(&mut view, 0.11, 0, &mut shown);
+        let burst = view.sparks.expect("sparks");
+        assert!(!burst.stagger);
+        assert!(burst.at.distance(fist_view::CONTACT[0]) <= SPARK_JITTER * 1.5);
+        play(&mut view, 0.16, 0, &mut shown);
+        assert!(view.sparks.is_none(), "over");
+        // A stagger: the whole burst, ended by the next blow.
+        view.take_in(
+            &punch(Blow::RightJab, true, 2, true),
+            1.0 / 60.0,
+            0,
+            1,
+            0.35,
+            &mut shown,
+        );
+        play(&mut view, 0.15, 0, &mut shown);
+        assert!(view.sparks.is_some_and(|b| b.stagger));
+        view.take_in(
+            &punch(Blow::Heavy, true, 0, true),
+            1.0 / 60.0,
+            0,
+            1,
+            0.65,
+            &mut shown,
+        );
+        assert!(view.sparks.is_none(), "the next blow ends them");
+        // The heavy's, at the fists' meeting.
+        play(&mut view, 0.11, 0, &mut shown);
+        let burst = view.sparks.expect("sparks");
+        assert!(burst.stagger && burst.at.distance(fist_view::CONTACT[2]) <= SPARK_JITTER * 1.5);
+    }
+
+    #[test]
+    fn lightning_fists_rise_into_the_guard_and_go_out_at_once() {
+        use fist_view::pose;
+        let (mut view, mut shown) = gauntlets();
+        view.charged = true;
+        for _ in 0..30 {
+            view.guard = (view.guard + 1.0 / 60.0 / GUARD_SECS).min(1.0);
+            play(&mut view, 1.0 / 60.0, 1, &mut shown);
+        }
+        let mut seen = std::collections::HashSet::new();
+        for k in 0..60 {
+            let pose = view.hand_pose(LEFT, k as f32 / 60.0);
+            assert_eq!(pose.cell, pose::GUARD);
+            assert!(!pose.violet, "the guard's bolts are violet as made");
+            seen.insert(pose.bolts);
+            play(&mut view, 1.0 / 60.0, 1, &mut shown);
+        }
+        assert!(seen.len() >= 4, "{seen:?}");
+        // Settled in the guard: where the guard rests.
+        let pose = view.hand_pose(RIGHT, 0.0);
+        assert!(
+            (pose.offset - fist_view::GUARD[RIGHT]).length() < 3.5,
+            "{pose:?}"
+        );
+        // The state ends: every bolt goes out at once.
+        view.charged = false;
+        assert_eq!(view.hand_pose(LEFT, 0.0).bolts, None);
+        assert_eq!(view.hand_pose(RIGHT, 0.0).bolts, None);
+        // At rest again, low at the sides.
+        view.guard = 0.0;
+        let pose = view.hand_pose(LEFT, 0.0);
+        assert_eq!(pose.cell, pose::IDLE);
+        assert!(
+            (pose.offset - fist_view::REST[LEFT]).length() < 3.5,
+            "{pose:?}"
+        );
+    }
+
+    #[test]
+    fn every_gauntlet_blow_lands_at_the_centre_on_every_canvas() {
+        // At contact the fists (both, for the double punch) cross the
+        // canvas's middle 80 columns, above its bottom 16 rows, where a
+        // creature a square ahead stands, and their sparks burst within 20
+        // px of its middle column: on every canvas a window can get.
+        let art = hand_art();
+        let canvases = crate::screen::every_canvas();
+        for (a, attack) in GAUNTLETS.attacks.iter().enumerate() {
+            let step = fist_view::STEPS[attack.timeline[attack.contact].0];
+            let fists: Vec<Painted> = [LEFT, RIGHT]
+                .into_iter()
+                .filter(|&side| fist_view::SWINGS[a][side])
+                .map(|side| Painted::of(&art.masks[side], step.hands[side] as usize))
+                .collect();
+            for c in &canvases {
+                let size = Vec2::new(c.width as f32, c.height as f32);
+                let origin = fist_view::cell_origin(size).as_ivec2();
+                let middle = c.width as i32 / 2;
+                let (min, max) = (
+                    IVec2::new(middle - 40, 0) - origin,
+                    IVec2::new(middle + 40, c.height as i32 - 16) - origin,
+                );
+                let crossing: u32 = fists.iter().map(|p| p.count(min, max)).sum();
+                let what = format!("{} on {}x{}", attack.name, c.width, c.height);
+                assert!(crossing > 150, "{what}: {crossing} px in the middle");
+                let sparks = origin.as_vec2() + fist_view::CONTACT[a];
+                assert!((sparks.x - size.x / 2.0).abs() <= 20.0, "{what}: {sparks}");
+                assert!(
+                    sparks.y > 0.0 && sparks.y < size.y - 16.0,
+                    "{what}: {sparks}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn no_end_of_a_gauntlet_forearm_ever_shows() {
+        // Where a hand's cut runs to its outer edge, carried on, that edge
+        // is beyond the canvas's on every canvas, at its painted place and
+        // at rest; and every cut that reaches the cell's bottom is drawn
+        // down to the canvas's bottom or past it.
+        let art = hand_art();
+        for c in crate::screen::every_canvas() {
+            let size = Vec2::new(c.width as f32, c.height as f32);
+            let origin = fist_view::cell_origin(size);
+            for side in [LEFT, RIGHT] {
+                for (cell, cut) in art.hands[side].cuts.iter().enumerate() {
+                    let cut = cut.expect("every pose shows");
+                    let rest = if cell == fist_view::pose::GUARD as usize {
+                        fist_view::GUARD[side]
+                    } else {
+                        fist_view::REST[side]
+                    };
+                    for offset in [Vec2::ZERO, rest] {
+                        let at = (origin + offset).round() + cut.offset.as_vec2();
+                        let what = format!("{side} cell {cell} on {}x{}", c.width, c.height);
+                        let carry = fist_view::CARRY as i32;
+                        if side == LEFT && cut.offset.x == -carry {
+                            assert!(at.x <= 0.0, "{what}: starts at {}", at.x);
+                        }
+                        let right = cut.offset.x + cut.size.x as i32;
+                        if side == RIGHT && right == fist_view::CELL.x as i32 + carry {
+                            assert!(at.x + cut.size.x as f32 >= size.x, "{what}: ends short");
+                        }
+                        if cut.offset.y + cut.size.y as i32 == fist_view::CELL.y as i32 {
+                            assert!(at.y + cut.size.y as f32 >= size.y, "{what}: floats");
+                        }
+                    }
+                }
+            }
+        }
     }
 }

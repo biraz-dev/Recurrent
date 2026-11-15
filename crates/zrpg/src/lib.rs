@@ -17,6 +17,7 @@ mod dream_pool;
 mod dreamscape;
 mod enemies;
 mod equipment;
+mod fist_view;
 mod hud;
 mod input;
 mod kit_level;

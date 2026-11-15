@@ -13,10 +13,13 @@
 //! the air), version 6 the psionic blade and spell missiles in the air,
 //! version 7 which dream floors the run passes through (0 none, 1 the
 //! sanctum on floor 2, 2 interludes), version 8 the equipment (what each
-//! slot holds and the spare weapon, so a changed weapon stays changed);
-//! older saves still load, with what they lack left empty (a full starting
-//! quiver, and no dreams, so their floors keep their numbers) or as a new
-//! run has it (the starting kit, with the scepter as the spare).
+//! slot holds and the spare weapon, so a changed weapon stays changed),
+//! version 9 every weapon carried (the gauntlets came, so there can be two)
+//! and the gauntlets' runes lit; older saves still load, with what they lack
+//! left empty (a full starting quiver, and no dreams, so their floors keep
+//! their numbers, and no runes lit) or as a new run has it (the starting
+//! kit; a version 8 run keeps its weapon and its spare, and carries the
+//! gauntlets as every run now does).
 
 use alloc::vec::Vec;
 
@@ -30,7 +33,8 @@ use crate::items::{Bag, Item};
 use crate::progression::{MAX_LEVEL, Perk, Perks};
 use crate::rng::Rng;
 
-const MAGIC: &[u8; 4] = b"ZRS8";
+const MAGIC: &[u8; 4] = b"ZRS9";
+const MAGIC_V8: &[u8; 4] = b"ZRS8";
 const MAGIC_V7: &[u8; 4] = b"ZRS7";
 const MAGIC_V6: &[u8; 4] = b"ZRS6";
 const MAGIC_V5: &[u8; 4] = b"ZRS5";
@@ -39,9 +43,10 @@ const MAGIC_V3: &[u8; 4] = b"ZRS3";
 /// Version 3 carried six kinds of item (none of them potions), a ward and
 /// empowered hits; their bytes are read and set aside.
 const V3_ITEMS: usize = 6;
-/// The equipment at the end of a save (version 8): a byte for each slot,
-/// then one for the spare: the gear's place in `Gear::ALL`, or this for
-/// nothing.
+/// The equipment at the end of a save: a byte for each slot (the gear's
+/// place in `Gear::ALL`, or this for nothing), then, in version 9, how many
+/// weapons are carried and a byte for each, and the runes lit (in version 8,
+/// one byte for the spare, which may be nothing).
 const NO_GEAR: u8 = 0xFF;
 const MAGIC_V2: &[u8; 4] = b"ZRS2";
 const MAGIC_V1: &[u8; 4] = b"ZRS1";
@@ -126,7 +131,10 @@ impl Game {
         let gear = |g: Option<Gear>| g.map_or(NO_GEAR, |g| g.index() as u8);
         let kit = &self.player.equipment;
         w.extend(Slot::ALL.map(|slot| gear(kit.get(slot))));
-        w.push(gear(kit.spare()));
+        let carried: Vec<u8> = kit.carried().map(|g| g.index() as u8).collect();
+        w.push(carried.len() as u8);
+        w.extend(carried);
+        w.push(self.player.runes);
         w
     }
 
@@ -135,7 +143,8 @@ impl Game {
     pub fn load(bytes: &[u8]) -> Option<Game> {
         let mut r = Reader { bytes, at: 0 };
         let version = match r.take(4)? {
-            m if m == MAGIC => 8,
+            m if m == MAGIC => 9,
+            m if m == MAGIC_V8 => 8,
             m if m == MAGIC_V7 => 7,
             m if m == MAGIC_V6 => 6,
             m if m == MAGIC_V5 => 5,
@@ -189,6 +198,7 @@ impl Game {
             arrows: arrow_tuning::START_ARROWS,
             bow_cooldown: 0.0,
             blade: 0,
+            runes: 0,
             spell_cooldowns: [0.0; crate::spells::Spell::ALL.len()],
             regen: r.f32()?,
         };
@@ -300,7 +310,13 @@ impl Game {
         }
         game.enemies = enemies;
         if version >= 8 {
-            game.player.equipment = r.equipment()?;
+            game.player.equipment = r.equipment(version)?;
+        }
+        if version >= 9 {
+            game.player.runes = r.u8()?;
+            if game.player.runes > crate::fists::RUNES {
+                return None;
+            }
         }
         (r.at == bytes.len()).then_some(game)
     }
@@ -364,8 +380,10 @@ impl Reader<'_> {
             i => Gear::ALL.get(i as usize).map(|&g| Some(g)),
         }
     }
-    /// The equipment, each piece in its own slot and only a weapon spare.
-    fn equipment(&mut self) -> Option<Equipment> {
+    /// The equipment, each piece in its own slot and only weapons carried
+    /// (in version 8, one spare or none; and the gauntlets, which came
+    /// after it, carried too, as every run carries them).
+    fn equipment(&mut self, version: u32) -> Option<Equipment> {
         let mut kit = Equipment::EMPTY;
         for slot in Slot::ALL {
             if let Some(gear) = self.gear()? {
@@ -375,11 +393,28 @@ impl Reader<'_> {
                 kit.wear(gear);
             }
         }
-        let spare = self.gear()?;
-        if spare.is_some_and(|g| !g.is_weapon()) {
-            return None;
+        let in_hand = kit.get(Slot::RightHand);
+        let carried: Vec<Gear> = if version >= 9 {
+            let n = self.u8()? as usize;
+            if n > Gear::ALL.len() {
+                return None;
+            }
+            let mut list = Vec::with_capacity(n);
+            for _ in 0..n {
+                // Something, never nothing.
+                list.push(self.gear()??);
+            }
+            list
+        } else {
+            self.gear()?.into_iter().chain([Gear::Gauntlets]).collect()
+        };
+        for gear in carried {
+            // Only weapons, and not the one in hand as well.
+            if !gear.is_weapon() || in_hand == Some(gear) {
+                return None;
+            }
+            kit.carry(gear);
         }
-        kit.stow(spare);
         Some(kit)
     }
 }
@@ -389,8 +424,20 @@ mod tests {
     use super::*;
     use crate::game::{Command, Event};
 
-    /// The equipment's bytes at the end of a version 8 save.
-    const EQUIPMENT_BYTES: usize = Slot::ALL.len() + 1;
+    /// The equipment's (and the runes') bytes at the end of `g`'s save:
+    /// the slots, how many weapons are carried and each of them, the runes.
+    fn tail_bytes(g: &Game) -> usize {
+        Slot::ALL.len() + 1 + g.player.equipment.carried().count() + 1
+    }
+
+    /// `g`'s save rewritten as version 8 kept it: its slots and one spare.
+    fn as_version_8(g: &Game, spare: Option<Gear>) -> Vec<u8> {
+        let mut v8 = g.save();
+        v8.truncate(v8.len() - tail_bytes(g) + Slot::ALL.len());
+        v8.push(spare.map_or(NO_GEAR, |g| g.index() as u8));
+        v8[..4].copy_from_slice(MAGIC_V8);
+        v8
+    }
 
     /// Play a while with the bot, banking level-ups.
     fn played(seed: u64, ticks: usize) -> Game {
@@ -523,7 +570,7 @@ mod tests {
         // Rewrite as version 1: old magic, no equipment at the end, no
         // dreamscape flag after the other two, no gold or drops after the
         // perks.
-        v1.truncate(v1.len() - EQUIPMENT_BYTES);
+        v1.truncate(v1.len() - tail_bytes(&g));
         v1[..4].copy_from_slice(MAGIC_V1);
         v1.remove(4 + 8 + 4 + 2);
         let perks_end = 4 + 8 + 4 + 2 + 8 + 4 * 2 + 1 + 4 * 5 + 4 * 2 + 4 + Perk::ALL.len();
@@ -539,7 +586,7 @@ mod tests {
         assert_eq!(back.player.level, g.player.level);
         // Saved before dreamscapes: its floors keep their numbers.
         assert_eq!(back.params.dreams, crate::Dreams::Off);
-        // And before the scepter: it comes along as the spare.
+        // And before the scepter and the gauntlets: they come along.
         assert_eq!(back.player.equipment, Equipment::starting_kit());
     }
 
@@ -547,30 +594,75 @@ mod tests {
     fn a_changed_weapon_stays_changed() {
         let mut g = played(11, 3000);
         let mut out = Vec::new();
-        g.player.attack_cooldown = 0.0;
-        g.apply(Command::Swap, &mut out);
-        assert_eq!(g.player.weapon(), Some(Gear::Scepter));
-        let bytes = g.save();
-        assert_eq!(&bytes[..4], MAGIC);
-        let back = Game::load(&bytes).expect("loads");
-        assert_eq!(back.player.equipment, g.player.equipment);
-        assert_eq!(back.player.weapon(), Some(Gear::Scepter));
-        assert_eq!(back.player.equipment.spare(), Some(Gear::Sword));
-        assert_eq!(back.save(), bytes);
+        for (swaps, weapon) in [(1, Gear::Scepter), (1, Gear::Gauntlets), (1, Gear::Sword)] {
+            for _ in 0..swaps {
+                g.player.attack_cooldown = 0.0;
+                g.apply(Command::Swap, &mut out);
+            }
+            assert_eq!(g.player.weapon(), Some(weapon));
+            let bytes = g.save();
+            assert_eq!(&bytes[..4], MAGIC);
+            let back = Game::load(&bytes).expect("loads");
+            assert_eq!(back.player.equipment, g.player.equipment);
+            assert_eq!(back.player.weapon(), Some(weapon));
+            assert_eq!(back.player.equipment.carried().count(), 2);
+            assert_eq!(back.save(), bytes);
+        }
     }
 
     #[test]
-    fn version_7_saves_get_the_scepter_as_the_spare() {
+    fn the_gauntlets_runes_survive_a_save() {
+        let mut g = played(14, 3000);
+        g.player.equipment.wear(Gear::Gauntlets);
+        g.player.equipment.carry(Gear::Sword);
+        g.player.runes = 2;
+        let back = Game::load(&g.save()).expect("loads");
+        assert_eq!(back.player.weapon(), Some(Gear::Gauntlets));
+        assert_eq!(back.player.runes, 2);
+        assert_eq!(back.player.next_blow(), Some(crate::fists::Blow::Heavy));
+        assert_eq!(back.player, g.player);
+    }
+
+    #[test]
+    fn version_8_saves_keep_their_weapons_and_carry_the_gauntlets() {
+        let g = played(15, 3000);
+        // The sword in hand and the scepter as the spare: the gauntlets come
+        // after the scepter, as in a new run.
+        let back = Game::load(&as_version_8(&g, Some(Gear::Scepter))).expect("loads");
+        assert_eq!(back.player.equipment, Equipment::starting_kit());
+        assert_eq!(back.player.runes, 0);
+        assert_eq!(back.player.hp, g.player.hp);
+        assert_eq!(back.enemies, g.enemies);
+        // The scepter in hand and the sword as the spare: still the
+        // scepter, and T goes on to the gauntlets, then the sword.
+        let mut swapped = g.clone();
+        swapped.player.equipment.swap_weapons();
+        let mut back = Game::load(&as_version_8(&swapped, Some(Gear::Sword))).expect("loads");
+        assert_eq!(back.player.weapon(), Some(Gear::Scepter));
+        assert_eq!(back.player.equipment.spare(), Some(Gear::Gauntlets));
+        back.player.equipment.swap_weapons();
+        assert_eq!(back.player.equipment.spare(), Some(Gear::Sword));
+        // No spare: the gauntlets alone.
+        let back = Game::load(&as_version_8(&g, None)).expect("loads");
+        assert_eq!(back.player.equipment.spare(), Some(Gear::Gauntlets));
+        // Saved again, it is a version 9 save.
+        let again = back.save();
+        assert_eq!(&again[..4], MAGIC);
+        assert_eq!(Game::load(&again).expect("loads").player, back.player);
+    }
+
+    #[test]
+    fn version_7_saves_get_the_starting_kit() {
         let g = played(12, 3000);
         let mut v7 = g.save();
-        v7.truncate(v7.len() - EQUIPMENT_BYTES);
+        v7.truncate(v7.len() - tail_bytes(&g));
         v7[..4].copy_from_slice(MAGIC_V7);
         let back = Game::load(&v7).expect("version 7 loads");
         assert_eq!(back.player.weapon(), Some(Gear::Sword));
-        assert_eq!(back.player.equipment.spare(), Some(Gear::Scepter));
+        assert_eq!(back.player.equipment, Equipment::starting_kit());
         assert_eq!(back.player.hp, g.player.hp);
         assert_eq!(back.enemies, g.enemies);
-        // Saved again, it is a version 8 save with the scepter in it.
+        // Saved again, it is a version 9 save with both carried in it.
         let again = back.save();
         assert_eq!(&again[..4], MAGIC);
         assert_eq!(Game::load(&again).expect("loads").player, back.player);
@@ -578,23 +670,37 @@ mod tests {
 
     #[test]
     fn equipment_out_of_place_is_not_a_save() {
-        let good = played(13, 600).save();
+        let g = played(13, 600);
+        let good = g.save();
         let end = good.len();
-        let right_hand = end - EQUIPMENT_BYTES + Slot::RightHand.index();
-        let spare = end - 1;
+        let right_hand = end - tail_bytes(&g) + Slot::RightHand.index();
+        // The count of weapons carried, the first of them, and the runes.
+        let count = end - tail_bytes(&g) + Slot::ALL.len();
+        let first = count + 1;
+        let runes = end - 1;
         let edit = |at: usize, byte: u8| {
             let mut bytes = good.clone();
             bytes[at] = byte;
             Game::load(&bytes)
         };
-        // The torch in the right hand, a quiver as the spare, gear that
-        // doesn't exist.
+        // The torch in the right hand, a quiver carried, gear that doesn't
+        // exist, nothing named as carried, the sword in hand and carried,
+        // more weapons carried than there is gear, more runes than two.
         assert!(edit(right_hand, Gear::Torch.index() as u8).is_none());
-        assert!(edit(spare, Gear::Quiver.index() as u8).is_none());
-        assert!(edit(spare, Gear::ALL.len() as u8).is_none());
-        // Nothing in hand, or no spare, is fine.
+        assert!(edit(first, Gear::Quiver.index() as u8).is_none());
+        assert!(edit(first, Gear::ALL.len() as u8).is_none());
+        assert!(edit(first, NO_GEAR).is_none());
+        assert!(edit(first, Gear::Sword.index() as u8).is_none());
+        assert!(edit(count, 200).is_none());
+        assert!(edit(runes, crate::fists::RUNES + 1).is_none());
+        // Nothing in hand is fine.
         let empty = edit(right_hand, NO_GEAR).expect("empty-handed loads");
         assert_eq!(empty.player.weapon(), None);
-        assert!(edit(spare, NO_GEAR).is_some());
+        assert_eq!(empty.player.equipment.spare(), Some(Gear::Scepter));
+        // So is nothing carried.
+        let mut bare = good[..count].to_vec();
+        bare.extend([0, 0]);
+        let bare = Game::load(&bare).expect("loads");
+        assert_eq!(bare.player.equipment.spare(), None);
     }
 }

@@ -301,6 +301,125 @@ pub fn stagger(seed: u64) -> Vec<f32> {
     finish(buf)
 }
 
+/// A gauntlet's jab that meets nothing: a short, thick whoosh, lower than
+/// a blade's (a fist and a forearm through the air).
+pub fn fist_whoosh(seed: u64) -> Vec<f32> {
+    finish(whoosh(seed, 0.15, 380.0, 1600.0))
+}
+
+/// The heavy double punch into the air: two fists at once, longer and
+/// lower, with a push of air under it.
+pub fn heavy_whoosh(seed: u64) -> Vec<f32> {
+    let mut buf = whoosh(seed, 0.24, 260.0, 1150.0);
+    let late = whoosh(seed ^ 0x9E37, 0.2, 300.0, 1300.0);
+    mix_in(&mut buf, &late, 0.015, 0.8);
+    let mut noise = Noise::new(seed ^ 0x51);
+    let mut lp = LowPass::new(180.0);
+    for (i, s) in buf.iter_mut().enumerate() {
+        *s += 1.6 * lp.run(noise.next()) * bell(time(i), 0.22);
+    }
+    finish(buf)
+}
+
+/// Iron knuckles on stone: a hard knock with a bright crack in it, the
+/// stone's dull answer, and a little grit.
+pub fn knuckles(seed: u64) -> Vec<f32> {
+    let mut noise = Noise::new(seed);
+    let (mut grit, mut knock) = (LowPass::new(3500.0), BandPass::new(0.5));
+    let mut osc = Osc::default();
+    let mut buf: Vec<f32> = (0..samples(0.16))
+        .map(|i| {
+            let t = time(i);
+            let n = noise.next();
+            let thud = osc.sine(85.0 + 60.0 * decay(t, 0.006)) * decay(t, 0.03);
+            let crack = knock.run(n, 2600.0) * decay(t, 0.004);
+            let dust = (n - grit.run(n)) * decay(t, 0.025);
+            0.8 * thud + 1.1 * crack + 0.25 * dust
+        })
+        .collect();
+    echo(&mut buf, 0.045, 0.18);
+    finish(buf)
+}
+
+/// Both fists on stone: two knocks a hair apart, deeper, the stone ringing
+/// dully after.
+pub fn heavy_knuckles(seed: u64) -> Vec<f32> {
+    let mut buf = vec![0.0; samples(0.4)];
+    mix_in(&mut buf, &knuckles(seed), 0.0, 1.0);
+    mix_in(&mut buf, &knuckles(seed ^ 0x77), 0.006, 0.8);
+    let mut osc = Osc::default();
+    let body: Vec<f32> = (0..samples(0.3))
+        .map(|i| {
+            let t = time(i);
+            osc.sine(52.0 + 40.0 * decay(t, 0.02)) * decay(t, 0.08)
+        })
+        .collect();
+    mix_in(&mut buf, &body, 0.0, 0.9);
+    mix_in(&mut buf, &chime(150.0, 0.3), 0.004, 0.12);
+    echo(&mut buf, 0.07, 0.25);
+    finish(buf)
+}
+
+/// A gauntlet landing on a creature: a meaty smack, iron behind it, and a
+/// short thump of the body taking it.
+pub fn smack(seed: u64) -> Vec<f32> {
+    let mut noise = Noise::new(seed);
+    let (mut slap, mut flesh) = (BandPass::new(0.8), LowPass::new(900.0));
+    let mut osc = Osc::default();
+    let mut buf: Vec<f32> = (0..samples(0.2))
+        .map(|i| {
+            let t = time(i);
+            let n = noise.next();
+            let thump = osc.sine(95.0 + 70.0 * decay(t, 0.01)) * decay(t, 0.04);
+            0.9 * thump
+                + 0.9 * slap.run(n, 1300.0) * decay(t, 0.008)
+                + 0.5 * flesh.run(n) * decay(t, 0.03)
+        })
+        .collect();
+    // The iron of the knuckles: one dull tick.
+    let mut tick = Osc::default();
+    let iron: Vec<f32> = (0..samples(0.03))
+        .map(|i| tick.sine(1900.0) * decay(time(i), 0.004))
+        .collect();
+    mix_in(&mut buf, &iron, 0.0, 0.3);
+    finish(buf)
+}
+
+/// The heavy double punch landing: both fists at once, a deep thud that
+/// carries, the body driven back, and a dull ring of iron left hanging.
+pub fn heavy_smack(seed: u64) -> Vec<f32> {
+    let mut noise = Noise::new(seed);
+    let (mut slap, mut body) = (BandPass::new(0.7), LowPass::new(500.0));
+    let mut osc = Osc::default();
+    let mut buf: Vec<f32> = (0..samples(0.55))
+        .map(|i| {
+            let t = time(i);
+            let n = noise.next();
+            let thud = osc.sine(46.0 + 80.0 * decay(t, 0.025)) * decay(t, 0.12);
+            thud + 1.0 * slap.run(n, 1100.0) * decay(t, 0.012) + 1.2 * body.run(n) * decay(t, 0.06)
+        })
+        .collect();
+    mix_in(&mut buf, &smack(seed ^ 0x3C), 0.004, 0.6);
+    mix_in(&mut buf, &chime(174.0, 0.45), 0.01, 0.2);
+    mix_in(&mut buf, &chime(233.0, 0.35), 0.01, 0.12);
+    echo(&mut buf, 0.085, 0.3);
+    finish(buf)
+}
+
+/// Lightning fists: a crackle laid over a blow, a few sharp snaps with a
+/// violet buzz under them.
+pub fn fist_crackle(seed: u64) -> Vec<f32> {
+    let mut noise = Noise::new(seed);
+    let mut buf = vec![0.0; samples(0.24)];
+    for k in 0..4 {
+        let at = k as f32 * 0.035 + 0.012 * noise.unit();
+        let buzz = 700.0 + 500.0 * noise.unit();
+        let s = snap(&mut noise, buzz, 0.07);
+        mix_in(&mut buf, &s, at, 1.0 - 0.18 * k as f32);
+    }
+    finish(buf)
+}
+
 /// Changing weapons: one slides from the belt with a short scrape of metal
 /// on leather, and settles into the grip with a soft knock.
 pub fn swap(seed: u64) -> Vec<f32> {
@@ -2162,6 +2281,13 @@ pub fn all() -> Vec<(&'static str, Vec<f32>)> {
         ("zip", zip(35)),
         ("stagger", stagger(36)),
         ("swap", swap(37)),
+        ("fist_whoosh", fist_whoosh(38)),
+        ("heavy_whoosh", heavy_whoosh(39)),
+        ("knuckles", knuckles(40)),
+        ("heavy_knuckles", heavy_knuckles(41)),
+        ("smack", smack(42)),
+        ("heavy_smack", heavy_smack(43)),
+        ("fist_crackle", fist_crackle(44)),
     ]
 }
 

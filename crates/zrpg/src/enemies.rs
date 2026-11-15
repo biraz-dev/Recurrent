@@ -71,6 +71,9 @@ const SPRITE_HEIGHT: f32 = 0.95;
 /// Slightly longer than the core's step interval would allow, so motion
 /// reads as a deliberate shuffle rather than a teleport.
 const STEP_ANIM_SECS: f32 = 0.3;
+/// Shoved back a cell by the gauntlets' heavy blow: a quick slide, feet
+/// dragging, never a walk.
+const SHOVE_SECS: f32 = 0.12;
 /// A blow landing: how long its shockwave and shudder last, how far it
 /// knocks the body back at full force, and the damage that counts as full
 /// force (lighter blows land softer, on a square-root curve).
@@ -593,10 +596,13 @@ impl Dying {
 pub(crate) struct EnemySprite {
     pub(crate) id: EnemyId,
     sheet: Option<&'static Sheet>,
-    /// Ground position, eased between cells.
+    /// Ground position, eased between cells over `move_secs`; `shoved`
+    /// when a blow drove it there (it slides, not walks).
     from: Vec3,
     to: Vec3,
     move_t: f32,
+    move_secs: f32,
+    shoved: bool,
     /// Which way it is going or looking, on the ground plane.
     heading: Vec3,
     view: View,
@@ -628,7 +634,7 @@ pub(crate) struct EnemySprite {
 
 impl EnemySprite {
     fn ground(&self) -> Vec3 {
-        let t = (self.move_t / STEP_ANIM_SECS).min(1.0);
+        let t = (self.move_t / self.move_secs).min(1.0);
         self.from.lerp(self.to, t * t * (3.0 - 2.0 * t))
     }
 
@@ -721,6 +727,8 @@ fn sync_roster(
                 from: at,
                 to: at,
                 move_t: STEP_ANIM_SECS,
+                move_secs: STEP_ANIM_SECS,
+                shoved: false,
                 // Sentries stand watching the way the player comes in.
                 heading: (player - at).normalize_or(Vec3::Z),
                 view: View::Front,
@@ -772,6 +780,7 @@ fn react_to_events(shown: Res<Shown>, run: Res<Run>, mut sprites: Query<&mut Ene
     for event in shown.iter() {
         let id = match *event {
             Event::EnemyMoved { id, .. }
+            | Event::KnockedBack { id, .. }
             | Event::EnemyWindUp { id }
             | Event::EnemyHurt { id, .. }
             | Event::EnemyStruck { id, .. }
@@ -786,8 +795,18 @@ fn react_to_events(shown: Res<Shown>, run: Res<Run>, mut sprites: Query<&mut Ene
                 s.from = s.ground();
                 s.to = cell_center(to);
                 s.move_t = 0.0;
+                s.move_secs = STEP_ANIM_SECS;
+                s.shoved = false;
                 s.steps += 1;
                 s.heading = (s.to - s.from).normalize_or(s.heading);
+            }
+            // Driven back a cell, still facing you.
+            Event::KnockedBack { to, .. } => {
+                s.from = s.ground();
+                s.to = cell_center(to);
+                s.move_t = 0.0;
+                s.move_secs = SHOVE_SECS;
+                s.shoved = true;
             }
             Event::EnemyWindUp { .. } => {
                 // Vary the blow: each wind-up draws one of the three.
@@ -919,7 +938,7 @@ fn animate(
         let ground = s.ground();
         let toward = (player - ground).normalize_or_zero();
         let lunge = (s.lunge / LUNGE_SECS * PI).sin().max(0.0);
-        let moving = s.move_t < STEP_ANIM_SECS;
+        let moving = s.move_t < s.move_secs && !s.shoved;
         // Next to the player (and not walking off), it squares up to you.
         if enemy.is_some_and(|e| e.pos.manhattan(run.player.pos) == 1) && !moving {
             s.heading = toward;
@@ -962,7 +981,11 @@ fn animate(
             // A slow sway, a lurch to alternating sides on each step, rearing
             // up during the wind-up, and a lunge when the blow lands.
             let phase = now * 1.6 + s.id as f32 * 1.7;
-            let step_t = (s.move_t / STEP_ANIM_SECS).min(1.0);
+            let step_t = if s.shoved {
+                1.0
+            } else {
+                (s.move_t / s.move_secs).min(1.0)
+            };
             let side = if s.steps % 2 == 0 { 1.0 } else { -1.0 };
             roll = SWAY * phase.sin() + side * LURCH * (step_t * PI).sin();
             sy = 1.0 + BREATH * (phase * 2.0).sin() + REAR * s.wind;
@@ -1084,6 +1107,8 @@ mod tests {
             from: Vec3::ZERO,
             to: Vec3::ZERO,
             move_t: 1.0,
+            move_secs: STEP_ANIM_SECS,
+            shoved: false,
             heading: Vec3::Z,
             view: View::Front,
             cycle_t: 0.0,

@@ -1090,7 +1090,8 @@ mod tests {
         ] {
             let c = Canvas::for_window(w, h);
             let canvas = Vec2::new(c.width as f32, c.height as f32);
-            for weapon in &WEAPONS {
+            // (The gauntlets, at rest low at both sides, are checked below.)
+            for weapon in WEAPONS.iter().filter(|w| !w.hands) {
                 let top = rest_top_at_right(weapon, canvas, width).unwrap_or(c.height as i32);
                 assert!(
                     bottom + 4.0 < top as f32,
@@ -1102,6 +1103,72 @@ mod tests {
         // And short of the ground band on the shortest common canvas.
         let short = Canvas::for_window(1920, 1080);
         assert!(bottom < short.ground_band());
+    }
+
+    /// The rows of the HUD's columns that make way for the hands, on
+    /// `canvas`, as wide and tall as they are drawn: the body's from the
+    /// bottom up (Health and Chi side by side, the gold with a long count,
+    /// the level, one item on the belt, the weapon in hand with its key),
+    /// and the abilities' column at the top right.
+    fn rows(canvas: &Canvas) -> Vec<(&'static str, Rect)> {
+        let w = canvas.width as f32;
+        let mut bottom = canvas.height as f32 - body_bottom(canvas);
+        let mut out = Vec::new();
+        for (name, wide, tall) in [
+            ("gauges", 2.0 * (GAUGE.0 + 2.0) + GAUGE_GAP, GAUGE.1 + 2.0),
+            ("gold", 28.0, 10.0),
+            ("level", 25.0, 13.0),
+            ("belt", WELL_SIZE, WELL_SIZE),
+            ("weapon", WELL_SIZE + 1.0 + KEY_WIDTH + 1.0, WELL_SIZE),
+        ] {
+            out.push((name, Rect::new(EDGE, bottom - tall, EDGE + wide, bottom)));
+            bottom -= tall + 3.0;
+        }
+        let column = EDGE + WELL_SIZE + 1.0 + KEY_WIDTH + 1.0;
+        out.push((
+            "abilities",
+            Rect::new(w - column, EDGE, w - EDGE, ability_column_bottom()),
+        ));
+        out
+    }
+
+    #[test]
+    fn the_gauntlets_at_rest_never_touch_a_row_of_the_hud() {
+        // Low at their sides, or as lightning fists in the raised guard,
+        // with the sway and the walking bob at their widest: on every
+        // canvas a window can get, neither hand comes within 2 px of any
+        // row of either column, so no row ever fades for them at rest.
+        let art = crate::weapon_view::hand_art();
+        let hands = crate::weapon_view::gauntlets_at_rest(&art);
+        let canvases = crate::screen::every_canvas();
+        let clear = IVec2::splat(2);
+        for c in &canvases {
+            let size = Vec2::new(c.width as f32, c.height as f32);
+            let origin = crate::fist_view::cell_origin(size).as_ivec2();
+            for (name, rect) in rows(c) {
+                let (min, max) = (
+                    rect.min.floor().as_ivec2() - clear,
+                    rect.max.ceil().as_ivec2() + clear,
+                );
+                for (painted, offsets) in &hands {
+                    for &offset in offsets {
+                        let at = origin + offset;
+                        let n = painted.count(min - at, max - at);
+                        assert_eq!(
+                            n, 0,
+                            "{name} on {}x{}, a hand at {offset}",
+                            c.width, c.height
+                        );
+                    }
+                }
+            }
+        }
+        // And the rows are where the HUD draws them: on the first canvas
+        // the gauges end above the ground band, and the abilities above the
+        // blade.
+        let first = rows(&Canvas::default());
+        assert_eq!(first[0].1.max.y, 198.0);
+        assert_eq!(first[5].1.max.y, ability_column_bottom());
     }
 
     #[test]

@@ -1,11 +1,14 @@
-//! Equipment: what you wear and hold, one piece per slot, and a spare
-//! weapon carried at your belt. You start with the sword in your right hand
-//! and the gilded scepter as the spare, the torch in your left, and a bow
-//! and quiver on your back; nothing else drops yet. The slots are ready for
-//! more.
+//! Equipment: what you wear and hold, one piece per slot, and the other
+//! weapons carried at your belt. You start with the sword in your right hand
+//! and the gilded scepter and the rune gauntlets carried, the torch in your
+//! left, and a bow and quiver on your back; nothing else drops yet. The slots
+//! are ready for more.
 //!
-//! Changing weapons swaps the right hand and the spare, so the save keeps
-//! both (version 8; older saves come back with the starting kit).
+//! Changing weapons takes up the next weapon carried, in the order the gear
+//! is listed (sword, scepter, gauntlets, then the sword again), and carries
+//! the one that was in hand, so the save keeps them all (version 9; version
+//! 8 kept one spare, and its runs carry the gauntlets too; older saves come
+//! back with the starting kit).
 
 /// Where a piece of gear goes, in the order the equipment screen lists
 /// them.
@@ -70,16 +73,21 @@ pub enum Gear {
     /// A war scepter: a cage of gilded ribs over blue enamel on a leather
     /// haft. Heavier than the sword (see `game::tuning`).
     Scepter,
+    /// Iron gauntlets with a rune on each: worn on both hands, they take the
+    /// right hand's place as a weapon (see `fists.rs`).
+    Gauntlets,
 }
 
 impl Gear {
     /// Every piece, in the order saves number them (new ones go at the end).
-    pub const ALL: [Gear; 5] = [
+    /// Weapons come up in this order as you change them.
+    pub const ALL: [Gear; 6] = [
         Gear::Sword,
         Gear::Torch,
         Gear::HuntingBow,
         Gear::Quiver,
         Gear::Scepter,
+        Gear::Gauntlets,
     ];
 
     pub fn index(self) -> usize {
@@ -93,6 +101,7 @@ impl Gear {
             Gear::HuntingBow => "HUNTING BOW",
             Gear::Quiver => "QUIVER",
             Gear::Scepter => "GILDED SCEPTER",
+            Gear::Gauntlets => "RUNE GAUNTLETS",
         }
     }
 
@@ -103,6 +112,10 @@ impl Gear {
             Gear::HuntingBow => "Ash and gut. Reaches eight cells down a straight line.",
             Gear::Quiver => "Holds up to sixty arrows.",
             Gear::Scepter => "Heavy gilt over blue. Slow, but it hits hard and staggers long.",
+            Gear::Gauntlets => {
+                "Quick jabs, left then right; each that lands lights a rune. \
+                 With both lit, a double punch staggers and knocks a foe back."
+            }
         }
     }
 
@@ -114,37 +127,40 @@ impl Gear {
             Gear::HuntingBow => Slot::Bow,
             Gear::Quiver => Slot::Quiver,
             Gear::Scepter => Slot::RightHand,
+            Gear::Gauntlets => Slot::RightHand,
         }
     }
 
-    /// Whether it is a weapon for the right hand (and so can be the spare).
+    /// Whether it is a weapon for the right hand (and so can be carried).
     pub const fn is_weapon(self) -> bool {
         matches!(self.slot(), Slot::RightHand)
     }
 }
 
-/// What is in each slot, and the spare weapon.
+/// What is in each slot, and the weapons carried besides the one in hand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Equipment {
     slots: [Option<Gear>; Slot::ALL.len()],
-    spare: Option<Gear>,
+    /// By place in `Gear::ALL`: carried, ready to change to.
+    carried: [bool; Gear::ALL.len()],
 }
 
 impl Equipment {
     /// Nothing at all.
     pub const EMPTY: Equipment = Equipment {
         slots: [None; Slot::ALL.len()],
-        spare: None,
+        carried: [false; Gear::ALL.len()],
     };
 
     /// What every run starts with: sword, torch, bow and quiver, and the
-    /// scepter as the spare.
+    /// scepter and the gauntlets carried.
     pub fn starting_kit() -> Equipment {
         let mut kit = Equipment::EMPTY;
         for gear in [Gear::Sword, Gear::Torch, Gear::HuntingBow, Gear::Quiver] {
             kit.wear(gear);
         }
-        kit.stow(Some(Gear::Scepter));
+        kit.carry(Gear::Scepter);
+        kit.carry(Gear::Gauntlets);
         kit
     }
 
@@ -152,8 +168,10 @@ impl Equipment {
         self.slots[slot.index()]
     }
 
-    /// Put `gear` in its slot; returns what was there.
+    /// Put `gear` in its slot; returns what was there. A weapon taken in
+    /// hand is no longer carried.
     pub fn wear(&mut self, gear: Gear) -> Option<Gear> {
+        self.carried[gear.index()] = false;
         self.slots[gear.slot().index()].replace(gear)
     }
 
@@ -162,28 +180,47 @@ impl Equipment {
         self.slots[slot.index()].take()
     }
 
-    /// The weapon carried as the spare.
-    pub fn spare(&self) -> Option<Gear> {
-        self.spare
-    }
-
-    /// Carry `gear` as the spare (a weapon, or nothing); returns the one
-    /// carried before. Anything that is not a weapon stays where it was.
-    pub fn stow(&mut self, gear: Option<Gear>) -> Option<Gear> {
-        if gear.is_some_and(|g| !g.is_weapon()) {
-            return None;
+    /// Carry `gear`, ready to change to: a weapon, not the one in hand.
+    /// Returns whether it is carried now.
+    pub fn carry(&mut self, gear: Gear) -> bool {
+        if !gear.is_weapon() || self.get(Slot::RightHand) == Some(gear) {
+            return false;
         }
-        core::mem::replace(&mut self.spare, gear)
+        self.carried[gear.index()] = true;
+        true
     }
 
-    /// Change weapons: the spare goes into the right hand, and what was
-    /// there is carried. Returns whether anything changed (not without a
-    /// spare).
+    /// Stop carrying `gear`. Returns whether it was carried.
+    pub fn put_away(&mut self, gear: Gear) -> bool {
+        core::mem::replace(&mut self.carried[gear.index()], false)
+    }
+
+    /// The weapons carried besides the one in hand, in `Gear::ALL` order.
+    pub fn carried(&self) -> impl Iterator<Item = Gear> + '_ {
+        Gear::ALL.into_iter().filter(|g| self.carried[g.index()])
+    }
+
+    /// The weapon a change takes up: the first carried after the one in
+    /// hand, in `Gear::ALL` order and round again.
+    pub fn spare(&self) -> Option<Gear> {
+        let from = self.get(Slot::RightHand).map_or(0, |g| g.index() + 1);
+        let n = Gear::ALL.len();
+        (0..n)
+            .map(|k| Gear::ALL[(from + k) % n])
+            .find(|g| self.carried[g.index()])
+    }
+
+    /// Change weapons: the next weapon carried goes into the right hand, and
+    /// what was there is carried. Returns whether anything changed (not
+    /// with nothing carried).
     pub fn swap_weapons(&mut self) -> bool {
-        let Some(spare) = self.spare else {
+        let Some(next) = self.spare() else {
             return false;
         };
-        self.spare = self.slots[Slot::RightHand.index()].replace(spare);
+        self.carried[next.index()] = false;
+        if let Some(old) = self.slots[Slot::RightHand.index()].replace(next) {
+            self.carried[old.index()] = true;
+        }
         true
     }
 }
@@ -197,6 +234,7 @@ impl Default for Equipment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec::Vec;
 
     #[test]
     fn you_start_with_sword_torch_and_bow() {
@@ -207,27 +245,49 @@ mod tests {
         assert_eq!(kit.get(Slot::Quiver), Some(Gear::Quiver));
         let worn = Slot::ALL.iter().filter(|&&s| kit.get(s).is_some()).count();
         assert_eq!(worn, 4);
-        // The scepter rides along as the spare.
+        // The scepter and the gauntlets ride along, the scepter first.
+        assert_eq!(
+            kit.carried().collect::<Vec<_>>(),
+            [Gear::Scepter, Gear::Gauntlets]
+        );
         assert_eq!(kit.spare(), Some(Gear::Scepter));
     }
 
     #[test]
-    fn swapping_trades_the_right_hand_for_the_spare() {
+    fn changing_weapons_goes_sword_scepter_gauntlets_and_round() {
         let mut kit = Equipment::starting_kit();
+        let mut seen = Vec::new();
+        for _ in 0..6 {
+            assert!(kit.swap_weapons());
+            seen.push(kit.get(Slot::RightHand).unwrap());
+            // Whatever is in hand, the other two are carried.
+            assert_eq!(kit.carried().count(), 2);
+            assert!(kit.carried().all(|g| Some(g) != kit.get(Slot::RightHand)));
+        }
+        use Gear::*;
+        assert_eq!(seen, [Scepter, Gauntlets, Sword, Scepter, Gauntlets, Sword]);
+        assert_eq!(kit, Equipment::starting_kit());
+        // The other hand, the bow and the quiver stay as they were.
+        assert_eq!(kit.get(Slot::LeftHand), Some(Gear::Torch));
+        // With one weapon carried it trades places with the one in hand.
+        kit.put_away(Gear::Gauntlets);
         assert!(kit.swap_weapons());
         assert_eq!(kit.get(Slot::RightHand), Some(Gear::Scepter));
         assert_eq!(kit.spare(), Some(Gear::Sword));
-        // The other hand, the bow and the quiver stay as they were.
-        assert_eq!(kit.get(Slot::LeftHand), Some(Gear::Torch));
-        assert!(kit.swap_weapons());
-        assert_eq!(kit, Equipment::starting_kit());
-        // Nothing to change to without a spare.
-        kit.stow(None);
+        // Nothing to change to with nothing carried.
+        kit.put_away(Gear::Sword);
         assert!(!kit.swap_weapons());
-        assert_eq!(kit.get(Slot::RightHand), Some(Gear::Sword));
-        // Only weapons are carried as the spare.
-        assert_eq!(kit.stow(Some(Gear::Torch)), None);
+        assert_eq!(kit.get(Slot::RightHand), Some(Gear::Scepter));
+        // Only weapons are carried, and never the one in hand.
+        assert!(!kit.carry(Gear::Torch));
+        assert!(!kit.carry(Gear::Scepter));
         assert_eq!(kit.spare(), None);
+        // Empty-handed, a change takes up the first carried.
+        let mut bare = Equipment::EMPTY;
+        bare.carry(Gear::Gauntlets);
+        bare.carry(Gear::Scepter);
+        assert!(bare.swap_weapons());
+        assert_eq!(bare.get(Slot::RightHand), Some(Gear::Scepter));
         for gear in Gear::ALL {
             assert_eq!(gear.is_weapon(), gear.slot() == Slot::RightHand);
         }
@@ -240,5 +300,9 @@ mod tests {
         assert_eq!(kit.wear(Gear::Torch), Some(Gear::Torch));
         assert_eq!(kit.take_off(Slot::LeftHand), Some(Gear::Torch));
         assert_eq!(kit.get(Slot::LeftHand), None);
+        // A carried weapon worn is no longer carried.
+        let mut kit = Equipment::starting_kit();
+        kit.wear(Gear::Gauntlets);
+        assert_eq!(kit.carried().collect::<Vec<_>>(), [Gear::Scepter]);
     }
 }

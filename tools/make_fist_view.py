@@ -116,6 +116,11 @@ Overlays play over an attack from its contact. It checks:
 It prints each attack's layers as (cell, seconds) tables like
 weapon_view.rs's, the rest offsets and the sparks' points.
 
+With --icon: only the HUD's 16 x 16 icon (crates/zrpg/assets/equipment/
+gear/gauntlets.png), cut from the sheets already made: the right hand
+reaching, its rune lit, shrunk by area into 14 px, the lightness lifted a
+little so it reads small, and outlined in the kit's darkest colour.
+
 With --previews DIR: contact sheets of every sheet at 2x; for each attack
 and overlay an animated GIF at 3x in 20 ms steps, the hands at rest before
 and after and lifted and settled as the engine does, on the kit's grey and
@@ -1186,8 +1191,12 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--previews", type=Path, help="folder for contact sheets and GIFs")
     p.add_argument("--stage", action="append", default=[], help="a capture of the game to preview over (repeatable)")
+    p.add_argument("--icon", action="store_true", help="only the HUD's icon, from the sheets already made")
     a = p.parse_args()
     cfg = json.loads(MANIFEST.read_text())
+    if a.icon:
+        icon(cfg)
+        return
     wcfg = json.loads(WEAPON_MANIFEST.read_text())
     lay = Layout(cfg)
     cols = cfg["columns"]
@@ -1234,6 +1243,56 @@ def main() -> None:
     report = check(cfg, wcfg, lay, art, info, names)
     if a.previews:
         previews(cfg, lay, art, names, palette, report, a.previews, a.stage)
+
+
+ICON = {"side": "right", "cell": "jab_reach", "box": [315, 119, 420, 224], "inside": 14, "lift": 1.25, "solid": 0.4,
+        "path": "crates/zrpg/assets/equipment/gear/gauntlets.png"}
+
+
+def icon(cfg: dict) -> None:
+    """The HUD's icon: a hand cell and its rune, cut from the sheets, shrunk
+    by area (alpha-weighted, in linear light) into ICON["inside"] px,
+    lifted, the rune kept at its own brightness, outlined 1 px."""
+    side, names = ICON["side"], [f["name"] for f in cfg["hands"][ICON["side"]]["frames"]]
+    i = names.index(ICON["cell"])
+    w, h = cfg["cell"]
+    cols = cfg["columns"]
+
+    def cut(path):
+        im = np.asarray(Image.open(ROOT / path).convert("RGBA"), dtype=np.float64)
+        x, y = (i % cols) * w, (i // cols) * h
+        x0, y0, x1, y1 = ICON["box"]
+        return im[y + y0:y + y1, x + x0:x + x1]
+
+    hand = cut(cfg["hands"][side]["atlas"])
+    rune = to_linear(decode(cut(cfg["hands"][side]["glow_atlas"])))
+    alpha = hand[..., 3] / 255
+    colour = to_linear(hand[..., :3])
+    bh, bw = alpha.shape
+    k = max(bw, bh) / ICON["inside"]
+    ow, oh = int(round(bw / k)), int(round(bh / k))
+    out = np.zeros((16, 16, 4), np.uint8)
+    ox, oy = (16 - ow) // 2, (16 - oh) // 2
+    for y in range(oh):
+        for x in range(ow):
+            ys = slice(int(y * k), max(int((y + 1) * k), int(y * k) + 1))
+            xs = slice(int(x * k), max(int((x + 1) * k), int(x * k) + 1))
+            a = alpha[ys, xs]
+            if a.mean() < ICON["solid"]:
+                continue
+            c = (colour[ys, xs] * a[..., None]).reshape(-1, 3).sum(0) / a.sum() * ICON["lift"]
+            r = rune[ys, xs].reshape(-1, 3).max(0)
+            if r.max() > 0.15:
+                c = np.maximum(c, r)
+            out[oy + y, ox + x, :3] = np.clip(np.round(to_srgb(c)), 0, 255)
+            out[oy + y, ox + x, 3] = 255
+    solid = out[..., 3] > 0
+    ring = np.zeros_like(solid)
+    for dy, dx in N4:
+        ring |= shifted(solid, dx, dy, False)
+    ring &= ~solid
+    out[ring] = list(cfg["style"]["outline"]) + [255]
+    save(Image.fromarray(out, "RGBA"), ICON["path"])
 
 
 def contact_point(cfg: dict, seq: dict, info: dict, step: dict) -> np.ndarray:
