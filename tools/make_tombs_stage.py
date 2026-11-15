@@ -35,9 +35,9 @@ crates/zrpg/assets/stages/desert-life-sanctuary/:
                                oblongs of one to three units, each its own
                                value, worn pale in its middle, chipped and
                                cracked, the joints dark
-    ceiling.png    256 x 256   great slabs of the same sandstone laid
-                               across the lane, darker than the walls, a
-                               metre and more long
+    ceiling.png    256 x 256   slabs of the same sandstone laid across
+                               the lane in courses of a quarter metre,
+                               darker than the walls
     structure.png  256 x 256   dressed sandstone for the trims, lintels,
                                piers and posts, at twice the texels (the
                                crypt's mason's `dressed`): its course under
@@ -155,8 +155,30 @@ def wall_sheet() -> mason.Sheet:
     mason.courses(s, COURSES, 44, 92, WALL_VALUES, foot=0.7, crack=0.18, chip=0.5, pits=3)
     # A few runs of grime from joints (soot and old seepage), faint.
     mason.damp(s, 5, 22)
+    grain(s, 0.07)
     frieze(s)
     return s
+
+
+def grain(s: mason.Sheet, share: float) -> None:
+    """The sandstone's grain: dabs of two texels (side by side, or one over
+    the other) a tone darker or lighter than the face they lie on, over
+    `share` of it, never on a joint or touching one, never a single speck.
+    A block's face then reads as stone at the game's size, not as a flat
+    board."""
+    rng = s.rng
+    near_joint = s.joint.copy()
+    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        near_joint |= np.roll(np.roll(s.joint, dy, 0), dx, 1)
+    count = int(s.w * s.h * share / 2)
+    for _ in range(count):
+        x, y = int(rng.integers(0, s.w)), int(rng.integers(0, s.h))
+        dx, dy = (1, 0) if rng.random() < 0.7 else (0, 1)
+        if near_joint[y % s.h, x % s.w] or near_joint[(y + dy) % s.h, (x + dx) % s.w]:
+            continue
+        step = -1 if rng.random() < 0.6 else 1
+        for xx, yy in ((x, y), (x + dx, y + dy)):
+            s.put(xx, yy, s.get(xx, yy) + step)
 
 
 def frieze(s: mason.Sheet) -> None:
@@ -236,16 +258,19 @@ def ground() -> np.ndarray:
             taken[np.ix_(ys, xs)] = True
             base = int(rng.choice(tones))
             mason.stone(s, cx * unit, cy * unit, w * unit, h * unit, base, worn=1.0, foot=0.9, crack=0.3, chip=0.6, pits=4)
+    grain(s, 0.05)
     # Laid half a unit off the cells, so no joint runs down the middle or
     # along the edge of a cell, straight down the line of sight.
     return np.roll(TERRACOTTA[np.clip(s.t, 0, len(TERRACOTTA) - 1)], (unit // 2, unit // 2), (0, 1))
 
 
 def ceiling() -> np.ndarray:
-    """Great slabs laid across the lane, two metres square: four courses
-    of half a metre, slabs a metre and more long, darker than the walls."""
+    """Slabs laid across the lane, two metres square: eight courses of a
+    quarter metre, slabs half a metre to a metre long, darker than the
+    walls, each its own value."""
     s = mason.Sheet(2 * PX, 2 * PX, 7309)
-    mason.courses(s, (64, 64, 64, 64), 100, 168, ((3, 0.3), (4, 0.4), (5, 0.3)), foot=0.8, crack=0.25, chip=0.4, pits=3, planes=0.8)
+    mason.courses(s, (32,) * 8, 60, 120, ((3, 0.3), (4, 0.4), (5, 0.3)), foot=0.8, crack=0.25, chip=0.4, pits=3, planes=0.8)
+    grain(s, 0.05)
     # Off the cells' middles and edges, as the flags are.
     return np.roll(SANDSTONE[np.clip(s.t, 0, len(SANDSTONE) - 1)], (24, 40), (0, 1))
 
