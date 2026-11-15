@@ -658,6 +658,9 @@ pub struct Motif {
     pub fill_corridors_only: bool,
 }
 
+/// The tombs' braziers: an open fire, orange but not red, so the stone it
+/// lights goes to cream rather than to rust.
+pub const BRAZIER: Color = Color::srgb(1.0, 0.7, 0.4);
 /// Candle flame, as the haunted halls' candelabra burn it.
 pub const CANDLE: Color = Color::srgb(1.0, 0.72, 0.42);
 /// The crypt's wax candles burn paler: on its lavender limestone an orange
@@ -770,14 +773,17 @@ pub fn motif(theme: Theme) -> Motif {
         Theme::Tombs => Motif {
             // Braziers: an open fire, orange but not red, so the stone it
             // lights goes to cream rather than to rust.
-            key: spec(Brazier, Color::srgb(1.0, 0.7, 0.4), 7000.0, 3.4, None),
-            // Gold torches: the tombs' torch colour.
-            focal: torch(6500.0, 3.0),
-            max_focal: MAX_FOCAL,
+            key: spec(Brazier, BRAZIER, 12000.0, 4.0, None),
+            // Gold torches: the tombs' torch colour, bright where the long
+            // lines end.
+            focal: torch(10000.0, 3.6),
+            // One more than most: more of the tombs' long views end on a
+            // lit wall, not a dark hole (two more would take a brazier).
+            max_focal: MAX_FOCAL + 1,
             accent: accent(Crystal, COLD_CRYSTAL, 1500.0, None),
             // Torches down the passages, bright enough to carry a wall: the
             // tombs' corridors are long and their stone is dark.
-            fill: Some(torch(5000.0, 3.4)),
+            fill: Some(torch(7500.0, 3.6)),
             max_fill: MAX_LIGHTS,
             fill_corridors_only: false,
         },

@@ -301,6 +301,11 @@ struct Style {
     /// How strongly the vault round a moon grate is baked with the night's
     /// light (`Glow::Cold`'s tint; 0: not at all).
     grate_spill: f32,
+    /// How much of `FLAME_HEAT` the rig's open fires on its walls (its
+    /// braziers, and its wall torches at `FIRE_TORCH` of that) bake into
+    /// the stone and the flags round them, beside its candles (0: they
+    /// bake nothing; `flame_bake` must be on).
+    fires: f32,
 }
 
 /// How a stage lays its wall, ground and ceiling paintings: how many cells
@@ -434,6 +439,7 @@ fn style(theme: Theme) -> Style {
             rib_soffit: RIB_UNDER,
             niche_candles: false,
             grate_spill: 0.0,
+            fires: 0.0,
         },
         // Teal rock: rough ribs on lumps of it, rough shelves, wet floors.
         Theme::Catacombs => Style {
@@ -460,6 +466,7 @@ fn style(theme: Theme) -> Style {
             rib_soffit: RIB_UNDER,
             niche_candles: false,
             grate_spill: 0.0,
+            fires: 0.0,
         },
         // Sandstone: heavy lintels on battered piers, offering niches,
         // half of them lit from within; sand-dark low on the walls. Its
@@ -492,7 +499,10 @@ fn style(theme: Theme) -> Style {
             lancet_spill: 0.0,
             grime: (0.35, [0.86, 0.76, 0.62]),
             damp: 0.0,
-            ceiling: 0.6,
+            // Its ceiling is built (slabs cut with gilded stars) and is
+            // baked nearly as light as its walls' tops: a ceiling you see,
+            // never a dark band over the view.
+            ceiling: 0.85,
             // Its own walls, flags and ceiling slabs, two cells each
             // before they repeat; its steps show all of the flags'.
             paintings: Paintings {
@@ -503,10 +513,15 @@ fn style(theme: Theme) -> Style {
                 steps: 2,
             },
             votives: 0,
-            flame_bake: 0.0,
+            // Its fires bake their light into the stone round them: the
+            // wall over a torch or a brazier is hot round the flame and
+            // falls away in rings, so a flame lights its wall, not only
+            // the air.
+            flame_bake: 1.0,
             rib_soffit: RIB_UNDER,
             niche_candles: false,
             grate_spill: 0.0,
+            fires: 1.4,
         },
         // Basalt: teeth across the ceiling on short columns, fissures with
         // embers in them; ash low on the walls.
@@ -536,6 +551,7 @@ fn style(theme: Theme) -> Style {
             rib_soffit: RIB_UNDER,
             niche_candles: false,
             grate_spill: 0.0,
+            fires: 0.0,
         },
         // Silver-blue ashlar: pointed ribs on tall pilasters, built of the
         // walls' own stone in drums and voussoirs, barred grates with the
@@ -574,6 +590,7 @@ fn style(theme: Theme) -> Style {
             rib_soffit: 0.75,
             niche_candles: true,
             grate_spill: 0.6,
+            fires: 0.0,
         },
         // Slate and oak: joists on posts with knee braces, barred cells.
         Theme::FallenKeep => Style {
@@ -601,6 +618,7 @@ fn style(theme: Theme) -> Style {
             rib_soffit: RIB_UNDER,
             niche_candles: false,
             grate_spill: 0.0,
+            fires: 0.0,
         },
     }
 }
@@ -2189,6 +2207,11 @@ const FLAME_ALONG: f32 = 0.55;
 const FLAME_CUTS: [f32; 8] = [0.03, 0.07, 0.12, 0.18, 0.25, 0.34, 0.46, 0.62];
 /// The most light a vertex is baked with.
 const FLAME_MOST: f32 = 12.0;
+/// A wall torch's share of a brazier's baked heat (`Style::fires`).
+const FIRE_TORCH: f32 = 0.7;
+/// The heat the stubs in an offering niche bake round its mouth, where a
+/// place bakes its fires (`Style::fires`).
+const OFFERING_HEAT: f32 = 1.8;
 
 /// How wide the coffer over a cell is, by what hangs in it (none: no
 /// coffer, and no width).
@@ -2296,10 +2319,14 @@ impl<'a> Shade<'a> {
             })
             .collect();
         let flames = if style.flame_bake > 0.0 {
-            let rig_flames = rig
-                .iter()
-                .filter(|f| f.kind == Kind::Candelabrum)
-                .map(|f| (f.anchor(), 1.0));
+            let rig_flames = rig.iter().filter_map(|f| match f.kind {
+                Kind::Candelabrum => Some((f.anchor(), 1.0)),
+                Kind::Brazier if style.fires > 0.0 => Some((f.anchor(), style.fires)),
+                Kind::WallTorch if style.fires > 0.0 => {
+                    Some((f.anchor(), style.fires * FIRE_TORCH))
+                }
+                _ => None,
+            });
             let votives = bays.votives.iter().map(|&(cell, dir)| {
                 (
                     rig::wicks(cell, dir)[1] + Vec3::Y * rig::at::FLAME_BASE,
@@ -2310,7 +2337,20 @@ impl<'a> Shade<'a> {
                 .niche_flames
                 .iter()
                 .map(|&foot| (foot + Vec3::Y * 0.03, NICHE_HEAT));
-            rig_flames.chain(votives).chain(niches).collect()
+            // Where a place bakes its fires, the stubs burning in an
+            // offering niche light the wall round its mouth and the flags
+            // under it too: a small lit place, never a lit hole alone.
+            let offerings = bays
+                .recesses
+                .iter()
+                .filter(|_| style.fires > 0.0)
+                .filter_map(|r| r.stubs().first().copied())
+                .map(|(foot, tall)| (foot + Vec3::Y * (tall + 0.03), OFFERING_HEAT));
+            rig_flames
+                .chain(votives)
+                .chain(niches)
+                .chain(offerings)
+                .collect()
         } else {
             Vec::new()
         };
@@ -3926,11 +3966,12 @@ mod tests {
     }
 
     #[test]
-    fn only_the_haunted_halls_bake_their_flames_into_the_stone() {
+    fn only_the_haunted_halls_and_the_tombs_bake_their_flames_into_the_stone() {
         // Every vertex of every other stage's floor, ceiling and walls has
-        // an alpha of 1 (no light baked in); in the haunted halls the stone
-        // and the flags right by a flame are baked hot, and those far from
-        // any are not.
+        // an alpha of 1 (no light baked in); in the haunted halls (their
+        // candles) and the tombs (their braziers, torches and the stubs in
+        // their offering niches) the stone and the flags right by a flame
+        // are baked hot, and those far from any are not.
         for case in cases() {
             let map = &case.floor.map;
             let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
@@ -3949,9 +3990,18 @@ mod tests {
             all.colors.extend(&wet.colors);
             all.colors.extend(&coffers.colors);
             let baked = all.colors.iter().filter(|c| c[3] > 1.0).count();
-            if case.theme != Theme::Haunted {
+            if !matches!(case.theme, Theme::Haunted | Theme::Tombs) {
                 assert_eq!(baked, 0, "{}", case.name());
                 continue;
+            }
+            if case.theme == Theme::Tombs {
+                // Every brazier and torch of its rig is among its flames.
+                let fires = case
+                    .rig
+                    .iter()
+                    .filter(|f| matches!(f.kind, Kind::Brazier | Kind::WallTorch))
+                    .count();
+                assert!(shade.flames.len() >= fires, "{}", case.name());
             }
             if shade.flames.is_empty() {
                 continue;

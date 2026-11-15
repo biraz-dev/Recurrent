@@ -300,8 +300,9 @@ impl Look {
     /// fades into, and a split tone (shade for what the light barely
     /// reaches, key for what it lights). The stone stages' fills are neutral
     /// or warm-dark and their shadows neutral to warm, leaning as each kit's
-    /// own concept does; only the crypt and the haunted halls are cool,
-    /// since a cool fill cools every shadow. The cold comes from the rig's
+    /// own concept does; only the crypt, the haunted halls and the tombs
+    /// (a mauve dusk round their fires) are cool, since a cool fill cools
+    /// every shadow. The cold comes from the rig's
     /// accents instead (`rig.rs`), a small share of the view. Fill levels are
     /// as before, but for the crypt's, nearly twice the others' (its pale
     /// stone shows block by block between the candles), and the haunted
@@ -459,23 +460,25 @@ impl Look {
                 baked: None,
                 actor: ACTOR,
             },
-            // Sandstone by firelight: the fire is the one warm, saturated
-            // colour, and the stone takes it. The fill is dim and nearly
-            // neutral, a little mauve, so the sand of the unlit stone keeps
-            // its low colour and its shadows turn umber on their way to
-            // black (the ink takes its joints there) rather than to
-            // orange; what the fire lights goes to a dry cream. The haze
-            // is darker and cooler than the unlit stone, a deep violet, so
-            // the far end of a passage parts from the walls near you.
+            // Sandstone by firelight against a cool dark: the fire is the
+            // one warm, saturated colour, and the stone takes it. The fill
+            // is a cool mauve and bright enough that the unlit stone shows
+            // block by block, arris and pit, in a dusk of its own: what
+            // the fire lights goes to a dry cream, what it does not to a
+            // mauve grey, and the joints to black (the ink), so warm and
+            // cool part every view. The haze is a deep violet, a little
+            // lighter than the joints and cooler than the stone, so the
+            // far end of a passage is a violet room seen past the near
+            // warmth, never a black hole.
             Theme::Tombs => Air {
-                sky: [0.03, 0.02, 0.05],
-                density: 0.17,
-                ambient: [0.7, 0.62, 0.64],
-                brightness: 44.0,
+                sky: [0.075, 0.06, 0.12],
+                density: 0.135,
+                ambient: [0.66, 0.62, 0.78],
+                brightness: 96.0,
                 torch: [1.0, 0.8, 0.56],
-                shade: [1.12, 0.9, 0.82, 0.5],
-                key: [1.06, 1.0, 0.9, 0.25],
-                drain: [1.0, 0.9, 0.84],
+                shade: [0.92, 0.92, 1.12, 0.45],
+                key: [1.1, 1.0, 0.84, 0.35],
+                drain: [0.84, 0.86, 1.08],
                 drained: DRAINED,
                 hand: HAND,
                 hood: HOODED,
@@ -491,9 +494,9 @@ impl Look {
                 // round the firelit middle of the view. Its members are
                 // framed as its walls are: they are the same stone.
                 frame: Frame {
-                    keep: 0.62,
+                    keep: 0.78,
                     hue: 0.5,
-                    most: 0.13,
+                    most: 0.22,
                     reach: (0.4, 1.3),
                     members: false,
                 },
@@ -502,7 +505,9 @@ impl Look {
                 // light, so the values run from black to the cream by the
                 // fire.
                 ink: 0.004,
-                baked: None,
+                // The light its fires bake round them on its walls and
+                // flags burns the braziers' colour.
+                baked: Some(crate::rig::BRAZIER),
                 actor: ACTOR,
             },
             // Basalt and lava: an ember-dark fill, near-neutral shadows
@@ -1087,11 +1092,12 @@ mod tests {
     }
 
     #[test]
-    fn only_the_haunted_halls_bake_candlelight_and_cool_their_creatures() {
+    fn the_haunted_halls_bake_candlelight_the_tombs_firelight_and_no_other_place_bakes() {
         // The light baked round the flames on the haunted halls' walls is
-        // the candles' colour; no other look bakes any. Their creatures
-        // take most of the place's split tone, a little drained; every
-        // other place's keep about a third of it and their own colours.
+        // the candles' colour, round the tombs' fires the braziers'; no
+        // other look bakes any. The haunted halls' creatures take most of
+        // the place's split tone, a little drained; every other place's
+        // keep about a third of it and their own colours.
         let haunted = Look::stage(Theme::Haunted);
         let bake = haunted.grade.ink.yzw();
         let candle = crate::rig::CANDLE.to_linear();
@@ -1099,8 +1105,17 @@ mod tests {
         assert!(bake.x > bake.y && bake.y > bake.z, "warm: {bake:?}");
         assert_eq!(haunted.actor, HAUNTED_ACTOR);
         assert!(HAUNTED_ACTOR.0 > ACTOR.0 && HAUNTED_ACTOR.1 < 1.0);
+        let tombs = Look::stage(Theme::Tombs);
+        let fire = crate::rig::BRAZIER.to_linear();
+        let bake = tombs.grade.ink.yzw();
+        assert!((bake - Vec3::new(fire.red, fire.green, fire.blue)).length() < 1e-6);
+        assert!(bake.x > bake.y && bake.y > bake.z, "warm: {bake:?}");
         for look in every_look() {
             if look.sky == haunted.sky {
+                continue;
+            }
+            assert_eq!(look.actor, ACTOR, "{:?}", look.sky);
+            if look.sky == tombs.sky {
                 continue;
             }
             assert_eq!(
@@ -1109,7 +1124,6 @@ mod tests {
                 "{:?} bakes light",
                 look.sky
             );
-            assert_eq!(look.actor, ACTOR, "{:?}", look.sky);
         }
         let actor = haunted.graded_actor(StandardMaterial::default());
         let g = actor.extension.grade;
