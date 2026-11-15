@@ -28,6 +28,12 @@ wall and ground), and writes:
                                                 one-off patch)
     crates/zrpg/src/stage_kits.rs               the table (generated; do not edit)
 
+The haunted halls are the exception: their wall, floor, ceiling, carved
+panel, damask, arch and lancet window are drawn for them, texel by texel,
+by tools/make_haunted_stage.py, into
+crates/zrpg/assets/stages/gothic-night-castle/. Those files are read here
+as they stand, for the table and the gains; run that tool first.
+
 and prints, per stage, which band of which texture the trims use (with the
 structure texture's wrap ratio: how much worse its left and right edges meet
 than its neighbouring pixels do), and brightness gains that would bring each
@@ -108,6 +114,15 @@ CHROMA_WEIGHT = 2.0
 # wrap: the bone cavern's rib bone runs in long warm striations, which along
 # a trim read as a wooden beam.
 TRIM_FROM_WALL = ("bone-cavern",)
+# Kits whose stage textures are made elsewhere (tools/make_haunted_stage.py):
+# the files under OUT are read as they stand, a ceiling among them.
+PAINTED = ("gothic-night-castle",)
+# ...and the band of their structure their trims and members show (its
+# bottom V): drawn for it, not looked for.
+OWN_BAND = {"gothic-night-castle": 1.0}
+# The haunted halls' lancet window (RGBA), drawn with the rest of their
+# surfaces.
+LANCET = "gothic-night-castle"
 LUMA = np.array([0.2126, 0.7152, 0.0722])
 
 
@@ -404,11 +419,14 @@ def main() -> None:
             with Image.open(path) as im:
                 assert im.size == (SIZE, SIZE), (kid, role, im.size)
             files[role] = path
-        pooled = kid in POOL
+        own = kid in PAINTED
+        pooled = kid in POOL and not own
         assert not (pooled and kid in CALM), f"{kid}: the dreams share its textures as painted"
-        painted = {r: load(files[r]) for r in ROLES}
+        painted = {r: load(OUT / f"{kid}/{r}.png" if own else files[r]) for r in ROLES}
         calmed = calm(painted) if kid in CALM else {}
-        if pooled:
+        if own:
+            assert (OUT / f"{kid}/ceiling.png").exists() and (OUT / f"{kid}/arch.png").exists(), f"{kid}: run its own tool first"
+        elif pooled:
             # Already embedded for the dreams: the very same files, reused.
             for role in ROLES:
                 same = ASSETS / f"dream/themes/{kid}/{role}.png"
@@ -424,12 +442,15 @@ def main() -> None:
         for role, a in calmed.items():
             print(f"{theme:10s} {kid:22s} {role} calmed: noise {noise(painted[role]):.3f} -> {noise(a.astype(float)):.3f}")
         wall, ground, structure, detail = ({**painted, **calmed}[r].astype(float) for r in ROLES)
-        save_png(Image.fromarray(arch(wall, structure)), OUT / f"{kid}/arch.png")
+        if not own:
+            save_png(Image.fromarray(arch(wall, structure)), OUT / f"{kid}/arch.png")
         band, ratio = best_band(structure)
-        from_wall = ratio > WRAP_LIMIT or kid in TRIM_FROM_WALL
+        if own:
+            band = OWN_BAND[kid]
+        from_wall = not own and (ratio > WRAP_LIMIT or kid in TRIM_FROM_WALL)
         if from_wall:
             band = busiest_band(wall)
-        kits.append((theme, kid, pooled, band, from_wall))
+        kits.append((theme, kid, pooled, band, from_wall, own))
         trim_lum = luminance(wall if from_wall else structure)
         gains = {
             "wall": TARGETS["wall"] / luminance(wall),
@@ -449,16 +470,18 @@ def main() -> None:
     vent()
 
     entries = []
-    for theme, kid, pooled, band, from_wall in kits:
+    for theme, kid, pooled, band, from_wall, own in kits:
         if pooled:
             textures = f'pooled("{kid}")'
         else:
             textures = "[" + ", ".join(f'include_bytes!("../assets/stages/{kid}/{r}.png")' for r in ROLES) + "]"
+        ceiling = f'Some(include_bytes!("../assets/stages/{kid}/ceiling.png"))' if own else "None"
         entries.append(
             f"""    // Theme::{theme}
     StageKit {{
         id: "{kid}",
         textures: {textures},
+        ceiling: {ceiling},
         arch: include_bytes!("../assets/stages/{kid}/arch.png"),
         trim_band: {band:.4f},
         trim_from_wall: {"true" if from_wall else "false"},
@@ -477,6 +500,9 @@ use crate::dream_pool::THEMES;
 pub struct StageKit {{
     pub id: &'static str,
     pub textures: [&'static [u8]; 4],
+    /// A ceiling painted for the stage; without one a ceiling is cut from
+    /// the wall or the structure (`level.rs`).
+    pub ceiling: Option<&'static [u8]>,
     pub arch: &'static [u8],
     /// The bottom V of the band the trims show (they span TRIM_SPAN above it).
     pub trim_band: f32,
@@ -523,6 +549,10 @@ pub const VINES: &[u8] = include_bytes!("../assets/stages/foliage/vines.png");
 /// The ember deep's lava vents: the original {VENT[1]} of {VENT[0]} (128 px,
 /// a bounded surface: it clamps).
 pub const VENT: &[u8] = include_bytes!("../assets/stages/{VENT[0]}/vent.png");
+
+/// The haunted halls' lancet window: leaded glass, 64 x 128, its pointed
+/// head cut out (alpha), drawn by tools/make_haunted_stage.py.
+pub const LANCET: &[u8] = include_bytes!("../assets/stages/{LANCET}/window.png");
 """
     formatted = subprocess.run(["rustfmt", "--edition", "2024", "--emit", "stdout"], input=source, capture_output=True, text=True, check=True).stdout
     if not RUST.exists() or RUST.read_text() != formatted:

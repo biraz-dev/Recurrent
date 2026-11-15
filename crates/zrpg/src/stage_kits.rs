@@ -10,6 +10,9 @@ use crate::dream_pool::THEMES;
 pub struct StageKit {
     pub id: &'static str,
     pub textures: [&'static [u8]; 4],
+    /// A ceiling painted for the stage; without one a ceiling is cut from
+    /// the wall or the structure (`level.rs`).
+    pub ceiling: Option<&'static [u8]>,
     pub arch: &'static [u8],
     /// The bottom V of the band the trims show (they span TRIM_SPAN above it).
     pub trim_band: f32,
@@ -51,6 +54,7 @@ pub const KITS: [StageKit; 6] = [
     StageKit {
         id: "crypt-catacombs",
         textures: pooled("crypt-catacombs"),
+        ceiling: None,
         arch: include_bytes!("../assets/stages/crypt-catacombs/arch.png"),
         trim_band: 0.1953,
         trim_from_wall: false,
@@ -64,6 +68,7 @@ pub const KITS: [StageKit; 6] = [
             include_bytes!("../assets/stages/bone-cavern/structure.png"),
             include_bytes!("../assets/stages/bone-cavern/detail.png"),
         ],
+        ceiling: None,
         arch: include_bytes!("../assets/stages/bone-cavern/arch.png"),
         trim_band: 0.7656,
         trim_from_wall: true,
@@ -77,6 +82,7 @@ pub const KITS: [StageKit; 6] = [
             include_bytes!("../assets/stages/desert-life-sanctuary/structure.png"),
             include_bytes!("../assets/stages/desert-life-sanctuary/detail.png"),
         ],
+        ceiling: None,
         arch: include_bytes!("../assets/stages/desert-life-sanctuary/arch.png"),
         trim_band: 0.7891,
         trim_from_wall: false,
@@ -90,6 +96,7 @@ pub const KITS: [StageKit; 6] = [
             include_bytes!("../assets/stages/volcanic-wildlands/structure.png"),
             include_bytes!("../assets/stages/volcanic-wildlands/detail.png"),
         ],
+        ceiling: None,
         arch: include_bytes!("../assets/stages/volcanic-wildlands/arch.png"),
         trim_band: 0.5781,
         trim_from_wall: false,
@@ -103,8 +110,11 @@ pub const KITS: [StageKit; 6] = [
             include_bytes!("../assets/stages/gothic-night-castle/structure.png"),
             include_bytes!("../assets/stages/gothic-night-castle/detail.png"),
         ],
+        ceiling: Some(include_bytes!(
+            "../assets/stages/gothic-night-castle/ceiling.png"
+        )),
         arch: include_bytes!("../assets/stages/gothic-night-castle/arch.png"),
-        trim_band: 0.7031,
+        trim_band: 1.0000,
         trim_from_wall: false,
     },
     // Theme::FallenKeep
@@ -116,6 +126,7 @@ pub const KITS: [StageKit; 6] = [
             include_bytes!("../assets/stages/armory/structure.png"),
             include_bytes!("../assets/stages/armory/detail.png"),
         ],
+        ceiling: None,
         arch: include_bytes!("../assets/stages/armory/arch.png"),
         trim_band: 0.7422,
         trim_from_wall: false,
@@ -129,3 +140,7 @@ pub const VINES: &[u8] = include_bytes!("../assets/stages/foliage/vines.png");
 /// The ember deep's lava vents: the original ground of volcanic-wildlands (128 px,
 /// a bounded surface: it clamps).
 pub const VENT: &[u8] = include_bytes!("../assets/stages/volcanic-wildlands/vent.png");
+
+/// The haunted halls' lancet window: leaded glass, 64 x 128, its pointed
+/// head cut out (alpha), drawn by tools/make_haunted_stage.py.
+pub const LANCET: &[u8] = include_bytes!("../assets/stages/gothic-night-castle/window.png");

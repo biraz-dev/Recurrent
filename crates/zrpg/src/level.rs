@@ -698,9 +698,12 @@ const VENT_CRUST: f32 = 0.5;
 /// brightest thing in a haunted hall. Its bars are stone, lit as stone.
 const GRATE_GLOW: f32 = 5.0;
 /// A tracery's gaps are its darkest, deepest-cut parts: below this linear
-/// luminance a pixel is all gap, above the next all bar.
-const GAP_DARK: f32 = 0.06;
-const GAP_LIGHT: f32 = 0.16;
+/// luminance a pixel is all gap, above the next all bar. The haunted halls'
+/// arcade paints only its lancets and its quatrefoil this dark
+/// (tools/make_haunted_stage.py, `GAP_TONE`); the shade of its mouldings
+/// stays above it.
+const GAP_DARK: f32 = 0.025;
+const GAP_LIGHT: f32 = 0.035;
 /// A damp patch of a stage's ground: smooth enough to mirror a light as a
 /// glint, and a little more of a mirror than dry stone.
 const WET_ROUGHNESS: f32 = 0.18;
