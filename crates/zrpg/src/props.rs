@@ -101,6 +101,12 @@ pub const EYE_CLEAR: f32 = 0.34;
 pub const VERTEX_LANE: f32 = 0.19;
 /// Every upright prop keeps this clear of the walls, however it turns.
 pub const WALL_GAP: f32 = 0.01;
+/// What hangs keeps this clear of the walls, however it turns: clear of
+/// the cornice, which stands 5 cm out at the ceiling (`level::CROWN`), by
+/// a hand's width more. A censer hung a centimetre off the wall, from the
+/// ceiling past that cornice, was pressed into the stone (the haunted
+/// halls, run 5).
+pub const HANG_CLEAR: f32 = 0.06;
 /// A piece at the foot of a wall stands this far out from it; a decal on
 /// a wall this far.
 pub const FOOT_OUT: f32 = 0.10;
@@ -116,8 +122,9 @@ pub const FOOT_MOST: f32 = 0.8;
 /// middle of a cell you can step to. Creatures are drawn nearly as tall as
 /// the place (`enemies::Headroom`), so anything lower in a lane would pass
 /// through a body or a head. By a wall that leaves room for a hanging piece
-/// this wide; on a vertex, between four lanes, this wide.
-pub const SIDE_HANG_MOST: f32 = 0.19;
+/// this wide (between the lane and [`HANG_CLEAR`] off the wall); on a
+/// vertex, between four lanes, this wide.
+pub const SIDE_HANG_MOST: f32 = 0.14;
 pub const VERTEX_HANG_MOST: f32 = 0.4;
 /// A piece this wide or wider at a wall's foot stands only on a wall that
 /// ends a view or faces the way into its room, in the middle of one face,
@@ -772,8 +779,10 @@ const HAUNTED: Cast = Cast {
         part(&["censer"], &[Vertex]).by_host().frame().aside(),
     ],
     row_vertex: &[],
+    // (Its censer is too wide to hang by a wall clear of the wall and of
+    // the lane, `SIDE_HANG_MOST`: it hangs only on a vertex.)
     row_side: &["censer"],
-    start: Some(part(&["censer"], &[Hang, Vertex]).frame()),
+    start: Some(part(&["censer"], &[Vertex]).frame()),
     vignette: &[
         part(&["side_table_teacup"], &[Corner, Foot]),
         part(&["footprints"], &[FLOOR]),
@@ -1512,10 +1521,11 @@ impl Planner<'_> {
                             continue;
                         }
                         let diagonal = dir2(dir) + dir2(right);
+                        let gap = if hang { HANG_CLEAR } else { WALL_GAP };
                         let inset = if card {
-                            0.5 - WALL_GAP - w * 0.5
+                            0.5 - gap - w * 0.5
                         } else {
-                            0.5 - WALL_GAP - w * 0.5 * FRAC_PI_4.cos()
+                            0.5 - gap - w * 0.5 * FRAC_PI_4.cos()
                         };
                         let c = m + diagonal * inset;
                         let home = yaw_of(-diagonal);
@@ -1734,7 +1744,7 @@ impl Planner<'_> {
                             if self.walk(q + side) && self.walk(on + side) {
                                 continue;
                             }
-                            let c = m + dir2(dir) * 0.5 + dir2(side) * (0.5 - WALL_GAP - w * 0.5);
+                            let c = m + dir2(dir) * 0.5 + dir2(side) * (0.5 - HANG_CLEAR - w * 0.5);
                             if self.by_a_flame(c, hang) || !self.clear(c, w, y, 0.0, PI, spot) {
                                 continue;
                             }
@@ -3789,7 +3799,8 @@ impl std::fmt::Display for Blocked {
 
 /// Whether the upright prop `u` is clear, and if not, why not: at every
 /// yaw it may take (in steps of five degrees) every point of it is in the
-/// open, [`WALL_GAP`] from the walls, [`EYE_CLEAR`] from the middle of
+/// open, [`WALL_GAP`] from the walls (what hangs, [`HANG_CLEAR`]),
+/// [`EYE_CLEAR`] from the middle of
 /// every cell and outside every rib, pilaster and post (`solids`, the
 /// first `ribs` of which are ribs: one that hangs may pass through
 /// those); and for an eye in any cell near it, looking any of the four
@@ -3811,13 +3822,14 @@ pub fn upright_clear(
 ) -> Result<(), Blocked> {
     #[cfg(test)]
     tests::CLEARS_RUN.with(|n| n.set(n.get() + 1));
+    let gap = if u.hang { HANG_CLEAR } else { WALL_GAP };
     let open = |p: Vec2| {
         let c = cell_at(p);
         map.is_walkable(c)
             && (-1..=1).all(|dy| {
                 (-1..=1).all(|dx| {
                     let n = GridPos::new(c.x + dx, c.y + dy);
-                    map.is_walkable(n) || rig::distance_to_cell(up(p, 0.0), n) >= WALL_GAP - 1e-4
+                    map.is_walkable(n) || rig::distance_to_cell(up(p, 0.0), n) >= gap - 1e-4
                 })
             })
     };
@@ -4299,8 +4311,11 @@ mod tests {
                                         case.name
                                     );
                                 } else {
+                                    // What hangs keeps clear of the
+                                    // walls and their cornice.
+                                    let gap = if p.hangs() { HANG_CLEAR } else { WALL_GAP };
                                     assert!(
-                                        rig::distance_to_cell(up(e, 0.0), n) >= WALL_GAP - 1e-3,
+                                        rig::distance_to_cell(up(e, 0.0), n) >= gap - 1e-3,
                                         "{}: {p:?} in the wall {n:?}",
                                         case.name
                                     );
@@ -4416,8 +4431,9 @@ mod tests {
             .find(|&p| !map.is_walkable(p))
             .expect("rock");
         assert!(upright_clear(map, &[], 0, &card(mid(rock), 0.2)).is_err());
-        // Inside a post that fills where it stands.
-        let side = edge + dir2(facing.right()) * 0.42;
+        // Inside a post that fills where it stands (clear of the wall
+        // either way, standing or hanging: `HANG_CLEAR`).
+        let side = edge + dir2(facing.right()) * 0.38;
         let solid = (
             up(side, 0.0) - Vec3::splat(0.2),
             up(side, 1.0) + Vec3::splat(0.2),
@@ -4453,7 +4469,7 @@ mod tests {
         let hung = |width: f32| Upright {
             at: mid(cell)
                 + dir2(facing) * 0.5
-                + dir2(facing.right()) * (0.5 - WALL_GAP - width * 0.5),
+                + dir2(facing.right()) * (0.5 - HANG_CLEAR - width * 0.5),
             width,
             y: (0.5, 1.0),
             home: 0.0,
@@ -4465,6 +4481,26 @@ mod tests {
         assert!(matches!(err, Blocked::Lane { .. }), "{err}");
         let slim = upright_clear(map, &[], 0, &hung(SIDE_HANG_MOST));
         assert!(!matches!(slim, Err(Blocked::Lane { .. })), "{slim:?}");
+        // And it keeps clear of the wall and its cornice (by a hand more
+        // than the cornice stands out): hung as near the wall as a piece
+        // that stands may be, it is not.
+        let cornice = level::CROWN.iter().map(|p| p.x).fold(0.0, f32::max);
+        assert!(HANG_CLEAR >= cornice + 0.01 - 1e-6, "{cornice}");
+        let pressed = Upright {
+            at: hung(SIDE_HANG_MOST).at + dir2(facing.right()) * (HANG_CLEAR - WALL_GAP),
+            ..hung(SIDE_HANG_MOST)
+        };
+        let err = upright_clear(map, &[], 0, &pressed).unwrap_err();
+        assert!(matches!(err, Blocked::Wall { .. }), "{err}");
+        let standing = Upright {
+            y: (0.0, 0.5),
+            hang: false,
+            ..pressed
+        };
+        assert!(!matches!(
+            upright_clear(map, &[], 0, &standing),
+            Err(Blocked::Wall { .. })
+        ));
         // The same, standing: it does not hang over anyone.
         let standing = Upright {
             y: (0.0, 0.5),
@@ -4587,7 +4623,7 @@ mod tests {
         }
         // The widest that fits by a wall and on a vertex.
         const {
-            assert!(SIDE_HANG_MOST <= 0.5 - WALL_GAP - depth::LANE_HALF + 1e-6);
+            assert!(SIDE_HANG_MOST <= 0.5 - HANG_CLEAR - depth::LANE_HALF + 1e-6);
             assert!(VERTEX_HANG_MOST <= 1.0 - 2.0 * depth::LANE_HALF + 1e-6);
         };
     }
@@ -5760,7 +5796,7 @@ mod tests {
             }
         }
         // As placed: corner cards 0.35 or under, flats across a corner
-        // 0.6, pieces at a wall's foot 0.8, what hangs by a wall 0.19 and
+        // 0.6, pieces at a wall's foot 0.8, what hangs by a wall 0.14 and
         // on a vertex 0.4.
         for case in cases() {
             for p in &case.props.pieces {
