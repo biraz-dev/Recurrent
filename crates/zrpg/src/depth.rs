@@ -12,7 +12,7 @@
 //!   light beyond them they show as bands stepping away, and lit from
 //!   your side as stone with an edge. Each is heavy where nothing walks
 //!   and slight where something does: it springs low from its wall (a
-//!   haunch, a stack of corbels, a braced end, long fangs), has risen
+//!   haunch, a chamfered corbel, a braced end, long fangs), has risen
 //!   close under the ceiling by the lane's edge, and crosses the lane as
 //!   a shallow band. A room's beam comes down again between one lane and
 //!   the next, to a pendant.
@@ -110,9 +110,17 @@ const RECESS_SPACING: i32 = 3;
 /// cells is placed before the others, and glows if its stage's recesses
 /// ever do: something lit to walk toward.
 const RECESS_VIEW: i32 = 4;
+/// How far back a shrine's view is counted, to rank the walls that might
+/// hold one (`Style::shrine`).
+const SHRINE_VIEW: i32 = 10;
 /// A doorway's frame, pilasters and all, stands this far inside its
 /// corridor's end, clear of the room's wall.
 const FRAME_INSET: f32 = 0.004;
+/// A plain beam down a tombs corridor (`Form::Lintel`, every other rib):
+/// where its posts carry it, and how far out from the wall its short
+/// haunch rises to the lane's clearance.
+const PLAIN_SPRING: f32 = 0.925;
+const PLAIN_HAUNCH: f32 = 0.06;
 /// Rough rock's pilasters are lumps, up to this much larger or smaller
 /// than the stage's measure; a capital stands this much proud of its shaft
 /// all round.
@@ -287,8 +295,8 @@ enum Form {
     /// Slender ribs on thin pilasters, that spring from lower down and meet
     /// in a point under the ceiling.
     Pointed,
-    /// Stone slabs on battered piers, carried out over the lane on three
-    /// corbels at each wall.
+    /// Stone slabs on battered piers, carried out over the lane on one
+    /// deep corbel at each wall, its face cut back in a long chamfer.
     Lintel,
     /// Rough rock, uneven, sagging to the walls.
     Rough,
@@ -472,6 +480,12 @@ struct Style {
     recesses: usize,
     /// Half the recess's width, its sill and head heights, and its depth.
     recess_size: [f32; 4],
+    /// A recess that ends a long straight view is a shrine of this size
+    /// instead (half its width, sill, head, depth), where the stage has
+    /// shrines: wider and taller than its niches, more stubs burning in
+    /// it, its light baked further round its mouth and onto the flags
+    /// before it, a lit place to walk toward at the end of a dark hall.
+    shrine: Option<[f32; 4]>,
     /// The share of recesses that glow, and how.
     glow: (f32, Glow),
     /// Of the recesses that glow, the share that glow warm instead, as from
@@ -508,6 +522,29 @@ struct Style {
     /// How strongly the vault round a moon grate is baked with the night's
     /// light (`Glow::Cold`'s tint; 0: not at all).
     grate_spill: f32,
+    /// How much of `FLAME_HEAT` the rig's open fires on its walls (its
+    /// braziers, and its wall torches at `FIRE_TORCH` of that) bake into
+    /// the stone and the flags round them, beside its candles (0: they
+    /// bake nothing; `flame_bake` must be on).
+    fires: f32,
+    /// How much light its braziers bake into the flags round them, far
+    /// past their flames' own reach (`POOL_REACH`): the brazier's cell
+    /// brightest, the next ring of cells less and the one after less
+    /// again, the place's light laid in steps, so the way through reads as
+    /// lit stepping stones with dark between (0: none).
+    pool: f32,
+    /// Down a corridor a rib stands at every this many edges, counted
+    /// from an open end: every second for most places; every third for the
+    /// tombs, whose deep frames stacked two cells apart read as one module
+    /// stamped down the passage, with the coursed wall between them lost.
+    rib_every: i32,
+    /// Whether a passage one or two cells long, open at both ends (a
+    /// doorway through the thickness of a wall between two rooms), is
+    /// framed once across its middle instead of at each end. The tombs' are: two deep
+    /// frames a cell apart, then a room's beam, then two more, read as one
+    /// module stamped down the view; one frame through the wall's depth
+    /// is a doorway built in it, with the coursed wall either side.
+    through_frame: bool,
 }
 
 /// How a stage lays its wall, ground and ceiling paintings: how many cells
@@ -619,6 +656,7 @@ fn style(theme: Theme) -> Style {
             recess: RecessKind::Shelf,
             recesses: MAX_RECESSES,
             recess_size: [0.34, 0.26, 0.52, 0.24],
+            shrine: None,
             // A stub of candle left burning at the back of most shelves:
             // the dead are still visited.
             glow: (0.7, Glow::Candle),
@@ -641,6 +679,10 @@ fn style(theme: Theme) -> Style {
             rib_soffit: RIB_UNDER,
             niche_candles: false,
             grate_spill: 0.0,
+            fires: 0.0,
+            pool: 0.0,
+            rib_every: 2,
+            through_frame: false,
         },
         // Teal rock: rough ribs on lumps of it, rough shelves, wet floors.
         Theme::Catacombs => Style {
@@ -655,6 +697,7 @@ fn style(theme: Theme) -> Style {
             recess: RecessKind::Shelf,
             recesses: 5,
             recess_size: [0.3, 0.22, 0.46, 0.22],
+            shrine: None,
             glow: (0.0, Glow::None),
             warm: 0.0,
             lancet_spill: 0.0,
@@ -667,12 +710,19 @@ fn style(theme: Theme) -> Style {
             rib_soffit: RIB_UNDER,
             niche_candles: false,
             grate_spill: 0.0,
+            fires: 0.0,
+            pool: 0.0,
+            rib_every: 2,
+            through_frame: false,
         },
-        // Ochre stone: heavy lintels on battered piers, offering niches,
-        // half of them lit from within; sand-dark low on the walls.
+        // Sandstone: heavy lintels on battered piers, offering niches,
+        // half of them lit from within; sand-dark low on the walls. Its
+        // members are its dressed stone (`Surface::Dressed`), the walls'
+        // own sandstone tooled into blocks: a pier is drums, a lintel
+        // blocks whose end joints cross it.
         Theme::Tombs => Style {
             form: Form::Lintel,
-            surface: Surface::Wall,
+            surface: Surface::Dressed,
             // Slabs: what they have lost in depth over the lane they have
             // in breadth.
             thick: [0.24, 0.17],
@@ -682,20 +732,50 @@ fn style(theme: Theme) -> Style {
             post: 0.11,
             post_taper: 0.7,
             recess: RecessKind::Niche,
-            recesses: 6,
-            recess_size: [0.17, 0.3, 0.74, 0.2],
-            glow: (0.5, Glow::Warm),
+            recesses: MAX_RECESSES,
+            // Its sill and head on the walls' bed joints (0.383 and
+            // 0.6875, tools/make_tombs_stage.py's `COURSES`): cut from the
+            // courses, never across a block.
+            recess_size: [0.17, 0.383, 0.6875, 0.2],
+            // Its shrines: sill and head on the walls' bed joints too, a
+            // course lower and the same course up (0.227 and 0.6875).
+            shrine: Some([0.2, 0.227, 0.6875, 0.24]),
+            // Half the niches hold a few stubs of votive wax still
+            // burning: a small lit place at the end of a dark hall, the
+            // stone inside drawn by the flames' own light, never a lit
+            // board at the back.
+            glow: (0.65, Glow::Candle),
             warm: 0.0,
             lancet_spill: 0.0,
             grime: (0.35, [0.86, 0.76, 0.62]),
             damp: 0.0,
-            ceiling: 0.6,
-            paintings: Paintings::CELL,
+            // Its ceiling is built (great slabs of the walls' own
+            // sandstone) and is baked nearly as light as its walls' tops:
+            // the masonry runs on into the vault, never a dark band or a
+            // panel of another stuff over the view.
+            ceiling: 0.85,
+            // Its own walls, flags and ceiling slabs, two cells each
+            // before they repeat; its steps show all of the flags'.
+            paintings: Paintings {
+                wall: 2,
+                ground: 2,
+                ceiling: 2,
+                by_place: false,
+                steps: 2,
+            },
             votives: 0,
-            flame_bake: 0.0,
+            // Its fires bake their light into the stone round them: the
+            // wall over a torch or a brazier is hot round the flame and
+            // falls away in rings, so a flame lights its wall, not only
+            // the air.
+            flame_bake: 1.0,
             rib_soffit: RIB_UNDER,
             niche_candles: false,
             grate_spill: 0.0,
+            fires: 1.4,
+            pool: TOMBS_POOL,
+            rib_every: 3,
+            through_frame: true,
         },
         // Basalt: teeth across the ceiling on short columns, fissures with
         // embers in them; ash low on the walls.
@@ -713,6 +793,7 @@ fn style(theme: Theme) -> Style {
             recess: RecessKind::Fissure,
             recesses: MAX_RECESSES,
             recess_size: [0.11, 0.06, 0.78, 0.05],
+            shrine: None,
             glow: (1.0, Glow::Ember),
             warm: 0.0,
             lancet_spill: 0.0,
@@ -725,6 +806,10 @@ fn style(theme: Theme) -> Style {
             rib_soffit: RIB_UNDER,
             niche_candles: false,
             grate_spill: 0.0,
+            fires: 0.0,
+            pool: 0.0,
+            rib_every: 2,
+            through_frame: false,
         },
         // Silver-blue ashlar: pointed ribs on tall pilasters, built of the
         // walls' own stone in drums and voussoirs, barred grates with the
@@ -742,6 +827,7 @@ fn style(theme: Theme) -> Style {
             recess: RecessKind::Grate,
             recesses: 5,
             recess_size: [0.17, 0.36, 0.8, 0.16],
+            shrine: None,
             // Most grates glow; of those, half give on the moonlit night,
             // half on a room where a lamp still burns.
             glow: (0.75, Glow::Cold),
@@ -763,6 +849,10 @@ fn style(theme: Theme) -> Style {
             rib_soffit: 0.75,
             niche_candles: true,
             grate_spill: 0.6,
+            fires: 0.0,
+            pool: 0.0,
+            rib_every: 2,
+            through_frame: false,
         },
         // Slate and oak: joists on posts with knee braces, barred cells.
         Theme::FallenKeep => Style {
@@ -777,6 +867,7 @@ fn style(theme: Theme) -> Style {
             recess: RecessKind::Grate,
             recesses: 5,
             recess_size: [0.2, 0.42, 0.78, 0.16],
+            shrine: None,
             glow: (0.5, Glow::Cold),
             warm: 0.0,
             lancet_spill: 0.0,
@@ -790,6 +881,10 @@ fn style(theme: Theme) -> Style {
             rib_soffit: RIB_UNDER,
             niche_candles: false,
             grate_spill: 0.0,
+            fires: 0.0,
+            pool: 0.0,
+            rib_every: 2,
+            through_frame: false,
         },
     }
 }
@@ -850,6 +945,8 @@ pub struct Recess {
     pub sill: f32,
     pub head: f32,
     pub depth: f32,
+    /// It ends a long view and is a shrine (`Style::shrine`).
+    pub shrine: bool,
 }
 
 impl Recess {
@@ -867,8 +964,21 @@ impl Recess {
             -1.0
         };
         let sill = cell_center(self.cell) + f * 0.5 + Vec3::Y * self.sill;
-        [(0.52, 0.5, 0.075), (0.3, 0.68, 0.04), (0.7, 0.72, 0.022)]
-            .into_iter()
+        let stubs: &[(f32, f32, f32)] = if self.shrine {
+            // A shrine's: a tall one and a few short about it, either side.
+            &[
+                (0.12, 0.5, 0.13),
+                (0.42, 0.62, 0.07),
+                (0.74, 0.72, 0.045),
+                (-0.36, 0.56, 0.09),
+                (-0.68, 0.7, 0.04),
+            ]
+        } else {
+            &[(0.52, 0.5, 0.075), (0.3, 0.68, 0.04), (0.7, 0.72, 0.022)]
+        };
+        stubs
+            .iter()
+            .copied()
             .map(|(along, deep, tall)| {
                 (
                     sill + r * side * self.half * along + f * self.depth * deep,
@@ -946,6 +1056,15 @@ impl Rib {
         // A number in -1..1 for the rib's `k`th point.
         let jitter =
             |k: usize| roll(seed, cell, SALT_FORM + self.across as u64 + 8 * k as u64) * 2.0 - 1.0;
+        // A corridor's lintels alternate, deep frame and plain beam: ribs
+        // stand `rib_every` cells apart down a run, so every other one is
+        // plain.
+        let plain = style.form == Form::Lintel
+            && self.weight == Weight::Corridor
+            && (cell.x + cell.y).div_euclid(style.rib_every).rem_euclid(2) == 0;
+        let rounded = style.form == Form::Lintel
+            && !plain
+            && roll(seed, cell, SALT_FORM + 40 + self.across as u64) < 0.5;
         // Where its underside springs from: a corridor's wall, a room's, or
         // the pendant between two cells of a room's beam.
         let (wall, pendant) = match style.form {
@@ -974,19 +1093,36 @@ impl Rib {
                 // knee brace under it, `add_rib`), and cut away to a
                 // shallow tie over the lane.
                 Form::Timber => shaped(&[(0.0, 0.0), (0.09, 0.0), (WALL_REACH, 1.0)], CLEAR_MIDDLE),
-                // Three corbels step out from the pier to carry a slab.
-                Form::Lintel => shaped(
+                // One deep corbel steps out from the pier to carry the
+                // slab, its face cut back in a long chamfer: a few large
+                // planes (a stack of small steps, each with its own lit
+                // edge and joint, read as rubble at the game's size).
+                //
+                // Down a corridor every other lintel is a plain beam laid
+                // over tall posts, with no corbel under it (`plain`): post
+                // and lintel, then a deep frame, then post and lintel, so
+                // a passage is no tunnel of one frame stamped over and
+                // over. A doorway's lintel is always the deep one.
+                Form::Lintel if plain => vec![
+                    (0.0, PLAIN_SPRING),
+                    (PLAIN_HAUNCH, CLEAR_MIDDLE + 0.004),
+                    (0.5, CLEAR_MIDDLE + 0.004),
+                ],
+                // The deep frames are cut by two hands: a long chamfer, or
+                // a rounded corbel that rises steeply off the pier and
+                // eases into the slab.
+                Form::Lintel if rounded => shaped(
                     &[
                         (0.0, 0.0),
-                        (0.06, 0.0),
-                        (0.068, 0.36),
-                        (0.126, 0.36),
-                        (0.134, 0.7),
-                        (0.192, 0.7),
+                        (0.1, 0.0),
+                        (0.12, 0.36),
+                        (0.14, 0.64),
+                        (0.165, 0.86),
                         (WALL_REACH, 1.0),
                     ],
                     CLEAR_MIDDLE,
                 ),
+                Form::Lintel => shaped(&[(0.0, 0.0), (0.1, 0.0), (WALL_REACH, 1.0)], CLEAR_MIDDLE),
                 // A quarter round at each wall, and a flat crown between.
                 Form::Round => shaped(
                     &[
@@ -1227,7 +1363,8 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
 
     // Corridors: a cell is part of a lane along an axis when rock stands on
     // both its sides. Each straight run of them gets a frame at every open
-    // end and a rib every two cells between.
+    // end and a rib every two cells between (every three in the tombs,
+    // `Style::rib_every`).
     for axis in [Facing::East, Facing::South] {
         let lane = |p: GridPos| open(p) && rock(p + axis.left()) && rock(p + axis.right());
         let across = axis.right().abs_facing();
@@ -1272,19 +1409,31 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
                 bays.ribs.push(rib);
             };
             let inset = style.frame_inset();
+            if style.through_frame
+                && len <= 2
+                && opens[0]
+                && opens[1]
+                && !rig.iter().any(|f| cells.contains(&f.cell))
+            {
+                // One frame through the wall's depth, at its middle (where
+                // no fixture hangs in the passage: one there keeps the
+                // frames at its ends).
+                rib(0, len as f32 * 0.5, Weight::Doorway);
+                continue;
+            }
             if opens[0] {
                 rib(0, inset, Weight::Doorway);
             }
             if opens[1] {
                 rib(len, -inset, Weight::Doorway);
             }
-            // Every second edge, counted from an open end, and no nearer
+            // Every `rib_every`th edge, counted from an open end, no nearer
             // than two cells to the other end's frame.
             let from_end = !opens[0] && opens[1];
             for i in 1..len {
                 let (near, far) = if from_end { (len - i, i) } else { (i, len - i) };
                 let far_frame = if from_end { opens[0] } else { opens[1] };
-                if near % 2 == 0 && far >= if far_frame { 2 } else { 1 } {
+                if near % style.rib_every == 0 && far >= if far_frame { 2 } else { 1 } {
                     rib(i, 0.0, Weight::Corridor);
                 }
             }
@@ -1392,7 +1541,7 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
         }
         n
     };
-    let mut faces: Vec<(bool, f32, GridPos, Facing)> = map
+    let mut faces: Vec<(bool, i32, f32, GridPos, Facing)> = map
         .positions()
         .filter(|&p| open(p))
         .flat_map(|p| Facing::ALL.into_iter().map(move |dir| (p, dir)))
@@ -1404,8 +1553,21 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
                 && !rig.iter().any(|f| f.cell == p)
         })
         .map(|(p, dir)| {
+            // Where a stage has shrines, the walls that end the longest
+            // views take them first.
+            let long = if style.shrine.is_some() {
+                let (mut at, mut n) = (p, 1);
+                while n < SHRINE_VIEW && map.is_walkable(at + dir.back()) {
+                    at = at + dir.back();
+                    n += 1;
+                }
+                n
+            } else {
+                0
+            };
             (
                 view(p, dir) >= RECESS_VIEW,
+                long,
                 roll(seed, p, SALT_RECESS + dir as u64),
                 p,
                 dir,
@@ -1414,11 +1576,17 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
         .collect();
     faces.sort_by(|a, b| {
         b.0.cmp(&a.0)
-            .then(a.1.total_cmp(&b.1))
-            .then((a.2.y, a.2.x, a.3 as u8).cmp(&(b.2.y, b.2.x, b.3 as u8)))
+            .then(b.1.cmp(&a.1))
+            .then(a.2.total_cmp(&b.2))
+            .then((a.3.y, a.3.x, a.4 as u8).cmp(&(b.3.y, b.3.x, b.4 as u8)))
     });
-    let [half, sill, head, depth] = style.recess_size;
-    for (seen, _, cell, dir) in faces {
+    for (seen, _, _, cell, dir) in faces {
+        let shrine = seen && style.shrine.is_some();
+        let [half, sill, head, depth] = if shrine {
+            style.shrine.unwrap_or(style.recess_size)
+        } else {
+            style.recess_size
+        };
         if bays.recesses.len() >= style.recesses.min(MAX_RECESSES) {
             break;
         }
@@ -1448,6 +1616,7 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
             sill,
             head,
             depth,
+            shrine,
         });
     }
 
@@ -1606,6 +1775,7 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
             sill: PANEL_SILL,
             head: PANEL_HEAD,
             depth: PANEL_DEPTH,
+            shrine: false,
         })
         .collect();
     // Damp patches, where the stage is wet: never under a fixture standing
@@ -2515,6 +2685,27 @@ const FLAME_ALONG: f32 = 0.55;
 const FLAME_CUTS: [f32; 8] = [0.03, 0.07, 0.12, 0.18, 0.25, 0.34, 0.46, 0.62];
 /// The most light a vertex is baked with.
 const FLAME_MOST: f32 = 12.0;
+/// A wall torch's share of a brazier's baked heat (`Style::fires`).
+const FIRE_TORCH: f32 = 1.0;
+/// The heat the stubs in an offering niche bake round its mouth, where a
+/// place bakes its fires (`Style::fires`).
+const OFFERING_HEAT: f32 = 1.8;
+/// ...and round a shrine's, more of them burning; its pool on the flags
+/// before it is this share of a brazier's (`Style::pool`).
+const SHRINE_HEAT: f32 = 9.0;
+const SHRINE_POOL: f32 = 0.8;
+/// A brazier's pool on the flags (`Style::pool`): this much light at its
+/// heart, half of it this far off, and none past `POOL_REACH` (in cells).
+const TOMBS_POOL: f32 = 3.0;
+const POOL_HALF: f32 = 1.0;
+const POOL_REACH: f32 = 2.6;
+
+/// A brazier's pool `d` from it, as a share of its heart's light
+/// (`Style::pool`): half of it `POOL_HALF` off, nothing past `POOL_REACH`.
+fn pool_at(d: f32) -> f32 {
+    let k = POOL_HALF * POOL_HALF;
+    k / (d * d + k) * (1.0 - smoothstep(POOL_REACH * 0.5, POOL_REACH, d))
+}
 
 /// How wide the coffer over a cell is, by what hangs in it (none: no
 /// coffer, and no width).
@@ -2559,6 +2750,9 @@ pub(crate) struct Shade<'a> {
     /// flame, and the candles in the arcades' niches; each with its share
     /// of `FLAME_HEAT`.
     flames: Vec<(Vec3, f32)>,
+    /// Where its braziers stand, for their pools on the flags
+    /// (`Style::pool`), and its shrines, each with its share of a pool.
+    pools: Vec<(Vec3, f32)>,
     /// The walls a window is set into (a stage that `integrates`: its
     /// glass lies back in a reveal; elsewhere it is laid on the wall).
     windows: Vec<(GridPos, Facing)>,
@@ -2907,10 +3101,14 @@ impl<'a> Shade<'a> {
             })
             .collect();
         let flames = if style.flame_bake > 0.0 {
-            let rig_flames = rig
-                .iter()
-                .filter(|f| f.kind == Kind::Candelabrum)
-                .map(|f| (f.anchor(), 1.0));
+            let rig_flames = rig.iter().filter_map(|f| match f.kind {
+                Kind::Candelabrum => Some((f.anchor(), 1.0)),
+                Kind::Brazier if style.fires > 0.0 => Some((f.anchor(), style.fires)),
+                Kind::WallTorch if style.fires > 0.0 => {
+                    Some((f.anchor(), style.fires * FIRE_TORCH))
+                }
+                _ => None,
+            });
             let votives = bays.votives.iter().map(|&(cell, dir)| {
                 (
                     rig::wicks(cell, dir)[1] + Vec3::Y * rig::at::FLAME_BASE,
@@ -2921,7 +3119,23 @@ impl<'a> Shade<'a> {
                 .niche_flames
                 .iter()
                 .map(|&foot| (foot + Vec3::Y * 0.03, NICHE_HEAT));
-            rig_flames.chain(votives).chain(niches).collect()
+            // Where a place bakes its fires, the stubs burning in an
+            // offering niche light the wall round its mouth and the flags
+            // under it too: a small lit place, never a lit hole alone.
+            let offerings = bays
+                .recesses
+                .iter()
+                .filter(|_| style.fires > 0.0)
+                .filter_map(|r| {
+                    let heat = if r.shrine { SHRINE_HEAT } else { OFFERING_HEAT };
+                    r.stubs().first().map(|&(foot, tall)| (foot, tall, heat))
+                })
+                .map(|(foot, tall, heat)| (foot + Vec3::Y * (tall + 0.03), heat));
+            rig_flames
+                .chain(votives)
+                .chain(niches)
+                .chain(offerings)
+                .collect()
         } else {
             Vec::new()
         };
@@ -2929,6 +3143,17 @@ impl<'a> Shade<'a> {
             .iter()
             .filter(|f| f.kind == Kind::MoonGrate && style.grate_spill > 0.0)
             .map(|f| f.cell)
+            .collect();
+        let pools = rig
+            .iter()
+            .filter(|f| f.kind == Kind::Brazier && style.pool > 0.0)
+            .map(|f| (f.anchor().with_y(0.0), 1.0))
+            .chain(
+                bays.recesses
+                    .iter()
+                    .filter(|r| r.shrine && style.pool > 0.0)
+                    .map(|r| (r.shelf().with_y(0.0), SHRINE_POOL)),
+            )
             .collect();
         let windows = rig
             .iter()
@@ -2949,6 +3174,7 @@ impl<'a> Shade<'a> {
             lancets,
             grates,
             flames,
+            pools,
             windows,
             stepped: bays.theme.is_some_and(integrates),
         })
@@ -3064,6 +3290,16 @@ impl<'a> Shade<'a> {
             })
             .sum();
         (lit * self.style.flame_bake).min(FLAME_MOST)
+    }
+
+    /// The light a brazier's pool lays on the flags at `q`
+    /// (`Style::pool`): the brazier's own cell brightest, falling to half
+    /// a cell on and to nothing by `POOL_REACH`.
+    fn pool_light(&self, q: Vec3) -> f32 {
+        self.pools
+            .iter()
+            .map(|&(at, share)| pool_at((q.with_y(0.0) - at).length()) * self.style.pool * share)
+            .sum()
     }
 
     /// Where to cut a surface so the flames' light on it has a shape: either
@@ -3319,7 +3555,7 @@ impl<'a> Shade<'a> {
     /// flames on the walls bake into it.
     pub(crate) fn floor_color(&self, p: GridPos, q: Vec3) -> [f32; 4] {
         self.floor_light(p, q)
-            .extend(1.0 + self.flame_light(q, Vec3::Y))
+            .extend(1.0 + (self.flame_light(q, Vec3::Y) + self.pool_light(q)).min(FLAME_MOST))
             .to_array()
     }
     /// The floor of cell `p`, cut into a grid, into `dry`; the parts of it
@@ -4875,11 +5111,12 @@ mod tests {
     }
 
     #[test]
-    fn only_the_haunted_halls_bake_their_flames_into_the_stone() {
+    fn only_the_haunted_halls_and_the_tombs_bake_their_flames_into_the_stone() {
         // Every vertex of every other stage's floor, ceiling and walls has
-        // an alpha of 1 (no light baked in); in the haunted halls the stone
-        // and the flags right by a flame are baked hot, and those far from
-        // any are not.
+        // an alpha of 1 (no light baked in); in the haunted halls (their
+        // candles) and the tombs (their braziers, torches and the stubs in
+        // their offering niches) the stone and the flags right by a flame
+        // are baked hot, and those far from any are not.
         for case in cases() {
             let map = &case.floor.map;
             let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
@@ -4898,9 +5135,18 @@ mod tests {
             all.colors.extend(&wet.colors);
             all.colors.extend(&coffers.colors);
             let baked = all.colors.iter().filter(|c| c[3] > 1.0).count();
-            if case.theme != Theme::Haunted {
+            if !matches!(case.theme, Theme::Haunted | Theme::Tombs) {
                 assert_eq!(baked, 0, "{}", case.name());
                 continue;
+            }
+            if case.theme == Theme::Tombs {
+                // Every brazier and torch of its rig is among its flames.
+                let fires = case
+                    .rig
+                    .iter()
+                    .filter(|f| matches!(f.kind, Kind::Brazier | Kind::WallTorch))
+                    .count();
+                assert!(shade.flames.len() >= fires, "{}", case.name());
             }
             if shade.flames.is_empty() {
                 continue;
@@ -4951,10 +5197,10 @@ mod tests {
         // Their ground's painting spans two cells each way and is laid by
         // its place on the floor: a floor's UVs are its place (its material
         // shows a cell's worth of the painting per unit), and a step shows
-        // as much of it as a cell of floor does. The crypt's paintings are
-        // two cells each, stepped through from cell to cell, its steps
-        // showing all of its flags' painting; every other stage's are a
-        // cell's.
+        // as much of it as a cell of floor does. The crypt's and the tombs'
+        // paintings are two cells each, stepped through from cell to cell,
+        // their steps showing all of their flags' painting; every other
+        // stage's are a cell's.
         for theme in Theme::ALL {
             let p = paintings(theme);
             let want = match theme {
@@ -4963,7 +5209,7 @@ mod tests {
                     by_place: true,
                     ..Paintings::CELL
                 },
-                Theme::Crypt => Paintings {
+                Theme::Crypt | Theme::Tombs => Paintings {
                     wall: 2,
                     ground: 2,
                     ceiling: 2,
@@ -5094,6 +5340,20 @@ mod tests {
                     views += 1;
                     assert_eq!(r.glow != Glow::None, style.glow.0 > 0.0, "{}", case.name());
                 }
+                // A shrine ends a long view, where the stage has shrines,
+                // and is of their size; every other recess is a niche.
+                assert_eq!(
+                    r.shrine,
+                    seen && style.shrine.is_some(),
+                    "{}: {r:?}",
+                    case.name()
+                );
+                let size = if r.shrine {
+                    style.shrine.unwrap()
+                } else {
+                    style.recess_size
+                };
+                assert_eq!([r.half, r.sill, r.head, r.depth], size, "{}", case.name());
                 total += 1;
             }
         }
@@ -5276,6 +5536,66 @@ mod tests {
     }
 
     #[test]
+    fn the_tombs_niches_are_cut_on_their_walls_courses() {
+        // The tombs' wall (tools/make_tombs_stage.py) is laid in courses:
+        // its bed joints are whole rows darker than any course's face, at
+        // the cornice's soffit (0.86) and the skirting's top (0.085), and
+        // between them at an offering niche's head and sill, so a niche is
+        // cut from the courses, never across a block. A row covers the
+        // heights from its foot to its head; a bed's foot is where an
+        // opening's edge lies.
+        let kit = &crate::stage_kits::KITS[Theme::Tombs as usize];
+        let image = crate::textures::embedded(kit.textures[0]);
+        let (w, h) = (image.width() as usize, image.height() as usize);
+        let data = image.data.expect("decoded image has data");
+        let row: Vec<f32> = (0..h)
+            .map(|y| {
+                (0..w)
+                    .map(|x| {
+                        let p = &data[(y * w + x) * 4..];
+                        0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32
+                    })
+                    .sum::<f32>()
+                    / w as f32
+            })
+            .collect();
+        let mut sorted = row.clone();
+        sorted.sort_by(f32::total_cmp);
+        let median = sorted[h / 2];
+        // A bed joint and the shaded foot of the course over it, where
+        // that is as dark, are one bed: its lowest row.
+        let beds: Vec<usize> = (0..h)
+            .filter(|&y| row[y] < 0.6 * median && !(y + 1 < h && row[y + 1] < 0.6 * median))
+            .collect();
+        let foot = |y: usize| 1.0 - (y + 1) as f32 / h as f32;
+        let bed_at = |height: f32| {
+            beds.iter()
+                .any(|&y| (foot(y) - height).abs() < 0.5 / h as f32)
+        };
+        let covers = |height: f32| {
+            beds.iter()
+                .any(|&y| (foot(y)..=foot(y) + 1.0 / h as f32).contains(&height))
+        };
+        assert!(covers(0.86) && covers(0.085), "beds at {beds:?}");
+        let [_, sill, head, _] = style(Theme::Tombs).recess_size;
+        assert!(
+            bed_at(sill) && bed_at(head),
+            "{sill}, {head}: beds at {beds:?}"
+        );
+        // So are its shrines'.
+        let [_, sill, head, _] = style(Theme::Tombs).shrine.expect("the tombs have shrines");
+        assert!(
+            bed_at(sill) && bed_at(head),
+            "{sill}, {head}: beds at {beds:?}"
+        );
+        // Between the cornice and the skirting, the carved band and four
+        // courses you can count, and no more: nothing else there is as
+        // dark as a joint, row on row.
+        let shown = |y: &&usize| (0.07..=0.87).contains(&foot(**y));
+        assert_eq!(beds.iter().filter(shown).count(), 6, "{beds:?}");
+    }
+
+    #[test]
     fn candle_stubs_stand_inside_their_recesses() {
         // A recess lit by candle stubs holds a few, each standing on its
         // sill, inside its opening and clear of its jambs and its back,
@@ -5285,7 +5605,9 @@ mod tests {
             for r in &case.bays.recesses {
                 let stubs = r.stubs();
                 assert_eq!(stubs.is_empty(), r.glow != Glow::Candle, "{}", case.name());
-                assert!(r.glow != Glow::Candle || case.theme == Theme::Crypt);
+                assert!(
+                    r.glow != Glow::Candle || matches!(case.theme, Theme::Crypt | Theme::Tombs)
+                );
                 let (f, right) = (grid_dir(r.dir), grid_dir(r.dir.right()));
                 let face = cell_center(r.cell) + f * 0.5;
                 for (foot, tall) in stubs {
@@ -5418,6 +5740,131 @@ mod tests {
                 .unwrap()
         };
         assert!(light_at(6.0) < light_at(5.5) * 0.8, "under the rib");
+    }
+
+    #[test]
+    fn a_tombs_doorway_through_a_wall_is_framed_once_and_its_ribs_stand_apart() {
+        // In the tombs a passage of a cell or two between two rooms takes
+        // one frame through the wall's depth, never two a cell apart (but
+        // where a fixture hangs in it), and
+        // down a longer passage its ribs stand three cells apart. Every
+        // other place still frames both ends of such a passage.
+        let (mut once, mut twice) = (0, 0);
+        for case in cases() {
+            let tombs = case.theme == Theme::Tombs;
+            let ribs = &case.bays.ribs;
+            for (i, a) in ribs.iter().enumerate() {
+                for b in &ribs[i + 1..] {
+                    if a.across != b.across || a.span != 1 || b.span != 1 {
+                        continue;
+                    }
+                    // Parallel, on one line down a passage, this far apart.
+                    let d = a.from - b.from;
+                    let (along, aside) = if a.across == Facing::East {
+                        (d.z.abs(), d.x.abs())
+                    } else {
+                        (d.x.abs(), d.z.abs())
+                    };
+                    if aside > 1e-3 {
+                        continue;
+                    }
+                    let doors = a.weight == Weight::Doorway && b.weight == Weight::Doorway;
+                    if doors && along < 1.0 {
+                        if tombs {
+                            // Only where a fixture hangs in the passage
+                            // between them.
+                            let mid = (a.from + b.from) * 0.5;
+                            assert!(
+                                case.rig.iter().any(|f| {
+                                    let c = cell_center(f.cell) - mid;
+                                    c.x.abs() < 0.6 && c.z.abs() < 0.6
+                                }),
+                                "{}: {a:?} {b:?}",
+                                case.name()
+                            );
+                        } else {
+                            twice += 1;
+                        }
+                    }
+                    if tombs && a.weight == Weight::Corridor && b.weight == Weight::Corridor {
+                        assert!(along > 2.99, "{}: {a:?} {b:?}", case.name());
+                    }
+                }
+                if tombs && a.weight == Weight::Doorway {
+                    let f = a.from.x.fract().abs().max(a.from.z.fract().abs());
+                    if (f - 0.5).abs() < 1e-3 {
+                        once += 1;
+                    }
+                }
+            }
+        }
+        assert!(once > 0 && twice > 0, "{once} once, {twice} twice");
+    }
+
+    #[test]
+    fn a_tombs_corridor_alternates_deep_frames_and_plain_beams() {
+        // Down the tombs' corridors every other lintel is a plain beam on
+        // tall posts, the rest deep frames on corbels (a doorway's always
+        // deep), so a passage is no tunnel of one frame; both kinds keep
+        // clear of the lane.
+        let (mut plain, mut deep) = (0, 0);
+        for case in cases().filter(|c| c.theme == Theme::Tombs) {
+            let style = case.style();
+            for rib in case.bays.ribs.iter().filter(|r| r.span == 1) {
+                let pts = rib.profile(&style, case.seed);
+                let low = pts.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+                for p in &pts {
+                    if p.x.min(1.0 - p.x) > WALL_REACH + 1e-3 {
+                        assert!(p.y >= CLEAR_LANE - 1e-4, "{}: {p:?}", case.name());
+                    }
+                }
+                if low >= PLAIN_SPRING - 1e-4 {
+                    assert_eq!(rib.weight, Weight::Corridor, "{}", case.name());
+                    plain += 1;
+                } else if rib.weight == Weight::Corridor {
+                    deep += 1;
+                }
+            }
+        }
+        assert!(plain > 0 && deep > 0, "{plain} plain, {deep} deep");
+    }
+
+    #[test]
+    fn the_tombs_braziers_lay_pools_on_their_flags() {
+        // A brazier's cell is baked brightest, a cell on less, two cells on
+        // less again, and the flags past its reach not at all: lit
+        // stepping stones with dark between. A shrine lays a smaller pool
+        // before it. No other stage lays pools.
+        let mut seen = 0;
+        for case in cases() {
+            let map = &case.floor.map;
+            let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
+            if case.theme != Theme::Tombs {
+                assert!(shade.pools.is_empty(), "{}", case.name());
+                continue;
+            }
+            for f in case.rig.iter().filter(|f| f.kind == Kind::Brazier) {
+                let at = f.anchor().with_y(0.0);
+                let near = shade.pool_light(at);
+                assert!(near >= 1.0, "{}: {near}", case.name());
+                assert!(
+                    near > shade.pool_light(at + Vec3::X * 3.0),
+                    "{}",
+                    case.name()
+                );
+                seen += 1;
+            }
+            for r in case.bays.recesses.iter().filter(|r| r.shrine) {
+                assert!(shade.pool_light(r.shelf().with_y(0.0) - grid_dir(r.dir) * 0.6) > 0.0);
+            }
+        }
+        assert!(seen > 0);
+        // One brazier's pool steps down a cell at a time and is gone past
+        // its reach.
+        let rings: Vec<f32> = (0..4).map(|k| pool_at(k as f32)).collect();
+        assert!(rings.windows(2).all(|w| w[0] > w[1]), "{rings:?}");
+        assert!(rings[2] > 0.0 && rings[1] < 0.6, "{rings:?}");
+        assert_eq!(pool_at(POOL_REACH + 0.01), 0.0);
     }
 
     #[test]

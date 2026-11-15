@@ -113,10 +113,13 @@ impl Air {
                 twinkle: 2.0,
                 wisps: false,
             },
+            // Gilded dust: a few dull gold specks turning slowly, never
+            // bright enough to read as a white pixel on the dark.
             (_, Some(Theme::Tombs)) => Air {
-                count: 48,
-                color: [1.3, 1.0, 0.45],
-                twinkle: 3.0,
+                count: 22,
+                color: [0.75, 0.52, 0.24],
+                opacity: 0.6,
+                twinkle: 0.8,
                 ..dust
             },
             (_, Some(Theme::Catacombs)) => Air {
