@@ -27,7 +27,9 @@ crates/zrpg/assets/stages/desert-life-sanctuary/:
                                niche, `depth.rs`), and a last course behind
                                the skirting; blocks half a metre and more
                                long, their end joints broken course on
-                               course
+                               course; the shallow course is a carved band
+                               (`frieze`), a register of signs between two
+                               ruled lines, running on round every room
     ground.png     256 x 256   terracotta flags on a grid of a quarter
                                metre, two metres square: squares and
                                oblongs of one to three units, each its own
@@ -41,8 +43,9 @@ crates/zrpg/assets/stages/desert-life-sanctuary/:
                                crypt's mason's `dressed`): its course under
                                V 0.5 (`MEMBER_BAND`) is what a member shows
     detail.png     128 x 128   a cell of the wall with a carved panel set
-                               into its courses (`PANEL`): a
-                               slab of the same stone with a raised border
+                               into its two great courses, under the band
+                               (`PANEL`): a slab of the same stone with a
+                               raised border
                                edged in worn gilt, a sun disc in its head
                                and under it registers of glyphs worn past
                                reading
@@ -130,8 +133,8 @@ MEMBER_BAND = kits.OWN_BAND["desert-life-sanctuary"]
 assert MEMBER_BAND == mason.MEMBER_BAND, "the mason's dressed stone puts its member course there"
 # The carved panel in a cell of wall (`detail.png`): the columns of its
 # joints either side, the rows of the bed joints over and under it (it
-# fills the courses between the cornice and the skirting).
-PANEL = (27, CORNICE_ROW, 100, SKIRT_ROW)
+# fills the two great courses; the carved band runs on over it).
+PANEL = (27, sum(COURSES[:2]) - 1, 100, SKIRT_ROW)
 PANEL_TONE = 7
 PANEL_BORDER = 6
 
@@ -152,7 +155,55 @@ def wall_sheet() -> mason.Sheet:
     mason.courses(s, COURSES, 44, 92, WALL_VALUES, foot=0.7, crack=0.18, chip=0.5, pits=3)
     # A few runs of grime from joints (soot and old seepage), faint.
     mason.damp(s, 5, 22)
+    frieze(s)
     return s
+
+
+def frieze(s: mason.Sheet) -> None:
+    """The shallow course under the cornice is a carved band (`COURSES[1]`):
+    between two ruled lines, a register of signs cut a tone or two into its
+    blocks, short uprights, bars, hooks and open boxes, worn away here and
+    there, never across a joint. It runs on round the room at eye level,
+    the same band on every wall."""
+    rng = s.rng
+    top = COURSES[0]
+    rows = COURSES[1]
+    field = s.t.copy()
+    cut = np.zeros_like(s.joint)
+    faint = np.zeros_like(s.joint)
+    # The ruled lines: three texels in from the course's arris and foot.
+    for y in (top + 3, top + rows - 5):
+        for x in range(s.w):
+            if rng.random() < 0.9:
+                faint[y, x] = True
+    # The signs between them.
+    y0, tall = top + 6, rows - 12
+    x = int(rng.integers(0, 4))
+    while x < s.w - 4:
+        wide = int(rng.choice([2, 3, 3, 4]))
+        roll = rng.random()
+        if roll < 0.8:
+            target = cut if roll < 0.55 else faint
+            shape = int(rng.integers(0, 5))
+            h = tall if shape != 4 else tall - 3
+            for dy in range(h):
+                for dx in range(wide):
+                    edge = dy in (0, h - 1) or dx in (0, wide - 1)
+                    on = (
+                        (shape == 0 and dx == wide // 2)
+                        or (shape == 1 and (dx == 0 or dy == h - 1))
+                        or (shape == 2 and edge)
+                        or (shape == 3 and (dy == h // 2 or dx == 0))
+                        or (shape == 4 and (dy == 0 or dx == wide - 1))
+                    )
+                    if on:
+                        target[y0 + dy, x + dx] = True
+        x += wide + int(rng.choice([2, 2, 3]))
+    cut &= ~s.joint
+    faint &= ~s.joint & ~cut
+    mason.incise(s, cut, field, 2)
+    for y, x_ in zip(*np.nonzero(faint)):
+        s.put(x_, y, field[y, x_] - 1)
 
 
 def ground() -> np.ndarray:
@@ -200,7 +251,7 @@ def ceiling() -> np.ndarray:
 
 
 def panel(wall_s: mason.Sheet) -> np.ndarray:
-    """A cell of wall with a carved slab set into its visible courses
+    """A cell of wall with a carved slab set into its two great courses
     (`detail.png`): the wall's first metre, so its courses run on from the
     faces either side, those courses relaid about one slab that fills
     them, joint for joint (`PANEL`). The slab has a raised border edged in
@@ -217,7 +268,7 @@ def panel(wall_s: mason.Sheet) -> np.ndarray:
     shares = np.array([p for _, p in WALL_VALUES])
     shares = shares / shares.sum()
     y = y0 + 1
-    for h in COURSES[1:4]:
+    for h in COURSES[2:4]:
         for a, b in ((0, x0), (x1, PX - 1)):
             mason.stone(s, a + 1, y, b - a, h, int(rng.choice(tones, p=shares)), foot=0.7)
         for yy in range(y, y + h):

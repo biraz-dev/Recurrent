@@ -770,7 +770,7 @@ pub fn motif(theme: Theme) -> Motif {
         Theme::Tombs => Motif {
             // Braziers: an open fire, orange but not red, so the stone it
             // lights goes to cream rather than to rust.
-            key: spec(Brazier, Color::srgb(1.0, 0.7, 0.4), 6200.0, 3.0, None),
+            key: spec(Brazier, Color::srgb(1.0, 0.7, 0.4), 7000.0, 3.4, None),
             // Gold torches: the tombs' torch colour.
             focal: torch(6500.0, 3.0),
             max_focal: MAX_FOCAL,
