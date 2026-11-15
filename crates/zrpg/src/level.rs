@@ -2179,9 +2179,19 @@ impl LevelGeometry {
                                 // A slab set into a stage's floor is lit as
                                 // the floor round it is, corner for corner.
                                 (Some(shade), Some(_)) => {
-                                    geo.add_inset(p, |q| shade.floor_color(p, q), d.inset_part, askew);
+                                    geo.add_inset(
+                                        p,
+                                        |q| shade.floor_color(p, q),
+                                        d.inset_part,
+                                        askew,
+                                    );
                                 }
-                                _ => geo.add_inset(p, |_| [light, light, light, 1.0], d.inset_part, askew),
+                                _ => geo.add_inset(
+                                    p,
+                                    |_| [light, light, light, 1.0],
+                                    d.inset_part,
+                                    askew,
+                                ),
                             }
                         }
                     }
