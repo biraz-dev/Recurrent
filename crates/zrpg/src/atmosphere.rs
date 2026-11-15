@@ -38,7 +38,9 @@
 //! then fog (an exponential-squared haze the colour of the sky) and
 //! tonemapping. Torch flames skip all of it, so they burn through. Low mist
 //! (`mist.rs`) is drawn with the same shader, lit like any surface, and
-//! fades out toward the eye.
+//! fades out toward the eye. Creatures are too (`enemies.rs`): the glow of
+//! their tells can follow their own picture, with a hot rim round their
+//! outline ([`DepthGrade::set_tell`]).
 //!
 //! Each [`Place`] has its own [`Look`].
 
@@ -458,9 +460,8 @@ impl Look {
         look.graded(base)
     }
 
-    /// For creatures and loot: the split tone at about a third of its
-    /// strength and colours as painted, so warm sprites stay warm against
-    /// cooled walls.
+    /// For creatures: the split tone at about a third of its strength and
+    /// colours as painted, so warm sprites stay warm against cooled walls.
     pub fn graded_actor(&self, base: StandardMaterial) -> GradedMaterial {
         let mut look = self.clone();
         look.grade.shade.w *= 0.35;
@@ -556,7 +557,10 @@ pub struct DepthGradeUniform {
     /// rows, as WebGL2 needs.
     key: Vec4,
     /// For low mist (`mist.rs`): it is gone nearer the eye than x and whole
-    /// from y on (y of 0: not mist, nothing fades). z and w are spare.
+    /// from y on (y of 0: not mist, nothing fades). For a creature's tells
+    /// (`enemies.rs`): z is how bright a hot rim runs round its outline
+    /// (0: none), w how far its emission follows its own picture (0: a flat
+    /// glow, as everywhere else; 1: its darks stay dark).
     air: Vec4,
 }
 
@@ -587,6 +591,18 @@ impl DepthGrade {
 
     pub fn impact(&self) -> (f32, f32) {
         (self.grade.dream.z, self.grade.dream.w)
+    }
+
+    /// A creature's tells: a hot rim round its outline, `rim` bright (0:
+    /// none), and its emission following its own picture by `own` (0: a
+    /// flat glow; 1: lit parts flare, darks stay dark).
+    pub fn set_tell(&mut self, rim: f32, own: f32) {
+        self.grade.air.z = rim;
+        self.grade.air.w = own;
+    }
+
+    pub fn tell(&self) -> (f32, f32) {
+        (self.grade.air.z, self.grade.air.w)
     }
 
     /// Fade the surface out toward the eye: gone nearer than `from`, whole

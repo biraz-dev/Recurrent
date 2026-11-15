@@ -6,7 +6,9 @@
 // - desaturation: colours drain toward a tinted grey with distance;
 // - darkness: brightness falls away with distance (on top of light falloff).
 // Bright pixels resist both, so a lit room down a corridor keeps its colour.
-// Low mist (blended) also fades out toward the eye.
+// Low mist (blended) also fades out toward the eye. A creature's tells (a
+// wind-up, a wound, a stagger) glow in its own picture, lights flaring and
+// darks staying dark, and a wind-up runs a hot rim round its outline.
 //
 // Mirrors bevy_pbr's own `pbr.wgsl` fragment entry point; see
 // `atmosphere.rs` for the parameters.
@@ -15,6 +17,7 @@
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::alpha_discard,
     mesh_view_bindings::view,
+    pbr_bindings,
 }
 
 #ifdef PREPASS_PIPELINE
@@ -48,7 +51,9 @@ struct DepthGrade {
     shade: vec4<f32>,
     key: vec4<f32>,
     // Low mist: gone nearer the eye than x, whole from y on (y = 0: not
-    // mist). z and w are spare.
+    // mist). A creature's tells: z how bright the rim round its outline is
+    // (0 = none), w how far its emission follows its own picture (0 = a flat
+    // glow, 1 = darks stay dark).
     air: vec4<f32>,
 }
 
@@ -64,7 +69,10 @@ fn impact(uv: vec2<f32>, force: f32, age: f32) -> vec3<f32> {
     let r = length(d);
     let radius = age * 1.8;
     let ring = exp(-pow((r - radius) / 0.07, 2.0));
-    let push = d / max(r, 0.001) * ring * force * 0.04;
+    var push = d / max(r, 0.001) * ring * force * 0.04;
+    // Out to the sides and down, never up: a blow does not lift the top of
+    // a head toward the ceiling (`enemies.rs` fits creatures under it).
+    push.y = max(push.y, 0.0);
     let shudder = sin(uv.y * 48.0 + age * 95.0) * force * 0.012;
     // Stay inside this frame of the sheet.
     let bent = clamp(uv - push + vec2<f32>(shudder, 0.0), vec2<f32>(0.004), vec2<f32>(0.996));
@@ -72,7 +80,54 @@ fn impact(uv: vec2<f32>, force: f32, age: f32) -> vec3<f32> {
     return vec3<f32>(bent, ring * force * smoothstep(0.03, 0.15, radius));
 }
 
+// A tell's emission on paint this light (linear) is as given; lighter
+// paint flares more (up to `OWN_MOST` times), darker less, down to nothing
+// on black.
+const OWN_MID: f32 = 0.3;
+const OWN_MOST: f32 = 2.5;
+// The rim round a winding creature's outline: its colour at full strength,
+// and how many of the picture's own pixels wide it is.
+const RIM_GLOW: vec3<f32> = vec3<f32>(1.5, 0.52, 0.07);
+const RIM_PX: f32 = 1.5;
+
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> grade: DepthGrade;
+
+#ifndef PREPASS_PIPELINE
+#ifndef BINDLESS
+// How opaque the picture is at `uv` (the quad's own), kept inside this
+// frame of a sheet.
+fn paint_at(uv: vec2<f32>) -> f32 {
+    let at = clamp(uv, vec2<f32>(0.004), vec2<f32>(0.996));
+    return textureSampleLevel(
+        pbr_bindings::base_color_texture,
+        pbr_bindings::base_color_sampler,
+        (pbr_bindings::material.uv_transform * vec3<f32>(at, 1.0)).xy,
+        0.0,
+    ).a;
+}
+#endif
+
+// Whether `uv` is on the rim of the picture's paint: clear within `RIM_PX`
+// of its pixels on any side, or within a pixel of the screen (`screen` is
+// how far `uv` moves across one), so the rim holds together far off.
+fn on_rim(uv: vec2<f32>, screen: vec2<f32>) -> f32 {
+#ifdef BINDLESS
+    return 0.0;
+#else
+    let to_sheet = pbr_bindings::material.uv_transform;
+    let frame = vec2<f32>(length(to_sheet[0].xy), length(to_sheet[1].xy));
+    let size = vec2<f32>(textureDimensions(pbr_bindings::base_color_texture));
+    let reach = max(RIM_PX / max(size * frame, vec2<f32>(1.0)), screen);
+    let across = vec2<f32>(reach.x, 0.0);
+    let up = vec2<f32>(0.0, reach.y);
+    let least = min(
+        min(paint_at(uv + across), paint_at(uv - across)),
+        min(paint_at(uv + up), paint_at(uv - up)),
+    );
+    return 1.0 - step(0.5, least);
+#endif
+}
+#endif
 
 @fragment
 fn fragment(
@@ -83,6 +138,9 @@ fn fragment(
     var bent_in = in;
     var impact_glow = 0.0;
 #ifdef VERTEX_UVS_A
+    // How far the quad's UVs move across one pixel of the screen (asked
+    // before any pixel is discarded).
+    let screen = fwidth(in.uv);
     if (grade.dream.z > 0.0) {
         let hit = impact(in.uv, grade.dream.z, grade.dream.w);
         bent_in.uv = hit.xy;
@@ -99,6 +157,21 @@ fn fragment(
         pbr_input.material.base_color.a,
     );
 #ifndef PREPASS_PIPELINE
+    // A creature's tells glow in its own picture: the light they add takes
+    // the paint's colour and value, so highlights flare, mid-tones warm and
+    // outlines stay dark.
+    var rim_glow = 0.0;
+    if (grade.air.w > 0.0) {
+        pbr_input.material.emissive = vec4<f32>(
+            pbr_input.material.emissive.rgb * mix(vec3<f32>(1.0), min(albedo / OWN_MID, vec3<f32>(OWN_MOST)), grade.air.w),
+            pbr_input.material.emissive.a,
+        );
+    }
+#ifdef VERTEX_UVS_A
+    if (grade.air.z > 0.0) {
+        rim_glow = on_rim(bent_in.uv, screen) * grade.air.z;
+    }
+#endif
 #ifdef VERTEX_COLORS
     // Bevy adds emission after the light and never shades it by vertex
     // colour; without this a glowing floor would ignore its baked corner
@@ -151,8 +224,12 @@ fn fragment(
     let drained = mix(out.color.rgb, vec3<f32>(luma) * grade.tint.rgb, td * grade.params.z);
     out.color = vec4<f32>(drained * mix(1.0, grade.params.w, td), out.color.a);
     out.color = vec4<f32>(out.color.rgb + vec3<f32>(0.7, 0.85, 1.0) * 1.6 * dream_glow, out.color.a);
-    // The shockwave catches the light a little as it passes.
-    out.color = vec4<f32>(out.color.rgb + vec3<f32>(1.0, 0.9, 0.8) * 0.35 * impact_glow, out.color.a);
+    // The shockwave catches the light a little as it passes: on a creature,
+    // on its paint more than on its outlines.
+    let caught = mix(1.0, clamp(albedo_luma / OWN_MID, 0.25, 1.5), grade.air.w);
+    out.color = vec4<f32>(out.color.rgb + vec3<f32>(1.0, 0.9, 0.8) * 0.35 * impact_glow * caught, out.color.a);
+    // The rim of a wind-up burns over everything.
+    out.color = vec4<f32>(out.color.rgb + RIM_GLOW * rim_glow, out.color.a);
     // Mist lies ahead of you, never around you.
     if (grade.air.y > 0.0) {
         out.color = vec4<f32>(out.color.rgb, out.color.a * smoothstep(grade.air.x, grade.air.y, d));
