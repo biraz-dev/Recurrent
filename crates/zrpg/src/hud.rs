@@ -1023,9 +1023,7 @@ fn update_transition(
         }
     }
     // The place's name, come into it through an arch.
-    let name = fade
-        .announce
-        .and_then(|t| banner_text(&run.floor).map(|n| (n, t)));
+    let name = banner_text(&run.floor).zip(fade.announce);
     let alpha = name.map_or(0.0, |(_, t)| banner_alpha(t));
     for (mut text, mut color, mut shade) in &mut banner {
         let label = name.map_or("", |(n, _)| n);

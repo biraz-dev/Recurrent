@@ -27,7 +27,7 @@ use zrpg_core::{Facing, GridPos};
 
 use crate::atmosphere::{GradedMaterial, Look, untonemapped};
 use crate::kit_level::{self, MeshData};
-use crate::level::{self, cell_center, grid_dir};
+use crate::level::{cell_center, grid_dir};
 use crate::textures;
 use crate::view::PlayerCamera;
 
@@ -118,12 +118,9 @@ pub fn surface(p: GridPos) -> f32 {
 }
 
 /// The kit's floor and bridge slabs stand a few millimetres apart; looking
-/// straight down a seam, you would see the sky through it. This fill, below
-/// the deepest slab, shows instead, dark in the slabs' shadow. It lies
-/// below the way down's lowest step too: just under the slabs, it cut
-/// across the tunnel the flight goes on down in, a lit floor where the
-/// steps should go on into the dark.
-pub(crate) const FILL_DEPTH: f32 = level::UNDERGROUND_BOTTOM - 0.2 * SCALE;
+/// straight down a seam, you would see the sky through it. This fill, well
+/// below the deepest slab, shows instead, dark in the slabs' shadow.
+pub(crate) const FILL_DEPTH: f32 = -0.9;
 
 #[derive(Resource)]
 pub struct RuinsAssets {
@@ -132,6 +129,19 @@ pub struct RuinsAssets {
     foliage: Vec<(Handle<Mesh>, Handle<GradedMaterial>)>,
     sky: (Handle<Mesh>, Handle<StandardMaterial>),
     water: Handle<GradedMaterial>,
+    /// The sandstone and the paving, for the way on's gate and its slab.
+    sandstone: Handle<GradedMaterial>,
+    paving: Handle<GradedMaterial>,
+}
+
+impl RuinsAssets {
+    pub(crate) fn sandstone(&self) -> Handle<GradedMaterial> {
+        self.sandstone.clone()
+    }
+
+    pub(crate) fn paving(&self) -> Handle<GradedMaterial> {
+        self.paving.clone()
+    }
 }
 
 /// Marks the sky dome, which travels with the camera.
@@ -174,6 +184,7 @@ pub fn load(
         material(MOSSY, 0.95),
     ];
     let water = mats[WATER_MESH].clone();
+    let (sandstone, paving) = (mats[0].clone(), mats[1].clone());
     // Mips that keep the leaves' coverage: no sparkle at a slant or far off.
     let mut cutout = |png: &[u8]| {
         materials.add(look.graded(StandardMaterial {
@@ -210,6 +221,8 @@ pub fn load(
         ],
         sky: (meshes.add(sky_dome(&look)), sky),
         water,
+        sandstone,
+        paving,
         meshes: merged
             .into_iter()
             .zip(mats)

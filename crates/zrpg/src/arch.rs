@@ -191,6 +191,58 @@ pub fn field(w: Whereabouts) -> Color {
     }
 }
 
+/// Colour the way on's light (`rig::Kind::Arch`) in a planned rig: the
+/// colour of where it leads.
+pub fn light_the_way(rig: &mut [crate::rig::Fixture], light: LinearRgba) {
+    for f in rig.iter_mut().filter(|f| f.kind == crate::rig::Kind::Arch) {
+        f.light.color = Color::LinearRgba(light);
+    }
+}
+
+/// The afterglow of the place you came from, round the sealed arch you
+/// arrive through: it holds a beat, then cools in two steps to nothing.
+#[derive(Component)]
+pub struct Afterglow {
+    pub since: f32,
+    pub color: LinearRgba,
+    pub material: Handle<StandardMaterial>,
+}
+
+/// How strong the afterglow is `since` seconds after the area began to
+/// come into view: two thirds, a third, then gone, each for 0.4 s (after
+/// the field's hold).
+pub fn afterglow_strength(since: f32) -> f32 {
+    let t = since - HOLD_SECS;
+    if t < 0.4 {
+        2.0 / 3.0
+    } else if t < 0.8 {
+        1.0 / 3.0
+    } else {
+        0.0
+    }
+}
+
+fn afterglow(
+    time: Res<Time>,
+    mut glows: Query<(&mut Afterglow, &mut Visibility)>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    for (mut g, mut shown) in &mut glows {
+        g.since += time.delta_secs().min(FRAME_CLAMP);
+        let k = afterglow_strength(g.since);
+        if k <= 0.0 {
+            if *shown != Visibility::Hidden {
+                *shown = Visibility::Hidden;
+            }
+            continue;
+        }
+        if let Some(mut m) = materials.get_mut(&g.material) {
+            let c = g.color;
+            m.base_color = Color::linear_rgb(c.red * k, c.green * k, c.blue * k);
+        }
+    }
+}
+
 /// A walk through an arch has begun (for the sound of it).
 #[derive(Message, Clone, Copy, Debug)]
 pub struct CrossingBegan {
@@ -213,7 +265,8 @@ pub struct ArchPlugin;
 impl Plugin for ArchPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ArchLeadsTo>()
-            .add_message::<CrossingBegan>();
+            .add_message::<CrossingBegan>()
+            .add_systems(Update, afterglow);
     }
 }
 
@@ -223,6 +276,7 @@ mod tests {
     use zrpg_core::{Dreams, GenParams};
 
     /// OkLab of a linear colour.
+    #[allow(clippy::excessive_precision)]
     fn oklab(c: Vec3) -> Vec3 {
         let l = 0.4122214708 * c.x + 0.5363325363 * c.y + 0.0514459929 * c.z;
         let m = 0.2119034982 * c.x + 0.6806995451 * c.y + 0.1073969566 * c.z;

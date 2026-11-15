@@ -1,0 +1,1377 @@
+//! The arches' geometry: every area's way on, and the sealed arch you
+//! arrive through, built from the place's own wall and members so that
+//! they join their walls as a mason would have built them.
+//!
+//! An arch is cut from its wall: the wall's face is holed by the frame's
+//! outer rectangle (`depth::Bays::hole`), and round the members the wall
+//! goes on as itself (the spandrels, flush with the face, coloured and
+//! mapped as the wall is, so no seam shows where the hole was cut). The
+//! members stand proud of the wall by the place's pilaster depth, in the
+//! place's own member surface and rib form (`depth::way_style`): jambs on
+//! plinths, a head of voussoirs springing from capitals with a keystone, a
+//! lintel slab, a timber post-and-beam with knee braces. Their feet, inner
+//! corners and undersides are baked dark; each block is a value step from
+//! its neighbours. Behind, a short passage of the place's own walls runs
+//! back into the rock along the opening's own outline, and ends on the
+//! glimpse of the next place (`glimpse.rs`), which closes it.
+//!
+//! The way on's light (`rig::Kind::Arch`) stands in the opening, so one
+//! light falls across frame, walls and floor alike.
+//!
+//! Units: a cell is 1 across, walls 1 tall. Every arch is described in its
+//! own plane: `u` across (right as you face it), `y` up, `d` into the rock
+//! from the wall's face (toward you is negative).
+
+use bevy::prelude::*;
+use zrpg_core::GridPos;
+
+use crate::depth::{Surface, WayForm, WayStyle};
+use crate::level::{QuadBuilder, WALL_HEIGHT, roll};
+
+/// Salts for the arches' rolls (the props' stop below 260).
+const SALT_WAY: u64 = 300;
+/// How deep the passage behind an arch runs into its rock, from the wall's
+/// face: its glimpse stands there, short of the rock cell's far edge.
+pub(crate) const PASSAGE: f32 = 0.85;
+/// The frame's top, just under the cornice (which starts at 0.86).
+pub(crate) const TOP: f32 = 0.85;
+/// How deep the sealed arch you arrive through is set back.
+pub(crate) const SEAL: f32 = 0.06;
+/// The sill across an opening: how deep and how high.
+const SILL_DEPTH: f32 = 0.12;
+const SILL_HEIGHT: f32 = 0.012;
+/// How the members are baked: a front a value step lighter than its sides,
+/// its foot and the inner corners darker, an underside darker still.
+const FRONT: [f32; 3] = [0.45, 0.75, 0.6];
+const RETURN: f32 = 0.55;
+const SOFFIT: f32 = 0.42;
+const PLINTH: f32 = 0.1;
+const PLINTH_PROUD: f32 = 0.01;
+const CAPITAL_TALL: f32 = 0.045;
+const CAPITAL_PROUD: f32 = 0.014;
+/// A block's value step from its neighbours.
+const STEPS: [f32; 3] = [0.94, 1.0, 1.06];
+/// The passage: lit at its mouth, falling into the dark toward the
+/// glimpse, its foot darker where it meets the floor.
+const PASSAGE_LIGHT: [f32; 2] = [0.55, 0.3];
+const PASSAGE_FOOT: f32 = 0.6;
+/// The seal behind an arrival arch, darker toward its foot.
+const SEAL_LIGHT: [f32; 2] = [0.3, 0.4];
+/// A grand arch (a stage's into a dream): its springing this much higher,
+/// pilasters this wide up to the ceiling, and a glow on their fronts and on
+/// the key block, at two fixed strengths.
+const GRAND_RISE: f32 = 0.12;
+const GRAND_PILASTER: f32 = 0.14;
+const GRAND_GLOW: [f32; 2] = [0.1, 0.2];
+
+/// The opening and its frame, in the arch's plane.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Opening {
+    /// Half the opening's width at the floor, and where the jambs end.
+    pub half: f32,
+    pub head_half: f32,
+    pub jamb_top: f32,
+    /// The jambs' outer edge, and the hole the frame needs in its wall
+    /// (wider where a lintel or beam overhangs them).
+    pub outer: f32,
+    pub hole: f32,
+    pub top: f32,
+    pub crown: f32,
+    /// The head, from left to right: each point of its underside, paired
+    /// with the point of its top (or back) above it.
+    pub head: Vec<(Vec2, Vec2)>,
+    /// Which piece of the head is its keystone, standing a little prouder.
+    pub keystone: Option<usize>,
+    /// How many head pieces make one block (voussoir, slab).
+    pub per_block: usize,
+    /// Timber: knee braces fill the opening's top corners.
+    pub braces: bool,
+    pub grand: bool,
+}
+
+impl Opening {
+    /// The opening's outline: up its left jamb, across under its head, down
+    /// its right jamb (the passage behind follows it, and the glimpse
+    /// closes it).
+    pub fn outline(&self) -> Vec<Vec2> {
+        let mut pts = vec![Vec2::new(-self.half, 0.0)];
+        if self.braces {
+            // Chamfered by the knee braces in its top corners.
+            let (h, t) = (self.half, self.jamb_top);
+            pts.extend([
+                Vec2::new(-h, 0.56),
+                Vec2::new(-h + 0.16, t),
+                Vec2::new(h - 0.16, t),
+                Vec2::new(h, 0.56),
+            ]);
+        } else {
+            // The underside of the head, where it spans the opening (a
+            // slab's ends rest on its jambs).
+            pts.extend(
+                self.head
+                    .iter()
+                    .map(|(i, _)| *i)
+                    .filter(|i| i.x.abs() <= self.head_half + 1e-4),
+            );
+        }
+        pts.push(Vec2::new(self.half, 0.0));
+        pts
+    }
+
+    /// The highest point of the opening.
+    pub fn height(&self) -> f32 {
+        self.outline().iter().map(|v| v.y).fold(0.0, f32::max)
+    }
+}
+
+/// An arch's opening and frame, for a place's way `style`: a stage's into
+/// a dream is `grand`. Rough and toothed heads are rolled for `cell`.
+pub(crate) fn opening(style: &WayStyle, grand: bool, seed: u64, cell: GridPos) -> Opening {
+    let k = |salt: u64| roll(seed, cell, SALT_WAY + salt) * 2.0 - 1.0;
+    let rise = if grand { GRAND_RISE } else { 0.0 };
+    let half = 0.3;
+    let w = 0.09;
+    let mut o = Opening {
+        half,
+        head_half: half,
+        jamb_top: 0.45 + rise,
+        outer: half + w,
+        hole: half + w,
+        top: TOP,
+        crown: 0.75 + rise,
+        head: Vec::new(),
+        keystone: None,
+        per_block: 1,
+        braces: false,
+        grand,
+    };
+    // A round head: `n` voussoirs on a circle about the springing, the
+    // underside of radius `r`, the top `w` beyond it.
+    let arc = |o: &mut Opening, n: usize, jitter: &dyn Fn(usize) -> f32| {
+        let (r, spring) = (o.half, o.jamb_top);
+        o.head = (0..=n)
+            .map(|i| {
+                let a = std::f32::consts::PI * (1.0 - i as f32 / n as f32);
+                let j = if i == 0 || i == n { 0.0 } else { jitter(i) };
+                let dir = Vec2::new(a.cos(), a.sin());
+                let inner = Vec2::new(0.0, spring) + dir * (r + j);
+                let outer = Vec2::new(0.0, spring) + dir * (r + w + j * 0.5);
+                (inner, outer)
+            })
+            .collect();
+        o.keystone = (n % 2 == 1).then_some(n / 2);
+    };
+    match style.form {
+        WayForm::Round => arc(&mut o, 9, &|_| 0.0),
+        WayForm::Rough => {
+            // Ragged: its head sags and lumps, never the same twice.
+            o.jamb_top = 0.42 + rise;
+            arc(&mut o, 7, &|i| 0.035 * k(i as u64));
+            for (inner, outer) in &mut o.head {
+                inner.y = o.jamb_top + (inner.y - o.jamb_top) * 0.75;
+                outer.y = o.jamb_top + (outer.y - o.jamb_top) * 0.8;
+            }
+            o.keystone = None;
+        }
+        WayForm::Pointed => {
+            // Two arcs, each centred 0.12 past the middle, meeting in a point.
+            let (r, c): (f32, f32) = (0.42, 0.12);
+            o.jamb_top = 0.40 + rise;
+            let spring = o.jamb_top;
+            let top = (r * r - c * c).sqrt();
+            // The left arc is centred right of the middle: from the
+            // springing (angle pi) to the apex over the middle.
+            let a_end = (-c / r).acos();
+            let n = 4;
+            let left_at = |i: usize| {
+                let t = i as f32 / n as f32;
+                let a = std::f32::consts::PI + (a_end - std::f32::consts::PI) * t;
+                let centre = Vec2::new(c, spring);
+                let d = Vec2::new(a.cos(), a.sin());
+                (centre + d * r, centre + d * (r + w))
+            };
+            // Short of the apex on each side: the keystone spans it.
+            let left: Vec<(Vec2, Vec2)> = (0..n).map(left_at).collect();
+            let right = left
+                .iter()
+                .rev()
+                .map(|(i, o)| (Vec2::new(-i.x, i.y), Vec2::new(-o.x, o.y)));
+            o.head = left.iter().copied().chain(right).collect();
+            o.crown = spring + top;
+            o.keystone = Some(n - 1);
+        }
+        WayForm::Jagged => {
+            // Basalt: a head of teeth, alternately long and short.
+            o.jamb_top = 0.56 + rise;
+            let n = 10;
+            o.head = (0..=n)
+                .map(|i| {
+                    let u = -half + 2.0 * half * i as f32 / n as f32;
+                    let y = if i == 0 || i == n {
+                        o.jamb_top
+                    } else if i % 2 == 0 {
+                        0.645 + rise
+                    } else {
+                        0.69 + rise + 0.015 * k(i as u64)
+                    };
+                    (Vec2::new(u, y), Vec2::new(u, (0.82 + rise).min(TOP)))
+                })
+                .collect();
+            // The end teeth sit on the jambs' tops.
+            let last = o.head.len() - 1;
+            o.head[0].1 = Vec2::new(-o.outer, o.jamb_top);
+            o.head[last].1 = Vec2::new(o.outer, o.jamb_top);
+            o.crown = 0.70 + rise;
+        }
+        WayForm::Lintel => {
+            // Battered jambs carry a slab that overhangs them.
+            o.head_half = 0.27;
+            o.jamb_top = 0.72 + rise.min(0.06);
+            let (y0, y1) = (o.jamb_top, (o.jamb_top + 0.13).min(TOP));
+            let over = o.outer + 0.04;
+            o.hole = over;
+            o.head = [-over, -o.head_half, o.head_half, over]
+                .iter()
+                .map(|&u| (Vec2::new(u, y0), Vec2::new(u, y1)))
+                .collect();
+            o.crown = y0;
+            o.per_block = 3;
+        }
+        WayForm::Timber => {
+            // Posts carry a beam; knee braces fill the corners.
+            o.outer = half + 0.12;
+            o.jamb_top = 0.74;
+            let over = o.outer + 0.03;
+            o.hole = over;
+            let (y0, y1) = (0.74, 0.84);
+            o.head = [-over, -half, half, over]
+                .iter()
+                .map(|&u| (Vec2::new(u, y0), Vec2::new(u, y1)))
+                .collect();
+            o.crown = y0;
+            o.per_block = 3;
+            o.braces = true;
+        }
+    }
+    if grand {
+        o.outer = o.half + GRAND_PILASTER;
+        o.hole = o.hole.max(o.outer);
+        o.top = WALL_HEIGHT;
+    }
+    o
+}
+
+/// Where an arch stands: the middle of its wall's face at the floor, the
+/// way into the wall, and the way to your right as you face it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Plane {
+    pub mid: Vec3,
+    pub f: Vec3,
+    pub r: Vec3,
+}
+
+impl Plane {
+    pub fn at(&self, u: f32, y: f32, d: f32) -> Vec3 {
+        self.mid + self.r * u + Vec3::Y * y + self.f * d
+    }
+}
+
+/// What an arch is built into.
+pub(crate) struct WayInto<'a> {
+    /// The wall's own surface: the spandrels, the passage's sides and
+    /// vault, an arrival arch's seal.
+    pub wall: &'a mut QuadBuilder,
+    /// The passage's floor.
+    pub floor: &'a mut QuadBuilder,
+    /// The place's member surface (None: the wall's own).
+    pub members: Option<&'a mut QuadBuilder>,
+    /// The sill across the opening.
+    pub sill: &'a mut QuadBuilder,
+    /// A grand arch's glows (unlit, added over the stone).
+    pub glows: &'a mut QuadBuilder,
+}
+
+/// How the arch's own parts take the light: the spandrels as the wall
+/// round them (`u` from 0 at the face's left end, `y` up; `du`: where the
+/// face lies along its painting), and how far along the wall's painting
+/// the face lies.
+pub(crate) struct WallLight<'a> {
+    pub color: &'a dyn Fn(f32, f32) -> [f32; 4],
+    pub du: f32,
+}
+
+/// The shade a member's vertex takes: its front's (from foot to top), its
+/// returns', under it; times its block's step.
+fn member_shade(y: f32, top: f32, part: f32) -> f32 {
+    let t = (y / top.max(1e-3)).clamp(0.0, 1.0);
+    let front = if t < 0.5 {
+        FRONT[0] + (FRONT[1] - FRONT[0]) * (t / 0.5)
+    } else {
+        FRONT[1] + (FRONT[2] - FRONT[1]) * ((t - 0.5) / 0.5)
+    };
+    front * part
+}
+
+/// Add a quad to `into`, wound to face `toward`.
+fn face(
+    into: &mut QuadBuilder,
+    corners: [Vec3; 4],
+    uvs: [[f32; 2]; 4],
+    colors: [[f32; 4]; 4],
+    toward: Vec3,
+) {
+    let n = (corners[1] - corners[0]).cross(corners[2] - corners[0]);
+    let i = if n.dot(toward) >= 0.0 {
+        [0, 1, 2, 3]
+    } else {
+        [1, 0, 3, 2]
+    };
+    into.quad_rgba(
+        i.map(|k| corners[k]),
+        i.map(|k| uvs[k]),
+        i.map(|k| colors[k]),
+    );
+}
+
+fn grey(s: f32) -> [f32; 4] {
+    [s, s, s, 1.0]
+}
+
+/// A member's texture coordinates: on the wall's own surface, the wall's
+/// planar mapping (so its courses run on across the joint); on a member
+/// surface, along the member and across it, as the place's pilasters and
+/// ribs take theirs.
+#[derive(Clone, Copy)]
+struct Mapping {
+    surface: Surface,
+    du: f32,
+}
+
+impl Mapping {
+    /// On a front, at (u, y), `along` the member and `across` it.
+    fn front(&self, u: f32, y: f32, along: f32, across: f32) -> [f32; 2] {
+        match self.surface {
+            Surface::Wall => [u + 0.5 + self.du, 1.0 - y],
+            s => s.uv(along, across),
+        }
+    }
+
+    /// On a return, `d` deep, at height `y` (or `along` a member).
+    fn side(&self, d: f32, y: f32, along: f32) -> [f32; 2] {
+        match self.surface {
+            Surface::Wall => [d, 1.0 - y],
+            s => s.uv(along, d.abs()),
+        }
+    }
+}
+
+/// A block standing proud of the wall: its front `proud` out, between the
+/// outline `lo` (its lower or inner edge, left to right) and `hi`; its
+/// returns along both, back to the wall; `shade` its block's step.
+#[allow(clippy::too_many_arguments)]
+fn block(
+    into: &mut QuadBuilder,
+    p: &Plane,
+    m: Mapping,
+    (lo, hi): ([Vec2; 2], [Vec2; 2]),
+    proud: f32,
+    (along0, along1): (f32, f32),
+    width: f32,
+    step: f32,
+    top: f32,
+    soffit: bool,
+) {
+    let d = -proud;
+    let c = |v: Vec2, part: f32| grey(member_shade(v.y, top, part) * step);
+    let out = -p.f;
+    face(
+        into,
+        [
+            p.at(lo[0].x, lo[0].y, d),
+            p.at(lo[1].x, lo[1].y, d),
+            p.at(hi[1].x, hi[1].y, d),
+            p.at(hi[0].x, hi[0].y, d),
+        ],
+        [
+            m.front(lo[0].x, lo[0].y, along0, 0.0),
+            m.front(lo[1].x, lo[1].y, along1, 0.0),
+            m.front(hi[1].x, hi[1].y, along1, width),
+            m.front(hi[0].x, hi[0].y, along0, width),
+        ],
+        [c(lo[0], 1.0), c(lo[1], 1.0), c(hi[1], 1.0), c(hi[0], 1.0)],
+        out,
+    );
+    // The returns: the inner (or under) edge, then the outer (or top),
+    // each facing away from the block's own body.
+    let body = (lo[0] + lo[1] + hi[0] + hi[1]) * 0.25;
+    for (edge, part) in [(lo, if soffit { SOFFIT } else { RETURN }), (hi, RETURN)] {
+        let (a, b) = (edge[0], edge[1]);
+        let toward = away(p, a, b, body);
+        face(
+            into,
+            [
+                p.at(a.x, a.y, d),
+                p.at(b.x, b.y, d),
+                p.at(b.x, b.y, 0.0),
+                p.at(a.x, a.y, 0.0),
+            ],
+            [
+                m.side(d, a.y, along0),
+                m.side(d, b.y, along1),
+                m.side(0.0, b.y, along1),
+                m.side(0.0, a.y, along0),
+            ],
+            [c(a, part), c(b, part), c(b, part * 0.8), c(a, part * 0.8)],
+            toward,
+        );
+    }
+}
+
+/// Which way a face along the edge from `a` to `b` looks, away from the
+/// body whose middle is `body`.
+fn away(p: &Plane, a: Vec2, b: Vec2, body: Vec2) -> Vec3 {
+    let along = (b - a).normalize_or_zero();
+    let mut n = Vec2::new(-along.y, along.x);
+    if n.dot((a + b) * 0.5 - body) < 0.0 {
+        n = -n;
+    }
+    (p.r * n.x + Vec3::Y * n.y).normalize_or_zero()
+}
+
+/// The ends of a block (where it meets the next, or stops), back to the
+/// wall.
+fn block_ends(
+    into: &mut QuadBuilder,
+    p: &Plane,
+    m: Mapping,
+    ends: [[Vec2; 2]; 2],
+    proud: f32,
+    step: f32,
+    top: f32,
+) {
+    let d = -proud;
+    let body = (ends[0][0] + ends[0][1] + ends[1][0] + ends[1][1]) * 0.25;
+    for [a, b] in ends {
+        let toward = away(p, a, b, body);
+        let c = |v: Vec2| grey(member_shade(v.y, top, RETURN) * step);
+        face(
+            into,
+            [
+                p.at(a.x, a.y, d),
+                p.at(b.x, b.y, d),
+                p.at(b.x, b.y, 0.0),
+                p.at(a.x, a.y, 0.0),
+            ],
+            [
+                m.side(d, a.y, a.y),
+                m.side(d, b.y, b.y),
+                m.side(0.0, b.y, b.y),
+                m.side(0.0, a.y, a.y),
+            ],
+            [c(a), c(b), c(b), c(a)],
+            toward,
+        );
+    }
+}
+
+/// The frame of an arch: its jambs (or posts, or pilasters) on plinths, its
+/// head, capitals and keystone, into `members`; the spandrels round it
+/// into `wall`.
+#[allow(clippy::too_many_arguments)]
+fn frame(
+    members: &mut QuadBuilder,
+    wall: &mut QuadBuilder,
+    p: &Plane,
+    o: &Opening,
+    s: &WayStyle,
+    light: &WallLight,
+    seed: u64,
+    cell: GridPos,
+) {
+    let m = Mapping {
+        surface: s.surface,
+        du: light.du,
+    };
+    let proud = s.proud;
+    let top = o.top;
+    let step = |salt: u64| STEPS[(roll(seed, cell, SALT_WAY + 4 + salt) * 3.0).min(2.99) as usize];
+    // The jambs: in courses (a plinth, then blocks a value step apart),
+    // the inner edge battered from `half` at the foot to `head_half`.
+    let courses: Vec<f32> = {
+        let mut c = vec![0.0, PLINTH];
+        let n = ((o.jamb_top - PLINTH) / 0.17).round().max(1.0) as usize;
+        for i in 1..=n {
+            c.push(PLINTH + (o.jamb_top - PLINTH) * i as f32 / n as f32);
+        }
+        c
+    };
+    let inner_at = |y: f32| o.half + (o.head_half - o.half) * (y / o.jamb_top.max(1e-3));
+    for side in [-1.0f32, 1.0] {
+        for (i, pair) in courses.windows(2).enumerate() {
+            let (y0, y1) = (pair[0], pair[1]);
+            let plinth = i == 0;
+            let pr = proud + if plinth { PLINTH_PROUD } else { 0.0 };
+            let out = o.outer + if plinth { PLINTH_PROUD } else { 0.0 };
+            let (a0, a1) = (side * inner_at(y0), side * inner_at(y1));
+            let (b0, b1) = (side * out, side * out);
+            // Left to right along its foot: inner then outer on the left
+            // jamb, outer then inner on the right.
+            let lo = [Vec2::new(a0, y0), Vec2::new(a1, y1)];
+            let hi = [Vec2::new(b0, y0), Vec2::new(b1, y1)];
+            let st = step(i as u64 * 2 + if side < 0.0 { 0 } else { 1 });
+            // Its foot sits in contact shade.
+            let st = if plinth { st * 0.8 } else { st };
+            block(
+                members,
+                p,
+                m,
+                (lo, hi),
+                pr,
+                (y0, y1),
+                out - inner_at(y0),
+                st,
+                top,
+                false,
+            );
+            // Its top and bottom ends.
+            block_ends(
+                members,
+                p,
+                m,
+                [
+                    [Vec2::new(a0, y0), Vec2::new(b0, y0)],
+                    [Vec2::new(a1, y1), Vec2::new(b1, y1)],
+                ],
+                pr,
+                st,
+                top,
+            );
+        }
+        // A capital where the head springs.
+        if s.capital && !o.braces && o.per_block == 1 {
+            let y1 = o.jamb_top;
+            let y0 = y1 - CAPITAL_TALL;
+            let (a, b) = (
+                side * (inner_at(y1) - CAPITAL_PROUD),
+                side * (o.outer + CAPITAL_PROUD),
+            );
+            let lo = [Vec2::new(a, y0), Vec2::new(a, y1)];
+            let hi = [Vec2::new(b, y0), Vec2::new(b, y1)];
+            block(
+                members,
+                p,
+                m,
+                (lo, hi),
+                proud + CAPITAL_PROUD,
+                (y0, y1),
+                0.12,
+                1.06,
+                top,
+                false,
+            );
+            block_ends(
+                members,
+                p,
+                m,
+                [
+                    [Vec2::new(a, y0), Vec2::new(b, y0)],
+                    [Vec2::new(a, y1), Vec2::new(b, y1)],
+                ],
+                proud + CAPITAL_PROUD,
+                0.55,
+                top,
+            );
+        }
+        // A grand arch's pilasters go on up to the ceiling beside its head.
+        if o.grand {
+            let (a, b) = (side * (o.outer - 0.05), side * o.outer);
+            let lo = [Vec2::new(a, o.jamb_top), Vec2::new(a, top)];
+            let hi = [Vec2::new(b, o.jamb_top), Vec2::new(b, top)];
+            block(
+                members,
+                p,
+                m,
+                (lo, hi),
+                proud,
+                (o.jamb_top, top),
+                0.05,
+                1.0,
+                top,
+                false,
+            );
+        }
+    }
+    // The head: its pieces from left to right, a block of `per_block` each.
+    let mut along = 0.0;
+    for (i, pair) in o.head.windows(2).enumerate() {
+        let ((i0, o0), (i1, o1)) = (pair[0], pair[1]);
+        let len = (i1 - i0).length();
+        let key = o.keystone == Some(i);
+        let pr = proud + if key { 0.012 } else { 0.0 };
+        let st = step(40 + (i / o.per_block) as u64) * if key { 1.06 } else { 1.0 };
+        let lo = [i0, i1];
+        let hi = [o0, o1];
+        let w = (o0 - i0).length();
+        block(
+            members,
+            p,
+            m,
+            (lo, hi),
+            pr,
+            (along, along + len),
+            w,
+            st,
+            top,
+            true,
+        );
+        // A block's ends show where it stands prouder than its neighbour,
+        // and at the head's two ends.
+        let first = i == 0;
+        let last = i + 2 == o.head.len();
+        if key || first || last {
+            block_ends(members, p, m, [[i0, o0], [i1, o1]], pr, st, top);
+        }
+        along += len;
+    }
+    // Knee braces in a timber frame's top corners.
+    if o.braces {
+        for side in [-1.0f32, 1.0] {
+            let a = Vec2::new(side * o.half, 0.56);
+            let b = Vec2::new(side * (o.half - 0.16), o.jamb_top);
+            let corner = Vec2::new(side * o.half, o.jamb_top);
+            let (lo, hi) = if side < 0.0 {
+                ([a, b], [corner, corner])
+            } else {
+                ([b, a], [corner, corner])
+            };
+            block(
+                members,
+                p,
+                m,
+                (lo, hi),
+                proud * 0.8,
+                (0.0, 0.23),
+                0.12,
+                0.9,
+                top,
+                true,
+            );
+        }
+    }
+
+    // The spandrels: the wall's own face round the frame, flush with it,
+    // in the hole the frame's rectangle cut: above the head's back, beside
+    // the jambs where a lintel overhangs them.
+    let quad = |wall: &mut QuadBuilder, pts: [Vec2; 4]| {
+        if (pts[2].y - pts[1].y).abs() < 1e-4 && (pts[3].y - pts[0].y).abs() < 1e-4 {
+            return;
+        }
+        let uv = |v: Vec2| [v.x + 0.5 + light.du, 1.0 - v.y];
+        face(
+            wall,
+            pts.map(|v| p.at(v.x, v.y, 0.0)),
+            pts.map(uv),
+            pts.map(|v| (light.color)(v.x + 0.5, v.y)),
+            -p.f,
+        );
+    };
+    for pair in o.head.windows(2) {
+        let (a, b) = (pair[0].1, pair[1].1);
+        quad(wall, [a, b, Vec2::new(b.x, top), Vec2::new(a.x, top)]);
+    }
+    // Beside the jambs, under an overhang (and, round a rough or toothed
+    // head, up to the head's ends).
+    let (first, last) = (o.head[0].1, o.head[o.head.len() - 1].1);
+    if o.hole > o.outer + 1e-4 {
+        let under = o.head[0].0.y;
+        quad(
+            wall,
+            [
+                Vec2::new(-o.hole, 0.0),
+                Vec2::new(-o.outer, 0.0),
+                Vec2::new(-o.outer, under),
+                Vec2::new(-o.hole, under),
+            ],
+        );
+        quad(
+            wall,
+            [
+                Vec2::new(o.outer, 0.0),
+                Vec2::new(o.hole, 0.0),
+                Vec2::new(o.hole, under),
+                Vec2::new(o.outer, under),
+            ],
+        );
+    }
+    // Where the head's ends stop short of the hole's sides above the jambs.
+    if first.x > -o.hole + 1e-4 {
+        quad(
+            wall,
+            [
+                Vec2::new(-o.hole, o.jamb_top),
+                Vec2::new(first.x, o.jamb_top),
+                Vec2::new(first.x, top),
+                Vec2::new(-o.hole, top),
+            ],
+        );
+    }
+    if last.x < o.hole - 1e-4 {
+        quad(
+            wall,
+            [
+                Vec2::new(last.x, o.jamb_top),
+                Vec2::new(o.hole, o.jamb_top),
+                Vec2::new(o.hole, top),
+                Vec2::new(last.x, top),
+            ],
+        );
+    }
+    // A grand arch: the wall between pilaster and head, up to the ceiling.
+    if o.grand {
+        let _ = (first, last);
+    }
+}
+
+/// The passage behind an opening: its outline run back `depth` into the
+/// rock (the wall's surface on its sides and vault, the floor's under it),
+/// lit at its mouth and falling dark toward its end.
+fn passage(
+    wall: &mut QuadBuilder,
+    floor: &mut QuadBuilder,
+    p: &Plane,
+    o: &Opening,
+    depth: f32,
+    light: [f32; 2],
+) {
+    let outline = o.outline();
+    let cuts = [0.0, depth * 0.4, depth];
+    let lit = |d: f32| light[0] + (light[1] - light[0]) * (d / depth.max(1e-3));
+    for pair in cuts.windows(2) {
+        let (d0, d1) = (pair[0], pair[1]);
+        for seg in outline.windows(2) {
+            let (a, b) = (seg[0], seg[1]);
+            // Its foot darker where it meets the floor.
+            let foot = |v: Vec2| if v.y < 0.05 { PASSAGE_FOOT } else { 1.0 };
+            let along = (b - a).normalize_or_zero();
+            // The outline runs clockwise as you face it: inward is to the
+            // right of the way it runs.
+            let inward = Vec2::new(along.y, -along.x);
+            let toward = (p.r * inward.x + Vec3::Y * inward.y).normalize_or_zero();
+            face(
+                wall,
+                [
+                    p.at(a.x, a.y, d0),
+                    p.at(b.x, b.y, d0),
+                    p.at(b.x, b.y, d1),
+                    p.at(a.x, a.y, d1),
+                ],
+                [
+                    [d0, 1.0 - a.y],
+                    [d0, 1.0 - b.y],
+                    [d1, 1.0 - b.y],
+                    [d1, 1.0 - a.y],
+                ],
+                [
+                    grey(lit(d0) * foot(a)),
+                    grey(lit(d0) * foot(b)),
+                    grey(lit(d1) * foot(b)),
+                    grey(lit(d1) * foot(a)),
+                ],
+                toward,
+            );
+        }
+        // The floor, its edges darker by the walls.
+        let h = o.half;
+        let c = |d: f32, edge: bool| grey(lit(d) * if edge { PASSAGE_FOOT } else { 1.0 });
+        for (u0, u1) in [(-h, -h * 0.6), (-h * 0.6, h * 0.6), (h * 0.6, h)] {
+            face(
+                floor,
+                [
+                    p.at(u0, 0.0, d0),
+                    p.at(u1, 0.0, d0),
+                    p.at(u1, 0.0, d1),
+                    p.at(u0, 0.0, d1),
+                ],
+                [
+                    [u0 + 0.5, d0],
+                    [u1 + 0.5, d0],
+                    [u1 + 0.5, d1],
+                    [u0 + 0.5, d1],
+                ],
+                [
+                    c(d0, u0 <= -h),
+                    c(d0, u1 >= h),
+                    c(d1, u1 >= h),
+                    c(d1, u0 <= -h),
+                ],
+                Vec3::Y,
+            );
+        }
+    }
+}
+
+/// The sill across an opening, where the floor passes through.
+fn sill(into: &mut QuadBuilder, p: &Plane, o: &Opening) {
+    let (h, y) = (o.half, SILL_HEIGHT);
+    let (d0, d1) = (-SILL_DEPTH * 0.5, SILL_DEPTH * 0.5);
+    face(
+        into,
+        [
+            p.at(-h, y, d0),
+            p.at(h, y, d0),
+            p.at(h, y, d1),
+            p.at(-h, y, d1),
+        ],
+        [
+            [0.0, 0.0],
+            [2.0 * h, 0.0],
+            [2.0 * h, SILL_DEPTH],
+            [0.0, SILL_DEPTH],
+        ],
+        [grey(0.85); 4],
+        Vec3::Y,
+    );
+    face(
+        into,
+        [
+            p.at(-h, 0.0, d0),
+            p.at(h, 0.0, d0),
+            p.at(h, y, d0),
+            p.at(-h, y, d0),
+        ],
+        [[0.0, 0.0], [2.0 * h, 0.0], [2.0 * h, y], [0.0, y]],
+        [grey(0.5); 4],
+        -p.f,
+    );
+}
+
+/// The card plane the glimpse stands in, and the square it covers (half
+/// its side, and its middle's height): over the whole opening, so the
+/// passage's faces crop it to its outline.
+pub(crate) fn card_square(o: &Opening) -> (f32, f32) {
+    let height = o.height();
+    let half = (o.half.max(height * 0.5)) + 0.02;
+    (half, height * 0.5)
+}
+
+/// The way on's arch: its frame and spandrels, its passage, its sill.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn add_exit(
+    into: WayInto,
+    p: &Plane,
+    o: &Opening,
+    s: &WayStyle,
+    light: &WallLight,
+    seed: u64,
+    cell: GridPos,
+    glow: Option<LinearRgba>,
+) {
+    let WayInto {
+        wall,
+        floor,
+        members,
+        sill: sill_into,
+        glows,
+    } = into;
+    match members {
+        Some(m) => frame(m, wall, p, o, s, light, seed, cell),
+        None => {
+            let mut m = QuadBuilder::default();
+            frame(&mut m, wall, p, o, s, light, seed, cell);
+            wall.append(m);
+        }
+    }
+    passage(wall, floor, p, o, PASSAGE, PASSAGE_LIGHT);
+    sill(sill_into, p, o);
+    // A grand arch glows on its pilasters' fronts and its key block, at two
+    // fixed strengths, in the light of where it leads.
+    if let (true, Some(c)) = (o.grand, glow) {
+        let at = -s.proud - crate::level::DECAL_OFFSET;
+        let col = |k: f32| [c.red * k, c.green * k, c.blue * k, 1.0];
+        for side in [-1.0f32, 1.0] {
+            let (a, b) = (side * (o.outer - 0.05), side * o.outer);
+            let (a, b) = (a.min(b), a.max(b));
+            face(
+                glows,
+                [
+                    p.at(a, o.jamb_top, at),
+                    p.at(b, o.jamb_top, at),
+                    p.at(b, o.top - 0.02, at),
+                    p.at(a, o.top - 0.02, at),
+                ],
+                [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+                [col(GRAND_GLOW[0]); 4],
+                -p.f,
+            );
+        }
+        if let Some(k) = o.keystone {
+            let (i0, o0) = o.head[k];
+            let (i1, o1) = o.head[k + 1];
+            let at = at - 0.012;
+            face(
+                glows,
+                [
+                    p.at(i0.x, i0.y, at),
+                    p.at(i1.x, i1.y, at),
+                    p.at(o1.x, o1.y, at),
+                    p.at(o0.x, o0.y, at),
+                ],
+                [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+                [col(GRAND_GLOW[1]); 4],
+                -p.f,
+            );
+        }
+    }
+}
+
+/// The sealed arch you arrive through: the same frame, never grand, its
+/// opening a shallow reveal closed by the wall's own stone, dark.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn add_arrival(
+    into: WayInto,
+    p: &Plane,
+    o: &Opening,
+    s: &WayStyle,
+    light: &WallLight,
+    seed: u64,
+    cell: GridPos,
+) {
+    let WayInto {
+        wall,
+        floor,
+        members,
+        sill: sill_into,
+        ..
+    } = into;
+    match members {
+        Some(m) => frame(m, wall, p, o, s, light, seed, cell),
+        None => {
+            let mut m = QuadBuilder::default();
+            frame(&mut m, wall, p, o, s, light, seed, cell);
+            wall.append(m);
+        }
+    }
+    passage(wall, floor, p, o, SEAL, [0.5, 0.4]);
+    // The seal: the outline filled with the wall's stone, set back.
+    let outline = o.outline();
+    let c =
+        |y: f32| grey(SEAL_LIGHT[0] + (SEAL_LIGHT[1] - SEAL_LIGHT[0]) * (y / o.height().max(1e-3)));
+    for pair in outline.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let pts = [Vec2::new(a.x, 0.0), Vec2::new(b.x, 0.0), b, a];
+        face(
+            wall,
+            pts.map(|v| p.at(v.x, v.y, SEAL)),
+            pts.map(|v| [v.x + 0.5 + light.du, 1.0 - v.y]),
+            pts.map(|v| c(v.y)),
+            -p.f,
+        );
+    }
+    sill(sill_into, p, o);
+}
+
+/// The afterglow of the place you came from, as you arrive: on the seal
+/// behind you, on a band of the floor ahead (where the first view first
+/// shows it: `near` and `far` from the start's centre), and on the front
+/// ends of a niche's side walls. White: its material's colour is stepped
+/// down by `arch::afterglow`.
+pub(crate) fn add_afterglow(
+    into: &mut QuadBuilder,
+    p: &Plane,
+    o: &Opening,
+    niche: bool,
+    eye_floor: f32,
+) {
+    let outline = o.outline();
+    let full = [1.0, 1.0, 1.0, 1.0];
+    let half = [0.5, 0.5, 0.5, 1.0];
+    for pair in outline.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let pts = [Vec2::new(a.x, 0.0), Vec2::new(b.x, 0.0), b, a];
+        face(
+            into,
+            pts.map(|v| p.at(v.x, v.y, SEAL - 0.01)),
+            [[0.0, 0.0]; 4],
+            [full; 4],
+            -p.f,
+        );
+    }
+    // The start's centre is half a cell out from the arch's wall.
+    let lift = crate::level::DECAL_OFFSET;
+    let band = |into: &mut QuadBuilder, near: f32, far: f32, c: [f32; 4]| {
+        let (d0, d1) = (-0.5 - near, -0.5 - far);
+        let pts = [
+            p.at(-0.3, lift, d0),
+            p.at(0.3, lift, d0),
+            p.at(0.3, lift, d1),
+            p.at(-0.3, lift, d1),
+        ];
+        face(into, pts, [[0.0, 0.0]; 4], [c; 4], Vec3::Y);
+    };
+    let mid = eye_floor + (1.05 - 0.62);
+    band(into, eye_floor, mid, full);
+    band(into, mid, mid + 0.45, half);
+    if niche {
+        // The niche's side walls' front ends, as the canvas's edges show
+        // them.
+        for side in [-1.0f32, 1.0] {
+            let u = side * (0.5 - lift);
+            let pts = [
+                p.at(u, 0.0, -0.75),
+                p.at(u, 0.0, -1.0),
+                p.at(u, 0.6, -1.0),
+                p.at(u, 0.6, -0.75),
+            ];
+            face(into, pts, [[0.0, 0.0]; 4], [full; 4], -p.r * side);
+        }
+    }
+}
+
+/// The ruins' gate: a trilithon of their sandstone at the statue's feet,
+/// 0.62 wide and 1.25 high, its piers 0.14 wide, its lintel 0.16 deep, in
+/// the ruins' taller scale.
+pub(crate) fn ruins_gate() -> (Opening, WayStyle) {
+    let (half, high) = (0.31, 1.25);
+    let outer = half + 0.14;
+    let over = outer + 0.03;
+    let (y0, y1) = (high, high + 0.16);
+    let o = Opening {
+        half,
+        head_half: half,
+        jamb_top: high,
+        outer,
+        hole: over,
+        top: y1,
+        crown: high,
+        head: [-over, -half, half, over]
+            .iter()
+            .map(|&u| (Vec2::new(u, y0), Vec2::new(u, y1)))
+            .collect(),
+        keystone: None,
+        per_block: 3,
+        braces: false,
+        grand: false,
+    };
+    let style = WayStyle {
+        form: WayForm::Lintel,
+        surface: Surface::Wall,
+        proud: GATE_DEPTH * 0.5,
+        capital: false,
+    };
+    (o, style)
+}
+
+/// A dream's portal across its way on's far edge: a round arch of the
+/// room's own structure, as tall as its doorways.
+pub(crate) fn dream_portal() -> (Opening, WayStyle) {
+    let (half, w, spring) = (0.34, 0.12, 0.95);
+    let n = 9;
+    let head = (0..=n)
+        .map(|i| {
+            let a = std::f32::consts::PI * (1.0 - i as f32 / n as f32);
+            let d = Vec2::new(a.cos(), a.sin());
+            (
+                Vec2::new(0.0, spring) + d * half,
+                Vec2::new(0.0, spring) + d * (half + w),
+            )
+        })
+        .collect();
+    let o = Opening {
+        half,
+        head_half: half,
+        jamb_top: spring,
+        outer: half + w,
+        hole: half + w,
+        top: spring + half + w,
+        crown: spring + half,
+        head,
+        keystone: Some(n / 2),
+        per_block: 1,
+        braces: false,
+        grand: false,
+    };
+    let style = WayStyle {
+        form: WayForm::Round,
+        surface: Surface::Wall,
+        proud: GATE_DEPTH * 0.5,
+        capital: false,
+    };
+    (o, style)
+}
+
+/// A round glimpse filling a ring (the sanctum's astral ring): a disc of
+/// `radius` about `centre`, facing along `normal`.
+pub(crate) fn add_disc(into: &mut QuadBuilder, centre: Vec3, normal: Vec3, radius: f32) {
+    let n = normal.normalize_or_zero();
+    let r = Vec3::Y.cross(n).normalize_or_zero();
+    let up = n.cross(r);
+    let k = 24;
+    let at = |a: f32| centre + (r * a.cos() + up * a.sin()) * radius;
+    let uv = |a: f32| [0.5 + 0.5 * a.cos(), 0.5 - 0.5 * a.sin()];
+    for i in 0..k {
+        let (a0, a1) = (
+            i as f32 / k as f32 * std::f32::consts::TAU,
+            (i + 1) as f32 / k as f32 * std::f32::consts::TAU,
+        );
+        face(
+            into,
+            [centre, at(a0), at(a1), at(a1)],
+            [[0.5, 0.5], uv(a0), uv(a1), uv(a1)],
+            [[1.0; 4]; 4],
+            n,
+        );
+    }
+}
+
+/// How deep a gate standing free is, front to back.
+pub(crate) const GATE_DEPTH: f32 = 0.1;
+
+/// A gate standing free (the ruins' trilithon, a dream's portal, a way on
+/// with no rock to cut into): two piers and a head, faced both ways,
+/// centred on the plane. Its opening is `o`'s.
+pub(crate) fn add_standing(members: &mut QuadBuilder, p: &Plane, o: &Opening, s: &WayStyle) {
+    let m = Mapping {
+        surface: s.surface,
+        du: 0.0,
+    };
+    let depth = GATE_DEPTH;
+    let q = |v: Vec2| v;
+    let parts: Vec<[Vec2; 4]> = {
+        let mut v = Vec::new();
+        for side in [-1.0f32, 1.0] {
+            let (a, b) = (side * o.half, side * o.outer);
+            let (a, b) = (a.min(b), a.max(b));
+            v.push([
+                Vec2::new(a, 0.0),
+                Vec2::new(b, 0.0),
+                Vec2::new(b, o.jamb_top),
+                Vec2::new(a, o.jamb_top),
+            ]);
+        }
+        let (h, y0, y1) = (o.hole, o.jamb_top, o.crown.max(o.jamb_top) + 0.16);
+        v.push([
+            Vec2::new(-h, y0),
+            Vec2::new(h, y0),
+            Vec2::new(h, y1),
+            Vec2::new(-h, y1),
+        ]);
+        v
+    };
+    for (i, pts) in parts.into_iter().enumerate() {
+        let st = STEPS[i % 3];
+        let pts = pts.map(q);
+        let top = o.top;
+        let c = |v: Vec2, part: f32| grey(member_shade(v.y, top, part) * st);
+        for (d, toward) in [(-depth * 0.5, -p.f), (depth * 0.5, p.f)] {
+            face(
+                members,
+                pts.map(|v| p.at(v.x, v.y, d)),
+                pts.map(|v| m.front(v.x, v.y, v.y, v.x)),
+                pts.map(|v| c(v, 1.0)),
+                toward,
+            );
+        }
+        // Its four sides.
+        for k in 0..4 {
+            let (a, b) = (pts[k], pts[(k + 1) % 4]);
+            let along = (b - a).normalize_or_zero();
+            let n2 = Vec2::new(along.y, -along.x);
+            let toward = (p.r * n2.x + Vec3::Y * n2.y).normalize_or_zero();
+            face(
+                members,
+                [
+                    p.at(a.x, a.y, -depth * 0.5),
+                    p.at(b.x, b.y, -depth * 0.5),
+                    p.at(b.x, b.y, depth * 0.5),
+                    p.at(a.x, a.y, depth * 0.5),
+                ],
+                [
+                    m.side(0.0, a.y, a.y),
+                    m.side(0.0, b.y, b.y),
+                    m.side(depth, b.y, b.y),
+                    m.side(depth, a.y, a.y),
+                ],
+                [c(a, RETURN), c(b, RETURN), c(b, RETURN), c(a, RETURN)],
+                toward,
+            );
+        }
+    }
+}
+
+/// The glimpse's card: the opening's `outline`, `d` deep, its texture the
+/// `square` (half its side, its middle's height) the glimpse is painted
+/// on; a fan from inside it, so it needs no cut-out (and outset a hair, so
+/// no crack shows at its rim).
+pub(crate) fn add_card(
+    into: &mut QuadBuilder,
+    p: &Plane,
+    outline: &[Vec2],
+    d: f32,
+    square: (f32, f32),
+) {
+    let (half, mid) = square;
+    let uv = |v: Vec2| {
+        [
+            (v.x + half) / (2.0 * half),
+            1.0 - (v.y - (mid - half)) / (2.0 * half),
+        ]
+    };
+    let height = outline.iter().map(|v| v.y).fold(0.0, f32::max);
+    let centre = Vec2::new(0.0, height * 0.4);
+    let out = |v: Vec2| centre + (v - centre) * 1.02;
+    let mut pts: Vec<Vec2> = outline.iter().map(|&v| out(v)).collect();
+    // Closed along the floor too.
+    pts.push(pts[0]);
+    for pair in pts.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let corners = [centre, a, b, b];
+        face(
+            into,
+            corners.map(|v| p.at(v.x, v.y.max(0.0), d)),
+            corners.map(uv),
+            [[1.0; 4]; 4],
+            -p.f,
+        );
+    }
+}
+
+/// The classic dungeon's wall round an arch: three quads round the frame's
+/// rectangle, shaded as its walls are, foot to top.
+pub(crate) fn wall_with_hole(into: &mut QuadBuilder, p: &Plane, o: &Opening, foot: f32, top: f32) {
+    let h = o.hole;
+    let shade = |y: f32| foot + (top - foot) * y;
+    let mut q = |u0: f32, u1: f32, y0: f32, y1: f32| {
+        let pts = [
+            Vec2::new(u0, y0),
+            Vec2::new(u1, y0),
+            Vec2::new(u1, y1),
+            Vec2::new(u0, y1),
+        ];
+        face(
+            into,
+            pts.map(|v| p.at(v.x, v.y, 0.0)),
+            pts.map(|v| [v.x + 0.5, 1.0 - v.y]),
+            pts.map(|v| grey(shade(v.y))),
+            -p.f,
+        );
+    };
+    q(-0.5, -h, 0.0, WALL_HEIGHT);
+    q(h, 0.5, 0.0, WALL_HEIGHT);
+    q(-h, h, o.top, WALL_HEIGHT);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zrpg_core::Theme;
+
+    fn styles() -> Vec<WayStyle> {
+        let mut v: Vec<WayStyle> = Theme::ALL
+            .iter()
+            .map(|&t| crate::depth::way_style(Some(t)))
+            .collect();
+        v.push(crate::depth::way_style(None));
+        v
+    }
+
+    #[test]
+    fn every_opening_is_level_and_under_the_cornice() {
+        for s in styles() {
+            for grand in [false, true] {
+                for seed in 0..20 {
+                    let o = opening(&s, grand, seed, GridPos::new(3, 4));
+                    for (i, h) in &o.head {
+                        assert!(i.y > 0.3 && i.y <= o.top + 1e-4, "{s:?}: {i}");
+                        assert!(h.y <= o.top + 1e-4, "{s:?}: {h}");
+                        assert!(h.y >= i.y - 1e-4);
+                        assert!(h.x.abs() <= o.hole + 1e-4);
+                    }
+                    assert!(o.half >= 0.25 && o.hole < 0.5);
+                    if !grand {
+                        assert!(o.top <= 0.86);
+                    }
+                    // Wide enough to walk through, tall enough to see
+                    // through.
+                    assert!(o.height() >= 0.6, "{s:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_member_is_thinner_than_a_pixel_far_off() {
+        for s in styles() {
+            let o = opening(&s, false, 1, GridPos::new(0, 0));
+            assert!(o.outer - o.half >= 0.03);
+            for (i, h) in &o.head {
+                // Every piece of the head is at least that deep, but where
+                // a slab's ends meet the hole's sides.
+                assert!((*h - *i).length() >= 0.03 || i.x.abs() >= o.outer, "{s:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_passage_stays_in_its_rock_and_the_arch_is_level() {
+        let p = Plane {
+            mid: Vec3::new(3.5, 0.0, 2.0),
+            f: Vec3::NEG_Z,
+            r: Vec3::X,
+        };
+        for s in styles() {
+            for grand in [false, true] {
+                let o = opening(&s, grand, 3, GridPos::new(3, 2));
+                let (mut wall, mut floor, mut m, mut sill, mut glows) = Default::default();
+                let light = WallLight {
+                    color: &|_, _| [0.5, 0.5, 0.5, 1.0],
+                    du: 0.0,
+                };
+                add_exit(
+                    WayInto {
+                        wall: &mut wall,
+                        floor: &mut floor,
+                        members: Some(&mut m),
+                        sill: &mut sill,
+                        glows: &mut glows,
+                    },
+                    &p,
+                    &o,
+                    &s,
+                    &light,
+                    7,
+                    GridPos::new(3, 2),
+                    Some(LinearRgba::WHITE),
+                );
+                let all: Vec<&QuadBuilder> = vec![&wall, &floor, &m, &sill];
+                for b in all {
+                    for v in &b.positions {
+                        assert!((-1e-4..=WALL_HEIGHT + 1e-4).contains(&v[1]));
+                        // Never past the rock cell's far edge, nor out of
+                        // its own column.
+                        assert!(v[2] >= 2.0 - 0.9 - 1e-4, "{v:?}");
+                        assert!((v[0] - 3.5).abs() <= 0.5 + 1e-4, "{v:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_afterglow_lies_where_the_first_view_shows_it() {
+        let p = Plane {
+            mid: Vec3::new(0.5, 0.0, 0.0),
+            f: Vec3::Z,
+            r: Vec3::NEG_X,
+        };
+        let o = opening(&crate::depth::way_style(None), false, 0, GridPos::new(0, 0));
+        let mut b = QuadBuilder::default();
+        add_afterglow(&mut b, &p, &o, true, 0.62);
+        // Some of it lies on the floor 0.62 to 1.5 ahead of the start's
+        // centre (half a cell from the wall).
+        assert!(
+            b.positions
+                .iter()
+                .any(|v| v[1] < 0.01 && (-v[2] - 0.5) >= 0.6)
+        );
+    }
+}

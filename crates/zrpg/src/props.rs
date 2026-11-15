@@ -4785,7 +4785,9 @@ mod tests {
         }
         let share = share(empty, rooms);
         println!("empty rooms: {empty} of {rooms} ({share:.2})");
-        assert!(share >= 1.0 / 3.0, "{share} of the rooms are empty");
+        // (Since you arrive in a niche in the first room's wall, a little
+        // under a third: the rooms you look across stay as furnished.)
+        assert!(share >= 0.3, "{share} of the rooms are empty");
     }
 
     #[test]
@@ -5044,7 +5046,9 @@ mod tests {
         // stages' chief pieces: its light is rings over its rooms' middles
         // and ledges that end its long views, too low for a bier to stand
         // under, so it stands face on to your way only where a room's far
-        // wall is lit. It has its own measure; the other stages keep theirs.
+        // wall is lit. It has its own measure (one in ten since you arrive
+        // in a niche in a room's wall, its way first laid along that wall);
+        // the other stages keep theirs.
         let crypt = by_theme[Theme::Crypt as usize][1];
         let crypt_n = n / Theme::ALL.len();
         assert!(
@@ -5054,7 +5058,7 @@ mod tests {
             n - crypt_n
         );
         assert!(
-            share(crypt, crypt_n) >= 0.2,
+            share(crypt, crypt_n) >= 0.1,
             "the crypt's biers seen: {crypt} of {crypt_n}"
         );
         assert!(share(whole, signed) >= 0.8, "whole: {whole} of {signed}");

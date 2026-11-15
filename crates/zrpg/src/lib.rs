@@ -21,6 +21,7 @@ mod dreamscape;
 mod enemies;
 mod equipment;
 mod fist_view;
+mod glimpse;
 mod hud;
 mod input;
 mod kit_level;
@@ -47,10 +48,14 @@ mod screen;
 mod script;
 mod sheets;
 mod spells;
+// Generated: the kits' painted arch pictures are retired (the arches are
+// built from each place's own walls, `ways.rs`) until the tool drops them.
+#[allow(dead_code)]
 mod stage_kits;
 pub mod synth;
 mod textures;
 mod view;
+mod ways;
 pub mod weapon_view;
 
 use bevy::ecs::system::SystemParam;
