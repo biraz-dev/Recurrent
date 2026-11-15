@@ -28,8 +28,8 @@ wall and ground), and writes:
                                                 one-off patch)
     crates/zrpg/src/stage_kits.rs               the table (generated; do not edit)
 
-The haunted halls are the exception: their wall, floor, ceiling, carved
-panel, damask, arch and lancet window are drawn for them, texel by texel,
+The haunted halls are the exception: their walls, floor, ceiling, carved
+panel, damask, rug, arch and lancet window are drawn for them, texel by texel,
 by tools/make_haunted_stage.py, into
 crates/zrpg/assets/stages/gothic-night-castle/. Those files are read here
 as they stand, for the table and the gains; run that tool first.
@@ -120,8 +120,8 @@ PAINTED = ("gothic-night-castle",)
 # ...and the band of their structure their trims and members show (its
 # bottom V): drawn for it, not looked for.
 OWN_BAND = {"gothic-night-castle": 1.0}
-# The haunted halls' lancet window (RGBA), drawn with the rest of their
-# surfaces.
+# The haunted halls' lancet window (RGBA), second wall and rug, drawn with
+# the rest of their surfaces.
 LANCET = "gothic-night-castle"
 LUMA = np.array([0.2126, 0.7152, 0.0722])
 
@@ -425,7 +425,8 @@ def main() -> None:
         painted = {r: load(OUT / f"{kid}/{r}.png" if own else files[r]) for r in ROLES}
         calmed = calm(painted) if kid in CALM else {}
         if own:
-            assert (OUT / f"{kid}/ceiling.png").exists() and (OUT / f"{kid}/arch.png").exists(), f"{kid}: run its own tool first"
+            for extra in ("ceiling", "arch", "wall2", "rug", "window"):
+                assert (OUT / f"{kid}/{extra}.png").exists(), f"{kid}: run its own tool first"
         elif pooled:
             # Already embedded for the dreams: the very same files, reused.
             for role in ROLES:
@@ -553,6 +554,12 @@ pub const VENT: &[u8] = include_bytes!("../assets/stages/{VENT[0]}/vent.png");
 /// The haunted halls' lancet window: leaded glass, 64 x 128, its pointed
 /// head cut out (alpha), drawn by tools/make_haunted_stage.py.
 pub const LANCET: &[u8] = include_bytes!("../assets/stages/{LANCET}/window.png");
+
+/// The haunted halls' second wall (their courses laid again with other
+/// stones, so a hall's walls do not repeat cell after cell) and their
+/// damask lying flat as a rug, drawn by tools/make_haunted_stage.py.
+pub const HAUNTED_WALL2: &[u8] = include_bytes!("../assets/stages/{LANCET}/wall2.png");
+pub const HAUNTED_RUG: &[u8] = include_bytes!("../assets/stages/{LANCET}/rug.png");
 """
     formatted = subprocess.run(["rustfmt", "--edition", "2024", "--emit", "stdout"], input=source, capture_output=True, text=True, check=True).stdout
     if not RUST.exists() or RUST.read_text() != formatted:

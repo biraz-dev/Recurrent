@@ -83,12 +83,20 @@ const DOORWAY_SPRING: f32 = 30.0 / 64.0;
 const STAIRS_LIGHT: [f32; 3] = [1.0, 0.9, 0.45];
 const TUNNEL_LIGHT: f32 = 0.6;
 const TUNNEL_END_LIGHT: f32 = 0.03;
+/// Where the stairs hold a lamp (`Dressing::stairs_lamp`): its flame stands
+/// this far short of the tunnel's end, on the last step, and its light on
+/// the stone right round it is this (linear, added).
+const STAIRS_LAMP_IN: f32 = 0.1;
+const STAIRS_LAMP_GLOW: [f32; 3] = [0.22, 0.08, 0.016];
 const TREAD_SHADOW: f32 = 0.6;
 const NOSING: f32 = 0.035;
 const NOSING_LIGHT: f32 = 2.0;
 
 /// Wall variants, in the order of `env::WALLS`: plain, mossy, cracked, carved.
 const WALL_KINDS: usize = 4;
+/// The share of the haunted halls' walls that are their second wall (the
+/// mossy wall's slot: no stage grows moss).
+const HAUNTED_SECOND_WALL: f32 = 0.42;
 /// Chance of each wall variant except plain (cumulative order: carved,
 /// cracked, mossy).
 const CARVED: f32 = 0.04;
@@ -104,8 +112,12 @@ const VINES_BOTTOM: f32 = 0.35;
 pub(crate) const DECAL_OFFSET: f32 = 0.004;
 const FERN: f32 = 0.2;
 const FERN_SIZE: f32 = 0.42;
-/// A panel set into the floor: this wide, centred in its cell.
+/// A panel set into the floor: this wide, centred in its cell. A rug lies
+/// turned up to this much either way and up to this far off the middle
+/// each way (`Dressing::rugs`): its corners keep inside its cell.
 const INSET: f32 = 0.6;
+const RUG_TURN: f32 = 0.12;
+const RUG_SHIFT: f32 = 0.05;
 /// Wall torches: candidates per wall face, how many per floor at most, and
 /// how far apart (in cells) they must be. A stage floor's light rig takes
 /// the candidates as its fill, with its own count and spacing.
@@ -131,6 +143,14 @@ pub struct Dressing {
     /// Windows are lancets of leaded glass (the haunted halls'), drawn by
     /// their own picture, not a plain slit crossed by mullions.
     lancets: bool,
+    /// A lamp burns at the foot of the stairs, on their last step, and
+    /// lights the end of the tunnel they go down in (the haunted halls'):
+    /// the way down is a warm light at the end of its hall, never a black
+    /// hole.
+    stairs_lamp: bool,
+    /// What lies in the floor is a rug (the haunted halls' damask), laid a
+    /// little askew, not a panel set square into the floor.
+    rugs: bool,
 }
 
 impl Dressing {
@@ -146,6 +166,8 @@ impl Dressing {
         inset: 0.0,
         panels_mid_wall: false,
         lancets: false,
+        stairs_lamp: false,
+        rugs: false,
     };
 
     /// A stage's mix, for its painted kit: carved stands for the kit's
@@ -163,6 +185,8 @@ impl Dressing {
             inset,
             panels_mid_wall: true,
             lancets: false,
+            stairs_lamp: false,
+            rugs: false,
         };
         match theme {
             // Damp burial vaults: frieze panels, ferns and vines.
@@ -180,9 +204,15 @@ impl Dressing {
             // Cold gothic halls, swept and still: crimson damask hung on
             // the walls and laid as rugs, a blind arcade here and there,
             // lancet windows, and nothing green (red cloth is the one
-            // colour).
+            // colour). Nearly half their plain walls are the second wall
+            // (in the mossy wall's slot, `HAUNTED_WALL2`): the same
+            // courses with other stones, so a hall does not repeat cell
+            // after cell.
             Theme::Haunted => Dressing {
                 lancets: true,
+                stairs_lamp: true,
+                rugs: true,
+                mossy_wall: HAUNTED_SECOND_WALL,
                 ..kit(0.3, 0.12, 0.3, 0.0, 0.0, 0.06)
             },
             // A buried fortress: iron-banded oak, torches on the walls.
@@ -311,26 +341,25 @@ const STYLES: [SkinStyle; 6] = [
         foliage: Color::WHITE,
     },
     // Haunted: silver-blue ashlar, marble slabs polished enough that the
-    // moonlight pools streak across them, a blind arcade of lancets,
-    // crimson damask, and overhead a ribbed vault painted night blue and
-    // sown with gilt stars (its ceiling is its own, `StageKit::ceiling`);
-    // all drawn for it (tools/make_haunted_stage.py). The steps are the
-    // floor's slabs; the trims, ribs and pilasters the arcade's moulded
-    // band, a shade under the walls, so the nearest of them frame the
-    // view.
+    // moonlight pools catch on them, a blind arcade of lancets, crimson
+    // damask, and overhead a ribbed vault of the same stone, darker (its
+    // ceiling is its own, `StageKit::ceiling`); all drawn for it
+    // (tools/make_haunted_stage.py). The steps are the floor's slabs; the
+    // trims the arcade's moulded band, a shade under the walls, so the
+    // nearest of them frame the view.
     SkinStyle {
         ceiling: Role::Wall,
         stairs: Role::Ground,
         gain: Gains {
-            wall: 0.95,
-            ground: 0.8,
-            structure: 1.0,
-            detail: 1.3,
+            wall: 1.25,
+            ground: 0.95,
+            structure: 1.15,
+            detail: 1.6,
             trim: 0.85,
-            ceiling: 2.8,
+            ceiling: 1.15,
             stairs: 0.9,
         },
-        roughness: [0.85, 0.35, 0.8, 0.95],
+        roughness: [0.85, 0.5, 0.8, 0.95],
         saturation: [1.0; 4],
         ground_glow: 0.0,
         foliage: Color::srgb(0.72, 0.85, 0.82),
@@ -853,6 +882,17 @@ fn kit_skin(
     );
     let structure = surface(&tex[2], Role::Structure, g.structure, dark, plain);
     let detail = surface(&tex[3], Role::Detail, g.detail, dark, plain);
+    // The haunted halls' second wall, and their damask lying flat as a
+    // rug (their hanging falls in folds, which no rug does).
+    let haunted = theme == Theme::Haunted;
+    let wall2 = haunted.then(|| {
+        let image = images.add(textures::kit_image(stage_kits::HAUNTED_WALL2, true));
+        surface(&image, Role::Wall, g.wall, dark, plain)
+    });
+    let rug = haunted.then(|| {
+        let image = images.add(textures::kit_image(stage_kits::HAUNTED_RUG, false));
+        surface(&image, Role::Detail, g.detail, dark, plain)
+    });
     // Trims read one band of a texture: V = band - (distance along the
     // profile), so the band sits where the trim's own V would be 0.5.
     let band = Affine2::from_translation(Vec2::new(0.0, kit.trim_band - 0.5));
@@ -932,11 +972,16 @@ fn kit_skin(
     };
     Skin {
         // Mossy walls and floors are never drawn in a stage: the mossy
-        // wall's slot holds the plain wall, the mossy floor's the ground
-        // where it is damp.
-        walls: [wall.clone(), wall, structure, detail.clone()],
+        // wall's slot holds the plain wall (the haunted halls' second
+        // wall), the mossy floor's the ground where it is damp.
+        walls: [
+            wall.clone(),
+            wall2.unwrap_or(wall),
+            structure,
+            detail.clone(),
+        ],
         floors: [ground.clone(), wet.unwrap_or(ground)],
-        inset: detail,
+        inset: rug.unwrap_or(detail),
         ceiling,
         stairs,
         arch,
@@ -1283,6 +1328,8 @@ struct LevelGeometry {
     /// Its windows are lancets (`Dressing::lancets`): one picture of
     /// leaded glass each, no mullion quads.
     lancets: bool,
+    /// A lamp burns at the foot of its stairs (`Dressing::stairs_lamp`).
+    stairs_lamp: bool,
     /// The cold and warm lights at the backs of a stage's recesses
     /// (`depth.rs`); the embers in a fissure are in `vents`.
     glows: QuadBuilder,
@@ -1384,6 +1431,7 @@ impl LevelGeometry {
     ) -> Self {
         let mut geo = LevelGeometry {
             lancets: d.lancets,
+            stairs_lamp: d.stairs_lamp,
             ..default()
         };
         let h = WALL_HEIGHT;
@@ -1442,7 +1490,14 @@ impl LevelGeometry {
                 }
                 let open = Facing::ALL.into_iter().all(|f| map.is_walkable(p + f));
                 if open && roll(seed, p, 50) < d.inset && !on_floor(p) {
-                    geo.add_inset(p, (nw + ne + se + sw) * 0.25 * FLOOR_BRIGHTNESS);
+                    // A rug is laid by hand: a little turned and off the
+                    // cell's middle (a panel set into the floor is square
+                    // to it).
+                    let askew = d.rugs.then(|| {
+                        let k = |salt| roll(seed, p, salt) * 2.0 - 1.0;
+                        (k(51) * RUG_TURN, Vec2::new(k(52), k(53)) * RUG_SHIFT)
+                    });
+                    geo.add_inset(p, (nw + ne + se + sw) * 0.25 * FLOOR_BRIGHTNESS, askew);
                 }
             }
             match &shade {
@@ -1539,7 +1594,7 @@ impl LevelGeometry {
         // The stage's ribs, pilasters and posts, in its own stone or timber.
         if let Some(bays) = bays {
             let into = match bays.surface() {
-                Surface::Wall => &mut geo.walls[0],
+                Surface::Wall | Surface::Coursed => &mut geo.walls[0],
                 Surface::Timber => &mut geo.walls[2],
                 Surface::Trim => &mut geo.trims,
             };
@@ -1613,15 +1668,18 @@ impl LevelGeometry {
 
     /// A detail panel set into the floor of cell `p`, lit as the floor
     /// around it.
-    fn add_inset(&mut self, p: GridPos, light: f32) {
-        let c = cell_center(p) + Vec3::Y * DECAL_OFFSET;
+    /// `askew`: a rug's turn (radians) and shift off the cell's middle.
+    fn add_inset(&mut self, p: GridPos, light: f32, askew: Option<(f32, Vec2)>) {
+        let (turn, shift) = askew.unwrap_or((0.0, Vec2::ZERO));
+        let c = cell_center(p) + Vec3::new(shift.x, DECAL_OFFSET, shift.y);
         let h = INSET * 0.5;
+        let r = Quat::from_rotation_y(turn);
         self.insets.quad(
             [
-                c + Vec3::new(-h, 0.0, h),
-                c + Vec3::new(h, 0.0, h),
-                c + Vec3::new(h, 0.0, -h),
-                c + Vec3::new(-h, 0.0, -h),
+                c + r * Vec3::new(-h, 0.0, h),
+                c + r * Vec3::new(h, 0.0, h),
+                c + r * Vec3::new(h, 0.0, -h),
+                c + r * Vec3::new(-h, 0.0, -h),
             ],
             light,
         );
@@ -2067,6 +2125,33 @@ impl LevelGeometry {
             [[0.5 - h, 1.], [0.5 + h, 1.], [0.5 + h, 0.], [0.5 - h, 0.]],
             TUNNEL_END_LIGHT,
         );
+        if self.stairs_lamp {
+            // A lamp on the last step, against the tunnel's end, and its
+            // light round it (plain light over the stone): on the end's
+            // foot, dying away a third of the way up, and on the step it
+            // stands on, dying away toward you.
+            self.lamps.push(at(end - STAIRS_LAMP_IN, 0.0, lowest));
+            let g = end - DECAL_OFFSET * 2.0;
+            let up = |k: f32| lowest + (ceiling(g) - lowest) * k;
+            let glow = Vec3::from(STAIRS_LAMP_GLOW);
+            let rows = [(up(0.0), 1.0), (up(0.12), 0.45), (up(0.35), 0.0)];
+            for pair in rows.windows(2) {
+                let [(y0, k0), (y1, k1)] = [pair[0], pair[1]];
+                let (c0, c1) = ((glow * k0).extend(1.0), (glow * k1).extend(1.0));
+                self.glows.quad_rgba(
+                    [at(g, -h, y0), at(g, h, y0), at(g, h, y1), at(g, -h, y1)],
+                    [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+                    [c0, c0, c1, c1].map(|c| c.to_array()),
+                );
+            }
+            let (near, y) = (end - run * 1.5, lowest + DECAL_OFFSET);
+            let (c0, c1) = (Vec3::ZERO.extend(1.0), (glow * 0.8).extend(1.0));
+            self.glows.quad_rgba(
+                [at(near, -h, y), at(near, h, y), at(g, h, y), at(g, -h, y)],
+                [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+                [c0, c0, c1, c1].map(|c| c.to_array()),
+            );
+        }
     }
 }
 
@@ -2331,7 +2416,7 @@ mod tests {
                     None,
                 );
                 let count = |g: &LevelGeometry| match bays.surface() {
-                    Surface::Wall => g.walls[0].positions.len(),
+                    Surface::Wall | Surface::Coursed => g.walls[0].positions.len(),
                     Surface::Timber => g.walls[2].positions.len(),
                     Surface::Trim => g.trims.positions.len(),
                 };
@@ -2645,6 +2730,63 @@ mod tests {
     }
 
     #[test]
+    fn the_haunted_halls_rugs_lie_askew_within_their_cells() {
+        // A rug is laid by hand: turned a little and off the middle, its
+        // corners inside its cell. Every other stage's panels sit square in
+        // the middle of theirs.
+        for theme in Theme::ALL {
+            let mut turned = 0;
+            for seed in 0..12 {
+                let (_, geo) = rigged(theme, seed);
+                for ps in geo.insets.positions.chunks(4) {
+                    let corners: Vec<Vec3> = ps.iter().map(|p| Vec3::from(*p)).collect();
+                    let center = corners.iter().sum::<Vec3>() / 4.0;
+                    let cell = Vec3::new(center.x.floor() + 0.5, center.y, center.z.floor() + 0.5);
+                    for c in &corners {
+                        let off = (*c - cell).abs();
+                        assert!(off.x < 0.45 && off.z < 0.45, "{theme:?}: {c:?}");
+                    }
+                    let edge = corners[1] - corners[0];
+                    let square = edge.x.abs() < 1e-5 || edge.z.abs() < 1e-5;
+                    turned += usize::from(!square);
+                    if theme != Theme::Haunted {
+                        assert!(square, "{theme:?}: a turned panel");
+                        assert!((center - cell).length() < 1e-5, "{theme:?}");
+                    }
+                }
+            }
+            assert_eq!(turned > 0, theme == Theme::Haunted, "{theme:?}");
+        }
+    }
+
+    #[test]
+    fn a_lamp_burns_at_the_foot_of_the_haunted_halls_stairs() {
+        // Only the haunted halls light the end of the tunnel their stairs
+        // go down in: a lamp on its last step (a flame with no light of its
+        // own, nothing of the rig's) and its glow on the end's stone.
+        const { assert!(!Dressing::CLASSIC.stairs_lamp) };
+        let (p, dir) = (GridPos::new(3, 3), Facing::North);
+        for theme in Theme::ALL {
+            let mut geo = LevelGeometry {
+                stairs_lamp: Dressing::for_theme(theme).stairs_lamp,
+                ..default()
+            };
+            geo.add_stairs(p, dir, Mouth::Doorway);
+            let haunted = theme == Theme::Haunted;
+            assert_eq!(geo.lamps.len(), usize::from(haunted), "{theme:?}");
+            assert_eq!(geo.glows.is_empty(), !haunted, "{theme:?}");
+            assert!(geo.fixtures.is_empty());
+            let lowest = -((STAIR_STEPS + TUNNEL_STEPS) as f32) * STAIR_DROP;
+            let end = 0.5 + TUNNEL_STEPS as f32 / STAIR_STEPS as f32;
+            for &lamp in &geo.lamps {
+                assert!((lamp.y - lowest).abs() < 1e-5, "{lamp:?}");
+                let along = (lamp - cell_center(p)).dot(grid_dir(dir));
+                assert!((along - (end - STAIRS_LAMP_IN)).abs() < 1e-4, "{along}");
+            }
+        }
+    }
+
+    #[test]
     fn the_haunted_halls_paint_their_own_ceiling() {
         // Only the haunted halls' kit has a ceiling of its own: a vault bay
         // a cell, 128 texels square, that tiles.
@@ -2801,8 +2943,13 @@ mod tests {
             for seed in 0..12 {
                 let (rig, geo) = rigged(theme, seed);
                 let bays = depth::plan(&room_floor(), seed, theme, &rig);
-                // No moss: the mossy floor's slot holds the damp patches.
-                assert!(geo.walls[1].is_empty(), "{theme:?}: no moss");
+                // No moss: the mossy wall's slot holds the haunted halls'
+                // second wall, the mossy floor's the damp patches.
+                assert_eq!(
+                    geo.walls[1].is_empty(),
+                    theme != Theme::Haunted,
+                    "{theme:?}: no moss, and the second wall only in the haunted halls"
+                );
                 assert_eq!(
                     geo.floors[1].is_empty(),
                     bays.damp.is_empty(),

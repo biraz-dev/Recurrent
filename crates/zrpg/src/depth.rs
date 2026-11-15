@@ -135,6 +135,11 @@ pub(crate) enum Surface {
     /// The band the trims show: dressed stone, its mouldings along the
     /// member.
     Trim,
+    /// The wall's own stone, from the course its top row starts (behind
+    /// the crown, the haunted halls' `MEMBER_ROWS`): its upright joints
+    /// cross the member as the beds of its drums and voussoirs, its lit
+    /// arris runs down one edge and its bed joint the other.
+    Coursed,
 }
 
 impl Surface {
@@ -142,6 +147,7 @@ impl Surface {
     fn uv(self, along: f32, across: f32) -> [f32; 2] {
         match self {
             Surface::Wall => [along, 0.37 + across],
+            Surface::Coursed => [along, across],
             // The trims' band lies just under V 0.5 (see `level::add_trim`).
             Surface::Trim => [along, 0.5 - (across * 0.45).min(0.15)],
             // One plank of the oak, its iron straps crossing the member.
@@ -385,12 +391,13 @@ fn style(theme: Theme) -> Style {
             damp: 0.0,
             ceiling: 0.6,
         },
-        // Silver-blue ashlar: pointed ribs on tall pilasters, barred
-        // grates with the night beyond or a lamp-lit room, the stone round
-        // the lancets lit by them; damp flags.
+        // Silver-blue ashlar: pointed ribs on tall pilasters, built of the
+        // walls' own stone in drums and voussoirs, barred grates with the
+        // night beyond or a lamp-lit room, the stone round the lancets lit
+        // by them; damp flags.
         Theme::Haunted => Style {
             form: Form::Pointed,
-            surface: Surface::Trim,
+            surface: Surface::Coursed,
             thick: [0.12, 0.09],
             proud: [0.1, 0.1],
             half: [0.07, 0.07],

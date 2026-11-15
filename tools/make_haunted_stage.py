@@ -4,39 +4,61 @@
     python3 tools/make_haunted_stage.py [--preview DIR]
 
 Every surface of the haunted halls is laid here at 128 texels a metre (a
-cell), from a few small ramps of hand-picked colours: the stone's thirteen
-(`STONE`: indigo-black joints, blue-violet shade, a cold silver-blue
-limestone, a pale silver highlight), the vault's painted night blue, the
-gold of its stars and of the damask's thread, and the damask's crimson.
-Light falls from the upper left: every block has a lit arris along its top
-and its left end, a shaded foot and right end, its own value, a face in two
-or three flat planes with hard edges, and here and there a chipped corner,
-a hairline crack, a vein, a stain run down from a joint. Nothing is
-filtered, scaled or dithered: whatever is on a surface was put there, and
-at the game's 320 x 240 a block is still a block. It writes, under
-crates/zrpg/assets/stages/gothic-night-castle/:
+cell), stone by stone, from a few small ramps of hand-picked colours: the
+stone's fourteen (`STONE`: indigo-black joints, blue-violet shade, a cold
+silver-blue limestone, highlights that pale to silver), the same a shade
+warmer and a shade colder, iron, the gold of the damask's thread and the
+damask's crimson. Light falls from the upper left: every stone has a lit
+arris along its top and its left end and a shaded foot and right end, its
+own value, and a face mottled in clusters of two or three tones (lighter
+toward the lit corner, darker toward the shaded one), never single specks
+and never a smooth blend; and here and there a chipped corner, a hairline
+crack, a pit, a vein, damp run down from a joint and dried to a line of
+salt, a crust of nitre low on the wall, a stone sunk or replaced. Nothing
+is filtered, scaled or dithered: whatever is on a surface was put there,
+and at the game's 320 x 240 a stone is still a stone, one you can count.
+It writes, under crates/zrpg/assets/stages/gothic-night-castle/:
 
-    wall.png       128 x 128   coursed ashlar: four courses between the
+    wall.png       128 x 128   coursed ashlar, seven courses between the
                                crown and the skirting (their joints meet
-                               the trims), long blocks broken joint
-    ground.png     128 x 128   polished marble slabs, two to a metre each
-                               way, set in narrow slate borders with a dark
-                               square inlay where the borders cross; each
-                               slab its own value, a few veins, a chip
+                               the trims), stones of every length, joints
+                               broken; above the crown, hidden on a wall,
+                               the course the ribs, pilasters and posts
+                               show (`depth.rs`, `Surface::Coursed`): its
+                               upright joints cross a member as the beds
+                               of its drums and voussoirs
+    wall2.png      128 x 128   the same courses laid again with other
+                               stones, so a hall's walls do not repeat cell
+                               after cell (`level.rs` lays it where the
+                               dressing rolls it)
+    ground.png     128 x 128   polished slabs, four to a cell each way, in
+                               a loose checker of pale and dark marble:
+                               each its own value, worn pale in its middle
+                               and dark at its edges, its upper edge lit,
+                               some veined, cracked or chipped, the joints
+                               between them dark
     ceiling.png    128 x 128   one bay of a ribbed vault (`level.rs` lays
-                               one to a cell): ribs along the cell's edges
-                               and across its diagonals, a boss where they
-                               meet, and between them webs painted night
-                               blue and sown with gilt stars
+                               one to a cell): heavy ribs along the cell's
+                               edges and across its diagonals, round in
+                               section (lit along their soffits, a shadow
+                               beside them on the webs), a carved boss
+                               where they meet, and webs of coursed stone,
+                               each course running with its web's edge
     structure.png  128 x 128   a blind arcade of two pointed lancets with a
-                               quatrefoil between their heads, on a sill;
-                               under it the moulded band (`MEMBER_BAND`)
-                               that the trims, ribs and pilasters show.
+                               quatrefoil between their heads, on a sill,
+                               set in coursed stone; under it the moulded
+                               band (`MEMBER_BAND`) that the trims show.
                                Its lancets and quatrefoil are the only
                                texels this dark, so a moon grate cut from
                                it glows through them alone
-    detail.png     128 x 128   crimson damask in a gold border: a wall
-                               hanging, and a rug where it lies in a floor
+    detail.png     128 x 128   a crimson damask hanging on the wall: hung
+                               from an iron rod, falling in folds (each
+                               fold's crest lit, its trough in shadow), a
+                               gold border and a fringe, the ashlar showing
+                               round it
+    rug.png        128 x 128   the same damask lying flat as a rug: no
+                               folds, its fringed ends, its edge in its own
+                               shadow (`level.rs` lays it in a floor)
     arch.png       128 x 128   the stairs' arch: the wall, its doorway
                                ringed by jamb blocks and voussoirs
     window.png      64 x 128   a lancet of leaded glass (RGBA, its pointed
@@ -70,51 +92,54 @@ PX = 128
 # blue-violet, a cold silver-blue limestone, highlights that pale toward
 # silver.
 STONE = [
-    (14, 14, 28),
-    (23, 24, 41),
-    (34, 36, 55),
-    (46, 49, 68),
-    (58, 62, 81),
-    (71, 76, 95),
-    (85, 91, 109),
-    (100, 107, 124),
-    (116, 123, 139),
-    (133, 140, 155),
-    (152, 159, 172),
-    (173, 179, 190),
-    (198, 202, 210),
+    (9, 8, 20),
+    (17, 16, 33),
+    (27, 27, 46),
+    (38, 39, 60),
+    (50, 52, 73),
+    (63, 66, 87),
+    (77, 81, 101),
+    (92, 97, 116),
+    (108, 114, 131),
+    (125, 131, 147),
+    (143, 149, 163),
+    (163, 168, 181),
+    (185, 189, 200),
+    (210, 213, 221),
 ]
-# The vault's paint: a night blue, darkest in the groins.
-VAULT = [
-    (12, 13, 27),
-    (18, 21, 39),
-    (26, 31, 54),
-    (35, 42, 71),
-    (46, 55, 89),
+# Iron: the hanging's rod and rings.
+IRON = [
+    (10, 10, 14),
+    (24, 24, 30),
+    (44, 44, 52),
+    (72, 72, 82),
+    (110, 110, 122),
 ]
-# Gilt: the vault's stars and boss, the damask's thread.
+# Gilt: the damask's thread, its border and fringe.
 GOLD = [
-    (66, 44, 20),
-    (112, 78, 32),
-    (160, 118, 48),
-    (206, 164, 80),
-    (236, 204, 128),
+    (52, 33, 16),
+    (92, 62, 26),
+    (138, 98, 40),
+    (186, 142, 66),
+    (224, 190, 112),
+    (246, 226, 168),
 ]
 # The damask's crimson.
 CRIMSON = [
-    (26, 6, 12),
-    (48, 9, 19),
-    (74, 15, 27),
-    (102, 22, 35),
-    (132, 33, 44),
-    (162, 50, 55),
+    (20, 4, 10),
+    (40, 7, 16),
+    (64, 12, 24),
+    (92, 19, 32),
+    (122, 29, 41),
+    (154, 44, 52),
+    (186, 66, 66),
 ]
-# The same stone a shade warmer (a block with more iron in it) and a
+# The same stone a shade warmer (a stone with more iron in it) and a
 # shade colder (one the damp has blued): no two neighbours quite alike.
-STONE_WARM = [(min(255, r + 7), min(255, g + 4), max(0, b - 5)) for r, g, b in STONE]
-STONE_COLD = [(max(0, r - 5), max(0, g - 1), min(255, b + 6)) for r, g, b in STONE]
-RAMPS = [STONE, VAULT, GOLD, CRIMSON, STONE_WARM, STONE_COLD]
-S, V, G, C, SW, SC = range(6)
+STONE_WARM = [(min(255, r + 6), min(255, g + 4), max(0, b - 3)) for r, g, b in STONE]
+STONE_COLD = [(max(0, r - 6), max(0, g - 1), min(255, b + 7)) for r, g, b in STONE]
+RAMPS = [STONE, IRON, GOLD, CRIMSON, STONE_WARM, STONE_COLD]
+S, I, G, C, SW, SC = range(6)
 TOP = {r: len(RAMPS[r]) - 1 for r in range(len(RAMPS))}
 # A joint's tone, and the tone where two joints cross.
 JOINT = 1
@@ -123,8 +148,14 @@ CROSS = 0
 # underside is 0.86 of the way up, the skirting's top 0.085.
 CROWN_ROW = round(PX * (1 - 0.86))
 SKIRT_ROW = round(PX * (1 - 0.085))
-# The bottom V of the band of the structure that the trims and the members
-# show (tools/make_stage_kits.py writes it into the kit's table): the
+# The courses between them: seven, each 14 texels with its bed joint.
+COURSES = [18, 32, 46, 60, 74, 88, 102, SKIRT_ROW]
+# The course the members show (`depth.rs`, `Surface::Coursed`: V is how far
+# across a member's face, from 0): rows 0 to 17, behind the crown on a
+# wall, its lit arris at V 0 and its bed joint at the member's far edge.
+MEMBER_ROWS = CROWN_ROW
+# The bottom V of the band of the structure that the trims show
+# (tools/make_stage_kits.py writes it into the kit's table): the
 # texture's foot, where its mouldings run.
 MEMBER_BAND = kits.OWN_BAND["gothic-night-castle"]
 # Below this linear luminance a texel of the structure is a gap a moon
@@ -182,8 +213,8 @@ def smooth(rng: np.random.Generator, w: int, h: int, cell: float) -> np.ndarray:
 
 
 def settle(planes: np.ndarray) -> np.ndarray:
-    """No speckle: a texel whose plane none of its four neighbours share
-    takes the plane most of them are in."""
+    """No speckle: a texel whose value none of its four neighbours share
+    takes the value most of them have."""
     out = planes.copy()
     h, w = planes.shape
     for y in range(h):
@@ -216,69 +247,99 @@ def walk(rng: np.random.Generator, x: int, y: int, dx: int, dy: int, length: int
     return pts
 
 
-def block(s: Sheet, x0: int, y0: int, w: int, h: int, base: int, *, worn: bool = False, features: float = 1.0, ramp: int = S) -> None:
+def blots(rng: np.random.Generator, w: int, h: int, count: int, radius: tuple[float, float], lean: tuple[float, float]) -> np.ndarray:
+    """`count` blots of a few texels each over a w x h face, as a painter
+    dabs a second tone into a first: rough ellipses, leaning toward
+    `lean` (a corner, in 0..1 of the face). Returns a mask."""
+    mask = np.zeros((h, w), dtype=bool)
+    ys, xs = np.mgrid[0:h, 0:w]
+    for _ in range(count):
+        # Toward the lean, by a random share of the way.
+        k = rng.random() ** 1.5
+        cx = (rng.random() * (1 - k) + lean[0] * k) * (w - 1)
+        cy = (rng.random() * (1 - k) + lean[1] * k) * (h - 1)
+        rx = radius[0] + rng.random() * (radius[1] - radius[0])
+        ry = rx * (0.55 + rng.random() * 0.5)
+        wobble = smooth(rng, w, h, 2.5) * 0.35
+        d = ((xs - cx) / rx) ** 2 + ((ys - cy) / ry) ** 2
+        mask |= d + wobble < 1.0
+    return mask
+
+
+def stone(
+    s: Sheet,
+    x0: int,
+    y0: int,
+    w: int,
+    h: int,
+    base: int,
+    *,
+    ramp: int = S,
+    features: float = 1.0,
+    worn: bool = False,
+    lit: tuple[int, int, int, int] = (3, 2, -1, -2),
+) -> None:
     """One dressed stone, its upper left corner at (x0, y0), w by h with
-    its joint (the last row and column): a lit arris along its top and
-    left end, a shaded foot and right end, its face in flat planes, and
-    maybe a chipped corner, a crack, a vein, a stain, a pit or two.
-    `worn`: a floor slab, worn pale toward its middle rather than lit from
-    above. `ramp`: which of the stone's ramps its face is in (its joint is
-    always the plain stone's)."""
+    its joint (the last row and column): a lit arris along its top and its
+    left end and a shaded foot and right end (`lit`: top, left, right,
+    foot, in tones about its own), a face mottled in clusters toward the
+    lit corner and away from it, and maybe a chipped corner, a crack, a
+    vein, a stain, a pit or two. `worn`: a floor slab, worn pale toward its
+    middle and dark at its edges rather than lit from above. `ramp`: which
+    of the stone's ramps its face is in (its joint is always the plain
+    stone's)."""
     rng = s.rng
     fw, fh = w - 1, h - 1
     for x in range(w):
         s.put(x0 + x, y0 + fh, CROSS if x == fw else JOINT)
     for y in range(fh):
         s.put(x0 + fw, y0 + y, JOINT)
-    # The face's planes: -1, 0 or +1 about the stone's own value, in a few
-    # large shapes, lighter toward the upper left.
-    n = smooth(rng, fw, fh, 10) * 0.75 + smooth(rng, fw, fh, 4) * 0.25
-    v, u = np.mgrid[0:fh, 0:fw]
-    u, v = u / max(fw - 1, 1), v / max(fh - 1, 1)
+    tone = np.full((fh, fw), base, dtype=np.int64)
+    area = fw * fh
     if worn:
-        rim = np.minimum(np.minimum(u, 1 - u) * fw, np.minimum(v, 1 - v) * fh) / (0.5 * min(fw, fh))
-        lean = (rim - 0.45) * 0.9 + ((1 - u) * 0.3 + (1 - v) * 0.3 - 0.3)
-        field = n * 0.75 + lean
-    else:
-        # A dressed block's face in bands: its upper part lighter, its
-        # lower darker, the line between them ragged.
-        lean = (1 - v) * 1.7 - 0.85 + (1 - u) * 0.3 - 0.15
-        field = n * 0.55 + lean
-    face = settle(settle(np.where(field > 0.4, 1, np.where(field < -0.4, -1, 0))))
-    tone = base + face
-    top2, foot2, left2 = runs(rng, fw, 0.55), runs(rng, fw, 0.4), runs(rng, fh, 0.35)
+        # A slab: worn pale in a ragged middle, darker toward its edges.
+        v, u = np.mgrid[0:fh, 0:fw]
+        rim = np.minimum(np.minimum(u, fw - 1 - u), np.minimum(v, fh - 1 - v)).astype(float)
+        ragged = smooth(rng, fw, fh, 4.0) * 1.6
+        tone += np.where(rim + ragged > fw * 0.28, 1, 0)
+        tone -= np.where(rim + ragged * 0.6 < 1.6, 1, 0)
+    # Clusters of a lighter tone toward the upper left and of a darker one
+    # toward the lower right, a few texels each.
+    light = blots(rng, fw, fh, max(1, int(area / 90 * features)), (1.6, 3.4), (0.15, 0.15))
+    dark = blots(rng, fw, fh, max(1, int(area / 110 * features)), (1.4, 3.0), (0.85, 0.9))
+    tone += light.astype(np.int64) - (dark & ~light).astype(np.int64)
+    if not worn and fh > 8:
+        # A dressed face is a shade darker toward its foot.
+        tone[fh * 2 // 3 :, :] -= (smooth(rng, fw, fh - fh * 2 // 3, 5.0) > -0.1).astype(np.int64)
+    tone = settle(settle(tone))
+    t_top, t_left, t_right, t_foot = lit
+    top2, foot2, left2 = runs(rng, fw, 0.6), runs(rng, fw, 0.45), runs(rng, fh, 0.4)
+    eroded = runs(rng, fw, 0.18 * features, 3.0)
     for x in range(fw):
-        tone[0, x] = base + 3
-        if top2[x] and fh > 6:
-            tone[1, x] = max(tone[1, x], base + 2)
-        tone[fh - 1, x] = base - 2
-        if foot2[x] and fh > 6:
-            tone[fh - 2, x] = min(tone[fh - 2, x], base - 1)
+        tone[0, x] = base + (t_top - 2 if eroded[x] else t_top)
+        if top2[x] and fh > 5:
+            tone[1, x] = max(tone[1, x], base + t_top - 2)
+        tone[fh - 1, x] = base + t_foot
+        if foot2[x] and fh > 5:
+            tone[fh - 2, x] = min(tone[fh - 2, x], base + t_foot + 1)
     for y in range(1, fh):
-        tone[y, 0] = base + 2 if y < fh - 1 else base
+        tone[y, 0] = base + t_left if y < fh - 1 else base
         if left2[y] and 1 < y < fh - 2 and fw > 6:
-            tone[y, 1] = max(tone[y, 1], base + 1)
+            tone[y, 1] = max(tone[y, 1], base + t_left - 1)
         if y < fh - 1:
-            tone[y, fw - 1] = base - 1 if y < 2 else base - 2
+            tone[y, fw - 1] = base + t_right
     # The arris fades round the top right corner; the top left is the
     # brightest point of the stone.
     tone[0, fw - 1] = base + 1
-    tone[0, 0] = base + 4
+    tone[0, 0] = base + t_top + 1
     for y in range(fh):
         for x in range(fw):
             s.put(x0 + x, y0 + y, int(tone[y, x]), ramp)
-    # Grain: here and there a pair of texels a tone off the face, in from
-    # its edges, so a face is stone and not a flat fill.
-    for _ in range(int(fw * fh * 0.035 * max(features, 0.4))):
-        x, y = int(rng.integers(3, max(4, fw - 4))), int(rng.integers(3, max(4, fh - 3)))
-        by = 1 if rng.random() < 0.45 else -1
-        for dx in (0, 1):
-            s.shade(x0 + x + dx, y0 + y, by)
     if features <= 0:
         return
     # A chipped corner: the joint bites into it, and the break's upper
     # and left edges catch the light.
-    if rng.random() < 0.4 * features:
+    if rng.random() < 0.45 * features and fw > 6 and fh > 5:
         corner = int(rng.integers(0, 4))
         cw, ch = int(rng.integers(2, 5)), int(rng.integers(2, 4))
         for dy in range(ch):
@@ -286,57 +347,33 @@ def block(s: Sheet, x0: int, y0: int, w: int, h: int, base: int, *, worn: bool =
                 x = dx if corner in (0, 2) else fw - 1 - dx
                 y = dy if corner in (0, 1) else fh - 1 - dy
                 s.put(x0 + x, y0 + y, JOINT + 1)
-        # The break's lit lip.
         for dx in range(cw + 1):
             x = dx if corner in (0, 2) else fw - 1 - dx
             y = ch if corner in (0, 1) else fh - 1 - ch
             if 0 <= x < fw and 0 <= y < fh and corner in (0, 1):
                 s.put(x0 + x, y0 + y, base + 2, ramp)
     # A hairline crack from an edge, its upper lip lit.
-    if rng.random() < 0.22 * features and fw > 14 and fh > 10:
-        if rng.random() < 0.5:
-            x, y, dx, dy = int(rng.integers(4, fw - 4)), 1, 0, 1
-            length = int(rng.integers(fh // 3, fh - 3))
+    if rng.random() < 0.28 * features and fw > 12 and fh > 9:
+        if rng.random() < 0.55:
+            x, y, dx, dy = int(rng.integers(3, fw - 3)), 1, 0, 1
+            length = int(rng.integers(fh // 2, fh - 2))
         else:
             x, y, dx, dy = 1, int(rng.integers(3, fh - 3)), 1, 0
             length = int(rng.integers(5, max(6, fw // 2)))
-        for px, py in walk(rng, x, y, dx, dy, length, 0.35):
+        for px, py in walk(rng, x, y, dx, dy, length, 0.4):
             if 0 < px < fw - 1 and 0 < py < fh - 1:
                 s.put(x0 + px, y0 + py, base - 3, ramp)
-                if 0 < px + dy < fw - 1 and 0 < py - dx < fh - 1 and rng.random() < 0.5:
+                if 0 < px + dy < fw - 1 and 0 < py - dx < fh - 1 and rng.random() < 0.6:
                     s.put(x0 + px + dy, y0 + py - dx, base + 1, ramp)
-    # A vein of the limestone, a tone off its face, slanting across it.
-    if rng.random() < 0.3 * features and fw > 16 and fh > 10:
-        x, y = int(rng.integers(3, fw // 2)), int(rng.integers(2, fh - 2))
-        lit = rng.random() < 0.5
-        for px, py in walk(rng, x, y, 1, 1 if rng.random() < 0.5 else -1, int(rng.integers(8, 20)), 0.55):
-            if 1 < px < fw - 2 and 1 < py < fh - 2:
-                s.shade(x0 + px, y0 + py, 1 if lit else -1)
-    # A stain run down from the joint above: damp that has dried dark.
-    if rng.random() < 0.25 * features and fh > 8:
-        x = int(rng.integers(3, max(4, fw - 4)))
-        length = int(rng.integers(fh // 3, fh - 2))
-        for y in range(1, length):
-            for dx in (0, 1):
-                if x + dx < fw - 1 and (y < length - 2 or dx == 0):
-                    s.shade(x0 + x + dx, y0 + y, -1)
     # Pits: a dark texel, its lower right rim lit.
-    for _ in range(int(rng.integers(0, 3)) if features > 0.5 else 0):
-        x, y = int(rng.integers(3, max(4, fw - 3))), int(rng.integers(3, max(4, fh - 3)))
+    for _ in range(int(rng.integers(0, 3)) if features > 0.5 and fw > 6 and fh > 6 else 0):
+        x, y = int(rng.integers(2, fw - 3)), int(rng.integers(2, fh - 3))
         s.put(x0 + x, y0 + y, base - 2, ramp)
         s.put(x0 + x + 1, y0 + y + 1, base + 1, ramp)
-    # Tool marks: short level strokes across the face, a shaded texel
-    # over a lit one.
-    for _ in range(int(rng.integers(1, 4)) if features > 0.5 and fw > 14 and fh > 12 else 0):
-        x, y = int(rng.integers(3, fw - 9)), int(rng.integers(4, fh - 4))
-        for i in range(int(rng.integers(3, 7))):
-            if x + i < fw - 2:
-                s.shade(x0 + x + i, y0 + y, -1)
-                s.shade(x0 + x + i, y0 + y + 1, 1)
 
 
 def lengths(rng: np.random.Generator, total: int, lo: int, hi: int) -> list[int]:
-    """Block lengths that fill a course of `total` texels."""
+    """Stone lengths that fill a course of `total` texels."""
     while True:
         out, acc = [], 0
         while acc < total:
@@ -348,196 +385,261 @@ def lengths(rng: np.random.Generator, total: int, lo: int, hi: int) -> list[int]
             return out
 
 
-def ashlar(s: Sheet, courses: list[tuple[int, int]], lo: int, hi: int, bases: tuple[int, ...]) -> None:
-    """Lay courses of blocks, (top row, height) each, their upright joints
-    broken from one course to the next."""
+def course_joints(rng: np.random.Generator, total: int, lo: int, hi: int, prev: list[int], gap: int) -> tuple[int, list[int]]:
+    """Where a course starts and its stones' lengths, its upright joints
+    at least `gap` from the last course's."""
+    for _ in range(400):
+        ls = lengths(rng, total, lo, hi)
+        shift = int(rng.integers(0, total))
+        joints = [(shift + sum(ls[: i + 1])) % total for i in range(len(ls))]
+        if all(min(abs(a - b), total - abs(a - b)) >= gap for a in joints for b in prev):
+            return shift, ls
+    return shift, ls
+
+
+def ashlar(s: Sheet, rows: list[int], lo: int, hi: int, bases: tuple[int, ...], *, nitre_from: int = PX, prev: list[int] | None = None) -> list[int]:
+    """Lay courses of stones between `rows` (each course from one row to
+    the next), their upright joints broken from one course to the next.
+    Courses from `nitre_from` down may hold a crust of nitre. Returns the
+    last course's joints."""
     rng = s.rng
-    prev: list[int] = []
-    for top, height in courses:
-        for _ in range(200):
-            ls = lengths(rng, s.w, lo, hi)
-            shift = int(rng.integers(0, s.w))
-            joints = [(shift + sum(ls[: i + 1])) % s.w for i in range(len(ls))]
-            if all(min(abs(a - b), s.w - abs(a - b)) >= 9 for a in joints for b in prev):
-                break
-        prev = joints
+    prev = prev or []
+    for top, bottom in zip(rows[:-1], rows[1:]):
+        height = bottom - top
+        shift, ls = course_joints(rng, s.w, lo, hi, prev, 7)
+        prev = [(shift + sum(ls[: i + 1])) % s.w for i in range(len(ls))]
         x = shift
         for n in ls:
             base = int(rng.choice(bases))
-            ramp = int(rng.choice([S, S, S, S, SW, SW, SC, SC]))
-            block(s, x, top, n, height, base, ramp=ramp)
+            ramp = int(rng.choice([S, S, S, S, S, SW, SC, SC, SC]))
+            stone(s, x, top, n, height, base, ramp=ramp)
+            if top >= nitre_from and rng.random() < 0.45:
+                nitre(s, x, top, n, height)
             x += n
+    return prev
 
 
-def wall() -> Sheet:
-    """Coursed ashlar. Its four visible courses lie between the crown and
-    the skirting, so their joints meet the trims; a fifth, behind them,
-    shows only where the wall runs on into a recess."""
-    s = Sheet(PX, PX, S, 7, seed=4101)
-    rows = [CROWN_ROW, CROWN_ROW + 25, CROWN_ROW + 50, CROWN_ROW + 75, SKIRT_ROW]
-    courses = [(rows[i], rows[i + 1] - rows[i]) for i in range(4)] + [(SKIRT_ROW, PX - SKIRT_ROW + CROWN_ROW)]
-    ashlar(s, courses, 30, 58, (6, 6, 7, 7, 7, 8, 8))
+def nitre(s: Sheet, x0: int, y0: int, w: int, h: int) -> None:
+    """A crust of nitre on a stone low on a wall, where damp rose and
+    dried: a pale, cold, ragged patch along its foot."""
+    rng = s.rng
+    fw, fh = w - 1, h - 1
+    edge = smooth(rng, fw, 1, 3.0)[0]
+    for x in range(1, fw - 1):
+        up = int(fh * (0.35 + 0.3 * edge[x]))
+        for y in range(fh - 1 - up, fh - 1):
+            if rng.random() < 0.85:
+                t = s.get(x0 + x, y0 + y)
+                s.put(x0 + x, y0 + y, t + (2 if y > fh - 1 - up + 1 else 1), SC)
+
+
+def streak(s: Sheet, x: int, top: int, length: int) -> None:
+    """Damp run down from a joint and dried: a dark streak two texels
+    wide, narrowing, and a line of pale salt where it stopped."""
+    for y in range(1, length):
+        for dx in (0, 1):
+            if y < length - 3 or dx == 0:
+                if s.get(x + dx, top + y) > JOINT + 1:
+                    s.shade(x + dx, top + y, -1)
+    for dx in (-1, 0, 1):
+        if s.get(x + dx, top + length) > JOINT + 1:
+            s.put(x + dx, top + length, s.get(x + dx, top + length) + 2, SC)
+
+
+def wall(seed: int = 4101) -> Sheet:
+    """Coursed ashlar: seven courses between the crown and the skirting,
+    so their joints meet the trims; above them, behind the crown, the
+    course the members show; under them, behind the skirting, a plinth."""
+    s = Sheet(PX, PX, S, 7, seed=seed)
+    rng = s.rng
+    # The members' course first: its stones are a member's drums and
+    # voussoirs, 0.15 to 0.3 of a metre.
+    joints = ashlar(s, [0, MEMBER_ROWS], 19, 36, (6, 7, 7, 8))
+    joints = ashlar(s, COURSES, 18, 44, (5, 6, 6, 7, 7, 7, 8, 8, 9), nitre_from=COURSES[-3], prev=joints)
+    ashlar(s, [SKIRT_ROW, PX], 30, 60, (5, 6), prev=joints)
+    # Damp run down from a few bed joints.
+    for _ in range(5):
+        top = int(rng.choice(COURSES[1:-2])) - 1
+        x = int(rng.integers(0, PX))
+        streak(s, x, top, int(rng.integers(8, 22)))
+    # A few stones replaced or sunk: a whole face a tone off its course.
     return s
 
 
 def ground() -> Sheet:
-    """Polished marble slabs, two to a metre each way, set in narrow slate
-    borders, with a dark square inlay where the borders cross."""
+    """Polished slabs, four to a cell each way, in a loose checker of pale
+    and dark marble: each its own value, worn pale in its middle and dark
+    at its edges, its upper edge lit; veins, cracks and chips here and
+    there."""
     s = Sheet(PX, PX, S, 8, seed=4202)
     rng = s.rng
-    half = PX // 2
-    # A checker of two marbles, pale silver and a dark blue-grey, as a
-    # great hall's floor is laid; each slab a shade of its own besides.
-    pale = [(i + j) % 2 == 0 for j in range(2) for i in range(2)]
-    for j in range(2):
-        for i in range(2):
-            base = 9 if pale[j * 2 + i] else 5
-            block(s, i * half, j * half, half, half, base, worn=True, features=0.0)
-    # The borders: three texels of slate, the middle one darkest, under
-    # the joint `block` left (each slab's last row and column).
-    for k in range(PX):
-        for off in (half, 0):
-            for d, tone in ((-3, 3), (-2, 2), (-1, 1)):
-                s.put(k, off + d, tone)
-                s.put(off + d, k, tone)
-    # Veins across each slab: long and thin, a tone or two darker, one a
-    # tone lighter, wandering diagonally; and a chip or a crack here and
-    # there.
-    for j in range(2):
-        for i in range(2):
-            x0, y0 = i * half, j * half
-            base = s.get(x0 + 20, y0 + 20)
-            for k in range(int(rng.integers(2, 4))):
-                x, y = x0 + int(rng.integers(4, half - 20)), y0 + int(rng.integers(4, half - 20))
+    n = 4
+    size = PX // n
+    for j in range(n):
+        for i in range(n):
+            pale = (i + j) % 2 == 0
+            if rng.random() < 0.12:
+                pale = not pale
+            base = int(rng.choice([8, 9, 9, 10, 10, 11] if pale else [5, 6, 6, 7]))
+            ramp = int(rng.choice([S, S, S, SW, SC, SC]))
+            stone(s, i * size, j * size, size, size, base, ramp=ramp, worn=True, features=0.6, lit=(2, 1, -2, -3))
+            # Veins: long and thin, dark in the pale marble, pale in the
+            # dark, wandering on the slant.
+            x0, y0 = i * size, j * size
+            for k in range(int(rng.integers(0, 3))):
+                x, y = x0 + int(rng.integers(3, size - 12)), y0 + int(rng.integers(3, size - 12))
                 dy = 1 if rng.random() < 0.6 else -1
-                # Dark veins in the pale marble, pale ones in the dark.
-                if pale[j * 2 + i]:
-                    tone = -2 if k == 0 else (1 if k == 2 else -1)
-                else:
-                    tone = 2 if k == 0 else (-1 if k == 2 else 1)
-                for px, py in walk(rng, x, y, 1, dy, int(rng.integers(14, 34)), 0.5):
-                    if x0 + 2 < px < x0 + half - 5 and y0 + 2 < py < y0 + half - 5:
-                        s.put(px, py, base + tone)
-            if rng.random() < 0.5:
-                x, y = x0 + int(rng.integers(8, half - 12)), y0 + half - 5
-                for px, py in walk(rng, x, y, 0, -1, int(rng.integers(6, 14)), 0.35):
-                    if y0 + 2 < py < y0 + half - 4:
-                        s.put(px, py, base - 3)
-                        s.put(px - 1, py, base + 1)
-    # The inlays: a square of dark slate where four slabs meet, its upper
-    # and left edges lit, ringed by the border's darkest tone.
-    for cy in (half - 2, PX - 2):
-        for cx in (half - 2, PX - 2):
-            r = 4
-            for dy in range(-r, r + 1):
-                for dx in range(-r, r + 1):
-                    edge = max(abs(dx), abs(dy))
-                    if edge == r:
-                        tone = 1
-                    elif dy == -(r - 1) or dx == -(r - 1):
-                        tone = 6
-                    elif dy == r - 1 or dx == r - 1:
-                        tone = 2
-                    else:
-                        tone = 4
-                    s.put(cx + dx, cy + dy, tone)
-            s.put(cx - 1, cy - 1, 7)
+                tone = -1 if pale else 1
+                for px, py in walk(rng, x, y, 1, dy, int(rng.integers(8, 20)), 0.5):
+                    if x0 + 1 < px < x0 + size - 3 and y0 + 1 < py < y0 + size - 3:
+                        s.shade(px, py, tone)
     return s
 
 
 def ceiling() -> Sheet:
-    """One bay of a ribbed vault: ribs along the cell's edges (half of
-    each, the next cell's bay has the other half) and across its
-    diagonals, a boss where they cross, and four webs of night-blue paint
-    sown with gilt stars. Lit from below: a rib's middle is its lightest
-    line, its sides fall away into the shadow of the webs."""
-    s = Sheet(PX, PX, V, 2, seed=4303)
+    """One bay of a ribbed vault: heavy ribs along the cell's edges (half
+    of each, the next cell's bay has the other half) and across its
+    diagonals, a carved boss where they cross, and four webs of coursed
+    stone, each course running with its web's own edge. Lit from below:
+    a rib's soffit is its lightest line, its flanks fall away, and the web
+    beside it lies in its shadow."""
+    s = Sheet(PX, PX, S, 4, seed=4303)
     rng = s.rng
-    paint = smooth(rng, PX, PX, 18) * 0.7 + smooth(rng, PX, PX, 7) * 0.3
-    # How far each texel is from the nearest rib (in texels, along a
-    # row: a diagonal steps a texel a row, so its edges are clean
-    # staircases), and which rib.
+    c = PX / 2
     ys, xs = np.mgrid[0:PX, 0:PX]
-    cx = xs + 0.5 - PX / 2
-    cy = ys + 0.5 - PX / 2
-    # The wall ribs (along the cell's edges) are the heavier: five texels
-    # each side of the edge; the diagonal ribs four, counted along a row.
-    edge = np.minimum(PX / 2 - np.abs(cx), PX / 2 - np.abs(cy))
-    diag = np.minimum(np.abs(cx - cy), np.abs(cx + cy)) + 0.5
-    d = np.minimum(edge, diag * 1.25)
+    cx = xs + 0.5 - c
+    cy = ys + 0.5 - c
+    # The webs: which triangle (0 north, 1 east, 2 south, 3 west), and how
+    # far in from its edge (a course runs along it).
+    web = np.where(np.abs(cy) >= np.abs(cx), np.where(cy < 0, 0, 2), np.where(cx > 0, 1, 3))
+    depth_in = np.where(web == 0, ys, np.where(web == 2, PX - 1 - ys, np.where(web == 1, PX - 1 - xs, xs)))
+    along = np.where((web == 0) | (web == 2), xs, ys)
+    # Courses nine texels deep from the edge in; stones along them.
+    course_h = 9
+    stones: dict[tuple[int, int, int], tuple[int, int]] = {}
+    for w in range(4):
+        prev: list[int] = []
+        for k in range(PX // 2 // course_h + 1):
+            shift, ls = course_joints(rng, PX, 14, 30, prev, 5)
+            prev = [(shift + sum(ls[: i + 1])) % PX for i in range(len(ls))]
+            starts = [(shift + sum(ls[:i])) % PX for i in range(len(ls))]
+            for st, ln in zip(starts, ls):
+                base = int(rng.choice([3, 4, 4, 5, 5, 6]))
+                ramp = int(rng.choice([S, S, SC, SC, SW]))
+                stones[(w, k, st)] = (base, ramp)
+            stones[(w, k, -1)] = (shift, 0)
+            stones[(w, k, -2)] = (len(ls), 0)
+            # Keep the lengths to find each texel's stone.
+            stones[(w, k, -3)] = tuple(ls)  # type: ignore[assignment]
     for y in range(PX):
         for x in range(PX):
-            k = d[y, x]
-            if k < 1.0:
-                s.put(x, y, 10)
-            elif k < 2.0:
-                s.put(x, y, 8)
-            elif k < 3.0:
-                s.put(x, y, 6)
-            elif k < 4.0:
-                s.put(x, y, 4)
-            elif k < 5.0:
-                s.put(x, y, 2)
-            elif k < 7.0:
-                # The groin beside a rib, in its shadow.
-                s.put(x, y, 1, V)
+            w = int(web[y, x])
+            d = int(depth_in[y, x])
+            a = int(along[y, x])
+            k = d // course_h
+            in_course = d % course_h
+            shift = stones[(w, k, -1)][0]
+            ls = stones[(w, k, -3)]
+            rel = (a - shift) % PX
+            acc = 0
+            for ln in ls:  # type: ignore[union-attr]
+                if rel < acc + ln:
+                    break
+                acc += ln
+            st = (shift + acc) % PX
+            base, ramp = stones[(w, k, st)]
+            in_stone = rel - acc
+            if in_course == course_h - 1 or in_stone == ln - 1:
+                s.put(x, y, JOINT)
+            elif in_course == course_h - 2:
+                # The course's inner arris, toward the bay's middle: lit
+                # from below.
+                s.put(x, y, base + 2, ramp)
+            elif in_course == 0:
+                s.put(x, y, base - 1, ramp)
             else:
-                tone = 2 + (1 if paint[y, x] > 0.35 else 0) - (1 if paint[y, x] < -0.45 else 0)
-                s.put(x, y, tone, V)
-    # Joints across the ribs every so often: the stones they are built of.
-    for k in range(0, PX, 16):
-        for w in range(-4, 5):
+                s.put(x, y, base, ramp)
+    # Mottle the webs a little, in clusters.
+    light = blots(rng, PX, PX, 70, (1.4, 3.0), (0.5, 0.5))
+    dark = blots(rng, PX, PX, 60, (1.4, 3.0), (0.5, 0.5))
+    for y in range(PX):
+        for x in range(PX):
+            if s.get(x, y) > JOINT:
+                if light[y, x]:
+                    s.shade(x, y, 1)
+                elif dark[y, x]:
+                    s.shade(x, y, -1)
+    # The ribs: how far each texel is from the nearest (the wall ribs at
+    # the cell's edges, six texels each side; the diagonals, seven across,
+    # counted along a row, so their edges are clean staircases).
+    edge = np.minimum(c - np.abs(cx), c - np.abs(cy))
+    diag = np.minimum(np.abs(cx - cy), np.abs(cx + cy)) * 0.5 + 0.25
+    # A rib's section: its soffit (the middle) lightest, its flanks
+    # falling away, a dark arris where it leaves the web, then the web in
+    # its shadow.
+    def rib_tone(k: float, half: float, soffit: int) -> int | None:
+        f = k / half
+        if f < 0.3:
+            return soffit
+        if f < 0.55:
+            return soffit - 2
+        if f < 0.8:
+            return soffit - 4
+        if f < 1.0:
+            return 3
+        if f < 1.0 + 1.6 / half:
+            return -1
+        return None
+
+    for y in range(PX):
+        for x in range(PX):
+            # The wall ribs, a shade under the diagonals: they are the
+            # ones the wall's own light reaches least.
+            for k, half, soffit in ((edge[y, x], 5.0, 9), (diag[y, x], 3.6, 11)):
+                t = rib_tone(k, half, soffit)
+                if t is None:
+                    continue
+                if t < 0:
+                    # The shadow beside a rib, on the web.
+                    if s.get(x, y) > JOINT + 1:
+                        s.shade(x, y, -2)
+                    break
+                s.put(x, y, t)
+                break
+    # Joints across the ribs: the stones they are built of.
+    for k in range(0, PX, 32):
+        for w in range(-5, 6):
             for x, y in ((k, w), (w, k)):
-                if s.ramp(x, y) == S:
-                    s.put(x, y, 4)
-    for k in range(8, PX // 2 - 10, 14):
+                if edge[y % PX, x % PX] < 5.0:
+                    s.put(x, y, 3)
+    for k in range(10, PX // 2 - 10, 11):
         for sx, sy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
-            x, y = PX // 2 + sx * k, PX // 2 + sy * k
-            for w in range(-3, 4):
-                if s.ramp(x + w, y) == S:
-                    s.put(x + w, y, 4)
-    # The stars: on a jittered grid over the webs, clear of the ribs; most
-    # a single gilt texel, some a cross of five, a few a glint of two.
-    taken: list[tuple[int, int]] = []
-    for gy in range(5, PX, 13):
-        for gx in range(5, PX, 13):
-            x = gx + int(rng.integers(-4, 5))
-            y = gy + int(rng.integers(-4, 5))
-            if d[y % PX, x % PX] < 10 or any(abs(x - a) + abs(y - b) < 9 for a, b in taken):
-                continue
-            if rng.random() < 0.25:
-                continue
-            taken.append((x, y))
-            kind = rng.random()
-            if kind < 0.22:
-                s.put(x, y, 4, G)
-                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                    s.put(x + dx, y + dy, 2, G)
-            elif kind < 0.45:
-                s.put(x, y, 3, G)
-                s.put(x + 1, y, 2, G)
-            else:
-                s.put(x, y, 3 if rng.random() < 0.5 else 2, G)
-    # The boss: a rosette of six petals round a gilt eye.
-    c = PX // 2
-    for y in range(c - 8, c + 9):
-        for x in range(c - 8, c + 9):
+            x, y = int(c + sx * k), int(c + sy * k)
+            for w in range(-4, 5):
+                if diag[y % PX, (x + w) % PX] < 3.6:
+                    s.put(x + w, y, 3)
+    # The boss: a rosette of eight petals round a carved eye, ringed.
+    for y in range(int(c) - 10, int(c) + 11):
+        for x in range(int(c) - 10, int(c) + 11):
             dx, dy = x + 0.5 - c, y + 0.5 - c
             r = math.hypot(dx, dy)
-            if r > 7.6:
+            if r > 9.8:
                 continue
             a = math.atan2(dy, dx)
-            petal = 0.5 + 0.5 * math.cos(6 * a)
-            if r < 2.0:
-                s.put(x, y, 4 if dx + dy < 0 else 3, G)
-            elif r < 2.9:
-                s.put(x, y, 1, G)
-            elif r > 6.6:
-                s.put(x, y, 3)
-            elif petal > 0.35:
-                s.put(x, y, 11 if dx + dy < 0 else 8)
+            petal = 0.5 + 0.5 * math.cos(8 * a)
+            lit = dx + dy < 0
+            if r < 2.2:
+                s.put(x, y, 12 if lit else 9)
+            elif r < 3.3:
+                s.put(x, y, 2)
+            elif r > 8.8:
+                s.put(x, y, 2)
+            elif r > 7.8:
+                s.put(x, y, 10 if lit else 6)
+            elif petal > 0.45:
+                s.put(x, y, 11 if lit else 7)
             else:
-                s.put(x, y, 4)
+                s.put(x, y, 3)
     return s
 
 
@@ -554,16 +656,13 @@ def pointed(x: float, y: float, xa: float, xb: float, spring: float, radius: flo
 def structure() -> Sheet:
     """A blind arcade: two pointed lancets on a sill, a roundel with a
     quatrefoil cut through it between their heads, a colonnette between
-    them and a moulded edge either side; under it the moulded band the
-    trims and members show. Only the lancets and the quatrefoil are as
-    dark as `GAP_TONE`."""
+    them and a moulded edge either side, all set in coursed stone; under
+    it the moulded band the trims show. Only the lancets and the
+    quatrefoil are as dark as `GAP_TONE`."""
     s = Sheet(PX, PX, S, 7, seed=4404)
-    rng = s.rng
-    # The panel's face: two planes in large shapes.
-    n = smooth(rng, PX, PX, 14)
-    for y in range(PX):
-        for x in range(PX):
-            s.put(x, y, 7 + (1 if n[y, x] > 0.5 else 0) - (1 if n[y, x] < -0.55 else 0))
+    # The panel's stone: courses as the wall's, a little paler (dressed
+    # finer), behind the openings and the mouldings.
+    ashlar(s, [0, 18, 32, 46, 60, 74, 88, 106], 22, 48, (7, 7, 8, 8, 9))
     spring, radius, sill = 58, 40, 98
     lancets = [(12, 52), (76, 116)]
     hole = np.zeros((PX, PX), dtype=bool)
@@ -594,15 +693,20 @@ def structure() -> Sheet:
             elif ring - 2.2 < r < ring:
                 rim[y, x] = True
     gap = hole | quatre
+    rng = s.rng
     for y in range(PX):
         for x in range(PX):
             if gap[y, x]:
-                # Inside: deep shadow, darkest under the head.
-                s.put(x, y, 1 if (y < spring or quatre[y, x]) else GAP_TONE)
+                # Inside: deep shadow, darkest under the head, the back of
+                # the recess just showing its joints.
+                back = 1 if (y < spring or quatre[y, x]) else GAP_TONE
+                if not quatre[y, x] and y >= spring and (y - spring) % 12 == 11:
+                    back = 1
+                s.put(x, y, back)
             elif rim[y, x]:
-                s.put(x, y, 9 if (x + 0.5 - qx) + (y + 0.5 - qy) < 0 else 5)
+                s.put(x, y, 10 if (x + 0.5 - qx) + (y + 0.5 - qy) < 0 else 5)
             elif label[y, x]:
-                s.put(x, y, 10)
+                s.put(x, y, 11 if rng.random() < 0.85 else 10)
     # The label's underside, in its own shadow.
     for y in range(1, PX):
         for x in range(PX):
@@ -611,62 +715,54 @@ def structure() -> Sheet:
     # The chamfer round every opening: lit where it faces the upper left
     # (the opening's lower and right edges), shaded where it faces away;
     # two texels of it.
-    for d, (lit, dark) in ((1, (11, 4)), (2, (9, 5))):
+    for d, (lit, dark) in ((1, (12, 4)), (2, (10, 5))):
         snap = s.t.copy()
         for y in range(2, PX - 2):
             for x in range(2, PX - 2):
-                if gap[y, x] or snap[y, x] in (4, 11) and d == 2:
+                if gap[y, x] or snap[y, x] in (4, 12) and d == 2:
                     continue
                 if gap[y + d, x] or gap[y, x + d]:
                     s.put(x, y, dark)
                 elif gap[y - d, x] or gap[y, x - d]:
                     s.put(x, y, lit)
     # The colonnette between the lancets and the moulded edges: round,
-    # lit on the left.
+    # lit on the left, its drums jointed.
     for y in range(CROWN_ROW, sill):
+        drum = (y - spring) % 14 == 13
         if y >= spring:
-            for x, tone in zip(range(60, 68), (3, 6, 9, 10, 9, 7, 5, 3)):
-                s.put(x, y, tone)
-        for x, tone in zip(range(0, 4), (10, 9, 7, 4)):
+            for x, tone in zip(range(60, 68), (3, 6, 10, 11, 9, 7, 5, 3)):
+                s.put(x, y, 2 if drum and 60 < x < 67 else tone)
+        for x, tone in zip(range(0, 4), (11, 9, 7, 4)):
             s.put(x, y, tone)
-        for x, tone in zip(range(124, 128), (8, 6, 5, 3)):
+        for x, tone in zip(range(124, 128), (8, 6, 4, 2)):
             s.put(x, y, tone)
     # Its capital where the arches spring, and its base on the sill.
     for x in range(57, 71):
-        for y, tone in ((spring - 4, 11), (spring - 3, 9), (spring - 2, 8), (spring - 1, 3)):
+        for y, tone in ((spring - 4, 12), (spring - 3, 10), (spring - 2, 8), (spring - 1, 3)):
             s.put(x, y, tone)
     for x in range(57, 71):
-        for y, tone in ((sill - 4, 10), (sill - 3, 8), (sill - 2, 6), (sill - 1, 4)):
+        for y, tone in ((sill - 4, 11), (sill - 3, 9), (sill - 2, 6), (sill - 1, 3)):
             s.put(x, y, tone)
     # A string course under the crown, the sill and the dado under it.
     for x in range(PX):
-        for y, tone in ((CROWN_ROW, 3), (CROWN_ROW + 1, 10), (CROWN_ROW + 2, 9), (CROWN_ROW + 3, 5)):
+        for y, tone in ((CROWN_ROW, 3), (CROWN_ROW + 1, 11), (CROWN_ROW + 2, 9), (CROWN_ROW + 3, 5)):
             s.put(x, y, tone)
-        for y, tone in ((sill, 11), (sill + 1, 10), (sill + 2, 8), (sill + 3, 6), (sill + 4, 3)):
+        for y, tone in ((sill, 12), (sill + 1, 10), (sill + 2, 8), (sill + 3, 6), (sill + 4, 2)):
             s.put(x, y, tone)
-        for y in range(sill + 5, 106):
-            s.put(x, y, 6 if y < 105 else 5)
-    # Above the string course (behind the crown on a wall, seen only in a
-    # moon grate): plain dressed stone.
-    for y in range(0, CROWN_ROW):
-        for x in range(PX):
-            s.put(x, y, 7 if y < CROWN_ROW - 1 else 4)
     # The moulded band, from 106 down: fillet, groove, roll, fillet, face,
-    # bead. Every column alike: the trims and members show it along their
-    # length (and clamp it past the panel's edges).
-    band = [10, 8, 3, 4, 11, 10, 8, 6, 3, 9, 8, 8, 7, 7, 7, 6, 6, 5, 10, 8, 5, 3]
+    # bead. Every column alike: the trims show it along their length (and
+    # clamp it past the panel's edges).
+    band = [11, 8, 2, 4, 12, 10, 8, 6, 3, 10, 8, 8, 7, 7, 7, 6, 6, 5, 11, 8, 5, 2]
     for i, tone in enumerate(band):
         for x in range(PX):
             s.put(x, 106 + i, tone)
     return s
 
 
-def damask() -> Sheet:
-    """Crimson damask in a gold border: the kit's own pomegranate damask,
-    reduced to 128 texels (each the mean of four, in linear light) and
-    painted again in the crimson and gold ramps, with no texel left on its
-    own; then the border, a dark edge, two rows of gold, a crimson row and
-    a gold thread."""
+def damask_field() -> np.ndarray:
+    """The kit's own pomegranate damask reduced to 128 texels (each the
+    mean of four, in linear light) and redrawn in the crimson and gold
+    ramps, with no texel left on its own: indices into CRIMSON + GOLD."""
     src = kits.KIT / "themes/gothic-night-castle/materials/detail_diffuse_256.png"
     a = np.asarray(Image.open(src).convert("RGB"), dtype=np.float64)
     h, w = a.shape[:2]
@@ -679,18 +775,109 @@ def damask() -> Sheet:
     idx = ((lab[:, :, None, :] - pl[None, None]) ** 2).sum(-1).argmin(-1)
     for _ in range(3):
         idx = settle(idx)
-    s = Sheet(PX, PX, C, 2, seed=4505)
+    return idx
+
+
+def put_damask(s: Sheet, x: int, y: int, i: int, by: int = 0) -> None:
+    """Texel (x, y) of the damask, colour `i` of CRIMSON + GOLD, `by` tones
+    lighter or darker."""
+    if i < len(CRIMSON):
+        s.put(x, y, i + by, C)
+    else:
+        s.put(x, y, i - len(CRIMSON) + by, G)
+
+
+def damask(wall_sheet: Sheet) -> Sheet:
+    """A crimson damask hanging on the wall: the ashlar round it, an iron
+    rod across its head with rings, the cloth falling in folds (each
+    fold's crest a tone lighter, its trough two darker, the pattern
+    drawn in to the troughs), a gold border, a fringe at its foot."""
+    s = Sheet(PX, PX, S, 7, seed=4505)
+    s.r[:] = wall_sheet.r
+    s.t[:] = wall_sheet.t
+    field = damask_field()
+    left, right, top, foot = 12, 116, 26, 104
+    width = right - left
+    folds = 3.0
+    rng = s.rng
+    hem = smooth(rng, width, 1, 6.0)[0]
+    for y in range(top, foot + 8):
+        for x in range(left, right):
+            u = (x - left + 0.5) / width
+            # Folds: a sine across the cloth, deeper toward its foot.
+            ph = u * folds * 2 * math.pi
+            fold = math.sin(ph)
+            depth = 0.6 + 0.4 * (y - top) / (foot - top)
+            # The pattern is drawn in toward each trough.
+            src_x = int((x - left) - math.cos(ph) * 2.2 * depth) % PX
+            src_y = (y - top + 6) % PX
+            i = int(field[src_y, src_x])
+            # Its border: a dark edge, a band of gold, a crimson line.
+            bx = min(x - left, right - 1 - x)
+            by_ = y - top
+            hem_y = foot + int(round(hem[x - left] * 1.5))
+            if y > hem_y + 6:
+                continue
+            if y > hem_y:
+                # The fringe: threads of gold, every other one longer.
+                if (x - left) % 2 == 0 or y < hem_y + 4:
+                    s.put(x, y, 3 if (x - left) % 4 == 0 else 2, G)
+                    if y == hem_y + 6 or (y == hem_y + 3 and (x - left) % 2):
+                        s.put(x, y, 1, G)
+                continue
+            if bx == 0:
+                s.put(x, y, 0, C)
+                continue
+            if bx in (1, 2) or by_ in (0, 1) or y in (hem_y, hem_y - 1):
+                tone = 3 if bx == 1 or by_ == 0 or y == hem_y - 1 else 2
+                s.put(x, y, tone - (1 if fold < -0.4 else 0), G)
+                continue
+            if bx == 3 or by_ == 2 or y == hem_y - 2:
+                s.put(x, y, 1, C)
+                continue
+            shade = 1 if fold > 0.72 else (-1 if fold < -0.78 else 0)
+            put_damask(s, x, y, i, shade)
+    # The rod across its head, two rings on it, and its shadow on the cloth.
+    for x in range(left - 4, right + 4):
+        for y, tone in ((top - 4, 2), (top - 3, 4), (top - 2, 3), (top - 1, 1)):
+            s.put(x, y, tone, I)
+        s.put(x, top - 5, 1, I) if x in (left - 4, right + 3) else None
+    for x in (left - 5, right + 4):
+        for y in range(top - 6, top):
+            s.put(x, y, 2 if y < top - 1 else 1, I)
+    for k in range(5):
+        rx = left + 4 + k * (width - 8) // 4
+        for dy in range(-6, -1):
+            for dx in (-1, 0, 1):
+                if abs(dx) == 1 or dy in (-6,):
+                    s.put(rx + dx, top + dy, 3 if dx < 0 else 1, I)
+    for x in range(left + 1, right - 1):
+        s.shade(x, top + 2, -1)
+    return s
+
+
+def rug() -> Sheet:
+    """The damask lying flat as a rug: no folds, a gold border, its two
+    ends fringed, and its edge a tone darker all round, in its own
+    shadow."""
+    s = Sheet(PX, PX, C, 2, seed=4606)
+    field = damask_field()
     for y in range(PX):
         for x in range(PX):
-            i = int(idx[y, x])
-            if i < len(CRIMSON):
-                s.put(x, y, i, C)
-            else:
-                s.put(x, y, i - len(CRIMSON), G)
+            put_damask(s, x, y, int(field[y, x]))
+    # The fringe at the two ends (rows), then the border inside it.
+    for y in list(range(0, 5)) + list(range(PX - 5, PX)):
+        for x in range(PX):
+            s.put(x, y, 0, C)
+            if x % 2 == 0 and 1 <= x < PX - 1:
+                end = y if y < 5 else PX - 1 - y
+                if end >= 1:
+                    s.put(x, y, 3 if x % 4 == 0 else 2, G)
     for i, (ramp, tone) in enumerate([(C, 0), (G, 1), (G, 3), (G, 2), (C, 1), (G, 2)]):
         for k in range(i, PX - i):
-            for x, y in ((k, i), (k, PX - 1 - i), (i, k), (PX - 1 - i, k)):
-                s.put(x, y, tone, ramp)
+            for x, y in ((k, 5 + i), (k, PX - 6 - i), (i, k), (PX - 1 - i, k)):
+                if 5 <= y < PX - 5:
+                    s.put(x, y, tone, ramp)
     return s
 
 
@@ -731,7 +918,7 @@ def arch(wall_sheet: Sheet) -> Sheet:
                 s.put(x, y, JOINT)
             elif across < 0.12:
                 # The arris round the opening: lit on the left, dark on the right.
-                s.put(x, y, 11 if px < c else 4)
+                s.put(x, y, 12 if px < c else 4)
             elif across > 0.9:
                 s.put(x, y, 2)
             else:
@@ -826,10 +1013,12 @@ def main() -> None:
     w = wall()
     sheets = {
         "wall": w.pixels(),
+        "wall2": wall(seed=4111).pixels(),
         "ground": ground().pixels(),
         "ceiling": ceiling().pixels(),
         "structure": structure().pixels(),
-        "detail": damask().pixels(),
+        "detail": damask(w).pixels(),
+        "rug": rug().pixels(),
         "arch": arch(w).pixels(),
         "window": window(),
     }

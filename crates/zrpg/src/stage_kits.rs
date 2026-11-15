@@ -144,3 +144,9 @@ pub const VENT: &[u8] = include_bytes!("../assets/stages/volcanic-wildlands/vent
 /// The haunted halls' lancet window: leaded glass, 64 x 128, its pointed
 /// head cut out (alpha), drawn by tools/make_haunted_stage.py.
 pub const LANCET: &[u8] = include_bytes!("../assets/stages/gothic-night-castle/window.png");
+
+/// The haunted halls' second wall (their courses laid again with other
+/// stones, so a hall's walls do not repeat cell after cell) and their
+/// damask lying flat as a rug, drawn by tools/make_haunted_stage.py.
+pub const HAUNTED_WALL2: &[u8] = include_bytes!("../assets/stages/gothic-night-castle/wall2.png");
+pub const HAUNTED_RUG: &[u8] = include_bytes!("../assets/stages/gothic-night-castle/rug.png");
