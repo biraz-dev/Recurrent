@@ -132,13 +132,15 @@ pub const STONE_LEAST: f32 = 0.85;
 /// the floor at their foot but not the slate beside them: at 0.59 of the
 /// slate's paint they stood 2.3 to 3 times as bright as that stone on
 /// screen, a sticker (run 11), in a pale wood of another colour; they are
-/// held to 0.21 of it, in the hue of the keep's own oak (its posts and
-/// beams). The catacombs' heap of fungus-grown rock was painted half again
-/// as light as their rock and in a green of its own: an olive heap beside
-/// it.
+/// held to 0.18 of it, in the hue of the keep's own oak (its posts and
+/// beams), which sits them at about 1.1 times the slate beside them. The
+/// catacombs' heap of fungus-grown rock was painted half again as light as
+/// their rock, and stood in their torch's light on the floor before rock
+/// in shade: 1.9 times its stone, an olive heap. It is held to 0.8 of
+/// their rock's paint.
 pub const INTO_STONE_PIECES: &[(&str, &str, f32, usize)] = &[
-    ("keep", "crates", 0.21, 2),
-    ("catacombs", "fungus_rock", PROP_MOST, 0),
+    ("keep", "crates", 0.18, 2),
+    ("catacombs", "fungus_rock", 0.8, 0),
 ];
 /// Pieces painted into their own mean colour ([`into_stone`], their own
 /// paint as the stone): what was an accent of another colour in them keeps
