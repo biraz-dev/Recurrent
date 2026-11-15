@@ -61,7 +61,8 @@
 //! `ZRPG_PROPS=0` leaves every floor bare, for a picture of the place
 //! before its props.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 use bevy::prelude::*;
@@ -983,6 +984,10 @@ struct Planner<'a> {
     /// The sconce a signature's chief piece is being tried under: its
     /// cell and wall.
     under: Cell<Option<(GridPos, Facing)>>,
+    /// What [`Planner::clear`] has found, by the bits of what it was
+    /// asked: part after part tries the same anchors, and the answer
+    /// hangs only on the floor.
+    clears: RefCell<HashMap<[u32; 8], bool>>,
 }
 
 /// A prop that could be placed.
@@ -1047,6 +1052,7 @@ pub fn plan(
         loose_count: 0,
         vignette_tier: 0,
         under: Cell::new(None),
+        clears: RefCell::new(HashMap::new()),
     };
     planner.signature();
     planner.vignette();
@@ -1251,7 +1257,22 @@ impl Planner<'_> {
     /// middle, of your eye while it is in view, and of the way from your
     /// eye to a creature ahead of you.
     fn clear(&self, c: Vec2, w: f32, y: (f32, f32), home: f32, swing: f32, spot: Spot) -> bool {
-        upright_clear(
+        let vertex = spot == Spot::Vertex;
+        let key = [
+            c.x,
+            c.y,
+            w,
+            y.0,
+            y.1,
+            home,
+            swing,
+            f32::from(u8::from(vertex)),
+        ]
+        .map(f32::to_bits);
+        if let Some(&known) = self.clears.borrow().get(&key) {
+            return known;
+        }
+        let clear = upright_clear(
             self.map,
             &self.solids,
             self.ribs,
@@ -1261,11 +1282,13 @@ impl Planner<'_> {
                 y,
                 home,
                 swing,
-                vertex: spot == Spot::Vertex,
+                vertex,
                 hang: y.1 >= level::WALL_HEIGHT - 1e-3,
             },
         )
-        .is_ok()
+        .is_ok();
+        self.clears.borrow_mut().insert(key, clear);
+        clear
     }
 
     /// Whether the wall of `q` toward `dir` is plain wall: no panel, no
@@ -3411,6 +3434,52 @@ fn card_points(at: Vec2, width: f32, yaw: f32) -> [Vec2; 5] {
     [-0.5, -0.25, 0.0, 0.25, 0.5].map(|t| at + a * t)
 }
 
+/// Why an upright prop is not clear ([`upright_clear`]): the point of it
+/// that is not, and what it meets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Blocked {
+    /// In or against a wall, turned to `yaw`.
+    Wall { at: Vec2, yaw: f32 },
+    /// Too near the middle of `cell`.
+    Middle { at: Vec2, cell: GridPos },
+    /// Inside the `solid`th of the bays' solids.
+    Bays { at: Vec2, solid: usize },
+    /// In the face of an eye at `eye` looking toward `facing`.
+    Face { at: Vec2, eye: Vec2, facing: Facing },
+    /// Between that eye and a creature standing in `cell`.
+    Creature {
+        at: Vec2,
+        eye: Vec2,
+        facing: Facing,
+        cell: GridPos,
+    },
+}
+
+impl std::fmt::Display for Blocked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            Blocked::Wall { at, yaw } => write!(f, "{at} is in or against a wall at yaw {yaw}"),
+            Blocked::Middle { at, cell } => write!(f, "{at} is too near the middle of {cell:?}"),
+            Blocked::Bays { at, solid } => write!(f, "{at} is inside the bays' solid {solid}"),
+            Blocked::Face { at, eye, facing } => {
+                write!(
+                    f,
+                    "{at} is in the face of an eye at {eye} looking {facing:?}"
+                )
+            }
+            Blocked::Creature {
+                at,
+                eye,
+                facing,
+                cell,
+            } => write!(
+                f,
+                "{at} stands between an eye at {eye} looking {facing:?} and a creature in {cell:?}"
+            ),
+        }
+    }
+}
+
 /// Whether the upright prop `u` is clear, and if not, why not: at every
 /// yaw it may take (in steps of five degrees) every point of it is in the
 /// open, [`WALL_GAP`] from the walls, [`EYE_CLEAR`] from the middle of
@@ -3423,7 +3492,17 @@ fn card_points(at: Vec2, width: f32, yaw: f32) -> [Vec2; 5] {
 /// and a creature standing in a cell ahead (a rectangle
 /// [`CREATURE_HALF`] either side of the lane's middle and
 /// [`CREATURE_TALL`] high, up to [`CREATURE_FAR`] off).
-pub fn upright_clear(map: &Map, solids: &[Bounds], ribs: usize, u: &Upright) -> Result<(), String> {
+///
+/// It is asked about every anchor the planner tries, so it allocates
+/// nothing and says why not in a [`Blocked`], which only a test prints.
+pub fn upright_clear(
+    map: &Map,
+    solids: &[Bounds],
+    ribs: usize,
+    u: &Upright,
+) -> Result<(), Blocked> {
+    #[cfg(test)]
+    tests::CLEARS_RUN.with(|n| n.set(n.get() + 1));
     let open = |p: Vec2| {
         let c = cell_at(p);
         map.is_walkable(c)
@@ -3447,14 +3526,14 @@ pub fn upright_clear(map: &Map, solids: &[Bounds], ribs: usize, u: &Upright) -> 
         };
         for p in card_points(u.at, u.width, yaw) {
             if !open(p) {
-                return Err(format!("{p} is in or against a wall at yaw {yaw}"));
+                return Err(Blocked::Wall { at: p, yaw });
             }
             let c = cell_at(p);
             for dy in -1..=1 {
                 for dx in -1..=1 {
                     let n = GridPos::new(c.x + dx, c.y + dy);
                     if map.is_walkable(n) && mid(n).distance(p) < EYE_CLEAR - 1e-4 {
-                        return Err(format!("{p} is too near the middle of {n:?}"));
+                        return Err(Blocked::Middle { at: p, cell: n });
                     }
                 }
             }
@@ -3469,7 +3548,7 @@ pub fn upright_clear(map: &Map, solids: &[Bounds], ribs: usize, u: &Upright) -> 
                     && u.y.0 < hi.y - 1e-3
                     && u.y.1 > lo.y + 1e-3;
                 if inside {
-                    return Err(format!("{p} is inside the bays' {lo}..{hi}"));
+                    return Err(Blocked::Bays { at: p, solid: i });
                 }
             }
         }
@@ -3488,19 +3567,23 @@ pub fn upright_clear(map: &Map, solids: &[Bounds], ribs: usize, u: &Upright) -> 
                 let points = card_points(u.at, u.width, yaw_for(u.home, u.swing, look));
                 let stand = mid(cell) - look * EYE_BACK;
                 // Standing, and half way through a strafe either way.
-                let mut eyes = vec![stand];
+                let mut eyes = [stand; 6];
+                let mut n = 1;
                 for side in [facing.left(), facing.right()] {
                     if map.can_step(cell, side) {
-                        eyes.push(stand + dir2(side) * 0.5);
+                        eyes[n] = stand + dir2(side) * 0.5;
+                        n += 1;
                     }
                 }
-                let strafes = eyes.len();
+                let strafes = n;
                 // And through a step forward, a quarter at a time.
-                let forward = map.can_step(cell, facing);
-                if forward {
-                    eyes.extend([0.25, 0.5, 0.75].map(|s| stand + look * s));
+                if map.can_step(cell, facing) {
+                    for s in [0.25, 0.5, 0.75] {
+                        eyes[n] = stand + look * s;
+                        n += 1;
+                    }
                 }
-                for (k, &eye) in eyes.iter().enumerate() {
+                for (k, &eye) in eyes[..n].iter().enumerate() {
                     for p in points {
                         let v = p - eye;
                         let (ahead, side) = (v.dot(look), v.dot(right));
@@ -3512,9 +3595,7 @@ pub fn upright_clear(map: &Map, solids: &[Bounds], ribs: usize, u: &Upright) -> 
                             && ahead > 0.05
                             && side.abs() <= ahead * frame
                         {
-                            return Err(format!(
-                                "{p} is in the face of an eye at {eye} looking {facing:?}"
-                            ));
+                            return Err(Blocked::Face { at: p, eye, facing });
                         }
                         // The lane: only from an eye on the lane's line.
                         if k != 0 && k < strafes {
@@ -3542,10 +3623,12 @@ pub fn upright_clear(map: &Map, solids: &[Bounds], ribs: usize, u: &Upright) -> 
                             let low = EYE_HEIGHT - EYE_HEIGHT * scale;
                             let high = EYE_HEIGHT + (CREATURE_TALL - EYE_HEIGHT) * scale;
                             if side.abs() < half - 1e-4 && u.y.0 < high && u.y.1 > low {
-                                return Err(format!(
-                                    "{p} stands between an eye at {eye} looking {facing:?} and \
-                                     a creature in {at:?}"
-                                ));
+                                return Err(Blocked::Creature {
+                                    at: p,
+                                    eye,
+                                    facing,
+                                    cell: at,
+                                });
                             }
                         }
                     }
@@ -3633,6 +3716,11 @@ mod tests {
     use zrpg_core::stage::Stage;
 
     use super::*;
+
+    thread_local! {
+        /// How many times [`upright_clear`] has run on this thread.
+        pub(super) static CLEARS_RUN: Cell<usize> = const { Cell::new(0) };
+    }
 
     const SEEDS: u64 = 40;
 
@@ -3781,6 +3869,38 @@ mod tests {
     }
 
     #[test]
+    fn the_planner_asks_each_clearance_once() {
+        // Part after part tries the same anchors: each is looked at once a
+        // floor, and the plan is what it was. (Planning a floor runs in the
+        // frame between floors, on one thread on the web.)
+        let (mut floors, mut runs, mut most) = (0, 0, 0);
+        for case in cases().iter().step_by(4) {
+            CLEARS_RUN.with(|n| n.set(0));
+            let again = plan(
+                &case.floor,
+                case.seed,
+                case.theme,
+                &case.rig,
+                &case.bays,
+                &case.taken,
+            );
+            let ran = CLEARS_RUN.with(Cell::get);
+            assert_eq!(again, case.props, "{}", case.name);
+            floors += 1;
+            runs += ran;
+            most = most.max(ran);
+        }
+        let mean = runs as f32 / floors as f32;
+        println!("clearance checks a floor: {mean:.0} on average, {most} at most");
+        // (Asked again for every part that tried an anchor, it ran over
+        // seven hundred times a floor.)
+        assert!(
+            mean <= 200.0 && most <= 600,
+            "{mean} on average, {most} at most"
+        );
+    }
+
+    #[test]
     fn the_clearance_rules_catch_what_they_should() {
         // A corridor running east, three cells long, and a room.
         let case = &cases()[0];
@@ -3830,7 +3950,7 @@ mod tests {
         };
         let err = upright_clear(room_map, &[], 0, &wide).unwrap_err();
         assert!(
-            err.contains("creature"),
+            matches!(err, Blocked::Creature { .. }),
             "{err} (from {eye_cell:?} looking {look:?})"
         );
         let allowed = Upright {
@@ -3840,7 +3960,7 @@ mod tests {
         assert_eq!(upright_clear(room_map, &[], 0, &allowed), Ok(()));
         // On a cell's middle.
         let err = upright_clear(map, &[], 0, &card(mid(cell), 0.2)).unwrap_err();
-        assert!(err.contains("middle"), "{err}");
+        assert!(matches!(err, Blocked::Middle { .. }), "{err}");
         // Through a wall.
         let rock = map
             .positions()
@@ -3855,7 +3975,7 @@ mod tests {
         );
         if upright_clear(map, &[], 0, &card(side, 0.1)).is_ok() {
             let err = upright_clear(map, &[solid], 0, &card(side, 0.1)).unwrap_err();
-            assert!(err.contains("bays"), "{err}");
+            assert!(matches!(err, Blocked::Bays { solid: 0, .. }), "{err}");
             // A rib only hides the top of what hangs.
             let hanger = Upright {
                 y: (0.5, 1.0),
