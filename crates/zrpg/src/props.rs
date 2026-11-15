@@ -111,7 +111,8 @@ pub const SIDE_HANG_MOST: f32 = 0.19;
 pub const VERTEX_HANG_MOST: f32 = 0.4;
 /// A piece this wide or wider at a wall's foot stands only on a wall that
 /// ends a view or faces the way into its room, in the middle of one face,
-/// and turns this far toward you either way.
+/// where your way does not run along it (no sliver: [`HERO_TURNED`]), and
+/// turns this far toward you either way.
 pub const WIDE: f32 = 0.6;
 pub const WIDE_SWING: f32 = 12.0 * PI / 180.0;
 /// A smaller piece at a wall's foot turns as far as the first of these
@@ -430,8 +431,8 @@ pub struct Props {
     pub pieces: Vec<Piece>,
     /// The signature seen from your way (`"signature"`), a row from its
     /// line's start (`"row"`), the vignette from your way (`"vignette"`),
-    /// a wide piece seen along its wall (`"wide"`): each only where the
-    /// floor has one.
+    /// a wide piece seen as near along its wall as your way sees it
+    /// (`"wide"`): each only where the floor has one.
     pub views: Vec<Shot>,
     /// Whether the signature's chief piece is seen from your way.
     pub signature_seen: bool,
@@ -1546,7 +1547,10 @@ impl Planner<'_> {
                             if side.is_some_and(|s| self.walk(q + s) && self.walk(q + s + dir)) {
                                 continue;
                             }
-                            out.extend(self.foot_cand(name, q, dir, slot, along));
+                            out.extend(
+                                self.foot_cand(name, q, dir, slot, along)
+                                    .filter(|c| !wide || !self.sliver_from_way(c)),
+                            );
                         }
                     }
                 }
@@ -2108,37 +2112,10 @@ impl Planner<'_> {
             .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
-    /// What `cell`, looking toward `facing`, sees of the point `p`, as
-    /// [`sees`] says, and only if the line from the eye to it crosses no
-    /// wall and no pilaster or post of the bays: a piece in a cell in
-    /// sight may still stand behind the corner of a wall or a pier.
+    /// What `cell`, looking toward `facing`, sees of the point `p`
+    /// ([`shows`]).
     fn shows(&self, cell: GridPos, facing: Facing, p: Vec2) -> Option<(f32, f32)> {
-        let (far, bearing) = sees(self.map, cell, facing, p)?;
-        let eye = mid(cell) - dir2(facing) * EYE_BACK;
-        // Up to a little short of the point (it may stand on a cell's
-        // edge or a vertex).
-        let steps = (far / 0.05).ceil() as i32;
-        let last = 1.0 - 0.12 / far;
-        for k in 1..steps {
-            let t = k as f32 / steps as f32;
-            if t > last {
-                break;
-            }
-            let s = eye + (p - eye) * t;
-            if !self.map.is_walkable(cell_at(s)) {
-                return None;
-            }
-            let blocked = self.solids.iter().any(|(lo, hi)| {
-                lo.y < 0.45
-                    && hi.y > 0.25
-                    && (lo.x..hi.x).contains(&s.x)
-                    && (lo.z..hi.z).contains(&s.y)
-            });
-            if blocked {
-                return None;
-            }
-        }
-        Some((far, bearing))
+        shows(self.map, &self.solids, cell, facing, p)
     }
 
     /// Whether `cand`, looked at toward `facing`, shows as a sliver: a
@@ -2158,6 +2135,21 @@ impl Planner<'_> {
         let eye = mid(cell) - dir2(facing) * EYE_BACK;
         let ray = (cand.at() - eye).normalize_or_zero();
         (ray.dot(dir2(wall)).abs().asin() + swing).min(FRAC_PI_2)
+    }
+
+    /// Whether a piece at a wall's foot shows as a sliver from your way:
+    /// from a cell of it within two cells, looking any way (you may turn
+    /// back), in view and turned less than [`HERO_TURNED`] toward the eye.
+    /// A wide piece never stands where it would: walking along its wall you
+    /// would see a slab end on.
+    fn sliver_from_way(&self, cand: &Cand) -> bool {
+        self.path.iter().any(|&cell| {
+            chebyshev(cell, cand.cell) <= 2
+                && Facing::ALL.into_iter().any(|facing| {
+                    Self::turned(cand, cell, facing) < HERO_TURNED
+                        && self.shows(cell, facing, cand.at()).is_some()
+                })
+        })
     }
 
     fn edge_on(cand: &Cand, facing: Facing) -> bool {
@@ -3291,14 +3283,40 @@ impl Planner<'_> {
         }
     }
 
-    /// A view along the wall of a wide piece (one that stands off its
-    /// wall as a slab): from a cell or two to its side, looking past it.
+    /// A view of a wide piece (one that stands off its wall as a slab) as
+    /// near along its wall as your way sees it: from a cell of your way
+    /// within two cells, looking any way, the one that sees least of its
+    /// face (by the rule, no sliver). Where your way does not see it, from a
+    /// cell or two to its side, looking past it.
     fn wide_view(&mut self) {
+        let oblique = |p: &Piece| {
+            let wall = dir2(p.wall?);
+            self.path
+                .iter()
+                .filter(|&&cell| chebyshev(cell, p.cell) <= 2)
+                .flat_map(|&cell| Facing::ALL.map(|facing| (cell, facing)))
+                .filter_map(|(cell, facing)| {
+                    let (far, _) = self.shows(cell, facing, p.at())?;
+                    let eye = mid(cell) - dir2(facing) * EYE_BACK;
+                    let ray = (p.at() - eye).normalize_or_zero();
+                    let turned = (ray.dot(wall).abs().asin() + p.swing()).min(FRAC_PI_2);
+                    Some((turned, far, cell, facing))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)))
+                .map(|(_, _, at, facing)| Shot {
+                    name: "wide",
+                    at,
+                    facing,
+                })
+        };
         let shot = self
             .pieces
             .iter()
             .filter(|p| p.spot == Spot::Foot && p.size.x >= WIDE)
             .find_map(|p| {
+                if let Some(shot) = oblique(p) {
+                    return Some(shot);
+                }
                 let wall = p.wall?;
                 [
                     (2, wall.left()),
@@ -3366,6 +3384,42 @@ const PLAIN: Part = part(&[], &[]);
 const NICHE_BOWL: &str = "offering_bowl_flower";
 const NICHE_JAR: &str = "canopic_jar";
 pub const NICHE_SPARE: f32 = 0.02;
+
+/// What `cell`, looking toward `facing`, sees of the point `p`, as
+/// [`sees`] says, and only if the line from the eye to it crosses no wall
+/// and none of the bays' pilasters or posts (`solids`): a piece in a cell
+/// in sight may still stand behind the corner of a wall or a pier.
+fn shows(
+    map: &Map,
+    solids: &[Bounds],
+    cell: GridPos,
+    facing: Facing,
+    p: Vec2,
+) -> Option<(f32, f32)> {
+    let (far, bearing) = sees(map, cell, facing, p)?;
+    let eye = mid(cell) - dir2(facing) * EYE_BACK;
+    // Up to a little short of the point (it may stand on a cell's edge or
+    // a vertex).
+    let steps = (far / 0.05).ceil() as i32;
+    let last = 1.0 - 0.12 / far;
+    for k in 1..steps {
+        let t = k as f32 / steps as f32;
+        if t > last {
+            break;
+        }
+        let s = eye + (p - eye) * t;
+        if !map.is_walkable(cell_at(s)) {
+            return None;
+        }
+        let blocked = solids.iter().any(|(lo, hi)| {
+            lo.y < 0.45 && hi.y > 0.25 && (lo.x..hi.x).contains(&s.x) && (lo.z..hi.z).contains(&s.y)
+        });
+        if blocked {
+            return None;
+        }
+    }
+    Some((far, bearing))
+}
 
 /// Whether `spot` is on or in a wall.
 fn on_wall(spot: Spot) -> bool {
@@ -5080,6 +5134,48 @@ mod tests {
         println!("{rows} row pieces and start hangers, {dark} of them dark");
         assert!(rows > cases().len() / 2, "{rows} row pieces in all");
         assert!(dark * 10 >= rows * 7, "{dark} of {rows} are dark");
+    }
+
+    #[test]
+    fn no_wide_piece_is_a_sliver_from_your_way() {
+        // A slab at a wall's foot seen along its wall is a sliver: from no
+        // cell of your way within two, looking any way (you may turn back),
+        // is one in view turned less than HERO_TURNED toward you.
+        let mut wide = 0;
+        for case in cases() {
+            let map = &case.floor.map;
+            let solids = case.bays.solids(case.seed);
+            let looks: Vec<(GridPos, Facing)> = path(&case.floor)
+                .into_iter()
+                .flat_map(|cell| Facing::ALL.map(|facing| (cell, facing)))
+                .collect();
+            for p in case
+                .props
+                .pieces
+                .iter()
+                .filter(|p| p.spot == Spot::Foot && p.size.x >= WIDE)
+            {
+                wide += 1;
+                let wall = dir2(p.wall.expect("a wall"));
+                for &(cell, facing) in &looks {
+                    if chebyshev(cell, p.cell) > 2
+                        || shows(map, &solids, cell, facing, p.at()).is_none()
+                    {
+                        continue;
+                    }
+                    let eye = mid(cell) - dir2(facing) * EYE_BACK;
+                    let ray = (p.at() - eye).normalize();
+                    let turned = (ray.dot(wall).abs().asin() + p.swing()).min(FRAC_PI_2);
+                    assert!(
+                        turned >= HERO_TURNED - 1e-4,
+                        "{}: {p:?} is a sliver from {cell:?} looking {facing:?}",
+                        case.name
+                    );
+                }
+            }
+        }
+        println!("{wide} wide pieces at a wall's foot");
+        assert!(wide >= 100, "{wide} wide pieces");
     }
 
     #[test]
