@@ -436,20 +436,20 @@ impl Look {
                 baked: None,
                 actor: ACTOR,
             },
-            // Teal rock and old bone: a dim fill that leans green (what
-            // light there is down here has come a long way through wet
-            // rock), a teal haze a little paler than the dark so the far
-            // end of a tunnel stands off from the ribs before it, warm
-            // lanterns.
+            // Dull rock and old bone under warm lanterns: a dim grey fill
+            // (cool grey in the rock's shade), a haze of pale bone-grey a
+            // little lighter than the dark, so the far end of a tunnel
+            // stands off from the ribs before it, never green: the green
+            // is the fungus's and the shrine crystal's alone.
             Theme::Catacombs => Air {
-                sky: [0.045, 0.1, 0.105],
+                sky: [0.084, 0.084, 0.087],
                 density: 0.16,
-                ambient: [0.62, 0.8, 0.7],
+                ambient: [0.74, 0.765, 0.79],
                 brightness: 19.0,
                 torch: [1.0, 0.82, 0.58],
-                shade: [1.02, 1.0, 0.97, 0.35],
+                shade: [0.98, 1.0, 1.04, 0.35],
                 key: [1.15, 1.0, 0.8, 0.35],
-                drain: [0.8, 1.0, 1.08],
+                drain: [0.95, 0.97, 1.02],
                 drained: DRAINED,
                 hand: HAND,
                 hood: HOODED,
@@ -666,6 +666,18 @@ impl Look {
             base,
             extension: DepthGrade { grade },
         }
+    }
+
+    /// For light itself (what glows at the back of a recess, added over the
+    /// stone behind it): graded with distance as the brightest lit pixels
+    /// are, which resist the grade (`surface.w`), whatever its own value.
+    /// A lamp's glow seen down a long line dims, and keeps its colour.
+    pub fn graded_light(&self, base: StandardMaterial) -> GradedMaterial {
+        let mut look = self.clone();
+        let keep = 1.0 - look.grade.surface.w;
+        look.grade.params.z *= keep;
+        look.grade.params.w = 1.0 + (look.grade.params.w - 1.0) * keep;
+        look.graded(base)
     }
 
     /// How much bright pixels resist the distance grade here (0 not at
@@ -1162,6 +1174,32 @@ mod tests {
             let (spill, reach) = torch.spill;
             assert!(spill > 0.0 && spill <= torch.lumens * 0.25, "{theme:?}");
             assert!(reach > 1.0 && reach < torch.range, "{theme:?}");
+        }
+    }
+
+    /// A glow is light: down a long line it drains and dims no more than
+    /// the brightest lit pixels do (the shader's resistance at full), so a
+    /// lamp's glow far off keeps its colour instead of turning the haze's
+    /// grey, and nearer than the grade's start it is untouched.
+    #[test]
+    fn light_keeps_its_colour_as_a_lit_pixel_does() {
+        for theme in Theme::ALL {
+            let look = Look::stage(theme);
+            let base = StandardMaterial::default();
+            let light = look.graded_light(base.clone()).extension.grade;
+            let lit = look.graded(base).extension.grade;
+            let keep = 1.0 - lit.surface.w;
+            // At full distance, as the shader grades a pixel bright enough
+            // to resist fully: td = keep.
+            let drain = lit.params.z * keep;
+            let dim = 1.0 + (lit.params.w - 1.0) * keep;
+            assert!((light.params.z - drain).abs() < 1e-6, "{theme:?}");
+            assert!((light.params.w - dim).abs() < 1e-6, "{theme:?}");
+            assert_eq!(
+                light.params.truncate().truncate(),
+                lit.params.truncate().truncate()
+            );
+            assert!(light.params.z < lit.params.z && light.params.w > lit.params.w);
         }
     }
 

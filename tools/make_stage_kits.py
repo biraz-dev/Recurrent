@@ -13,9 +13,12 @@ wall and ground), and writes:
 
     crates/zrpg/assets/stages/<id>/<role>.png   the kit's textures, unchanged,
                                                 but for the walls and grounds of
-                                                the kits in CALM, calmed (below)
-                                                (a kit already in the dream pool
-                                                is checked identical and reused)
+                                                the kits in CALM, calmed (below),
+                                                and the pieces of the kits in
+                                                RECOLOUR, recoloured from their
+                                                wall (a kit already in the dream
+                                                pool is checked identical and
+                                                reused)
     crates/zrpg/assets/stages/<id>/arch.png     the stairs' arch: the kit's wall
                                                 with a dark arched opening, ringed
                                                 by the kit's structure surface
@@ -41,6 +44,18 @@ and prints, per stage, which band of which texture the trims use (with the
 structure texture's wrap ratio: how much worse its left and right edges meet
 than its neighbouring pixels do), and brightness gains that would bring each
 surface to today's levels.
+
+Every piece takes the light, hue and value of the wall it sits on. For the
+kits in INTEGRATED (the stages that `depth::integrates`) the gains of the
+pieces (carved panels, structure, the trims' band) are capped so that none
+is lighter than its wall in perceived lightness (mean OKLab L), with no
+floor under them, and the trims' band is set at its wall's lightness (as
+near as the gain limit lets it: a trim is its wall's own stone); each
+piece's lightness, contrast and lit hue against its wall are printed, a
+breach marked `<<` (the Rust tests are the gate). The
+kits in RECOLOUR have their panels and structure carved from their own
+wall (`recolour`), and the arch's ring is cut in the value the kit's other
+members have (never lifted above it, never above 1.05 times the wall).
 
 Calming. Three kits paint their walls and grounds as one-texel speckle,
 nearly every texel a colour of its own; at 320 x 240 that reads as static and
@@ -135,6 +150,51 @@ OWN_BAND = {"crypt-catacombs": 0.5, "gothic-night-castle": 1.0}
 # moon grate, drawn with the rest of their surfaces.
 LANCET = "gothic-night-castle"
 LUMA = np.array([0.2126, 0.7152, 0.0722])
+
+# Every piece takes the light, hue and value of the wall it sits on (a carved
+# panel, a structure face or fixture part, the trims' band, the arch's ring).
+# These kits follow that rule (the stages that `depth::integrates`); the
+# crypt's and the haunted halls' get it from their own loops, and the tombs'
+# (a blind judge preferred them as they were) from a loop of their own, so
+# theirs are written as before.
+INTEGRATED = ("bone-cavern", "volcanic-wildlands", "armory")
+# The most a piece's mean OKLab lightness may be, at its gain, against its
+# wall's at the wall's (the gains print caps them there).
+MOST = {"detail": 1.0, "structure": 1.0, "trim": 1.0}
+# A kit whose structure is recoloured from its wall sets its members (the
+# arch's ring, a lantern's cage, a shelf) a step darker than the wall, as
+# the keep's oak stands against its slate: else they would vanish into it.
+MEMBERS = {"bone-cavern": 0.9}
+# A piece's contrast (the spread of its OKLab lightness over its mean)
+# against its wall's: a smooth slab on speckled rock reads as set in from
+# elsewhere, a busier one as stuck on.
+CONTRAST_BAND = (0.6, 1.4)
+# The lit hues of a piece and its wall (OKLab, under the stage's torch) are
+# no further apart than this.
+HUE_MOST = 30.0
+# Kits whose carved panels and structure are recoloured into their wall's
+# family (`recolour`): carved from the rock itself, not set in from another
+# kit. They keep RECOLOUR_KEEP of their own colour's variation, lean at most
+# LEAN_DEG toward their own hue, take GRAIN of the wall's lightness grain,
+# and their carving's relief is kept RELIEF times as deep (the wall's grain
+# would otherwise drown it); then they are painted in the kit's own colours.
+RECOLOUR = {"bone-cavern": ("detail", "structure")}
+RECOLOUR_KEEP = 0.25
+LEAN_DEG = 12.0
+GRAIN = 0.3
+RELIEF = 1.6
+# Each stage's torch colour (sRGB, `Look::stage`), for the lit hues.
+TORCH = {
+    "crypt-catacombs": (1.0, 0.72, 0.42),
+    "bone-cavern": (1.0, 0.82, 0.58),
+    "desert-life-sanctuary": (1.0, 0.72, 0.42),
+    "volcanic-wildlands": (1.0, 0.55, 0.28),
+    "gothic-night-castle": (0.75, 0.92, 1.0),
+    "armory": (1.0, 0.75, 0.45),
+}
+# The gains the game wears (level.rs STYLES): wall, structure and detail,
+# for the arch's ring, which the game draws at the wall's gain.
+GAIN_LIMITS = (0.6, 2.0)
 
 
 def load(path: Path) -> np.ndarray:
@@ -302,9 +362,9 @@ def paint(a: np.ndarray, pal: np.ndarray) -> np.ndarray:
     return out
 
 
-def calm(textures: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+def calm(textures: dict[str, np.ndarray]) -> tuple[dict[str, np.ndarray], np.ndarray]:
     """A kit's walls and grounds (sRGB, 0 to 255) repainted in patches, in one
-    palette (see the top)."""
+    palette (see the top); and that palette (sRGB, 0 to 1)."""
     srgb = {r: textures[r] / 255 for r in CALM_ROLES}
     made = {r: with_mean_of(a, dabs(a, kuwahara(a))) for r, a in srgb.items()}
     pal = palette(np.concatenate([made[r].reshape(-1, 3) for r in CALM_ROLES]))
@@ -314,7 +374,91 @@ def calm(textures: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     mean = lambda colours: np.mean([linear(colours[r]).reshape(-1, 3).mean(0) for r in CALM_ROLES], axis=0)  # noqa: E731
     gain = mean(textures) / np.maximum(mean({r: pal[idx[r]] * 255 for r in CALM_ROLES}), 1e-9)
     pal = to_srgb(linear(pal * 255) * gain)
-    return {r: np.round(pal[idx[r]] * 255).astype(np.uint8) for r in CALM_ROLES}
+    return {r: np.round(pal[idx[r]] * 255).astype(np.uint8) for r in CALM_ROLES}, pal
+
+
+def lab_to_linear(lab: np.ndarray) -> np.ndarray:
+    """OKLab back to linear sRGB (`oklab`'s inverse)."""
+    m1 = np.array([
+        [0.4122214708, 0.5363325363, 0.0514459929],
+        [0.2119034982, 0.6806995451, 0.1073969566],
+        [0.0883024619, 0.2817188376, 0.6299787005],
+    ])
+    m2 = np.array([
+        [0.2104542553, 0.7936177850, -0.0040720468],
+        [1.9779984951, -2.4285922050, 0.4505937099],
+        [0.0259040371, 0.7827717662, -0.8086757660],
+    ])
+    lms = lab @ np.linalg.inv(m2).T
+    return np.maximum(lms, 0) ** 3 @ np.linalg.inv(m1).T
+
+
+def mean_lab(a: np.ndarray) -> np.ndarray:
+    """The OKLab colour of a texture's mean linear colour (sRGB, 0 to 255)."""
+    return oklab(to_srgb(linear(a).reshape(-1, 3).mean(0)))
+
+
+def recolour(piece: np.ndarray, host: np.ndarray, pal: np.ndarray) -> np.ndarray:
+    """`piece` (sRGB, 0 to 255) carved from `host`'s own stone: its OKLab
+    lightness brought to the host's mean, its relief (the carving's incised
+    lines, as a ratio to its own mean) kept RELIEF times as deep, and GRAIN
+    of the host's lightness grain added, texel for texel (the face shows both
+    at the same place); its colour the host's mean hue, leaning at most
+    LEAN_DEG toward its own, at the host's chroma for its lightness, plus
+    RECOLOUR_KEEP of its own variation; then painted in the kit's own
+    colours `pal`. (Moving each texel onto the host's per-texel colours
+    instead left a plaque 35 degrees off a speckled rock under the torch: a
+    speckled host's mean texel is not the colour of its mean.)"""
+    p, h = oklab(piece / 255), oklab(host / 255)
+    lp, lh = p[..., 0], h[..., 0]
+    light = lh.mean() + RELIEF * (lp * (lh.mean() / lp.mean()) - lh.mean()) + GRAIN * (lh - lh.mean())
+    hm, pm = mean_lab(host), mean_lab(piece)
+    host_hue, own_hue = math.atan2(hm[2], hm[1]), math.atan2(pm[2], pm[1])
+    lean = (own_hue - host_hue + math.pi) % (2 * math.pi) - math.pi
+    hue = host_hue + max(-math.radians(LEAN_DEG), min(math.radians(LEAN_DEG), lean))
+    chroma = math.hypot(hm[1], hm[2]) / hm[0]
+    own = p[..., 1:].reshape(-1, 2).mean(0)
+    lab = np.stack(
+        [
+            light,
+            math.cos(hue) * chroma * light + RECOLOUR_KEEP * (p[..., 1] - own[0]),
+            math.sin(hue) * chroma * light + RECOLOUR_KEEP * (p[..., 2] - own[1]),
+        ],
+        -1,
+    )
+    srgb = to_srgb(lab_to_linear(lab))
+    return np.round(pal[paint(srgb, pal)] * 255)
+
+
+def lightness(a: np.ndarray) -> np.ndarray:
+    """Each texel's OKLab lightness (sRGB, 0 to 255)."""
+    return oklab(a / 255)[..., 0]
+
+
+def contrast(a: np.ndarray) -> float:
+    """The spread of a texture's OKLab lightness over its mean."""
+    l = lightness(a)
+    return float(l.std() / l.mean())
+
+
+def lit_hue(a: np.ndarray, gain: float, kid: str) -> tuple[float, float]:
+    """The OKLab hue (degrees) and chroma of a texture's mean colour at
+    `gain`, lit by the stage's torch."""
+    torch = linear(np.array(TORCH[kid]) * 255)
+    lab = oklab(to_srgb(linear(a).reshape(-1, 3).mean(0) * gain * torch))
+    return math.degrees(math.atan2(lab[2], lab[1])) % 360, math.hypot(lab[1], lab[2])
+
+
+def hue_gap(a: float, b: float) -> float:
+    d = abs(a - b) % 360
+    return min(d, 360 - d)
+
+
+def capped(gain: float, piece: np.ndarray, wall: np.ndarray, wall_gain: float, most: float) -> float:
+    """The largest gain up to `gain` at which `piece`'s mean lightness is no
+    more than `most` times `wall`'s at `wall_gain` (lightness scales as the
+    cube root of a linear gain)."""
+    return min(gain, wall_gain * (most * lightness(wall).mean() / lightness(piece).mean()) ** 3)
 
 
 def noise(a: np.ndarray) -> float:
@@ -323,10 +467,17 @@ def noise(a: np.ndarray) -> float:
     return float(np.abs(l - sum(shifted(l, dy, dx) for dy in (-1, 0, 1) for dx in (-1, 0, 1)) / 9).mean())
 
 
-def arch(wall: np.ndarray, struct: np.ndarray) -> np.ndarray:
+def arch(wall: np.ndarray, struct: np.ndarray, members: float | None = None) -> np.ndarray:
     """The stairs' arch, one 128 px tile: a dark arched opening in the wall,
     ringed by the structure surface wrapped round it, three repeats from foot
-    to foot, with dark voussoir joints over the top."""
+    to foot, with dark voussoir joints over the top.
+
+    The game draws it at the wall's gain. With `members` (the structure's
+    gain over the wall's, for the INTEGRATED kits), the ring is cut in the
+    value the kit's other members have against the wall, and never more than
+    1.05 times the wall's: no gain of its own lifts it. Without, it is kept
+    at least 1.2 times as bright as the wall (as the crypt's and the haunted
+    halls' are, until their loops draw their own)."""
     s = SIZE
     yy, xx = np.mgrid[0:s, 0:s] + 0.5
     cx, spring, radius, ring_w = 64.0, 60.0, 40.0, 12.0
@@ -354,9 +505,19 @@ def arch(wall: np.ndarray, struct: np.ndarray) -> np.ndarray:
     u = np.clip((along / total) * 3.0 % 1.0, 0, 0.999)
     v = np.clip(across, 0, 0.999)
     ring_px = struct[(v * s).astype(int), (u * s).astype(int)]
-    # The ring stays at least 1.2 times as bright as the wall around it.
-    k = max(1.0, 1.2 * luma(wall).mean() / max(luma(ring_px[ring]).mean(), 1.0))
-    out[ring] = np.minimum(ring_px[ring] * k, 255)
+    if members is None:
+        # The ring stays at least 1.2 times as bright as the wall around it.
+        k = max(1.0, 1.2 * luma(wall).mean() / max(luma(ring_px[ring]).mean(), 1.0))
+        out[ring] = np.minimum(ring_px[ring] * k, 255)
+    else:
+        # In linear light: the members' own ratio to the wall, at most 1.05.
+        ratio = luminance(ring_px[ring]) / luminance(wall)
+        k = min(members, 1.05 / ratio)
+        out[ring] = to_srgb(linear(ring_px[ring]) * k) * 255
+        # A shadow line where the ring meets the wall: its joint, shaded, so
+        # a ring in its wall's own value still reads as a member set in it.
+        edge = ring & (across >= 1 - 1.5 / ring_w)
+        out[edge] = dark * 0.8
     joint = ring & (yy <= spring) & (np.abs(np.sin(ang * 4.5)) < 0.12)
     out[joint] = dark
     return np.clip(np.round(out), 0, 255).astype(np.uint8)
@@ -466,7 +627,10 @@ def main() -> None:
         pooled = kid in POOL and not own
         assert not (pooled and kid in CALM), f"{kid}: the dreams share its textures as painted"
         painted = {r: load(OUT / f"{kid}/{r}.png" if own else files[r]) for r in ROLES}
-        calmed = calm(painted) if kid in CALM else {}
+        calmed, pal = calm(painted) if kid in CALM else ({}, None)
+        if kid in RECOLOUR:
+            assert kid in CALM and kid in INTEGRATED, f"{kid}: recolouring needs its calmed palette"
+            calmed.update({r: recolour(painted[r], calmed["wall"].astype(float), pal).astype(np.uint8) for r in RECOLOUR[kid]})
         if own:
             tool, extras = PAINTED[kid]
             for extra in extras:
@@ -485,10 +649,9 @@ def main() -> None:
                 elif not (dst.exists() and filecmp.cmp(files[role], dst, shallow=False)):
                     shutil.copyfile(files[role], dst)
         for role, a in calmed.items():
-            print(f"{theme:10s} {kid:22s} {role} calmed: noise {noise(painted[role]):.3f} -> {noise(a.astype(float)):.3f}")
+            how = "recoloured" if role in RECOLOUR.get(kid, ()) else "calmed"
+            print(f"{theme:10s} {kid:22s} {role} {how}: noise {noise(painted[role]):.3f} -> {noise(a.astype(float)):.3f}")
         wall, ground, structure, detail = ({**painted, **calmed}[r].astype(float) for r in ROLES)
-        if not own:
-            save_png(Image.fromarray(arch(wall, structure)), OUT / f"{kid}/arch.png")
         band, ratio = best_band(structure)
         if own:
             band = OWN_BAND[kid]
@@ -496,21 +659,55 @@ def main() -> None:
         if from_wall:
             band = busiest_band(wall)
         kits.append((theme, kid, pooled, band, from_wall, own))
-        trim_lum = luminance(wall if from_wall else structure)
+        # The rows of its texture a trim shows (V = band down to band - span,
+        # V 0 the top row).
+        bottom = round(band * SIZE)
+        trim_rows = (wall if from_wall else structure)[bottom - round(TRIM_SPAN * SIZE) : bottom]
         gains = {
             "wall": TARGETS["wall"] / luminance(wall),
             "ground": TARGETS["ground"] / luminance(ground),
             "structure": TARGETS["wall"] / luminance(structure),
             "detail": TARGETS["wall"] / luminance(detail),
-            "trim": TARGETS["trim"] / trim_lum,
+            "trim": TARGETS["trim"] / luminance(trim_rows),
             "wall-as-ceiling": TARGETS["ceiling"] / luminance(wall),
             "structure-as-ceiling": TARGETS["ceiling"] / luminance(structure),
             "structure-as-stairs": TARGETS["stairs"] / luminance(structure),
             "ground-as-stairs": TARGETS["stairs"] / luminance(ground),
         }
+        shown = {k: min(GAIN_LIMITS[1], max(GAIN_LIMITS[0], math.sqrt(v))) for k, v in gains.items()}
+        pieces = {"structure": structure, "detail": detail, "trim": trim_rows}
+        if kid in INTEGRATED:
+            # No piece lighter than its wall: capped against it, and no floor
+            # under the pieces (the floor is what lifted the bone). A trim is
+            # its wall's own stone, set at its lightness (as near as the gain
+            # limit lets it): darker, it ran along the wall as a dark band.
+            for role, piece in pieces.items():
+                gain = min(GAIN_LIMITS[1], math.sqrt(gains[role]))
+                if role == "trim":
+                    gain = GAIN_LIMITS[1]
+                most = MEMBERS.get(kid, MOST[role]) if role == "structure" else MOST[role]
+                shown[role] = capped(gain, piece, wall, shown["wall"], most)
         trims = "wall band" if from_wall else "structure band"
         print(f"{theme:10s} {kid:22s} trims: {trims} at V {band:.3f} (structure wrap ratio {ratio:.2f})")
-        print("    gains: " + ", ".join(f"{k} {min(2.0, max(0.6, math.sqrt(v))):.2f}" for k, v in gains.items()))
+        print("    gains: " + ", ".join(f"{k} {v:.2f}" for k, v in shown.items()))
+        # Each piece against its wall: lightness, contrast and lit hue, each
+        # breach of the rule marked (only the INTEGRATED kits must keep it).
+        wall_l, wall_c = lightness(wall).mean() * shown["wall"] ** (1 / 3), contrast(wall)
+        wall_h, wall_ch = lit_hue(wall, shown["wall"], kid)
+        for role, piece in pieces.items():
+            l = lightness(piece).mean() * shown[role] ** (1 / 3) / wall_l
+            c = contrast(piece) / wall_c
+            h, ch = lit_hue(piece, shown[role], kid)
+            gap = hue_gap(h, wall_h) if min(ch, wall_ch) >= 0.03 else 0.0
+            marks = [
+                "<<" if l > MOST[role] + 0.005 else "",
+                "<<" if not CONTRAST_BAND[0] <= c <= CONTRAST_BAND[1] else "",
+                "<<" if gap > HUE_MOST else "",
+            ]
+            print(f"      {role:9s} lightness x{l:.2f}{marks[0]:2s} contrast x{c:.2f}{marks[1]:2s} lit hue gap {gap:3.0f}{marks[2]}")
+        if not own:
+            members = shown["structure"] / shown["wall"] if kid in INTEGRATED else None
+            save_png(Image.fromarray(arch(wall, structure, members)), OUT / f"{kid}/arch.png")
     foliage()
     vent()
 

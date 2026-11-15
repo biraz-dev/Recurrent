@@ -208,6 +208,111 @@ pub enum RecessKind {
     Grate,
     /// A crack in the rock.
     Fissure,
+    /// A carved panel, set a little way into its wall.
+    Panel,
+}
+
+/// A carved panel set into its wall (`PanelForm::Recessed`): half its
+/// width, its sill and head, and how far its back lies behind the wall's
+/// face. It keeps clear of the baseboard (whose top is at 0.085), the
+/// cornice (from 0.86) and every pilaster (none reaches 0.14 from a cell's
+/// edge): the wall's own stone frames it on every side.
+pub const PANEL_HALF: f32 = 0.34;
+pub const PANEL_SILL: f32 = 0.16;
+pub const PANEL_HEAD: f32 = 0.8;
+pub const PANEL_DEPTH: f32 = 0.03;
+/// The dark hem round a recessed panel's back (or a floor's inset), inside
+/// its outline.
+pub const PANEL_HEM: f32 = 0.035;
+/// How the baked light falls on a recessed panel, as a share of its wall's
+/// at the same place: its jambs from the wall's face to the back, its sill
+/// and head likewise, its back's hem and its field. The joint is shaded:
+/// the hem is half as light as the wall it meets.
+const PANEL_JAMB: [f32; 2] = [0.7, 0.45];
+const PANEL_SILL_LIGHT: [f32; 2] = [0.9, 0.7];
+const PANEL_HEAD_LIGHT: [f32; 2] = [0.5, 0.35];
+const PANEL_OUTLINE: f32 = 0.55;
+const PANEL_FIELD: f32 = 0.85;
+/// A flush panel's ends, and its foot and head this far up and down, are
+/// shaded as where it meets the next stone.
+const FLUSH_BAND: f32 = 0.06;
+const FLUSH_BAND_LIGHT: f32 = 0.6;
+/// How the baked light falls on a panel set into a floor, as a share of
+/// the floor's under it: its hem, and its field.
+const INSET_OUTLINE: f32 = 0.6;
+const INSET_FIELD: f32 = 0.9;
+
+/// How a stage's carved panels sit in their walls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelForm {
+    /// Set in: the middle of its face, a shallow recess in a frame of the
+    /// wall's own stone, its joint shaded.
+    Recessed,
+    /// The whole face, its ends, foot and head shaded where it meets the
+    /// stone beside it: the fallen keep's iron panels, whose riveted frame
+    /// is their own joint (set in, the recess would crop it away).
+    Flush,
+    /// The whole face, laid in as it always was: the stages that do not
+    /// [`integrate`](integrates).
+    Off,
+}
+
+/// The stages whose own loops are still reworking them: they keep what
+/// they had of what follows from the integration rule (each piece takes
+/// the light, hue and value of what it sits on) until their loops merge
+/// and take it on themselves.
+pub const LOOPS_OPEN: [Theme; 2] = [Theme::Crypt, Theme::Haunted];
+
+/// The stages a blind judge preferred as they were, view for view, over
+/// their build to the integration rule: the tombs (their archivolt cut in
+/// its members' value read as a dull ring pinstriped in black, and a lit
+/// niche's stepped spill as a lighter panel set into its wall). They keep
+/// what they had until a loop of their own takes the rule on and wins.
+pub const HELD_BACK: [Theme; 1] = [Theme::Tombs];
+
+/// Whether a stage's pieces are built to the integration rule: trims,
+/// insets, the arch, vines and ferns take their host's baked light, glows
+/// are graded with the stone round them, a warm or an ember glow lights
+/// its stone in steps, and so on. Every other stage draws as it did.
+pub fn integrates(theme: Theme) -> bool {
+    !LOOPS_OPEN.contains(&theme) && !HELD_BACK.contains(&theme)
+}
+
+/// Whether a stage that [`integrates`] bakes its trims (the skirting and
+/// the cornice) and its ferns in the light of what they sit on too. The
+/// fallen keep's trims and bracken stay in the flat shades they always
+/// had: baked, its oak trims read as dark stripes along its seams beside
+/// posts they no longer matched, and its bracken as a dead plant, in the
+/// corridor the owner holds up as the bar (a blind judge preferred them as
+/// they were).
+pub fn bakes_trims(theme: Theme) -> bool {
+    integrates(theme) && theme != Theme::FallenKeep
+}
+
+pub fn panel_form(theme: Theme) -> PanelForm {
+    match theme {
+        _ if !integrates(theme) => PanelForm::Off,
+        Theme::FallenKeep => PanelForm::Flush,
+        _ => PanelForm::Recessed,
+    }
+}
+
+/// Whether a stage's panel pictures carry a frame of their own (so the
+/// whole picture is shown on a recessed back, or an inset), rather than an
+/// allover pattern the face shows its own part of at the wall's texel size.
+pub fn panel_framed(theme: Theme) -> bool {
+    matches!(theme, Theme::Crypt | Theme::FallenKeep)
+}
+
+/// A hole cut in a wall face for what is set into it: half its width, the
+/// heights of its sill and head, and whether the wall round it darkens
+/// toward it, as round a member standing proud of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Hole {
+    pub half: f32,
+    pub sill: f32,
+    pub head: f32,
+    pub contact: bool,
 }
 
 /// What shows at the back of a recess.
@@ -702,6 +807,10 @@ pub struct Bays {
     pub pilasters: Vec<Pilaster>,
     pub posts: Vec<Post>,
     pub recesses: Vec<Recess>,
+    /// The carved panels, where the dressing carves them
+    /// ([`carved_faces`]), each the size its stage sets it in at
+    /// (`PANEL_*`; how is [`panel_form`]'s).
+    pub panels: Vec<Recess>,
     /// The cells with a damp patch on their floor.
     pub damp: Vec<GridPos>,
     /// The walls a candelabrum burns on with no light of its own (the
@@ -985,17 +1094,12 @@ pub fn panels(
     theme: Theme,
     rig: &[Fixture],
 ) -> (Vec<(GridPos, Facing)>, Vec<GridPos>) {
-    let (map, d) = (&floor.map, Dressing::for_theme(theme));
     let votives = plan(floor, seed, theme, rig).votives;
-    let walls = map
-        .positions()
-        .flat_map(|p| Facing::ALL.map(|dir| (p, dir)))
-        .filter(|&(p, dir)| {
-            level::panel_at(map, p, dir, floor.stairs_dir, seed, &d, rig)
-                && !votives.contains(&(p, dir))
-        })
+    let walls = carved(floor, seed, theme, rig)
+        .into_iter()
+        .filter(|face| !votives.contains(face))
         .collect();
-    (walls, level::insets(map, seed, &d, rig))
+    (walls, inset_cells(floor, seed, theme, rig))
 }
 
 /// Plan the bays of a stage floor: its ribs, pilasters, posts, recesses
@@ -1373,6 +1477,22 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
         }
     }
 
+    // The carved panels, where the dressing carves them (none where a
+    // votive burns).
+    bays.panels = carved(floor, seed, theme, rig)
+        .into_iter()
+        .filter(|face| !bays.votives.contains(face))
+        .map(|(cell, dir)| Recess {
+            cell,
+            dir,
+            kind: RecessKind::Panel,
+            glow: Glow::None,
+            half: PANEL_HALF,
+            sill: PANEL_SILL,
+            head: PANEL_HEAD,
+            depth: PANEL_DEPTH,
+        })
+        .collect();
     // Damp patches, where the stage is wet: never under a fixture standing
     // on or set into the floor.
     bays.damp = map
@@ -1384,6 +1504,41 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
         })
         .collect();
     bays
+}
+
+/// The wall faces of a stage floor that hold a carved panel, as the level
+/// dresses them (`level::panel_at`): never where a fixture of `rig` hangs,
+/// nor in the arch the stairs go down under, nor where a votive burns
+/// (`Bays::votives`), and, where the stage [`integrates`], nowhere on the
+/// stairs' cell. In reading order, each cell's faces in `Facing::ALL`
+/// order: [`panels`]' walls.
+pub fn carved_faces(
+    floor: &Floor,
+    seed: u64,
+    theme: Theme,
+    rig: &[Fixture],
+) -> Vec<(GridPos, Facing)> {
+    panels(floor, seed, theme, rig).0
+}
+
+/// The wall faces the dressing carves a panel into, before the votives
+/// take theirs.
+fn carved(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Vec<(GridPos, Facing)> {
+    let (map, d) = (&floor.map, Dressing::for_theme(theme));
+    let integrates = integrates(theme);
+    map.positions()
+        .flat_map(|p| Facing::ALL.map(|dir| (p, dir)))
+        .filter(|&(p, dir)| {
+            level::panel_at(map, p, dir, floor.stairs_dir, seed, &d, rig, integrates)
+        })
+        .collect()
+}
+
+/// The cells of a stage floor with a panel set into their floor, as the
+/// level dresses them (`level::insets`), in reading order: [`panels`]'
+/// floors.
+pub fn inset_cells(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Vec<GridPos> {
+    level::insets(&floor.map, seed, &Dressing::for_theme(theme), rig)
 }
 
 /// East for east and west, south for south and north: the way a rib runs.
@@ -1464,6 +1619,31 @@ impl Bays {
         self.recesses
             .iter()
             .find(|r| r.cell == cell && r.dir == dir)
+    }
+
+    /// The stage these bays were planned for (none: a floor without one).
+    pub fn theme(&self) -> Option<Theme> {
+        self.theme
+    }
+
+    /// The carved panel in the wall of `cell` toward `dir`, however its
+    /// stage sets it.
+    pub fn panel(&self, cell: GridPos, dir: Facing) -> Option<&Recess> {
+        self.panels.iter().find(|r| r.cell == cell && r.dir == dir)
+    }
+
+    /// The hole cut in the wall of `cell` toward `dir` for what is set into
+    /// it: a recess, or a panel its stage sets in (`PanelForm::Recessed`).
+    pub(crate) fn hole(&self, cell: GridPos, dir: Facing) -> Option<Hole> {
+        let recessed = self.theme.map(panel_form) == Some(PanelForm::Recessed);
+        self.recess(cell, dir)
+            .or_else(|| self.panel(cell, dir).filter(|_| recessed))
+            .map(|r| Hole {
+                half: r.half,
+                sill: r.sill,
+                head: r.head,
+                contact: false,
+            })
     }
 
     /// The box every rib, pilaster and post fills (a tapered one's, at its
@@ -1860,6 +2040,13 @@ pub(crate) struct RecessInto<'a> {
     pub ember: &'a mut QuadBuilder,
 }
 
+/// The builders a recessed panel is cut into: its wall's own surface (its
+/// reveal) and its carving's (its back).
+pub(crate) struct PanelInto<'a> {
+    pub wall: &'a mut QuadBuilder,
+    pub back: &'a mut QuadBuilder,
+}
+
 /// How the baked light falls inside a recess: its jambs and sill from the
 /// wall's face to the back, its head, its back, and its bars.
 const JAMB: [f32; 2] = [0.5, 0.2];
@@ -1883,6 +2070,14 @@ const EMBER_GLOW: [f32; 2] = [1.6, 0.5];
 const SPILL_REACH: f32 = 0.28;
 const SPILL_FLOOR: f32 = 0.6;
 const SPILL_INSIDE: [f32; 2] = [0.9, 2.2];
+/// A warm or an ember glow lights the stone round it in two steps, no
+/// ramp: out to the first of these from its opening (on its wall, and out
+/// across the floor at its foot from the wall) at the first share of its
+/// spill, out to the second at the second share; nothing beyond. The steps
+/// meet on cuts of their own, each piece of stone flat in its step.
+const SPILL_STEPS: [f32; 2] = [0.08, 0.2];
+const SPILL_FLOOR_STEPS: [f32; 2] = [0.12, 0.3];
+const SPILL_SHARES: [f32; 2] = [1.0, 0.5];
 /// The inside of a recess a candle stub burns in: how much of its plain
 /// shade the stone keeps (and its hue: the place's cold), the candle's
 /// light on it, and how much of that
@@ -2223,6 +2418,279 @@ pub(crate) struct Shade<'a> {
     /// flame, and the candles in the arcades' niches; each with its share
     /// of `FLAME_HEAT`.
     flames: Vec<(Vec3, f32)>,
+    /// The walls a window is set into (a stage that `integrates`: its
+    /// glass lies back in a reveal; elsewhere it is laid on the wall).
+    windows: Vec<(GridPos, Facing)>,
+    /// Whether a warm or an ember glow lights the stone round it in steps
+    /// (a stage that `integrates`); elsewhere its light fades smoothly.
+    stepped: bool,
+}
+
+/// A window set into its wall: how far its glass lies behind the wall's
+/// face, and how the baked light falls on its reveal, from the wall's face
+/// to the glass (before the cold light tints it).
+pub(crate) const WINDOW_DEPTH: f32 = 0.06;
+const WINDOW_REVEAL: [f32; 2] = [0.6, 0.35];
+
+/// How the baked light falls across one wall face, as [`Shade::wall`]
+/// bakes it: for whatever else is built on or in that face (its trims, a
+/// panel's reveal, vines) to take the very same light.
+pub(crate) struct WallBake<'s, 'a> {
+    shade: &'s Shade<'a>,
+    cell: GridPos,
+    dir: Facing,
+    left: Vec3,
+    r: Vec3,
+    ends: [End; 2],
+    /// What is set into it, and what glows there.
+    hole: Option<Hole>,
+    glow: Glow,
+    /// Its own value, hue and grime, and its neighbours' along the wall
+    /// (between their middles they blend).
+    faces: [(Vec3, bool); 3],
+    /// A flush panel: its ends and its foot and head shaded as joints.
+    flush: bool,
+    /// A lancet in it, whose cold light the stage bakes on the stone round
+    /// it (`Style::lancet_spill`): its glass, as (half its width, its foot,
+    /// its head).
+    lancet: Option<(f32, f32, f32)>,
+}
+
+impl WallBake<'_, '_> {
+    /// The light at `u` across the face (0 at its left end, as seen from
+    /// its cell) and `y` up it: dark at its foot and under the ceiling, in
+    /// inside corners and behind pilasters, bright at an outside corner,
+    /// sooted over a flame, grimed low if it is one of the grimy ones, of
+    /// its own value and hue, and tinted by a glow set into it. (Where the
+    /// stage lights stone in steps, a warm or an ember glow does so in
+    /// [`stepped`](Self::stepped) instead.)
+    pub(crate) fn light(&self, u: f32, y: f32) -> Vec3 {
+        let shade = self.shade;
+        let (f, r) = (grid_dir(self.dir), self.r);
+        let q = self.left + r * u + Vec3::Y * y;
+        let up = WALL_UP
+            .windows(2)
+            .find(|w| y <= w[1].0)
+            .map_or(WALL_UP[5].1, |w| {
+                w[0].1 + (w[1].1 - w[0].1) * (y - w[0].0) / (w[1].0 - w[0].0)
+            });
+        let end = |d: f32, end: End| {
+            let k = 1.0 - smoothstep(0.0, END_REACH, d);
+            match end {
+                End::Corner => 1.0 + (IN_CORNER - 1.0) * k,
+                End::Edge => 1.0 + (LIT_EDGE - 1.0) * k,
+                End::Flush => 1.0,
+            }
+        };
+        let pilaster = shade
+            .bays
+            .pilasters
+            .iter()
+            .filter(|x| x.wall == self.dir && (x.foot - q).dot(f).abs() < 0.01)
+            .map(|x| ((x.foot - q).dot(r).abs() - shade.style.half[0]).max(0.0))
+            .fold(f32::MAX, f32::min);
+        let behind = 1.0 + (BEHIND_PILASTER - 1.0) * (1.0 - smoothstep(0.0, END_REACH, pilaster));
+        // A member standing proud round a hole shades the wall beside it.
+        let contact = self.hole.filter(|h| h.contact).map_or(1.0, |h| {
+            let side = ((u - 0.5).abs() - h.half).max(0.0);
+            let above = (y - h.head).max(0.0);
+            let d = if y <= h.head { side } else { side.max(above) };
+            1.0 + (BEHIND_PILASTER - 1.0) * (1.0 - smoothstep(0.0, END_REACH, d))
+        });
+        let [before, mine, after] = self.faces;
+        let (a, b, k) = if u < 0.5 {
+            (before, mine, u + 0.5)
+        } else {
+            (mine, after, u - 0.5)
+        };
+        let grime = f32::from(a.1) + (f32::from(b.1) - f32::from(a.1)) * k;
+        let drift = a.0.lerp(b.0, k);
+        // Grime climbs to a different height at every cut.
+        let cut = GridPos::new((q.x * 50.0).round() as i32, (q.z * 50.0).round() as i32);
+        let top = GRIME_TOP.0
+            + (GRIME_TOP.1 - GRIME_TOP.0)
+                * roll(shade.seed, cut, SALT_GRIME_EDGE + self.dir as u64);
+        let grimed = grime * (1.0 - smoothstep(0.0, top, y));
+        let tint = Vec3::ONE.lerp(Vec3::from(shade.style.grime.1) * GRIME, grimed);
+        let light = up
+            * end(u, self.ends[0])
+            * end(1.0 - u, self.ends[1])
+            * behind
+            * contact
+            * shade.sooted(q);
+        // A glow in this wall lights the stone round it (nothing at the
+        // wall's own ends, so it meets its neighbours), fading smoothly: a
+        // cold one brightest at its top, the others low down. Where the
+        // stage lights stone in steps, a warm or an ember one is left to
+        // `stepped`.
+        let smooth = match self.glow {
+            Glow::None => false,
+            Glow::Cold | Glow::Candle => true,
+            Glow::Warm | Glow::Ember => !shade.stepped,
+        };
+        let spill = match self.hole.filter(|_| smooth) {
+            Some(x) => {
+                let reach = SPILL_REACH.min(0.5 - x.half);
+                let across = ((u - 0.5).abs() - x.half).max(0.0) / reach;
+                let below = (x.sill - y).max(0.0) / SPILL_REACH;
+                let above = (y - x.head).max(0.0) / SPILL_REACH;
+                let d = Vec2::new(across, below.max(above)).length();
+                let k = match self.glow {
+                    Glow::Cold => 0.5 + 0.5 * smoothstep(x.sill, x.head, y),
+                    _ => 1.0 - 0.6 * smoothstep(x.sill, x.head, y),
+                };
+                self.glow.spill() * k * (1.0 - smoothstep(0.0, 1.0, d))
+            }
+            None => Vec3::ZERO,
+        };
+        // The cold light of a lancet on the stone round it, strongest
+        // about its head (nothing at the wall's own ends, so it meets its
+        // neighbours).
+        let spill = spill
+            + self.lancet.map_or(Vec3::ZERO, |(half, foot, head)| {
+                let across = ((u - 0.5).abs() - half).max(0.0) / LANCET_REACH.min(0.5 - half);
+                let below = (foot - y).max(0.0) / LANCET_REACH;
+                let above = (y - head).max(0.0) / LANCET_REACH;
+                let d = Vec2::new(across, below.max(above)).length();
+                let k = 0.55 + 0.45 * smoothstep(foot, head, y);
+                Vec3::from(LANCET_SPILL)
+                    * shade.style.lancet_spill
+                    * k
+                    * (1.0 - smoothstep(0.0, 1.0, d))
+            });
+        (drift * tint * light * (Vec3::ONE + spill)).min(Vec3::splat(BAKE_MOST))
+    }
+
+    /// The opening whose warm or ember glow lights this face in steps, where
+    /// the stage lights stone so.
+    fn steps(&self) -> Option<Hole> {
+        let warm = matches!(self.glow, Glow::Warm | Glow::Ember);
+        self.hole.filter(|_| warm && self.shade.stepped)
+    }
+
+    /// What lights a piece of the face whose middle is at (u, y), on top of
+    /// [`light`](Self::light), as a tint (1: nothing): a warm or an ember
+    /// glow's spill, where the stage lights stone in steps, in its two
+    /// steps round the opening (`SPILL_STEPS`), strongest low down; a flush
+    /// panel's shaded foot and head.
+    pub(crate) fn stepped(&self, u: f32, y: f32) -> Vec3 {
+        let mut tint = Vec3::ONE;
+        if self.flush && !(FLUSH_BAND..=1.0 - FLUSH_BAND).contains(&y) {
+            tint *= FLUSH_BAND_LIGHT;
+        }
+        if let Some(x) = self.steps() {
+            let across = ((u - 0.5).abs() - x.half).max(0.0);
+            let off = across.max((x.sill - y).max(0.0)).max((y - x.head).max(0.0));
+            let share = if off < SPILL_STEPS[0] {
+                SPILL_SHARES[0]
+            } else if off < SPILL_STEPS[1] {
+                SPILL_SHARES[1]
+            } else {
+                0.0
+            };
+            let k = 1.0 - 0.6 * smoothstep(x.sill, x.head, y);
+            tint *= Vec3::ONE + self.glow.spill() * k * share;
+        }
+        tint
+    }
+
+    /// The cuts across and up the face that a stepped spill or a flush
+    /// panel's bands need, kept exactly where they are.
+    fn step_cuts(&self) -> (Vec<f32>, Vec<f32>) {
+        let (mut across, mut up) = (Vec::new(), Vec::new());
+        if self.flush {
+            up.extend([FLUSH_BAND, 1.0 - FLUSH_BAND]);
+        }
+        if let Some(x) = self.steps() {
+            for step in SPILL_STEPS {
+                across.extend([0.5 - x.half - step, 0.5 + x.half + step]);
+                up.extend([x.sill - step, x.head + step]);
+            }
+        }
+        let inside = |c: &f32| *c > 0.0 && *c < 1.0;
+        across.retain(inside);
+        up.retain(inside);
+        (across, up)
+    }
+
+    /// Where [`Shade::wall`] cuts this face, across it and up it, from 0 to
+    /// 1 each: what is built along the face (its trims) is cut where it is,
+    /// so the light falls across both alike.
+    pub(crate) fn cuts(&self) -> (Vec<f32>, Vec<f32>) {
+        let shade = self.shade;
+        let sooty = shade
+            .soot
+            .iter()
+            .any(|s| (s.at - cell_center(self.cell)).with_y(0.0).length() < 0.75);
+        let mut across: Vec<f32> = WALL_CUTS_ACROSS.to_vec();
+        let mut up: Vec<f32> = WALL_CUTS_UP.to_vec();
+        // Finer round a flame that lights this wall.
+        let (f, left, r) = (grid_dir(self.dir), self.left, self.r);
+        let near = |fl: Vec3| {
+            let off = (fl - left).dot(f).abs();
+            let along = (fl - left).dot(r);
+            off < FLAME_REACH && (-FLAME_REACH..1.0 + FLAME_REACH).contains(&along)
+        };
+        across.extend(shade.flame_cuts(near, |fl| (fl - left).dot(r)));
+        up.extend(shade.flame_cuts(near, |fl| fl.y));
+        if sooty {
+            across.extend([0.22, 0.36, 0.5, 0.64, 0.78]);
+            up.extend([0.78, 0.94]);
+        } else {
+            // Enough cuts for grime to have an outline.
+            across.extend([0.32, 0.5, 0.68]);
+        }
+        // Round a lancet, enough cuts for its glow to have a shape.
+        if let Some((half, foot, head)) = self.lancet {
+            across.extend([
+                0.5 - half - LANCET_REACH * 0.5,
+                0.5 - half,
+                0.5 + half,
+                0.5 + half + LANCET_REACH * 0.5,
+            ]);
+            up.extend([foot - LANCET_REACH * 0.5, foot, head]);
+        }
+        // Cuts too close together merge; a hole's own edges, and the edges
+        // of the steps a glow lights or a flush panel's bands, are kept
+        // exactly, so the hole is the size of what is set in and each piece
+        // of the wall lies in one step. Nothing is cut outside the wall.
+        let (mut keep_across, mut keep_up) = self.step_cuts();
+        if let Some(x) = self.hole {
+            keep_across.extend([0.5 - x.half, 0.5 + x.half]);
+            keep_up.extend([x.sill, x.head]);
+        }
+        let flamed = !shade.flames.is_empty();
+        for (cuts, mut edges) in [(&mut across, keep_across), (&mut up, keep_up)] {
+            if flamed {
+                // Where flames add their cuts (no stage that integrates),
+                // every cut near an edge gives way to it: the wall's own
+                // ends, then its hole's edges.
+                cuts.extend(edges.iter().copied());
+                cuts.retain(|c| (0.0..=1.0).contains(c));
+                cuts.sort_by(f32::total_cmp);
+                cuts.dedup_by(|a, b| (*a - *b).abs() < CUT_APART);
+                for edge in [0.0, 1.0].into_iter().chain(edges) {
+                    cuts.retain(|c| (*c - edge).abs() >= CUT_APART);
+                    cuts.push(edge);
+                    cuts.sort_by(f32::total_cmp);
+                }
+                continue;
+            }
+            // The face's own edges stay where they are: a step's edge that
+            // close to one of them gives way.
+            edges.retain(|e| *e > CUT_APART && *e < 1.0 - CUT_APART);
+            cuts.extend(edges.iter().copied());
+            cuts.retain(|c| (0.0..=1.0).contains(c));
+            cuts.sort_by(f32::total_cmp);
+            cuts.dedup_by(|a, b| (*a - *b).abs() < CUT_APART);
+            for edge in edges {
+                if let Some(c) = cuts.iter_mut().find(|c| (**c - edge).abs() < CUT_APART) {
+                    *c = edge;
+                }
+            }
+        }
+        (across, up)
+    }
 }
 
 impl<'a> Shade<'a> {
@@ -2309,6 +2777,14 @@ impl<'a> Shade<'a> {
             .filter(|f| f.kind == Kind::MoonGrate && style.grate_spill > 0.0)
             .map(|f| f.cell)
             .collect();
+        let windows = rig
+            .iter()
+            .filter(|_| bays.theme.is_some_and(integrates))
+            .filter_map(|f| match (f.kind, f.mount) {
+                (Kind::ColdWindow, Mount::Wall(dir)) => Some((f.cell, dir)),
+                _ => None,
+            })
+            .collect();
         Some(Shade {
             map,
             bays,
@@ -2320,7 +2796,81 @@ impl<'a> Shade<'a> {
             lancets,
             grates,
             flames,
+            windows,
+            stepped: bays.theme.is_some_and(integrates),
         })
+    }
+
+    /// The hole a window is set into, in the wall of `p` toward `dir`.
+    fn window(&self, p: GridPos, dir: Facing) -> Option<Hole> {
+        use rig::at::{WINDOW_HEIGHT, WINDOW_MIDDLE, WINDOW_WIDTH};
+        self.windows.contains(&(p, dir)).then_some(Hole {
+            half: WINDOW_WIDTH * 0.5,
+            sill: WINDOW_MIDDLE - WINDOW_HEIGHT * 0.5,
+            head: WINDOW_MIDDLE + WINDOW_HEIGHT * 0.5,
+            contact: false,
+        })
+    }
+
+    /// Whether a window's glass lies back in the wall of `p` toward `dir`.
+    pub(crate) fn window_set_in(&self, p: GridPos, dir: Facing) -> bool {
+        self.windows.contains(&(p, dir))
+    }
+
+    /// How the baked light falls across the wall of `p` toward `dir`.
+    pub(crate) fn wall_bake<'s>(&'s self, p: GridPos, dir: Facing) -> WallBake<'s, 'a> {
+        self.bake_of(p, dir, false)
+    }
+
+    fn bake_of<'s>(&'s self, p: GridPos, dir: Facing, flush: bool) -> WallBake<'s, 'a> {
+        let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
+        let mut ends = wall_ends(self.map, p, dir);
+        if flush {
+            ends = [End::Corner; 2];
+        }
+        let own = |p: GridPos| {
+            let grimy = roll(self.seed, p, SALT_GRIME + dir as u64) < self.style.grime.0;
+            (self.cell_drift(p, 2 + dir as u64), grimy)
+        };
+        // Along a flush stretch the faces blend; a flush panel's own ends
+        // are corners, so it keeps its own.
+        let beside = |side: Facing, end: End| match end {
+            End::Flush => own(p + side),
+            End::Corner | End::Edge => own(p),
+        };
+        let recess = self.bays.recess(p, dir);
+        let window = self.window(p, dir);
+        WallBake {
+            shade: self,
+            cell: p,
+            dir,
+            left: cell_center(p) + f * 0.5 - r * 0.5,
+            r,
+            ends,
+            hole: self.bays.hole(p, dir).or(window),
+            glow: recess.map_or(
+                if window.is_some() {
+                    Glow::Cold
+                } else {
+                    Glow::None
+                },
+                |x| x.glow,
+            ),
+            faces: [
+                beside(dir.left(), ends[0]),
+                own(p),
+                beside(dir.right(), ends[1]),
+            ],
+            flush,
+            lancet: self.lancets.contains(&(p, dir)).then(|| {
+                let (w, h, mid) = (
+                    rig::at::LANCET_WIDTH,
+                    rig::at::LANCET_HEIGHT,
+                    rig::at::LANCET_MIDDLE,
+                );
+                (w * 0.5, mid - h * 0.5, mid + h * 0.5)
+            }),
+        }
     }
 
     /// What the moon through a grate adds to the vault round it (a tint
@@ -2462,11 +3012,18 @@ impl<'a> Shade<'a> {
     }
 
     /// What the glowing recesses add to the floor at `q` (a tint: 1 where
-    /// none is near): a wedge of their light at the foot of their wall,
-    /// the same from whichever cell asks.
+    /// none is near): a wedge of their light at the foot of their wall, the
+    /// same from whichever cell asks. (Where the stage lights stone in
+    /// steps, a warm or an ember glow does so in
+    /// [`floor_steps`](Self::floor_steps) instead.)
     fn floor_spill(&self, q: Vec3) -> Vec3 {
         let mut tint = Vec3::ONE;
-        for x in self.bays.recesses.iter().filter(|x| x.glow != Glow::None) {
+        let smooth = |x: &&Recess| match x.glow {
+            Glow::None => false,
+            Glow::Cold | Glow::Candle => true,
+            Glow::Warm | Glow::Ember => !self.stepped,
+        };
+        for x in self.bays.recesses.iter().filter(smooth) {
             let (f, r) = (grid_dir(x.dir), grid_dir(x.dir.right()));
             let foot = cell_center(x.cell) + f * 0.5;
             let rel = (q - foot).with_y(0.0);
@@ -2484,6 +3041,36 @@ impl<'a> Shade<'a> {
         tint
     }
 
+    /// The warm and ember glows that light the floor of `p` in steps (none
+    /// where the stage does not light stone so).
+    fn stepped_glows(&self, p: GridPos) -> impl Iterator<Item = &Recess> {
+        let stepped = self.stepped;
+        self.bays
+            .recesses
+            .iter()
+            .filter(move |x| stepped && x.cell == p && matches!(x.glow, Glow::Warm | Glow::Ember))
+    }
+
+    /// What a warm or an ember glow adds to a piece of the floor whose
+    /// middle is at `q` (a tint: 1 where none is near): its two steps out
+    /// from the foot of its wall (`SPILL_FLOOR_STEPS`), each as wide as the
+    /// same step on the wall.
+    fn floor_steps(&self, p: GridPos, q: Vec3) -> Vec3 {
+        let mut tint = Vec3::ONE;
+        for x in self.stepped_glows(p) {
+            let (f, r) = (grid_dir(x.dir), grid_dir(x.dir.right()));
+            let foot = cell_center(x.cell) + f * 0.5;
+            let rel = (q - foot).with_y(0.0);
+            let (out, across) = (-rel.dot(f), (rel.dot(r).abs() - x.half).max(0.0));
+            let share = (0..2)
+                .find(|&i| out < SPILL_FLOOR_STEPS[i] && across < SPILL_STEPS[i])
+                .map_or(0.0, |i| SPILL_SHARES[i]);
+            let k = 1.0 - 0.5 * smoothstep(0.1, 0.5, x.sill);
+            tint *= Vec3::ONE + x.glow.spill() * k * share;
+        }
+        tint
+    }
+
     /// How damp the floor is at `q`: 0 dry, 1 the heart of a patch.
     fn dampness(&self, q: Vec3) -> f32 {
         self.damp
@@ -2494,44 +3081,109 @@ impl<'a> Shade<'a> {
             .fold(0.0, f32::max)
     }
 
-    /// The floor's baked colour at `q`, in cell `p`: what anything laid
-    /// flat in it (a slab set into it) takes as well.
-    pub(crate) fn floor_color(&self, p: GridPos, q: Vec3) -> [f32; 4] {
+    /// The baked light of the floor of `p` at `q`: dark at the walls' feet
+    /// and in corners, in the broad shade of a corridor, darker where it is
+    /// damp, of its own value and hue, tinted by a cold glow at a wall's
+    /// foot. (A warm or an ember glow's steps aside.)
+    pub(crate) fn floor_light(&self, p: GridPos, q: Vec3) -> Vec3 {
         let light = self.contact(p, q, FLOOR_CONTACT)
             * self.broad(q)
             * (1.0 - (1.0 - DAMP_DARK) * self.dampness(q));
-        (self.drift(q, 0) * light * self.floor_spill(q))
-            .min(Vec3::splat(BAKE_MOST))
+        (self.drift(q, 0) * light * self.floor_spill(q)).min(Vec3::splat(BAKE_MOST))
+    }
+
+    /// Where the floor of `p` is cut, across (x) and down (z, from the
+    /// cell's far edge): its grid, the edges of a glow's steps, and, in a
+    /// stage that `integrates`, rings round a damp patch, so its wet edge
+    /// follows the patch more closely than the grid.
+    fn floor_cuts(&self, p: GridPos) -> [Vec<f32>; 2] {
+        let (x0, z1) = (p.x as f32, p.y as f32 + 1.0);
+        if !self.flames.is_empty() {
+            // Where flames on the walls bake their light (no stage that
+            // integrates), finer round each flame near enough to light
+            // this floor, and nothing else.
+            let near = |f: Vec3| rig::distance_to_cell(f, p) < FLAME_REACH;
+            let cuts = |extra: Vec<f32>| {
+                let mut cuts: Vec<f32> = CELL_CUTS.iter().copied().chain(extra).collect();
+                cuts.sort_by(f32::total_cmp);
+                cuts.dedup_by(|a, b| (*a - *b).abs() < CUT_APART);
+                cuts
+            };
+            return [
+                cuts(self.flame_cuts(near, |f| f.x - x0)),
+                cuts(self.flame_cuts(near, |f| z1 - f.z)),
+            ];
+        }
+        let mut cuts = [CELL_CUTS.to_vec(), CELL_CUTS.to_vec()];
+        let mut keep: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
+        // A world point's place along each of the cell's two axes.
+        let local = |q: Vec3| [q.x - x0, z1 - q.z];
+        for x in self.stepped_glows(p) {
+            let (f, r) = (grid_dir(x.dir), grid_dir(x.dir.right()));
+            let foot = cell_center(x.cell) + f * 0.5;
+            let along = usize::from(r.z.abs() > 0.5);
+            for (out, step) in SPILL_FLOOR_STEPS.into_iter().zip(SPILL_STEPS) {
+                for side in [-1.0, 1.0] {
+                    keep[along].push(local(foot + r * side * (x.half + step))[along]);
+                }
+                keep[1 - along].push(local(foot - f * out)[1 - along]);
+            }
+        }
+        if self.bays.theme.is_some_and(integrates) {
+            let c = cell_center(p);
+            let near = |&&(mid, radius): &&(Vec3, f32)| {
+                (mid.x - c.x).abs() < 0.5 + radius && (mid.z - c.z).abs() < 0.5 + radius
+            };
+            for &(mid, radius) in self.damp.iter().filter(near) {
+                for k in [-0.85, -0.6, 0.6, 0.85] {
+                    let [u, v] = local(mid + Vec3::new(1.0, 0.0, -1.0) * radius * k);
+                    cuts[0].push(u);
+                    cuts[1].push(v);
+                }
+            }
+        }
+        for (cuts, keep) in cuts.iter_mut().zip(keep) {
+            cuts.retain(|c| (0.0..=1.0).contains(c));
+            cuts.extend(keep.iter().copied().filter(|c| *c > 0.0 && *c < 1.0));
+            cuts.sort_by(f32::total_cmp);
+            cuts.dedup_by(|a, b| (*a - *b).abs() < CUT_APART);
+            for edge in keep {
+                if let Some(c) = cuts.iter_mut().find(|c| (**c - edge).abs() < CUT_APART) {
+                    *c = edge;
+                }
+            }
+            // The cell's own edges stay where they are.
+            cuts[0] = 0.0;
+            let last = cuts.len() - 1;
+            cuts[last] = 1.0;
+        }
+        cuts
+    }
+
+    /// The floor's baked colour at `q`, in cell `p`: what anything laid
+    /// flat in it (a slab set into it) takes as well, with the light the
+    /// flames on the walls bake into it.
+    pub(crate) fn floor_color(&self, p: GridPos, q: Vec3) -> [f32; 4] {
+        self.floor_light(p, q)
             .extend(1.0 + self.flame_light(q, Vec3::Y))
             .to_array()
     }
-
     /// The floor of cell `p`, cut into a grid, into `dry`; the parts of it
     /// that lie in a damp patch into `wet`.
     pub fn floor(&self, dry: &mut QuadBuilder, wet: &mut QuadBuilder, p: GridPos) {
         let o = Vec3::new(p.x as f32, 0.0, p.y as f32 + 1.0);
         let (eu, ev) = (Vec3::X, Vec3::NEG_Z);
-        let color = |q: Vec3| self.floor_color(p, q);
         // Where in its painting this cell lies (U east, V south), or the
         // floor's own place where the ground is laid by it (`Paintings`).
         let paintings = self.style.paintings;
         let n = paintings.ground;
         let by_place = n > 1 && paintings.by_place;
         let (du, dv) = (Self::step(p.x, n), Self::step(p.y, n));
-        // Finer round a flame that lights this floor.
-        let near = |f: Vec3| rig::distance_to_cell(f, p) < FLAME_REACH;
-        let cuts = |extra: Vec<f32>| {
-            let mut cuts: Vec<f32> = CELL_CUTS.iter().copied().chain(extra).collect();
-            cuts.sort_by(f32::total_cmp);
-            cuts.dedup_by(|a, b| (*a - *b).abs() < CUT_APART);
-            cuts
-        };
-        let us = cuts(self.flame_cuts(near, |f| f.x - o.x));
-        let vs = cuts(self.flame_cuts(near, |f| o.z - f.z));
-        for j in 0..vs.len() - 1 {
-            for i in 0..us.len() - 1 {
+        let [across, down] = self.floor_cuts(p);
+        for j in 0..down.len() - 1 {
+            for i in 0..across.len() - 1 {
                 let at = |u: f32, v: f32| o + eu * u + ev * v;
-                let (u0, u1, v0, v1) = (us[i], us[i + 1], vs[j], vs[j + 1]);
+                let (u0, u1, v0, v1) = (across[i], across[i + 1], down[j], down[j + 1]);
                 let corners = [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)];
                 // (Its material shows a cell's worth of the painting per
                 // unit, `level.rs`.)
@@ -2546,12 +3198,93 @@ impl<'a> Shade<'a> {
                     ]
                 };
                 let mid = at((u0 + u1) * 0.5, (v0 + v1) * 0.5);
+                let step = self.floor_steps(p, mid);
+                let color = |q: Vec3| {
+                    (self.floor_light(p, q) * step)
+                        .min(Vec3::splat(BAKE_MOST))
+                        .extend(1.0 + self.flame_light(q, Vec3::Y))
+                        .to_array()
+                };
                 let into = if self.dampness(mid) > 0.25 {
                     &mut *wet
                 } else {
                     &mut *dry
                 };
                 into.quad_rgba(corners, uvs, corners.map(color));
+            }
+        }
+    }
+
+    /// A panel set into the floor of `p`, `half` wide each way about its
+    /// middle, just above the floor: cut on the floor's own grid, baked as
+    /// the floor under it, a dark hem round its outline (its own quads, so
+    /// the step stays hard). It shows the cell's own part of its picture at
+    /// the floor's texel size (`framed`: the whole picture, frame and all).
+    pub(crate) fn inset(&self, into: &mut QuadBuilder, p: GridPos, half: f32, framed: bool) {
+        let c = cell_center(p);
+        let (x0, z0) = (p.x as f32, p.y as f32);
+        let y = Vec3::Y * level::DECAL_OFFSET;
+        let uv = |x: f32, z: f32| {
+            if framed {
+                [
+                    (x - c.x + half) / (2.0 * half),
+                    (z - c.z + half) / (2.0 * half),
+                ]
+            } else {
+                [x - x0, z - z0]
+            }
+        };
+        let mut quad = |a: Vec2, b: Vec2, k: f32| {
+            let corners = [
+                Vec3::new(a.x, 0.0, b.y),
+                Vec3::new(b.x, 0.0, b.y),
+                Vec3::new(b.x, 0.0, a.y),
+                Vec3::new(a.x, 0.0, a.y),
+            ];
+            into.quad_rgba(
+                corners.map(|q| q + y),
+                corners.map(|q| uv(q.x, q.z)),
+                corners.map(|q| (self.floor_light(p, q) * k).extend(1.0).to_array()),
+            );
+        };
+        let (lo, hi) = (
+            Vec2::new(c.x - half, c.z - half),
+            Vec2::new(c.x + half, c.z + half),
+        );
+        let hem = PANEL_HEM;
+        let (ilo, ihi) = (lo + hem, hi - hem);
+        quad(lo, Vec2::new(hi.x, ilo.y), INSET_OUTLINE);
+        quad(Vec2::new(lo.x, ihi.y), hi, INSET_OUTLINE);
+        quad(
+            Vec2::new(lo.x, ilo.y),
+            Vec2::new(ilo.x, ihi.y),
+            INSET_OUTLINE,
+        );
+        quad(
+            Vec2::new(ihi.x, ilo.y),
+            Vec2::new(hi.x, ihi.y),
+            INSET_OUTLINE,
+        );
+        // The field, cut where the floor round it is.
+        let cuts = |from: f32, lo: f32, hi: f32| {
+            let mut v = vec![lo];
+            v.extend(
+                CELL_CUTS
+                    .iter()
+                    .map(|k| from + k)
+                    .filter(|k| *k > lo + CUT_APART && *k < hi - CUT_APART),
+            );
+            v.push(hi);
+            v
+        };
+        let (xs, zs) = (cuts(x0, ilo.x, ihi.x), cuts(z0, ilo.y, ihi.y));
+        for j in 0..zs.len() - 1 {
+            for i in 0..xs.len() - 1 {
+                quad(
+                    Vec2::new(xs[i], zs[j]),
+                    Vec2::new(xs[i + 1], zs[j + 1]),
+                    INSET_FIELD,
+                );
             }
         }
     }
@@ -2837,15 +3570,14 @@ impl<'a> Shade<'a> {
     }
 
     /// The wall of cell `p` toward `dir`, cut into a grid, with a hole
-    /// where its recess is (if it has one): dark at its foot and under the
-    /// ceiling, in inside corners and behind pilasters, bright at an
-    /// outside corner, sooted over a flame, grimed low if it is one of the
-    /// grimy ones, and of its own value and hue.
+    /// where something is set into it (a recess, a recessed panel, a
+    /// window), baked as [`WallBake::light`] has it, and lit in steps round
+    /// a warm or an ember glow.
     ///
     /// `tiles`: the face shows the stage's own wall, whose painting may
     /// cover more cells than one (a panel is always a cell's).
     pub fn wall(&self, into: &mut QuadBuilder, p: GridPos, dir: Facing, tiles: bool) {
-        let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
+        let r = grid_dir(dir.right());
         // Where along its painting this face lies: on by one for each cell
         // to the right along the wall.
         let du = if tiles {
@@ -2856,174 +3588,38 @@ impl<'a> Shade<'a> {
         } else {
             0.0
         };
-        let left = cell_center(p) + f * 0.5 - r * 0.5;
-        let ends = wall_ends(self.map, p, dir);
-        let recess = self.bays.recess(p, dir);
-        // A lancet in this wall: its glass, as (half its width, its foot,
-        // its head).
-        let lancet = self.lancets.contains(&(p, dir)).then(|| {
-            let (w, h, mid) = (
-                rig::at::LANCET_WIDTH,
-                rig::at::LANCET_HEIGHT,
-                rig::at::LANCET_MIDDLE,
-            );
-            (w * 0.5, mid - h * 0.5, mid + h * 0.5)
-        });
-        let sooty = self
-            .soot
-            .iter()
-            .any(|s| (s.at - cell_center(p)).with_y(0.0).length() < 0.75);
-        // This face's own value, hue and grime, and its neighbours' along
-        // the wall: between their middles they blend.
-        let own = |p: GridPos| {
-            let grimy = roll(self.seed, p, SALT_GRIME + dir as u64) < self.style.grime.0;
-            (self.cell_drift(p, 2 + dir as u64), grimy)
-        };
-        let beside = |side: Facing, end: End| match end {
-            End::Flush => own(p + side),
-            End::Corner | End::Edge => own(p),
-        };
-        let (mine, before, after) = (
-            own(p),
-            beside(dir.left(), ends[0]),
-            beside(dir.right(), ends[1]),
-        );
-        let blend = |u: f32| {
-            let (a, b, k) = if u < 0.5 {
-                (before, mine, u + 0.5)
-            } else {
-                (mine, after, u - 0.5)
-            };
-            let grime = f32::from(a.1) + (f32::from(b.1) - f32::from(a.1)) * k;
-            (a.0.lerp(b.0, k), grime)
-        };
-        let pilaster = |u: f32| {
-            let q = left + r * u;
-            self.bays
-                .pilasters
-                .iter()
-                .filter(|x| x.wall == dir && (x.foot - q).dot(f).abs() < 0.01)
-                .map(|x| ((x.foot - q).dot(r).abs() - self.style.half[0]).max(0.0))
-                .fold(f32::MAX, f32::min)
-        };
-        let color = |u: f32, y: f32| {
-            let q = left + r * u + Vec3::Y * y;
-            let (up, end) = (wall_up(y), end_light);
-            let behind =
-                1.0 + (BEHIND_PILASTER - 1.0) * (1.0 - smoothstep(0.0, END_REACH, pilaster(u)));
-            let (drift, grime) = blend(u);
-            // Grime climbs to a different height at every cut.
-            let cut = GridPos::new((q.x * 50.0).round() as i32, (q.z * 50.0).round() as i32);
-            let top = GRIME_TOP.0
-                + (GRIME_TOP.1 - GRIME_TOP.0) * roll(self.seed, cut, SALT_GRIME_EDGE + dir as u64);
-            let grimed = grime * (1.0 - smoothstep(0.0, top, y));
-            let tint = Vec3::ONE.lerp(Vec3::from(self.style.grime.1) * GRIME, grimed);
-            let light = up * end(u, ends[0]) * end(1.0 - u, ends[1]) * behind * self.sooted(q);
-            // What glows in this wall's recess lights the stone round it:
-            // nothing at the wall's own ends, so it meets its neighbours.
-            let spill = recess.map_or(Vec3::ZERO, |x| {
-                let reach = SPILL_REACH.min(0.5 - x.half);
-                let across = ((u - 0.5).abs() - x.half).max(0.0) / reach;
-                let below = (x.sill - y).max(0.0) / SPILL_REACH;
-                let above = (y - x.head).max(0.0) / SPILL_REACH;
-                let d = Vec2::new(across, below.max(above)).length();
-                // A cold glow is brightest at its top, the others low down.
-                let k = match x.glow {
-                    Glow::Cold => 0.5 + 0.5 * smoothstep(x.sill, x.head, y),
-                    _ => 1.0 - 0.6 * smoothstep(x.sill, x.head, y),
-                };
-                x.glow.spill() * k * (1.0 - smoothstep(0.0, 1.0, d))
-            });
-            // The cold light of a lancet on the stone round it, strongest
-            // about its head.
-            let spill = spill
-                + lancet.map_or(Vec3::ZERO, |(half, foot, head)| {
-                    // Nothing at the wall's own ends, so it meets its
-                    // neighbours.
-                    let across = ((u - 0.5).abs() - half).max(0.0) / LANCET_REACH.min(0.5 - half);
-                    let below = (foot - y).max(0.0) / LANCET_REACH;
-                    let above = (y - head).max(0.0) / LANCET_REACH;
-                    let d = Vec2::new(across, below.max(above)).length();
-                    let k = 0.55 + 0.45 * smoothstep(foot, head, y);
-                    Vec3::from(LANCET_SPILL)
-                        * self.style.lancet_spill
-                        * k
-                        * (1.0 - smoothstep(0.0, 1.0, d))
-                });
-            (drift * tint * light * (Vec3::ONE + spill))
-                .min(Vec3::splat(BAKE_MOST))
-                .extend(1.0 + self.flame_light(q, -f))
-                .to_array()
-        };
-        let mut across: Vec<f32> = WALL_CUTS_ACROSS.to_vec();
-        let mut up: Vec<f32> = WALL_CUTS_UP.to_vec();
-        // Finer round a flame that lights this wall.
-        let near = |fl: Vec3| {
-            let off = (fl - left).dot(f).abs();
-            let along = (fl - left).dot(r);
-            off < FLAME_REACH && (-FLAME_REACH..1.0 + FLAME_REACH).contains(&along)
-        };
-        across.extend(self.flame_cuts(near, |fl| (fl - left).dot(r)));
-        up.extend(self.flame_cuts(near, |fl| fl.y));
-        if sooty {
-            across.extend([0.22, 0.36, 0.5, 0.64, 0.78]);
-            up.extend([0.78, 0.94]);
-        } else {
-            // Enough cuts for grime to have an outline.
-            across.extend([0.32, 0.5, 0.68]);
-        }
-        if let Some(x) = recess {
-            across.extend([0.5 - x.half, 0.5 + x.half]);
-            up.extend([x.sill, x.head]);
-        }
-        // Round a lancet, enough cuts for its glow to have a shape.
-        if let Some((half, foot, head)) = lancet {
-            across.extend([
-                0.5 - half - LANCET_REACH * 0.5,
-                0.5 - half,
-                0.5 + half,
-                0.5 + half + LANCET_REACH * 0.5,
-            ]);
-            up.extend([foot - LANCET_REACH * 0.5, foot, head]);
-        }
-        // Cuts too close together merge; a recess's own edges are kept
-        // exactly (its sides across, its sill and head up), so the hole in
-        // the wall is the recess's and no wider. Where flames add their
-        // cuts, every cut near an edge gives way to it. Nothing is cut
-        // outside the wall.
-        let edges = recess.map(|x| ([0.5 - x.half, 0.5 + x.half], [x.sill, x.head]));
-        let flamed = !self.flames.is_empty();
-        for (cuts, edges) in [
-            (&mut across, edges.map(|e| e.0)),
-            (&mut up, edges.map(|e| e.1)),
-        ] {
-            cuts.retain(|c| (0.0..=1.0).contains(c));
-            cuts.sort_by(f32::total_cmp);
-            cuts.dedup_by(|a, b| (*a - *b).abs() < CUT_APART);
-            // The wall's own ends, then its recess's edges.
-            let ends = flamed.then_some([0.0, 1.0]);
-            for edge in ends
-                .into_iter()
-                .flatten()
-                .chain(edges.into_iter().flatten())
-            {
-                if flamed {
-                    cuts.retain(|c| (*c - edge).abs() >= CUT_APART);
-                    cuts.push(edge);
-                    cuts.sort_by(f32::total_cmp);
-                } else if let Some(c) = cuts.iter_mut().find(|c| (**c - edge).abs() < CUT_APART) {
-                    *c = edge;
-                }
-            }
-        }
+        self.build_wall(into, &self.wall_bake(p, dir), du);
+    }
+
+    /// A carved panel laid over the whole wall of `p` toward `dir`
+    /// (`PanelForm::Flush`): baked as its wall, its ends as inside corners
+    /// and its foot and head a step darker, where it meets the stone round
+    /// it.
+    pub(crate) fn flush_panel(&self, into: &mut QuadBuilder, p: GridPos, dir: Facing) {
+        self.build_wall(into, &self.bake_of(p, dir, true), 0.0);
+    }
+
+    /// The face `bake` bakes, its picture `du` cells along its painting.
+    fn build_wall(&self, into: &mut QuadBuilder, bake: &WallBake, du: f32) {
+        let (across, up) = bake.cuts();
+        let hole = bake.hole;
+        let n = -grid_dir(bake.dir);
         for j in 0..up.len() - 1 {
             for i in 0..across.len() - 1 {
                 let (u0, u1, v0, v1) = (across[i], across[i + 1], up[j], up[j + 1]);
                 let (um, vm) = ((u0 + u1) * 0.5, (v0 + v1) * 0.5);
-                if recess.is_some_and(|x| (um - 0.5).abs() < x.half && vm > x.sill && vm < x.head) {
+                if hole.is_some_and(|x| (um - 0.5).abs() < x.half && vm > x.sill && vm < x.head) {
                     continue;
                 }
-                let at = |u: f32, y: f32| left + r * u + Vec3::Y * y;
+                let step = bake.stepped(um, vm);
+                let at = |u: f32, y: f32| bake.left + bake.r * u + Vec3::Y * y;
+                // With the light the flames on the walls bake into it.
+                let color = |u: f32, y: f32| {
+                    (bake.light(u, y) * step)
+                        .min(Vec3::splat(BAKE_MOST))
+                        .extend(1.0 + self.flame_light(at(u, y), n))
+                        .to_array()
+                };
                 into.quad_rgba(
                     [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)],
                     [
@@ -3035,6 +3631,171 @@ impl<'a> Shade<'a> {
                     [color(u0, v0), color(u1, v0), color(u1, v1), color(u0, v1)],
                 );
             }
+        }
+    }
+
+    /// A carved panel set into the wall of `p` toward `dir`
+    /// (`PanelForm::Recessed`; its hole is left by [`wall`](Self::wall)):
+    /// its reveal (jambs, sill and head) into `into.wall`, in the wall's own
+    /// stone and texture, baked as the wall beside it and darker going in;
+    /// its back, the carving, into `into.back`, behind a dark hem. The back
+    /// shows the face's own part of its picture, at the wall's texel size
+    /// (`framed`: the whole picture, frame and all).
+    pub(crate) fn panel(&self, into: PanelInto, p: GridPos, dir: Facing, framed: bool) {
+        let Some(panel) = self.bays.panel(p, dir) else {
+            return;
+        };
+        let bake = self.wall_bake(p, dir);
+        let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
+        let mid = cell_center(p) + f * 0.5;
+        let at = |along: f32, deep: f32, y: f32| mid + r * along + f * deep + Vec3::Y * y;
+        let (w, y0, y1, d) = (panel.half, panel.sill, panel.head, panel.depth);
+        let uv = |along: f32, y: f32| [along + 0.5, 1.0 - y];
+        let lit = |along: f32, y: f32, k: f32| bake.light(along + 0.5, y) * k;
+        for side in [-1.0, 1.0] {
+            let x = side * w;
+            let [front, back] = PANEL_JAMB;
+            face_rgb(
+                into.wall,
+                [at(x, 0.0, y0), at(x, d, y0), at(x, d, y1), at(x, 0.0, y1)],
+                [
+                    uv(x, y0),
+                    uv(x + side * d, y0),
+                    uv(x + side * d, y1),
+                    uv(x, y1),
+                ],
+                [
+                    lit(x, y0, front),
+                    lit(x, y0, back),
+                    lit(x, y1, back),
+                    lit(x, y1, front),
+                ],
+                -r * side,
+            );
+        }
+        for (y, [front, back], up) in [(y0, PANEL_SILL_LIGHT, 1.0), (y1, PANEL_HEAD_LIGHT, -1.0)] {
+            face_rgb(
+                into.wall,
+                [at(-w, 0.0, y), at(w, 0.0, y), at(w, d, y), at(-w, d, y)],
+                [uv(-w, y), uv(w, y), uv(w, y + up * d), uv(-w, y + up * d)],
+                [
+                    lit(-w, y, front),
+                    lit(w, y, front),
+                    lit(w, y, back),
+                    lit(-w, y, back),
+                ],
+                Vec3::Y * up,
+            );
+        }
+        // The back: a dark hem round its outline, then its field, each flat
+        // in its step (the hem's own quads), cut where the wall is.
+        let back_uv = |along: f32, y: f32| {
+            if framed {
+                [(along + w) / (2.0 * w), 1.0 - (y - y0) / (y1 - y0)]
+            } else {
+                uv(along, y)
+            }
+        };
+        let hem = PANEL_HEM;
+        let (a0, a1, b0, b1) = (-w + hem, w - hem, y0 + hem, y1 - hem);
+        let mut quad = |x0: f32, x1: f32, z0: f32, z1: f32, k: f32| {
+            face_rgb(
+                into.back,
+                [at(x0, d, z0), at(x1, d, z0), at(x1, d, z1), at(x0, d, z1)],
+                [
+                    back_uv(x0, z0),
+                    back_uv(x1, z0),
+                    back_uv(x1, z1),
+                    back_uv(x0, z1),
+                ],
+                [
+                    lit(x0, z0, k),
+                    lit(x1, z0, k),
+                    lit(x1, z1, k),
+                    lit(x0, z1, k),
+                ],
+                -f,
+            );
+        };
+        quad(-w, w, y0, b0, PANEL_OUTLINE);
+        quad(-w, w, b1, y1, PANEL_OUTLINE);
+        quad(-w, a0, b0, b1, PANEL_OUTLINE);
+        quad(a1, w, b0, b1, PANEL_OUTLINE);
+        let cuts = |lo: f32, hi: f32, inner: &[f32]| {
+            let mut c = vec![lo];
+            c.extend(
+                inner
+                    .iter()
+                    .copied()
+                    .filter(|v| *v > lo + CUT_APART && *v < hi - CUT_APART),
+            );
+            c.push(hi);
+            c
+        };
+        let xs = cuts(a0, a1, &[-0.18, 0.0, 0.18]);
+        let ys = cuts(b0, b1, &[0.3, 0.5, 0.7]);
+        for j in 0..ys.len() - 1 {
+            for i in 0..xs.len() - 1 {
+                quad(xs[i], xs[i + 1], ys[j], ys[j + 1], PANEL_FIELD);
+            }
+        }
+    }
+
+    /// A window's reveal in the wall of `p` toward `dir` (its glass lies
+    /// `WINDOW_DEPTH` back; its hole is left by [`wall`](Self::wall)): its
+    /// jambs, sill and head, in the wall's own stone, baked as the wall
+    /// beside them and darker going in, the night's cold light on them.
+    pub(crate) fn window_reveal(&self, into: &mut QuadBuilder, p: GridPos, dir: Facing) {
+        let Some(x) = self.window(p, dir) else {
+            return;
+        };
+        let bake = self.wall_bake(p, dir);
+        let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
+        let mid = cell_center(p) + f * 0.5;
+        let at = |along: f32, deep: f32, y: f32| mid + r * along + f * deep + Vec3::Y * y;
+        let (w, y0, y1, d) = (x.half, x.sill, x.head, WINDOW_DEPTH);
+        let uv = |along: f32, y: f32| [along + 0.5, 1.0 - y];
+        // The cold light is brightest high up, as on the stone round it.
+        let lit = |along: f32, y: f32, deep: bool| {
+            let k = 0.35 + 0.65 * smoothstep(y0, y1, y);
+            let inside = SPILL_INSIDE[usize::from(deep)] * k;
+            let shade = WINDOW_REVEAL[usize::from(deep)];
+            (bake.light(along + 0.5, y) * shade * (Vec3::ONE + Glow::Cold.spill() * inside))
+                .min(Vec3::splat(BAKE_MOST))
+        };
+        for side in [-1.0, 1.0] {
+            let s = side * w;
+            face_rgb(
+                into,
+                [at(s, 0.0, y0), at(s, d, y0), at(s, d, y1), at(s, 0.0, y1)],
+                [
+                    uv(s, y0),
+                    uv(s + side * d, y0),
+                    uv(s + side * d, y1),
+                    uv(s, y1),
+                ],
+                [
+                    lit(s, y0, false),
+                    lit(s, y0, true),
+                    lit(s, y1, true),
+                    lit(s, y1, false),
+                ],
+                -r * side,
+            );
+        }
+        for (y, up) in [(y0, 1.0), (y1, -1.0)] {
+            face_rgb(
+                into,
+                [at(-w, 0.0, y), at(w, 0.0, y), at(w, d, y), at(-w, d, y)],
+                [uv(-w, y), uv(w, y), uv(w, y + up * d), uv(-w, y + up * d)],
+                [
+                    lit(-w, y, false),
+                    lit(w, y, false),
+                    lit(w, y, true),
+                    lit(-w, y, true),
+                ],
+                Vec3::Y * up,
+            );
         }
     }
 }
@@ -4267,11 +5028,20 @@ mod tests {
                 QuadBuilder::default(),
                 QuadBuilder::default(),
             );
+            // Where the stage lights stone in steps, a warm or an ember glow
+            // lights its wall and the floor at its foot so, on purpose:
+            // those are left out.
+            let steps =
+                |r: &Recess| integrates(case.theme) && matches!(r.glow, Glow::Warm | Glow::Ember);
+            let stepped = |p: GridPos| case.bays.recesses.iter().any(|r| r.cell == p && steps(r));
             for p in map.positions().filter(|&p| map.is_walkable(p)) {
-                shade.floor(&mut floor, &mut wet, p);
+                if !stepped(p) {
+                    shade.floor(&mut floor, &mut wet, p);
+                }
                 shade.ceiling(&mut ceiling, &mut QuadBuilder::default(), p);
                 for dir in Facing::ALL {
-                    if !map.is_walkable(p + dir) {
+                    let glowing = case.bays.recess(p, dir).is_some_and(steps);
+                    if !map.is_walkable(p + dir) && !glowing {
                         shade.wall(&mut walls, p, dir, true);
                     }
                 }
@@ -4491,5 +5261,145 @@ mod tests {
         assert!(b.is_empty() && none.solids(1).is_empty());
         assert!(none.wall_clear(GridPos::new(1, 1), Facing::North, 0.0, 0.5));
         assert!(Shade::new(&case.floor.map, &none, 1, &[]).is_none());
+    }
+
+    #[test]
+    fn wall_bake_is_the_walls_own() {
+        // What `Shade::wall` bakes at every vertex is `WallBake::light`
+        // there, times the step its piece of the wall is in (all of the
+        // quad alike): what trims, reveals and vines read is the wall's
+        // own light.
+        for case in cases().step_by(7) {
+            let map = &case.floor.map;
+            let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
+            for p in map.positions().filter(|&p| map.is_walkable(p)) {
+                for dir in Facing::ALL.into_iter().filter(|&d| !map.is_walkable(p + d)) {
+                    let mut wall = QuadBuilder::default();
+                    shade.wall(&mut wall, p, dir, true);
+                    let bake = shade.wall_bake(p, dir);
+                    let r = grid_dir(dir.right());
+                    for (quad, colors) in wall.positions.chunks(4).zip(wall.colors.chunks(4)) {
+                        let at = |q: &[f32; 3]| ((Vec3::from(*q) - bake.left).dot(r), q[1]);
+                        let mid = quad.iter().map(|q| Vec3::from(*q)).sum::<Vec3>() / 4.0;
+                        let step = bake.stepped((mid - bake.left).dot(r), mid.y);
+                        for (q, c) in quad.iter().zip(colors) {
+                            let (u, y) = at(q);
+                            let want = (bake.light(u, y) * step).min(Vec3::splat(BAKE_MOST));
+                            let got = Vec3::new(c[0], c[1], c[2]);
+                            assert!(
+                                (want - got).abs().max_element() < 1e-5,
+                                "{}: {p:?} {dir:?} at ({u}, {y}): {got} not {want}",
+                                case.name()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_panel_is_planned_where_the_dressing_carves_one() {
+        let mut planned = 0;
+        for case in cases().step_by(3) {
+            let carved = carved_faces(&case.floor, case.seed, case.theme, &case.rig);
+            let panels: Vec<(GridPos, Facing)> =
+                case.bays.panels.iter().map(|p| (p.cell, p.dir)).collect();
+            assert_eq!(panels, carved, "{}", case.name());
+            planned += panels.len();
+            let style = case.style();
+            for p in &case.bays.panels {
+                // Never in the stairs' arch; where the stage integrates,
+                // nowhere on their cell (the others keep what they had).
+                let stairs = (case.floor.stairs, case.floor.stairs_dir);
+                assert_ne!((p.cell, p.dir), stairs, "{}", case.name());
+                if integrates(case.theme) {
+                    assert_ne!(p.cell, case.floor.stairs, "{}", case.name());
+                }
+                assert_eq!(p.kind, RecessKind::Panel);
+                // Its outline clears the skirting, the cornice and the
+                // pilasters, so the wall's own stone frames it all round.
+                assert!(p.sill >= 0.085 + 0.05 && p.head <= 0.86 - 0.04);
+                assert!(0.5 - p.half >= style.pilaster_reach().1, "{}", case.name());
+                // Where its stage sets it in, a hole is cut for it.
+                let hole = case.bays.hole(p.cell, p.dir);
+                assert_eq!(
+                    hole.is_some(),
+                    panel_form(case.theme) == PanelForm::Recessed,
+                    "{}",
+                    case.name()
+                );
+            }
+        }
+        assert!(planned > 50, "{planned} panels");
+    }
+
+    #[test]
+    fn glowing_recesses_light_their_stone_in_steps() {
+        // Where a stage integrates, round a warm or an ember glow its wall
+        // is lit in steps: the stone in the first step is at least 1.3
+        // times as light as that wall half a cell from it, the second step
+        // lies between, and every piece of a step is lit alike (no ramp
+        // across it). A cold glow's wall keeps its soft tint, and so does
+        // every glow's where the stage does not integrate, as it always
+        // has (its light fading smoothly, `WallBake::light`).
+        let (mut steps, mut smooth) = (0, 0);
+        for case in cases().step_by(2) {
+            let map = &case.floor.map;
+            let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
+            for x in &case.bays.recesses {
+                let bake = shade.wall_bake(x.cell, x.dir);
+                let near =
+                    bake.stepped(0.5 - x.half - SPILL_STEPS[0] * 0.5, (x.sill + x.head) * 0.5);
+                let mid = bake.stepped(
+                    0.5 - x.half - (SPILL_STEPS[0] + SPILL_STEPS[1]) * 0.5,
+                    (x.sill + x.head) * 0.5,
+                );
+                let far = bake.stepped(0.02, 0.5);
+                match x.glow {
+                    Glow::Warm | Glow::Ember if !integrates(case.theme) => {
+                        assert_eq!(near, Vec3::ONE, "{}: {x:?}", case.name());
+                        let foot = cell_center(x.cell) + grid_dir(x.dir) * 0.5;
+                        let lit = shade.floor_steps(x.cell, foot - grid_dir(x.dir) * 0.05);
+                        assert_eq!(lit, Vec3::ONE, "{}", case.name());
+                        smooth += 1;
+                    }
+                    Glow::Warm | Glow::Ember => {
+                        let lum = |v: Vec3| v.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+                        assert!(lum(near) >= 1.3 * lum(far), "{}: {x:?}", case.name());
+                        assert!(lum(near) > lum(mid) && lum(mid) > lum(far));
+                        // Each quad of its wall is lit by one step.
+                        let mut wall = QuadBuilder::default();
+                        shade.wall(&mut wall, x.cell, x.dir, true);
+                        let r = grid_dir(x.dir.right());
+                        for (quad, colors) in wall.positions.chunks(4).zip(wall.colors.chunks(4)) {
+                            let k: Vec<f32> = quad
+                                .iter()
+                                .zip(colors)
+                                .map(|(q, c)| {
+                                    let q = Vec3::from(*q);
+                                    c[1] / bake.light((q - bake.left).dot(r), q.y).y
+                                })
+                                .collect();
+                            let (lo, hi) = (
+                                k.iter().copied().fold(f32::MAX, f32::min),
+                                k.iter().copied().fold(f32::MIN, f32::max),
+                            );
+                            assert!(hi - lo < 1e-3, "{}: a ramp across {quad:?}", case.name());
+                        }
+                        // The floor at its foot, likewise, in its own steps.
+                        let foot = cell_center(x.cell) + grid_dir(x.dir) * 0.5;
+                        let lit = shade.floor_steps(x.cell, foot - grid_dir(x.dir) * 0.05);
+                        assert!(lit.y > 1.0, "{}", case.name());
+                        steps += 1;
+                    }
+                    Glow::Cold | Glow::Candle | Glow::None => {
+                        assert_eq!(near, Vec3::ONE, "{}: {x:?}", case.name());
+                    }
+                }
+            }
+        }
+        assert!(steps > 20, "{steps} glowing recesses lit in steps");
+        assert!(smooth > 5, "{smooth} glowing recesses lit smoothly");
     }
 }
