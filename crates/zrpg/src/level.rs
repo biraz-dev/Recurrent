@@ -260,6 +260,34 @@ impl Dressing {
     }
 }
 
+/// The stages whose vines and fern are painted into the stone they grow
+/// from ([`foliage_image`]): the fallen keep's. Its bracken and ivy were a
+/// leaf green, the one colour of another family in a place of oak, slate
+/// and iron under amber light.
+const FOLIAGE_INTO_HOST: &[Theme] = &[Theme::FallenKeep];
+
+/// Vines or fern (`png`) as `theme` draws them: as painted, but where the
+/// stage paints them into their host ([`FOLIAGE_INTO_HOST`]) in the hue of
+/// the stone they grow from (`host`: the wall for vines, the ground for the
+/// fern), keeping a little of their own colour, and no lighter than that
+/// stone at its gain (`prop_view::into_stone`): dry bracken and dusty ivy.
+fn foliage_image(theme: Theme, png: &[u8], host: Role) -> Image {
+    let mut image = textures::embedded(png);
+    if FOLIAGE_INTO_HOST.contains(&theme) {
+        let (kit, style) = (&KITS[theme as usize], &STYLES[theme as usize]);
+        let colors = textures::opaque_colors(kit.textures[host as usize]);
+        let gain = if host == Role::Wall {
+            style.gain.wall
+        } else {
+            style.gain.ground
+        };
+        let stone = colors.iter().sum::<Vec3>() / colors.len().max(1) as f32 * gain;
+        let rect = [0, 0, image.width(), image.height()];
+        crate::prop_view::into_stone(&mut image, rect, stone, 0.0, 1.0);
+    }
+    textures::cutout_image_of(image)
+}
+
 /// Which of a stage kit's four textures (`StageKit::textures` order).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Role {
@@ -494,7 +522,9 @@ const STYLES: [SkinStyle; 6] = [
         roughness: [0.85, 0.8, 0.75, 0.6],
         saturation: [1.0; 4],
         ground_glow: 0.0,
-        foliage: Color::srgb(0.85, 0.9, 0.85),
+        // (Grey: its vines and fern are painted into their stone,
+        // `FOLIAGE_INTO_HOST`; as light as the green tint it had.)
+        foliage: Color::srgb(0.886, 0.886, 0.886),
         drawn: Drawn::Nothing,
     },
 ];
@@ -1449,6 +1479,16 @@ fn kit_skin(
             ..default()
         }))
     };
+    // Where the stage paints them into the stone they grow from
+    // (`FOLIAGE_INTO_HOST`), its own vines and fern.
+    let own_foliage = FOLIAGE_INTO_HOST.contains(&theme).then(|| {
+        [
+            (stage_kits::VINES, Role::Wall),
+            (stage_kits::FERN, Role::Ground),
+        ]
+        .map(|(png, host)| images.add(foliage_image(theme, png, host)))
+    });
+    let foliage = own_foliage.as_ref().unwrap_or(foliage);
     let (vines, fern) = (cutout(&foliage[0]), cutout(&foliage[1]));
     // What glows at the back of a recess, and window glass: plain light in
     // their meshes' colours (the glow added over the stone behind it), in
@@ -5100,14 +5140,24 @@ mod tests {
                 Dressing::for_theme(theme),
             );
             let sat = style.saturation[Role::Wall as usize];
-            let leaves = |png: &[u8]| {
-                let tint = style.foliage.to_linear().to_f32_array_no_alpha();
-                let colors = textures::opaque_colors(png).into_iter();
-                Piece::from_colors(colors.map(|c| c * Vec3::from_array(tint)).collect())
+            // As the stage draws them (`foliage_image`), in its tint.
+            let leaves = |png: &[u8], host: Role| {
+                let tint = Vec3::from_array(style.foliage.to_linear().to_f32_array_no_alpha());
+                let image = foliage_image(theme, png, host);
+                let data = image.data.as_ref().expect("data");
+                let side = (image.width() * image.height() * 4) as usize;
+                let colors = data[..side]
+                    .chunks_exact(4)
+                    .filter(|p| p[3] >= 128)
+                    .map(|p| {
+                        let c = Color::srgb_u8(p[0], p[1], p[2]).to_linear();
+                        Vec3::new(c.red, c.green, c.blue) * tint
+                    });
+                Piece::from_colors(colors.collect())
             };
             // A stage that keeps its ferns as they were (`depth::bakes_trims`:
-            // the fallen keep's) leaves them out.
-            let fern = if depth::bakes_trims(theme) {
+            // the fallen keep's, unbaked) still paints them into their host.
+            let fern = if depth::bakes_trims(theme) || FOLIAGE_INTO_HOST.contains(&theme) {
                 d.fern
             } else {
                 0.0
@@ -5124,9 +5174,24 @@ mod tests {
                 } else {
                     style.gain.ground
                 };
-                let (piece, host) = (leaves(png), Piece::of(kit.textures[host as usize], gain));
+                let (piece, host) = (
+                    leaves(png, host),
+                    Piece::of(kit.textures[host as usize], gain),
+                );
                 let r = piece.lightness() / host.lightness();
                 assert!(r <= FOLIAGE_MOST, "{theme:?} {what}: {r:.2} times its host");
+                // Painted into its host, it has no colour of its own left:
+                // no more chroma than its host has for its light, and a
+                // little (the keep's bracken was a leaf green).
+                if FOLIAGE_INTO_HOST.contains(&theme) {
+                    let (leaf, stone) =
+                        (textures::oklab(piece.mean()), textures::oklab(host.mean()));
+                    let (c_leaf, c_stone) = (leaf.y.hypot(leaf.z), stone.y.hypot(stone.z));
+                    assert!(
+                        c_leaf <= c_stone / stone.x * leaf.x * 1.5 + 0.01,
+                        "{theme:?} {what}: chroma {c_leaf:.3} on {c_stone:.3}"
+                    );
+                }
                 let gap = widest_gap((piece.mean(), sat), (host.mean(), sat), &lights(theme));
                 assert!(
                     gap <= HUE_MOST,
