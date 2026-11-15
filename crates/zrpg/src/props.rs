@@ -3092,10 +3092,9 @@ impl Planner<'_> {
             return;
         }
         if let Some(name) = find.lies {
-            let cand = self
-                .cands(name, Spot::Floor, &[q])
-                .into_iter()
-                .find(|c| c.wall == Some(dir) && self.free(c, Role::Find));
+            let cand = self.cands(name, Spot::Floor, &[q]).into_iter().find(|c| {
+                c.wall == Some(dir) && self.free(c, Role::Find) && self.apart(c.at(), GROUP_FIND)
+            });
             if let Some(cand) = cand {
                 self.put(cand, &PLAIN, Role::Find, GROUP_FIND, None);
             }
