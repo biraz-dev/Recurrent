@@ -29,21 +29,26 @@
 //! corridor. Then, where a stage hangs candle rings (the crypt), one ring,
 //! one grave slab carved into a wall and one set into the floor, each from
 //! one, two and three cells off (the ring from four as well, where it can
-//! be). Last, the rune gauntlets in hand (`gauntlets` in each name), in the
+//! be). Then the rune gauntlets in hand (`gauntlets` in each name), in the
 //! crypt's and the haunted stage's corridors with a resident a cell ahead,
 //! the blows thrown through the game as a player throws them: at rest, with
 //! both runes lit, each jab and the heavy double punch at contact and the
 //! heavy's sparks after, a jab into the air, and the lightning fists of the
 //! psionic state (the charged guard, a jab and the heavy); and strips of
 //! each blow, a picture every other frame (`NN-name-KK.png`; with
-//! `--steady`, every 33 ms).
+//! `--steady`, every 33 ms). After those come the props' views: for each
+//! stage, on one dressing of its first floor, its signature seen from your
+//! way, a row from its line's start, its vignette and a wide piece seen as
+//! near along its wall as your way sees it (each where the floor has one);
+//! then the ruins', the dream rooms' and small life's (none yet).
 //!
 //! `--only a,b` visits just the views whose names contain one of those
 //! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
 //! a level, some Health and Chi spent) to look at it. `--steady` takes a
 //! sixtieth of a second a frame, whatever the frame takes to draw, so two
 //! runs (or two builds) give the same pictures. `ZRPG_WINDOW=WxH` sets the
-//! window's size.
+//! window's size; `ZRPG_HUD=0` hides the interface and `ZRPG_PROPS=0` the
+//! stages' props, for pictures of the place alone and of it before them.
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -478,6 +483,10 @@ fn views(seed: u64) -> Vec<View> {
             out.extend(gauntlets(name, floor));
         }
     }
+    props_views(seed, &stages, &mut out);
+    ruins_views(&mut out);
+    dream_views(&mut out);
+    life_views(seed, &stages, &mut out);
     out
 }
 
@@ -715,6 +724,45 @@ fn fit(name: &str, floor: &Floor, more: bool) -> Vec<View> {
     }
     out
 }
+
+/// The stages' props, where each stage shows them best: its signature
+/// from the cell of your way that sees it, a row from its line's start,
+/// its vignette, and a wide piece seen as near along its wall as your way
+/// sees it, all on one dressing of the stage's first floor (as the game
+/// plans its props when it is shown as the first of them).
+/// `stages` holds each stage's name, the number of its open view and its
+/// first floor.
+fn props_views(seed: u64, stages: &[(String, usize, Floor)], out: &mut Vec<View>) {
+    for (name, _, floor) in stages {
+        let first = out.len();
+        let Some(props) = zrpg::props::plan_floor(floor, rig::floor_seed(seed, depth_of(first)))
+        else {
+            continue;
+        };
+        for shot in ["signature", "row", "vignette", "wide"] {
+            if let Some(view) = props.view(shot) {
+                out.push(View {
+                    dress_as: Some(first),
+                    ..View::new(
+                        format!("{name}-{shot}"),
+                        floor.clone(),
+                        view.at,
+                        view.facing,
+                    )
+                });
+            }
+        }
+    }
+}
+
+/// The ruins' judged views. None yet.
+fn ruins_views(_out: &mut Vec<View>) {}
+
+/// The dream rooms' judged views. None yet.
+fn dream_views(_out: &mut Vec<View>) {}
+
+/// Small life, where it shows. None yet.
+fn life_views(_seed: u64, _stages: &[(String, usize, Floor)], _out: &mut Vec<View>) {}
 
 /// Facing a recess of `floor`'s bays (as the game will plan them when the
 /// floor is shown as view `view`): a glowing one first, from two cells

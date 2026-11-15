@@ -1449,6 +1449,144 @@ mod tests {
         assert!(rings > 10, "only {rings} candle rings");
     }
 
+    #[test]
+    fn every_kind_walks_clear_of_what_hangs() {
+        use crate::{props, rig};
+        use zrpg_core::dungeon::GenParams;
+        use zrpg_core::{Facing, GridPos};
+        // A stage's props hang from the ceiling by its walls and between a
+        // room's lanes (`props::SIDE_HANG_MOST`). A creature stands at a
+        // cell's middle and walks the line to the middle of the next: its
+        // body and head are within the lane's half width of that line,
+        // which is what the ribs keep clear for it and what it is fitted
+        // under. Its picture turns to face you, so its paint that near its
+        // middle could meet a hanging piece wherever the piece comes that
+        // near. None does: standing, on its way, at the top of its bob and
+        // as it dies. (What it holds out past the lane's edge, an arm or a
+        // blade, may pass behind or before a hanging piece, as it passes a
+        // rib's haunch or a beam's pendant: `depth.rs`.)
+        let params = GenParams::default();
+        let mid = |p: GridPos| Vec2::new(p.x as f32 + 0.5, p.y as f32 + 0.5);
+        let way = |d: Facing| {
+            let (dx, dy) = d.delta();
+            Vec2::new(dx as f32, dy as f32)
+        };
+        let to_segment = |p: Vec2, a: Vec2, b: Vec2| {
+            let ab = b - a;
+            let t = ((p - a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+            (a + ab * t).distance(p)
+        };
+        let lane = depth::LANE_HALF;
+        let (mut hanging, mut themes, mut nearest) = (0, Vec::new(), f32::MAX);
+        for run in 0..48 {
+            for number in [3, 8, 13, 18, 23, 28] {
+                let floor = Floor::for_depth(run, number, &params);
+                let theme = floor.stage.expect("a generated floor has a stage").theme;
+                let plan = props::plan_floor(&floor, rig::floor_seed(run, number))
+                    .expect("a stage floor's props");
+                let headroom = Headroom::of(&floor);
+                // Where each kind's paint can be within the lane's half
+                // width of its middle (how far out, how high): at the top of
+                // its bob, winding up, and drifting up as it dies.
+                let paint: Vec<(EnemyKind, Vec<Vec2>)> = EnemyKind::ALL
+                    .into_iter()
+                    .map(|kind| {
+                        let o = outline(kind);
+                        let st = Stance::of(&o, hovers(kind), &headroom);
+                        let bob = 2.0 * st.hover;
+                        let mut tops: Vec<Vec2> = reaches(&o, st.scale, o.stretch)
+                            .into_iter()
+                            .map(|q| q + Vec2::Y * bob)
+                            .collect();
+                        for k in 0..=10 {
+                            let ease = k as f32 / 10.0;
+                            let (rise, stretch) = st.drift(&o, &headroom, ease, bob);
+                            let thin = 1.0 - 0.5 * DISSOLVE_STRETCH * ease;
+                            let still = Outline { roll: 0.0, ..o };
+                            let drawn = reaches(&still, st.scale, Vec2::new(thin, stretch));
+                            tops.extend(drawn.into_iter().map(|q| q + Vec2::Y * (bob + rise)));
+                        }
+                        tops.retain(|q| q.x <= lane);
+                        (kind, tops)
+                    })
+                    .collect();
+                for p in plan.pieces.iter().filter(|p| p.hangs()) {
+                    hanging += 1;
+                    if !themes.contains(&theme) {
+                        themes.push(theme);
+                    }
+                    let (at, width, bottom) = (p.at(), p.size.x, WALL_HEIGHT - p.size.y);
+                    // Its card at every yaw it may take.
+                    let swing = p.swing().min(PI);
+                    let steps = (swing / 5f32.to_radians()).ceil() as i32;
+                    let cards: Vec<(Vec2, Vec2)> = (-steps..=steps)
+                        .map(|k| {
+                            let yaw =
+                                p.order.home + (k as f32 * 5f32.to_radians()).clamp(-swing, swing);
+                            let half = Vec2::new(yaw.cos(), -yaw.sin()) * width * 0.5;
+                            (at - half, at + half)
+                        })
+                        .collect();
+                    let home = GridPos::new(at.x.floor() as i32, at.y.floor() as i32);
+                    for dy in -2..=2 {
+                        for dx in -2..=2 {
+                            let cell = GridPos::new(home.x + dx, home.y + dy);
+                            if !floor.map.is_walkable(cell) {
+                                continue;
+                            }
+                            // Standing in it, and every twentieth of the
+                            // way to the middle of each cell it steps to.
+                            let mut spots = vec![mid(cell)];
+                            for d in Facing::ALL
+                                .into_iter()
+                                .filter(|&d| floor.map.can_step(cell, d))
+                            {
+                                spots
+                                    .extend((1..=10).map(|k| mid(cell) + way(d) * 0.05 * k as f32));
+                            }
+                            for spot in spots {
+                                for &(a, b) in &cards {
+                                    let lo = to_segment(spot, a, b);
+                                    nearest = nearest.min(lo);
+                                    if lo > lane {
+                                        continue;
+                                    }
+                                    let hi = spot.distance(a).max(spot.distance(b));
+                                    let under = |q: &&Vec2| (lo - 1e-5..=hi + 1e-5).contains(&q.x);
+                                    for (kind, tops) in &paint {
+                                        for q in tops.iter().filter(under) {
+                                            assert!(
+                                                q.y <= bottom - HEAD_MARGIN + 1e-4,
+                                                "{kind:?} at {spot} (run {run}, floor {number}): \
+                                                 paint at {q} from its middle, {lo}..{hi} from {} \
+                                                 hung to {bottom} at {at}",
+                                                p.order.name
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        println!(
+            "{hanging} hanging pieces in {themes:?}; the nearest a creature's middle comes to one: \
+             {nearest:.3}"
+        );
+        // Every stage but the crypt, which hangs nothing (`props.rs`), still
+        // hangs its dark shapes, so this never passes by hanging nothing.
+        let hangs = |t: Theme| t != Theme::Crypt;
+        assert!(
+            Theme::ALL
+                .into_iter()
+                .all(|t| themes.contains(&t) == hangs(t))
+                && hanging >= 200,
+            "{hanging} in {themes:?}"
+        );
+    }
+
     /// Shoulder height: what hangs over a creature is above this.
     const OVER: f32 = 0.75;
 

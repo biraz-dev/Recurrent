@@ -2908,20 +2908,7 @@ impl<'a> Shade<'a> {
         };
         let color = |u: f32, y: f32| {
             let q = left + r * u + Vec3::Y * y;
-            let up = WALL_UP
-                .windows(2)
-                .find(|w| y <= w[1].0)
-                .map_or(WALL_UP[5].1, |w| {
-                    w[0].1 + (w[1].1 - w[0].1) * (y - w[0].0) / (w[1].0 - w[0].0)
-                });
-            let end = |d: f32, end: End| {
-                let k = 1.0 - smoothstep(0.0, END_REACH, d);
-                match end {
-                    End::Corner => 1.0 + (IN_CORNER - 1.0) * k,
-                    End::Edge => 1.0 + (LIT_EDGE - 1.0) * k,
-                    End::Flush => 1.0,
-                }
-            };
+            let (up, end) = (wall_up(y), end_light);
             let behind =
                 1.0 + (BEHIND_PILASTER - 1.0) * (1.0 - smoothstep(0.0, END_REACH, pilaster(u)));
             let (drift, grime) = blend(u);
@@ -3050,6 +3037,37 @@ impl<'a> Shade<'a> {
             }
         }
     }
+}
+
+/// A stage wall's light `y` up it ([`WALL_UP`]): dark at its foot and
+/// under the ceiling. What a piece hung on a wall is shaded by at its
+/// height, so it takes the stone's light (a cobweb, `props.rs`).
+pub(crate) fn wall_up(y: f32) -> f32 {
+    WALL_UP
+        .windows(2)
+        .find(|w| y <= w[1].0)
+        .map_or(WALL_UP[5].1, |w| {
+            w[0].1 + (w[1].1 - w[0].1) * (y - w[0].0) / (w[1].0 - w[0].0)
+        })
+}
+
+/// How a wall's light changes `d` from one of its ends: darker into an
+/// inside corner, brighter at an outside one.
+fn end_light(d: f32, end: End) -> f32 {
+    let k = 1.0 - smoothstep(0.0, END_REACH, d);
+    match end {
+        End::Corner => 1.0 + (IN_CORNER - 1.0) * k,
+        End::Edge => 1.0 + (LIT_EDGE - 1.0) * k,
+        End::Flush => 1.0,
+    }
+}
+
+/// How much darker a stage wall is baked `from_corner` along it from an
+/// inside corner (1: no darker; [`IN_CORNER`] right in it): what a piece
+/// hung in that corner is shaded by, so it takes the stone's light (a
+/// cobweb's paint, `prop_view.rs`).
+pub(crate) fn corner_shade(from_corner: f32) -> f32 {
+    end_light(from_corner, End::Corner)
 }
 
 /// How high the underside `pts` (a rib's profile) is, `x` along it.

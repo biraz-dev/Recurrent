@@ -138,6 +138,14 @@ pub struct RuinsAssets {
 #[derive(Component)]
 pub struct SkyDome;
 
+/// The ruins' own systems, beyond what the level runs for every place.
+/// None yet.
+pub struct RuinsPlugin;
+
+impl Plugin for RuinsPlugin {
+    fn build(&self, _app: &mut App) {}
+}
+
 pub fn load(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,

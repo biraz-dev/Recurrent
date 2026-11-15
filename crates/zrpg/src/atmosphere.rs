@@ -171,6 +171,7 @@ impl Look {
             light: Vec4::ZERO,
             ink: Vec4::ZERO,
             reach: Vec4::ZERO,
+            fill: Vec4::ZERO,
         },
         ambient_color: crate::lighting::AMBIENT_COLOR,
         ambient_brightness: 30.0,
@@ -207,6 +208,7 @@ impl Look {
             light: Vec4::ZERO,
             ink: Vec4::ZERO,
             reach: Vec4::ZERO,
+            fill: Vec4::ZERO,
         },
         // Daylight bounced from the sunlit court fills the roofed corridor:
         // there is no torch here, so the fill carries the shade.
@@ -253,6 +255,7 @@ impl Look {
             light: Vec4::ZERO,
             ink: Vec4::ZERO,
             reach: Vec4::ZERO,
+            fill: Vec4::ZERO,
         },
         ambient_color: Color::srgb(0.72, 0.62, 0.98),
         ambient_brightness: 30.0,
@@ -665,6 +668,35 @@ impl Look {
         }
     }
 
+    /// How much bright pixels resist the distance grade here (0 not at
+    /// all), as the stone's do.
+    pub fn resist(&self) -> f32 {
+        self.grade.surface.w
+    }
+
+    /// For props: the whole split tone, as the stone round them takes it,
+    /// keeping `saturation` of their painted colour (the share their walls
+    /// keep, so a piece moves with the stone), and `resist` against
+    /// distance (the stone's, [`Look::resist`]; 0 for glowing paint that
+    /// should melt into the haze far off). A prop belongs to its room: it
+    /// takes the light, hue and tone of what it stands by, never a grade of
+    /// its own. A prop drawn as a card keeps `fill` of the light on its
+    /// card's face where its rounded sides turn from that light
+    /// (`depth_grade.wgsl`).
+    pub fn graded_prop(
+        &self,
+        base: StandardMaterial,
+        fill: f32,
+        saturation: f32,
+        resist: f32,
+    ) -> GradedMaterial {
+        let mut look = self.clone();
+        look.grade.surface.x = saturation;
+        look.grade.surface.w = resist;
+        look.grade.fill.x = fill;
+        look.graded(base)
+    }
+
     /// For creatures: the split tone at the place's share of its strength
     /// and their colours as saturated as it has them (`Look::actor`).
     pub fn graded_actor(&self, base: StandardMaterial) -> GradedMaterial {
@@ -795,6 +827,10 @@ pub struct DepthGradeUniform {
     /// place that frames its view its own way: darkest nearer than x, gone
     /// from y on (world units). z, w: spare.
     reach: Vec4,
+    /// For a prop drawn as a card (`prop_view`): x is how much of the light
+    /// on its card's own face it keeps where its rounded sides turn away
+    /// from that light (0: none, as everywhere else).
+    fill: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -897,8 +933,8 @@ mod tests {
 
     #[test]
     fn the_uniform_keeps_whole_rows() {
-        // Ten rows of four floats: WebGL2 takes a uniform in whole rows.
-        assert_eq!(DepthGradeUniform::min_size().get(), 160);
+        // Eleven rows of four floats: WebGL2 takes a uniform in whole rows.
+        assert_eq!(DepthGradeUniform::min_size().get(), 176);
     }
 
     #[test]
@@ -1043,6 +1079,50 @@ mod tests {
         let actor = haunted.graded_actor(StandardMaterial::default());
         let g = actor.extension.grade;
         assert!((g.surface.x - HAUNTED_ACTOR.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn only_a_prop_keeps_a_fill() {
+        // Walls, creatures and mist are lit as Bevy lights them; a prop's
+        // card is floored by the light on its own face, as asked.
+        let base = StandardMaterial::default;
+        for look in every_look() {
+            assert_eq!(look.grade.fill, Vec4::ZERO);
+            assert_eq!(look.graded(base()).extension.grade.fill, Vec4::ZERO);
+            assert_eq!(look.graded_actor(base()).extension.grade.fill, Vec4::ZERO);
+            let prop = look.graded_prop(base(), 0.7, 1.0, 0.6).extension.grade;
+            assert_eq!(prop.fill, Vec4::new(0.7, 0.0, 0.0, 0.0));
+            assert_eq!(
+                look.graded_prop(base(), 0.0, 1.0, 0.6).extension.grade.fill,
+                Vec4::ZERO
+            );
+        }
+    }
+
+    #[test]
+    fn a_prop_takes_the_whole_tone_of_its_place() {
+        // The split tone at its full strength, as the stone round it takes
+        // it; the share of its paint and the resistance to distance it is
+        // given; nothing else of its own.
+        let base = StandardMaterial::default;
+        for look in every_look() {
+            let stone = look.graded(base()).extension.grade;
+            let prop = look.graded_prop(base(), 0.5, 0.75, 0.0).extension.grade;
+            assert_eq!((prop.shade, prop.key), (stone.shade, stone.key));
+            assert_eq!(prop.surface, stone.surface.with_x(0.75).with_w(0.0));
+            assert_eq!(
+                (prop.params, prop.tint, prop.air),
+                (stone.params, stone.tint, stone.air)
+            );
+            // Light laid in steps, a frame and darks that fall to black
+            // where the stone has them.
+            assert_eq!(
+                (prop.light, prop.ink, prop.reach),
+                (stone.light, stone.ink, stone.reach)
+            );
+            let resisting = look.graded_prop(base(), 0.0, 1.0, look.resist());
+            assert_eq!(resisting.extension.grade.surface.w, stone.surface.w);
+        }
     }
 
     #[test]

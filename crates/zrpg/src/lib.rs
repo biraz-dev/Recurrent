@@ -13,7 +13,9 @@ mod automap;
 pub mod contact;
 mod controls;
 pub mod depth;
+pub mod dream_dressing;
 mod dream_pool;
+pub mod dream_sky;
 mod dreamscape;
 mod enemies;
 mod equipment;
@@ -22,6 +24,7 @@ mod hud;
 mod input;
 mod kit_level;
 mod level;
+pub mod life;
 mod lighting;
 mod loot;
 mod mist;
@@ -32,6 +35,9 @@ mod pause;
 mod persist;
 mod picker;
 mod platform;
+mod prop_sheets;
+pub mod prop_view;
+pub mod props;
 pub mod rig;
 mod ruins;
 mod screen;
@@ -218,6 +224,14 @@ fn build(saves: bool) -> App {
         controls::ControlsPlugin,
         notice::NoticePlugin,
         pause::PausePlugin,
+    ))
+    .add_plugins((
+        prop_view::PropViewPlugin,
+        props::PropsPlugin,
+        ruins::RuinsPlugin,
+        dream_sky::DreamSkyPlugin,
+        dream_dressing::DreamDressingPlugin,
+        life::LifePlugin,
     ))
     .add_systems(
         Update,
