@@ -340,8 +340,8 @@ const STYLES: [SkinStyle; 6] = [
         ground_glow: 0.5,
         foliage: Color::WHITE,
     },
-    // Haunted: silver-blue ashlar, marble slabs polished enough that the
-    // moonlight pools catch on them, a blind arcade of lancets, crimson
+    // Haunted: silver-blue ashlar, marble slabs worn smooth enough that
+    // the moonlight pools catch on them, a blind arcade of lancets, crimson
     // damask, and overhead a ribbed vault of the same stone, darker (its
     // ceiling is its own, `StageKit::ceiling`); all drawn for it
     // (tools/make_haunted_stage.py). The steps are the floor's slabs; the
@@ -354,12 +354,12 @@ const STYLES: [SkinStyle; 6] = [
             wall: 1.25,
             ground: 0.95,
             structure: 1.15,
-            detail: 1.6,
+            detail: 1.9,
             trim: 0.85,
             ceiling: 1.15,
             stairs: 0.9,
         },
-        roughness: [0.85, 0.5, 0.8, 0.95],
+        roughness: [0.85, 0.7, 0.8, 0.95],
         saturation: [1.0; 4],
         ground_glow: 0.0,
         foliage: Color::srgb(0.72, 0.85, 0.82),
@@ -1398,6 +1398,13 @@ pub(crate) fn mid_wall(map: &Map, p: GridPos, dir: Facing) -> bool {
 const LANTERN_PLATE: f32 = 0.03;
 const LANTERN_POST: f32 = 0.022;
 const CHAIN_WIDTH: f32 = 0.016;
+/// A lancet's reflection in the floor before it (`add_window`): steps out
+/// from the wall's foot (how far out each starts, and its share of the
+/// light), the light itself (linear, added), and how high over the floor
+/// it lies (above a rug's).
+const LANCET_STREAK: [(f32, f32); 4] = [(0.0, 1.0), (0.3, 0.55), (0.62, 0.25), (1.0, 0.0)];
+const LANCET_STREAK_LIGHT: [f32; 3] = [0.07, 0.095, 0.16];
+const STREAK_Y: f32 = DECAL_OFFSET * 1.5;
 /// A window's mullions are this wide; its sill and lintel stand this far
 /// out and are this thick.
 const MULLION: f32 = 0.024;
@@ -1800,6 +1807,23 @@ impl LevelGeometry {
             UV,
             glow,
         );
+        if self.lancets {
+            // Its reflection in the polished flags: a streak of its light
+            // out from the wall's foot, in a few flat steps, as a painter
+            // lays a reflection (plain light over the floor).
+            let foot = cell_center(p) + f * 0.5 + y(STREAK_Y);
+            let w = r * width * 0.4;
+            for pair in LANCET_STREAK.windows(2) {
+                let [(a0, k), (a1, _)] = [pair[0], pair[1]];
+                let c = (Vec3::from(LANCET_STREAK_LIGHT) * k).extend(1.0).to_array();
+                let (near, far) = (foot - f * a0, foot - f * a1);
+                self.glows.quad_rgba(
+                    [near + w, near - w, far - w, far + w],
+                    [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+                    [c; 4],
+                );
+            }
+        }
         // Mullions: dark iron in front of the glass, one up and one across
         // (a lancet's leads are in its picture).
         let bar = wall - f * DECAL_OFFSET;
@@ -2685,8 +2709,24 @@ mod tests {
                 let quads = geo.windows.positions.len() / 4;
                 assert_eq!(quads, windows * if lancets { 1 } else { 3 }, "{theme:?}");
                 if !lancets {
+                    assert!(
+                        geo.glows
+                            .positions
+                            .iter()
+                            .all(|p| (p[1] - STREAK_Y).abs() > 1e-6),
+                        "{theme:?}: a reflection in the floor"
+                    );
                     continue;
                 }
+                // Each lancet is reflected in the floor before it, in
+                // steps: plain light over the flags, nothing else lies there.
+                let streaks = geo
+                    .glows
+                    .positions
+                    .chunks(4)
+                    .filter(|q| q.iter().all(|p| (p[1] - STREAK_Y).abs() < 1e-6))
+                    .count();
+                assert_eq!(streaks, windows * (LANCET_STREAK.len() - 1));
                 for glass in geo.windows.positions.chunks(4) {
                     let ys = glass.iter().map(|p| p[1]);
                     let (lo, hi) = (ys.clone().fold(f32::MAX, f32::min), ys.fold(0.0, f32::max));

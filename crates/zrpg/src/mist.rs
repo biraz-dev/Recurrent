@@ -88,8 +88,8 @@ impl Air {
             // above the first, and smeared the slabs a few steps ahead.
             Theme::Haunted => Some(Air {
                 color: [0.5, 0.6, 0.85],
-                opacity: 0.3,
-                near: (2.2, 4.6),
+                opacity: 0.22,
+                near: (3.0, 5.5),
                 ..mist
             }),
             // Thin, teal-grey, creeping.

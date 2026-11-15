@@ -131,6 +131,8 @@ const HAUNTED_INK: f32 = 0.004;
 /// shadow does (z), however near the torch in your hand: a frame of stone
 /// you look past, at the light in the middle of the view.
 const HAUNTED_FRAME: Vec3 = Vec3::new(0.65, 0.45, 0.14);
+/// ...and distance drains less of their colour than other places' (0.7).
+const HAUNTED_DRAIN: f32 = 0.45;
 
 /// Everything about how a place looks at a distance, and how it is lit
 /// when no torch is near.
@@ -375,10 +377,10 @@ impl Look {
             // hand burns a pale cold silver, as the moon does, so the
             // halls' one warmth is their candles.
             Theme::Haunted => Air {
-                sky: [0.1, 0.115, 0.17],
-                density: 0.16,
+                sky: [0.12, 0.135, 0.2],
+                density: 0.2,
                 ambient: [0.66, 0.68, 0.84],
-                brightness: 24.0,
+                brightness: 28.0,
                 torch: [0.82, 0.9, 1.0],
                 shade: [0.92, 0.92, 1.14, 0.45],
                 key: [1.0, 1.0, 1.04, 0.15],
@@ -415,6 +417,13 @@ impl Look {
             Theme::Haunted => (HAUNTED_STEPS, HAUNTED_INK, HAUNTED_FRAME),
             _ => (Vec2::ZERO, 0.0, Vec3::X),
         };
+        // How much colour distance takes: in the haunted halls less, so
+        // their one saturated colour, the crimson of a hanging at the far
+        // end of a hall, is still red there and not a dull brown.
+        let drained = match theme {
+            Theme::Haunted => HAUNTED_DRAIN,
+            _ => 0.7,
+        };
         Look {
             sky: srgb(air.sky),
             // With a density of 0.15 or more, the haze lets under 4% through
@@ -423,7 +432,7 @@ impl Look {
                 density: air.density,
             },
             grade: DepthGradeUniform {
-                params: Vec4::new(1.2, 8.5, 0.7, 0.6),
+                params: Vec4::new(1.2, 8.5, drained, 0.6),
                 tint: Vec3::from_array(air.drain).extend(frame.x),
                 shade: Vec4::from_array(air.shade),
                 key: Vec4::from_array(air.key),
@@ -730,6 +739,16 @@ mod tests {
             assert_eq!(g.light, Vec4::ZERO, "{:?} steps its light", look.sky);
             assert_eq!(g.ink, Vec4::ZERO, "{:?} inks its darks", look.sky);
             assert_eq!(g.tint.w, 1.0, "{:?} frames its view", look.sky);
+        }
+        // Distance drains less of the haunted halls' colour than of the
+        // other stages', so their crimson holds at the end of a hall.
+        for theme in Theme::ALL {
+            let drained = Look::stage(theme).grade.params.z;
+            if theme == Theme::Haunted {
+                assert!(drained < 0.7 && drained > 0.2, "{drained}");
+            } else {
+                assert_eq!(drained, 0.7, "{theme:?}");
+            }
         }
         // Creatures are never framed dark or inked: what comes right up to
         // you is seen, in its own colours.

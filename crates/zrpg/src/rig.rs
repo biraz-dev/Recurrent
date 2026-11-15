@@ -651,7 +651,7 @@ pub fn motif(theme: Theme) -> Motif {
             key: spec(MoonGrate, MOON, 14000.0, 2.8, Some(MOON_CONE)),
             // Tall lancets full of moon end the halls, and light the floor
             // and the jambs before them: the lit end you walk toward.
-            focal: spec(ColdWindow, MOON, 8000.0, 3.0, Some(LANCET_CONE)),
+            focal: spec(ColdWindow, MOON, 10000.0, 3.0, Some(LANCET_CONE)),
             max_focal: MAX_FOCAL + 1,
             accent: accent(Candles, CANDLE, 1800.0, None),
             // Here and there a few candles left burning in their sconces,
