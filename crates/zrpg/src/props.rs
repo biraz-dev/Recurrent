@@ -177,9 +177,13 @@ pub const FIGURE: (f32, f32) = (0.5, 0.4);
 /// inside the frame.
 pub const VIEW_WITHIN: f32 = 32.0 * PI / 180.0;
 /// A creature is this wide and this tall, and is looked at from up to
-/// this far: nothing upright stands between your eye and it.
+/// this far: nothing upright stands between your eye and it. As wide as
+/// the lane, and as tall as any kind is ever drawn in a stage: fitted
+/// under the haunted halls' pointed ribs, less its margin
+/// (`enemies::Headroom::stage`; a test holds the two together), so
+/// nothing that hangs hides the top of a head or a raised blade.
 pub const CREATURE_HALF: f32 = 0.3;
-pub const CREATURE_TALL: f32 = 0.95;
+pub const CREATURE_TALL: f32 = 0.962;
 pub const CREATURE_FAR: f32 = 2.75;
 
 /// The most a floor holds: standing, hanging, on its walls, on its floor,
@@ -1368,6 +1372,11 @@ impl Planner<'_> {
                 }
                 Spot::Corner => {
                     if !matches!(art.kind, Kind::Standing | Kind::Hanging) || w > CORNER_FLAT_MOST {
+                        continue;
+                    }
+                    // Nothing hangs by a lantern or a grate: a lantern's
+                    // coffer leaves no ceiling over most of its cell.
+                    if hang && self.taken.ceilings.contains(&q) {
                         continue;
                     }
                     for dir in Facing::ALL {
@@ -3858,6 +3867,63 @@ mod tests {
     }
 
     #[test]
+    fn the_way_to_a_creature_is_kept_as_tall_as_any_is_drawn() {
+        // `enemies.rs` draws each kind as tall as its stage's ribs let it,
+        // less its margin: within the lane its paint is never higher than
+        // `Headroom::middle`. The way from your eye to a creature ahead is
+        // kept clear that high, or a hanging piece could hide the top of a
+        // head or a raised blade.
+        let tallest = Theme::ALL
+            .into_iter()
+            .map(|theme| crate::enemies::Headroom::stage(theme).middle)
+            .fold(0.0, f32::max);
+        assert!(
+            CREATURE_TALL >= tallest - 1e-6,
+            "{CREATURE_TALL} under {tallest}"
+        );
+        assert!(
+            CREATURE_TALL <= tallest + 1e-3,
+            "{CREATURE_TALL} over {tallest}"
+        );
+        // As wide as the lane, which is what the bays keep clear for it;
+        // and no upright piece comes even that near the middle of a cell
+        // a creature can stand in, so none passes through one.
+        const { assert!(CREATURE_HALF >= depth::LANE_HALF && EYE_CLEAR > depth::LANE_HALF) };
+    }
+
+    #[test]
+    fn nothing_hangs_where_a_lantern_or_a_grate_is() {
+        // A lantern's coffer leaves no ceiling over most of its cell, out
+        // as far as a corner piece stands. Were every ceiling of the
+        // tombs' floors taken so, nothing would hang anywhere: not on a
+        // vertex, not by a wall, and not the roots in their corners.
+        let mut cornered = 0;
+        for case in cases().iter().filter(|c| c.theme == Theme::Tombs) {
+            cornered += case
+                .props
+                .pieces
+                .iter()
+                .filter(|p| p.spot == Spot::Corner && p.hangs())
+                .count();
+            let map = &case.floor.map;
+            let taken = Taken {
+                ceilings: map.positions().filter(|&p| map.is_walkable(p)).collect(),
+                ..case.taken.clone()
+            };
+            let props = plan(
+                &case.floor,
+                case.seed,
+                case.theme,
+                &case.rig,
+                &case.bays,
+                &taken,
+            );
+            assert!(!props.pieces.iter().any(Piece::hangs), "{}", case.name);
+        }
+        assert!(cornered > 0, "no roots hang in the tombs' corners");
+    }
+
+    #[test]
     fn nothing_stands_on_what_is_taken() {
         for case in cases() {
             let (map, taken, bays) = (&case.floor.map, &case.taken, &case.bays);
@@ -3964,6 +4030,8 @@ mod tests {
                                 .any(|&(c, d, _)| c == p.cell && (d == dir || d == dir.right())),
                             "{name}"
                         );
+                        // Nothing hangs by a lantern or a grate.
+                        assert!(!(p.hangs() && taken.ceilings.contains(&p.cell)), "{name}");
                     }
                     Spot::Vertex => {
                         // Nothing hangs by a lantern or a grate.
