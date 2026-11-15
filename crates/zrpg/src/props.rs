@@ -47,8 +47,9 @@
 //!
 //! Every piece stands at an anchor ([`Spot`]) that keeps it out of the
 //! lane you walk down, out of your face, out of the way from your eye to a
-//! creature ahead of you ([`upright_clear`]) and off whatever the rig, the
-//! bays and the dressing took ([`Taken`]). What hangs keeps out of every
+//! creature ahead of you (but for a wide piece on a vertex, which may hide
+//! a few pixels of a creature's side: [`VERTEX_LANE`]; [`upright_clear`])
+//! and off whatever the rig, the bays and the dressing took ([`Taken`]). What hangs keeps out of every
 //! lane a creature walks, as the ribs do ([`SIDE_HANG_MOST`]), so it never
 //! passes through a creature's body or head (what a creature holds out
 //! past the lane's edge may pass behind or before it, as it passes a rib's
@@ -83,8 +84,10 @@ use crate::view::{EYE_BACK, EYE_HEIGHT};
 /// cell you can stand in, nor to your eye while it is in view.
 pub const EYE_CLEAR: f32 = 0.34;
 /// A piece on a vertex (the corner four open cells share) may come this
-/// near the middle line of a lane: under a pixel over the edge of a
-/// creature two cells off.
+/// near the middle line of a lane, past the edge of a creature
+/// [`CREATURE_HALF`] wide: seen two or three cells off, the widest
+/// ([`VERTEX_MOST`]) hides the outer 0.056 of a creature's side behind its
+/// end, about five pixels of the 320 the view is wide.
 pub const VERTEX_LANE: f32 = 0.19;
 /// Every upright prop keeps this clear of the walls, however it turns.
 pub const WALL_GAP: f32 = 0.01;
@@ -4190,6 +4193,33 @@ mod tests {
         // `nothing_hangs_in_the_walking_lane`, and against every kind's own
         // paint `enemies::tests::every_kind_walks_clear_of_what_hangs`.)
         const { assert!(CREATURE_HALF >= depth::LANE_HALF) };
+    }
+
+    #[test]
+    fn a_vertex_piece_hides_no_more_than_the_edge_of_a_creature() {
+        // The way to a creature ahead is kept clear but for a vertex's
+        // leave: a piece on the vertex before it may reach VERTEX_LANE from
+        // the lane's middle line, inside a creature CREATURE_HALF wide. As
+        // `upright_clear` looks (a creature one to three cells on, up to
+        // CREATURE_FAR from the eye, the eye where it stands and through a
+        // step forward), the most it hides of the creature's side is five
+        // pixels of the 320 the view is wide.
+        let focal = 160.0 / HALF_FRAME.tan();
+        let mut most: f32 = 0.0;
+        for n in 1..=3 {
+            for stepped in [0.0, 0.25, 0.5, 0.75] {
+                let far = n as f32 + EYE_BACK - stepped;
+                let ahead = far - 0.5;
+                if !(0.5..=CREATURE_FAR + 1e-3).contains(&far) || ahead <= 0.05 {
+                    continue;
+                }
+                // Its outline at the vertex's depth, less the leave.
+                let inside = CREATURE_HALF * ahead / far - VERTEX_LANE;
+                most = most.max(inside * focal / ahead);
+            }
+        }
+        println!("a vertex piece hides at most {most:.1} px of a creature's side");
+        assert!(most > 1.0 && most <= 5.5, "{most} px");
     }
 
     #[test]
