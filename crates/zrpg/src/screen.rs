@@ -104,6 +104,25 @@ impl Canvas {
     }
 }
 
+/// Every canvas a window can get, from the letterboxed 320 x 240 to the
+/// widest: every window height from 240 to 1600 rows (taller ones only
+/// repeat these, their rows near 240 again), at every width from 4:3 to
+/// past the widest a canvas takes.
+#[cfg(test)]
+pub(crate) fn every_canvas() -> Vec<Canvas> {
+    let mut seen = std::collections::BTreeMap::new();
+    let mut add = |c: Canvas| {
+        seen.entry((c.width, c.height)).or_insert(c);
+    };
+    add(Canvas::for_window(1080, 2400));
+    for h in HEIGHT..=1600 {
+        for w in h * 4 / 3..=h * 3 {
+            add(Canvas::for_window(w, h));
+        }
+    }
+    seen.into_values().collect()
+}
+
 /// The offscreen image the game world renders into.
 #[derive(Resource)]
 pub struct LowResTarget(pub Handle<Image>);
@@ -327,6 +346,30 @@ mod tests {
             let w = h * 4 / 3 + 1;
             let c = Canvas::for_window(w, h);
             assert!(c.width >= WIDTH, "{w}x{h}: {c:?}");
+        }
+    }
+
+    #[test]
+    fn every_canvas_is_every_one_there_is() {
+        let all = every_canvas();
+        let has = |w, h| all.iter().any(|c| (c.width, c.height) == (w, h));
+        // The ones the other tests name, and the extremes.
+        for (w, h) in [
+            (320, 240),
+            (384, 216),
+            (428, 240),
+            (456, 256),
+            (480, 216),
+            (576, 240),
+        ] {
+            assert!(has(w, h), "{w}x{h}");
+        }
+        assert!(all.len() > 1000, "{}", all.len());
+        assert_eq!(all.iter().map(|c| c.width).max(), Some(768));
+        // Taller windows only give canvases already there.
+        for (w, h) in [(3840, 2160), (5120, 2160), (2560, 1600), (7680, 4320)] {
+            let c = Canvas::for_window(w, h);
+            assert!(has(c.width, c.height), "{w}x{h}: {c:?}");
         }
     }
 

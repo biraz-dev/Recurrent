@@ -250,12 +250,18 @@ mod tests {
         kills: u32,
         /// Longest stretch (seconds) without moving, turning or fighting.
         longest_idle: f32,
+        /// The gauntlets' heavy blows that landed, and creatures shoved.
+        heavies: u32,
+        shoves: u32,
     }
 
     /// Let the bot play `seconds` of game time, pacing commands like the
     /// front-end does.
     fn play(seed: u64, seconds: f32) -> Outcome {
-        let mut g = Game::new(seed);
+        play_from(Game::new(seed), seconds)
+    }
+
+    fn play_from(mut g: Game, seconds: f32) -> Outcome {
         let mut out = Vec::new();
         let (mut busy, mut idle, mut t) = (0.0f32, 0.0f32, 0.0f32);
         let mut outcome = Outcome::default();
@@ -282,6 +288,17 @@ mod tests {
                 .iter()
                 .filter(|e| matches!(e, Event::EnemyDied { .. }))
                 .count() as u32;
+            for e in &out {
+                match e {
+                    Event::Punched {
+                        blow: crate::fists::Blow::Heavy,
+                        met: crate::fists::Met::Creature,
+                        ..
+                    } => outcome.heavies += 1,
+                    Event::KnockedBack { .. } => outcome.shoves += 1,
+                    _ => {}
+                }
+            }
             out.clear();
             busy -= DT;
             t += DT;
@@ -327,6 +344,37 @@ mod tests {
             "too shallow: {depth} total floors"
         );
         assert!(kills > 0);
+    }
+
+    #[test]
+    fn bot_fights_with_the_gauntlets() {
+        // The same runs with the gauntlets in hand from the start: as steady,
+        // with strings that reach the heavy and creatures shoved back.
+        let runs: Vec<Outcome> = (0..40)
+            .map(|seed| {
+                let mut g = Game::new(seed);
+                g.player.equipment.swap_weapons();
+                g.player.equipment.swap_weapons();
+                assert_eq!(g.player.weapon(), Some(crate::Gear::Gauntlets));
+                play_from(g, 90.0)
+            })
+            .collect();
+        for (seed, o) in runs.iter().enumerate() {
+            assert!(o.longest_idle < 4.0, "seed {seed}: idle {o:?}");
+            assert!(o.depth >= 2 || o.died, "seed {seed}: {o:?}");
+        }
+        let deaths = runs.iter().filter(|o| o.died).count();
+        let depth: u32 = runs.iter().map(|o| o.depth).sum();
+        let heavies: u32 = runs.iter().map(|o| o.heavies).sum();
+        let shoves: u32 = runs.iter().map(|o| o.shoves).sum();
+        std::println!(
+            "bot with the gauntlets: {deaths} deaths, {depth} floors, {heavies} heavies, \
+             {shoves} shoves over {} runs",
+            runs.len()
+        );
+        assert!(deaths * 4 <= runs.len(), "too many deaths: {deaths}");
+        assert!(depth as usize >= runs.len() * 5, "too shallow: {depth}");
+        assert!(heavies > 0 && shoves > 0);
     }
 
     #[test]

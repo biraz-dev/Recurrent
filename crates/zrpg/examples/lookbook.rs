@@ -24,13 +24,21 @@
 //! where the blow is raised highest); in the stages also the tall kinds four
 //! cells off, under the ribs between, three kinds as a blow lands on them
 //! and as one staggers them, and a resident under a ceiling lantern, where
-//! the stage hangs them. Then, where a stage hangs lanterns, one of them
-//! from three cells off: how it sits in its coffer, seen from down a
-//! corridor. After those come the props' views: for each stage, on one
-//! dressing of its first floor, its signature seen from your way, a row
-//! from its line's start, its vignette and a wide piece seen as near along
-//! its wall as your way sees it (each where the floor has one); then the
-//! ruins', the dream rooms' and small life's (none yet).
+//! the stage hangs them. Then, where a stage hangs lanterns, one of
+//! them from three cells off: how it sits in its coffer, seen from down a
+//! corridor. Then the rune gauntlets in hand (`gauntlets` in each name),
+//! in the crypt's and the haunted stage's corridors with a resident a cell
+//! ahead, the blows thrown through the game as a player throws them: at
+//! rest, with both runes lit, each jab and the heavy double punch at
+//! contact and the heavy's sparks after, a jab into the air, and the
+//! lightning fists of the psionic state (the charged guard, a jab and the
+//! heavy); and strips of each blow, a picture every other frame
+//! (`NN-name-KK.png`; with `--steady`, every 33 ms). After those come the
+//! props' views: for each stage, on one dressing of its first floor, its
+//! signature seen from your way, a row from its line's start, its vignette
+//! and a wide piece seen as near along its wall as your way sees it (each
+//! where the floor has one); then the ruins', the dream rooms' and small
+//! life's (none yet).
 //!
 //! `--only a,b` visits just the views whose names contain one of those
 //! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
@@ -47,7 +55,8 @@ use zrpg::{Frame, GameEvent, Run};
 use zrpg_core::dungeon::{GenParams, Slot, slot};
 use zrpg_core::rng::mix64;
 use zrpg_core::{
-    Enemy, EnemyKind, EnemyState, Event, Facing, Floor, GridPos, Map, Place, Theme, Tile,
+    Command, Enemy, EnemyKind, EnemyState, Event, Facing, Floor, Gear, GridPos, Map, Place, Theme,
+    Tile,
 };
 
 /// Seconds per view, and when in it to take the picture (after the fade in).
@@ -84,6 +93,34 @@ struct View {
     /// Who stands in view, awake but still (no one, in most views).
     residents: Vec<(EnemyKind, GridPos)>,
     pose: Pose,
+    /// The gauntlets in hand, and what they do.
+    fists: Option<Fists>,
+}
+
+/// The gauntlets in hand: as lightning fists (the psionic state) or not,
+/// the blows thrown (seconds into the view), and the pictures taken.
+#[derive(Clone, Copy)]
+struct Fists {
+    charged: bool,
+    blows: &'static [f32],
+    shots: Shots,
+}
+
+#[derive(Clone, Copy)]
+enum Shots {
+    /// One picture, this many seconds in.
+    At(f32),
+    /// A picture every other frame from the first to the second.
+    Strip(f32, f32),
+}
+
+impl Shots {
+    /// When the last picture is taken.
+    fn last(self) -> f32 {
+        match self {
+            Shots::At(t) | Shots::Strip(_, t) => t,
+        }
+    }
 }
 
 impl View {
@@ -96,6 +133,7 @@ impl View {
             dress_as: None,
             residents: Vec::new(),
             pose: Pose::Still,
+            fists: None,
         }
     }
 }
@@ -110,6 +148,8 @@ struct Book {
     stock: bool,
     /// The run's own seed, noted at the first view.
     seed: Option<u64>,
+    /// Frames into the view (for strips).
+    frames: u32,
 }
 
 fn main() {
@@ -159,6 +199,7 @@ fn main() {
         shots,
         stock: args.iter().any(|a| a == "--stock"),
         seed: None,
+        frames: 0,
     })
     .add_systems(Update, show.in_set(Frame::Command));
     app.run();
@@ -416,11 +457,90 @@ fn views(seed: u64) -> Vec<View> {
         let view = out.len();
         out.extend(lantern_from_afar(name, seed, view, floor));
     }
+    // The gauntlets, in the crypt's and the haunted stage's corridors.
+    for (name, _, floor) in &stages {
+        if floor
+            .stage
+            .is_some_and(|s| matches!(s.theme, Theme::Crypt | Theme::Haunted))
+        {
+            out.extend(gauntlets(name, floor));
+        }
+    }
     props_views(seed, &stages, &mut out);
     ruins_views(&mut out);
     dream_views(&mut out);
     life_views(seed, &stages, &mut out);
     out
+}
+
+/// The blows, pressed at these seconds: a jab, two (left, right), and a
+/// string of two jabs and the heavy, each blow allowed as the last one's
+/// cooldown runs out.
+const JAB: &[f32] = &[1.6];
+const TWO_JABS: &[f32] = &[1.2, 1.6];
+const STRING: &[f32] = &[0.9, 1.3, 1.7];
+/// The gauntlets in `floor`'s longest corridor, a resident (the stage's
+/// first kind) a cell ahead, as the module's documentation lists them.
+fn gauntlets(name: &str, floor: &Floor) -> Vec<View> {
+    let (at, facing) = match walk(name, floor).get(2) {
+        Some(v) => (v.at, v.facing),
+        None => (floor.start, longest(&floor.map, floor.start)),
+    };
+    let kind = floor
+        .stage
+        .and_then(|s| s.theme.kinds().first().copied())
+        .unwrap_or(EnemyKind::Zombie);
+    // Contact shows 0.1 s after the press; the heavy's sparks ring out
+    // after.
+    let contact = 0.1 + 1.0 / 60.0;
+    let view = |what: &str, resident: bool, fists: Fists| View {
+        residents: if resident {
+            vec![(kind, at + facing)]
+        } else {
+            Vec::new()
+        },
+        fists: Some(fists),
+        ..View::new(
+            format!("{name}-gauntlets-{what}"),
+            floor.clone(),
+            at,
+            facing,
+        )
+    };
+    let plain = |blows, shots| Fists {
+        charged: false,
+        blows,
+        shots,
+    };
+    let charged = |blows, shots| Fists {
+        charged: true,
+        blows,
+        shots,
+    };
+    vec![
+        view("rest", true, plain(&[], Shots::At(SHOT_AT))),
+        view("runes", true, plain(TWO_JABS, Shots::At(2.2))),
+        view("jab", true, plain(JAB, Shots::At(1.6 + contact))),
+        view("jab-right", true, plain(TWO_JABS, Shots::At(1.6 + contact))),
+        view("heavy", true, plain(STRING, Shots::At(1.7 + contact))),
+        view("heavy-after", true, plain(STRING, Shots::At(1.7 + 0.3))),
+        view("miss", false, plain(JAB, Shots::At(1.6 + contact))),
+        view("psionic", true, charged(&[], Shots::At(SHOT_AT))),
+        view("psionic-jab", true, charged(JAB, Shots::At(1.6 + contact))),
+        view(
+            "psionic-heavy",
+            true,
+            charged(STRING, Shots::At(1.7 + contact)),
+        ),
+        view("strip-jab", true, plain(TWO_JABS, Shots::Strip(1.1, 2.2))),
+        view("strip-heavy", true, plain(STRING, Shots::Strip(1.6, 2.5))),
+        view(
+            "strip-psionic",
+            true,
+            charged(STRING, Shots::Strip(1.6, 2.5)),
+        ),
+        view("strip-miss", false, plain(JAB, Shots::Strip(1.5, 2.1))),
+    ]
 }
 
 /// A ceiling lantern of `floor`'s rig (as the game will plan it when the
@@ -747,6 +867,32 @@ fn show(
     run.drops.clear();
     run.flights.clear();
     run.player.hp = run.player.max_hp;
+    let fists = book.views[book.next].1.fists;
+    if let Some(f) = fists {
+        // The gauntlets in hand (the sword carried), lightning fists or
+        // not; each blow pressed as a player presses Attack.
+        if first {
+            run.player.equipment.wear(Gear::Gauntlets);
+            run.player.equipment.carry(Gear::Sword);
+            run.player.runes = 0;
+            run.player.hand = zrpg_core::fists::Hand::Left;
+        }
+        run.player.blade = if f.charged { 5 } else { 0 };
+        // Nothing dies (or levels up) here: only the blows are looked at.
+        for e in run.enemies.iter_mut() {
+            e.hp = 1000;
+        }
+        run.pending.clear();
+        for &at in f.blows {
+            if crossed(at) {
+                run.player.attack_cooldown = 0.0;
+                run.player.energy = run.player.max_energy;
+                let mut buf = Vec::new();
+                run.apply(Command::Attack, &mut buf);
+                events.write_batch(buf.into_iter().map(GameEvent));
+            }
+        }
+    }
     if book.stock {
         let p = &mut run.player;
         while p.bag.count(zrpg_core::Item::HealthPotion) < 2 {
@@ -757,16 +903,25 @@ fn show(
         p.hp = p.max_hp * 2 / 3;
         p.energy = p.max_energy * 0.6;
     }
-    if let Some(dir) = book.shots.clone()
-        && before < SHOT_AT
-        && clock >= SHOT_AT
-    {
-        let path = format!("{dir}/{number:02}-{name}.png");
+    book.frames = if first { 0 } else { book.frames + 1 };
+    let shots = fists.map_or(Shots::At(SHOT_AT), |f| f.shots);
+    let shot = match shots {
+        Shots::At(at) => crossed(at).then(|| format!("{number:02}-{name}")),
+        Shots::Strip(from, to) => (clock >= from && clock <= to && book.frames.is_multiple_of(2))
+            .then(|| {
+                format!(
+                    "{number:02}-{name}-{:02}",
+                    ((clock - from) * 30.0).round() as u32
+                )
+            }),
+    };
+    if let (Some(dir), Some(shot)) = (book.shots.clone(), shot) {
+        let path = format!("{dir}/{shot}.png");
         commands
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk(path));
     }
-    if clock >= STAY {
+    if clock >= STAY.max(shots.last() + 0.3) {
         book.next += 1;
         book.clock = None;
     }

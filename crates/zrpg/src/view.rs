@@ -508,7 +508,10 @@ pub(crate) fn drive_player(
     }
 
     // Attacks don't wait for movement: swinging mid-step feels right.
-    // Holding the button keeps swinging.
+    // Holding the button keeps swinging at whatever is in reach; with
+    // nothing there (a kill, a creature shoved a cell back) it waits for
+    // the next to come in front rather than spend Chi on the air. A fresh
+    // press still swings at nothing.
     let p = &run.player;
     let pressed = actions.just_pressed(Action::Attack);
     if pressed {
@@ -516,9 +519,10 @@ pub(crate) fn drive_player(
     }
     let pending = anim.attack_buffer > 0.0;
     anim.attack_buffer = (anim.attack_buffer - dt).max(0.0);
+    let held = actions.pressed(Action::Attack) && run.foe_in_reach().is_some();
     if p.attack_cooldown <= 0.0
         && (attack_now(pending, pressed, anim.attack_buffer <= 0.0, p.can_attack())
-            || (actions.pressed(Action::Attack) && p.can_attack())
+            || (held && p.can_attack())
             || bot.presses(Action::Attack))
     {
         anim.attack_buffer = 0.0;

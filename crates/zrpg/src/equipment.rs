@@ -1,8 +1,8 @@
 //! The equipment screen: an old paper doll. A figure stands in a lit
 //! alcove, ringed by the eleven slots it can wear (helmet, necklace, armor,
 //! both hands, gloves, belt, two rings, bow and quiver); beside it, your stats and what the
-//! chosen slot holds (the right hand: the weapon in it, and the spare that T
-//! changes it for). I (gamepad Start) opens and closes it; the world holds
+//! chosen slot holds (the right hand: the weapon in it, and the next one
+//! carried, which T changes it for). I (gamepad Start) opens and closes it; the world holds
 //! still while it is open. Arrows (or WASD) move between slots.
 //!
 //! The art is in `assets/equipment`, made by `tools/make_equipment_art.py`:
@@ -136,6 +136,8 @@ pub(crate) fn gear_png(gear: Gear) -> &'static [u8] {
         Gear::HuntingBow => include_bytes!("../assets/equipment/gear/bow.png"),
         Gear::Quiver => include_bytes!("../assets/equipment/gear/quiver.png"),
         Gear::Scepter => include_bytes!("../assets/equipment/gear/scepter.png"),
+        // Cut from the gauntlets' own art (`tools/make_fist_view.py --icon`).
+        Gear::Gauntlets => include_bytes!("../assets/equipment/gear/gauntlets.png"),
     }
 }
 

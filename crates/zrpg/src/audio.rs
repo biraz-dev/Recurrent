@@ -15,7 +15,7 @@ use bevy::audio::{
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use zrpg_core::archery::Missile;
-use zrpg_core::{EnemyKind, Event, Floor, GridPos, Place, Spell, Theme, Tile};
+use zrpg_core::{Blow, EnemyKind, Event, Floor, Gear, GridPos, Met, Place, Spell, Theme, Tile};
 
 use crate::input::{Action, Actions};
 use crate::level::cell_center;
@@ -66,6 +66,16 @@ mod mix {
     pub const ZIP: f32 = 0.22;
     pub const STAGGER: f32 = 0.9;
     pub const SWAP: f32 = 0.35;
+    /// The gauntlets: a whoosh on a miss, knuckles on stone at a wall, a
+    /// smack on a creature, each heavier for the heavy double punch, and a
+    /// crackle over each from lightning fists.
+    pub const FIST_WHOOSH: f32 = 0.35;
+    pub const HEAVY_WHOOSH: f32 = 0.45;
+    pub const KNUCKLES: f32 = 0.55;
+    pub const HEAVY_KNUCKLES: f32 = 0.7;
+    pub const SMACK: f32 = 0.75;
+    pub const HEAVY_SMACK: f32 = 0.9;
+    pub const FIST_CRACKLE: f32 = 0.35;
 
     /// The sound beds: each place's loop, and its one-shots (drips, creaks,
     /// gusts) before distance. They sit well under everything the game
@@ -199,6 +209,14 @@ struct Sounds {
     zip: Handle<AudioSource>,
     stagger: Handle<AudioSource>,
     swap: Handle<AudioSource>,
+    /// The gauntlets' blows, by what they met; the heavy's apart.
+    fist_whoosh: Handle<AudioSource>,
+    heavy_whoosh: Handle<AudioSource>,
+    knuckles: Handle<AudioSource>,
+    heavy_knuckles: Handle<AudioSource>,
+    smack: Handle<AudioSource>,
+    heavy_smack: Handle<AudioSource>,
+    fist_crackle: Handle<AudioSource>,
 }
 
 fn synthesize(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) {
@@ -248,6 +266,13 @@ fn synthesize(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) 
         zip: add(synth::zip(35)),
         stagger: add(synth::stagger(36)),
         swap: add(synth::swap(37)),
+        fist_whoosh: add(synth::fist_whoosh(38)),
+        heavy_whoosh: add(synth::heavy_whoosh(39)),
+        knuckles: add(synth::knuckles(40)),
+        heavy_knuckles: add(synth::heavy_knuckles(41)),
+        smack: add(synth::smack(42)),
+        heavy_smack: add(synth::heavy_smack(43)),
+        fist_crackle: add(synth::fist_crackle(44)),
     });
 }
 
@@ -335,7 +360,12 @@ fn play_event_sounds(
             .find(|e| e.id == id)
             .map_or(1.0, |e| voice(e.kind))
     };
-    for event in shown.iter() {
+    let events: Vec<Event> = shown.iter().copied().collect();
+    // A gauntlet blow sounds as one (`Punched`): the creature it hurt is
+    // not heard apart. A jab that breaks a wind-up still staggers it aloud.
+    let fist_hurts = fist_hurts(&events);
+    let fists = run.player.weapon() == Some(Gear::Gauntlets);
+    for (i, event) in events.iter().enumerate() {
         *count = count.wrapping_add(1);
         // A creature's own cries are pitched to its voice.
         let pitch = match *event {
@@ -361,6 +391,8 @@ fn play_event_sounds(
                 sfx(&sounds.bump, mix::BUMP, None)
             }
             Event::Bumped { .. } => {}
+            // The gauntlets are heard as their blows land (`Punched`).
+            Event::Swung { .. } if fists => {}
             Event::Swung { .. } => sfx(&sounds.swing, mix::SWING, None),
             // Refusals: out of breath, nothing to strike, no arrows, a
             // potion kept (a dull no, like a wall).
@@ -376,6 +408,7 @@ fn play_event_sounds(
             Event::EnemyWindUp { id } => sfx(&sounds.groan, mix::GROAN, enemy_at(id)),
             Event::EnemyStruck { damage, .. } if damage > 0 => sfx(&sounds.hurt, mix::HURT, None),
             Event::EnemyStruck { id, .. } => sfx(&sounds.whiff, mix::WHIFF, enemy_at(id)),
+            Event::EnemyHurt { .. } if fist_hurts[i] => {}
             // A stagger is heard apart from any other hit: heavier.
             Event::EnemyHurt {
                 id,
@@ -430,8 +463,61 @@ fn play_event_sounds(
                 sfx(&sounds.coin_drop, mix::COIN_DROP, Some(ear_level(at)))
             }
             Event::Swapped { .. } => sfx(&sounds.swap, mix::SWAP, None),
+            Event::Punched {
+                blow, met, charged, ..
+            } => {
+                let heavy = blow == Blow::Heavy;
+                // What it hit, and whether a jab staggered it.
+                let hurt = events[..i].iter().rev().find_map(|e| match *e {
+                    Event::EnemyHurt { id, staggered, .. } => Some((id, staggered)),
+                    _ => None,
+                });
+                let ahead = Some(ear_level(run.player.pos + run.player.facing));
+                match (met, heavy) {
+                    (Met::Air, false) => sfx(&sounds.fist_whoosh, mix::FIST_WHOOSH, None),
+                    (Met::Air, true) => sfx(&sounds.heavy_whoosh, mix::HEAVY_WHOOSH, None),
+                    (Met::Wall, false) => sfx(&sounds.knuckles, mix::KNUCKLES, ahead),
+                    (Met::Wall, true) => sfx(&sounds.heavy_knuckles, mix::HEAVY_KNUCKLES, ahead),
+                    (Met::Creature, true) => {
+                        let at = hurt.and_then(|h| enemy_at(h.0)).or(ahead);
+                        sfx(&sounds.heavy_smack, mix::HEAVY_SMACK, at)
+                    }
+                    (Met::Creature, false) => {
+                        let at = hurt.and_then(|h| enemy_at(h.0)).or(ahead);
+                        sfx(&sounds.smack, mix::SMACK, at);
+                        if hurt.is_some_and(|h| h.1) {
+                            sfx(&sounds.stagger, mix::STAGGER, at);
+                        }
+                    }
+                }
+                if charged {
+                    sfx(&sounds.fist_crackle, mix::FIST_CRACKLE, None);
+                }
+            }
+            // Shoved back a cell by the heavy: its feet scrape.
+            Event::KnockedBack { to, .. } => {
+                sfx(&sounds.shuffle, mix::SHUFFLE, Some(ear_level(to)))
+            }
         }
     }
+}
+
+/// Which of `events` are a creature hurt by a gauntlet blow: the last
+/// `EnemyHurt` before each `Punched` that met a creature.
+fn fist_hurts(events: &[Event]) -> Vec<bool> {
+    let mut out = vec![false; events.len()];
+    for (j, e) in events.iter().enumerate() {
+        if let Event::Punched {
+            met: Met::Creature, ..
+        } = e
+            && let Some(i) = events[..j]
+                .iter()
+                .rposition(|e| matches!(e, Event::EnemyHurt { .. }))
+        {
+            out[i] = true;
+        }
+    }
+    out
 }
 
 /// Every new fire (a torch, a brazier, a pair of candles) gets its own
@@ -983,6 +1069,34 @@ mod tests {
     use super::*;
     use crate::automap::MapMode;
     use crate::testing;
+
+    #[test]
+    fn a_gauntlet_blow_is_heard_once_and_a_spell_beside_it_still_is() {
+        let hurt = |id| Event::EnemyHurt {
+            id,
+            damage: 2,
+            staggered: false,
+        };
+        let punched = |met| Event::Punched {
+            blow: Blow::LeftJab,
+            met,
+            runes: 1,
+            charged: false,
+        };
+        // A spark's strike, then a jab landing, then a jab into the air.
+        let events = [
+            hurt(4),
+            Event::Swung { hit: Some(5) },
+            hurt(5),
+            punched(Met::Creature),
+            Event::Swung { hit: None },
+            punched(Met::Air),
+        ];
+        assert_eq!(
+            fist_hurts(&events),
+            [false, false, true, false, false, false]
+        );
+    }
 
     #[test]
     fn a_held_button_cannot_stack_a_sound() {

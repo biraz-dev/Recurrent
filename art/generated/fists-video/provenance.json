@@ -1,0 +1,1439 @@
+{
+ "about": "Frames from the project owner's own generated video, turned into the rune gauntlets' first-person overlays by tools/make_fist_view.py (tools/fist_view.json). Kept here: each chosen hand cut out of its frame (hands/, 1280 x 720 RGBA, the frame's own pixels where that hand is, clear and black elsewhere), the lightning as drawn bolts (fx/arcs.json) and the spark burst as light (fx/, 1280 x 720 RGB on black). Not kept: the video itself and its other frames.",
+ "video": {
+  "what": "the owner's own video, which they generated with a video model (Gemini, as they say) and gave to this project to use: a first-person view of two dark iron gauntlets with glowing blue runes on bare forearms, punching in a torch-lit dungeon corridor; a static camera",
+  "file_name": "f6ca7e07-gemini_generated_video_a0c42e0f.mp4",
+  "sha256": "c78ebf5d772865d177ed84bd9acae487b000494e48ddd0eef09d1168e45312dc",
+  "format": "h264, 1280 x 720, 24 frames a second, 10 s (240 frames); its sound is not used",
+  "frames_numbered": "from 1 (at 0 s): frame n is at (n - 1) / 24 s",
+  "timeline": {
+   "0.0-0.5 s": "at rest",
+   "0.5-4.8 s": "single jabs, left at 0.5-1.0, 2.6-3.0 and 3.5-3.9 s, right at 1.1-1.5, 1.9-2.5 and 4.0-4.4 s",
+   "4.8-6.0 s": "both fists up in a guard, lightning crackling round them (from 4.9 s)",
+   "6.0-7.0 s": "the double punch: the fists driven together at the centre at 6.2 s, held in flaring lightning, which fades by 6.9 s",
+   "7.0-8.0 s": "the fists part and settle; a left jab at 7.4-7.8 s",
+   "8.0-9.3 s": "spark punches: a right jab with an orange flash at 7.96 s, a ball of sparks bursting at the centre and a shock ring as the left fist lands (8.29-8.8 s), a right jab bursting again at 8.83 s; smoke wisps from the fists, flying debris",
+   "9.3-10 s": "sparks fading, at rest"
+  }
+ },
+ "chosen": {
+  "why": "One jab a side: the video's six jabs (and the jabs of the spark section) trace the same arc to the same contact within a few pixels, so a second variant would add frames, not a different blow. Each set of lightning is drawn with hands from its own frame, or from a frame in the same pose with the shift between the two measured and applied: the raised guard from frame 142 (held still over frames 137-145, its arcs taken out), with arcs from 137-145; the in-between from 148 with its own; the punch's clean hands from 167 (the lightning gone) with the arcs of 150 and 155, each moved by its hand's shift onto 167 (2-5 px). The spark burst is the one at the centre (8.29-8.8 s), where the fists hide least of it. Every frame here was looked at full size; the jab frames picked are the crisp ones of each phase. One idle frame only: the hands at rest never hold still in the video (they sway a few pixels every frame), and two of them alternating would crawl rather than breathe; the game sways the weapon at rest itself. The right jab's frames are 26, 27 and 30, so the fist starts up, rises and then snaps in to contact, the largest step going into the hit (16, 15, then 30 px at the game's scale). Each jab ends a step short of rest (the left hand's frame 26, the right's 36), so the cut back to the rest pose is 16 px of the fist's tip, not 24-28.",
+  "hands": [
+   {
+    "file": "hands/L001.png",
+    "sha256": "205db4958dc227cc9ffa1124792be6fba9ea9366149588a09f0ca2be65ae2de3",
+    "video_frame": 1,
+    "time_s": 0.0,
+    "hand": "left",
+    "pose": "both fists at rest, low at the lower corners",
+    "solid_pixels": 67885,
+    "bbox": [
+     36,
+     381,
+     506,
+     720
+    ],
+    "prompt_points": [
+     [
+      460,
+      470
+     ],
+     [
+      310,
+      490
+     ],
+     [
+      200,
+      590
+     ],
+     [
+      80,
+      680
+     ]
+    ],
+    "cut": "the first cut (scripts as in method), kept"
+   },
+   {
+    "file": "hands/L015.png",
+    "sha256": "fc7657ef5f351b1738dde2b343c0db6413b7073f15c8e308f5efb5000d0175c7",
+    "video_frame": 15,
+    "time_s": 0.583,
+    "hand": "left",
+    "pose": "left jab: rising",
+    "solid_pixels": 89825,
+    "bbox": [
+     0,
+     342,
+     552,
+     720
+    ],
+    "prompt_points": [
+     [
+      500,
+      440
+     ],
+     [
+      350,
+      430
+     ],
+     [
+      230,
+      560
+     ],
+     [
+      80,
+      690
+     ]
+    ],
+    "cut": "the first cut (scripts as in method), kept"
+   },
+   {
+    "file": "hands/L017.png",
+    "sha256": "4c2fa2dfe76a537b09ecb33ec23d712037f718843738843033d9501c08e85ede",
+    "video_frame": 17,
+    "time_s": 0.667,
+    "hand": "left",
+    "pose": "left jab: reaching",
+    "solid_pixels": 109636,
+    "bbox": [
+     0,
+     302,
+     602,
+     720
+    ],
+    "prompt_points": [
+     [
+      530,
+      400
+     ],
+     [
+      390,
+      390
+     ],
+     [
+      220,
+      560
+     ],
+     [
+      60,
+      690
+     ]
+    ],
+    "cut": "the first cut (scripts as in method), kept"
+   },
+   {
+    "file": "hands/L020.png",
+    "sha256": "8360f7c532f8cdabd2f29fa8f5d04b62109ecf72bf54aed3074bf1effc514e08",
+    "video_frame": 20,
+    "time_s": 0.792,
+    "hand": "left",
+    "pose": "left jab: landing",
+    "solid_pixels": 128038,
+    "bbox": [
+     0,
+     331,
+     690,
+     720
+    ],
+    "prompt_points": [
+     [
+      610,
+      400
+     ],
+     [
+      530,
+      375
+     ],
+     [
+      360,
+      480
+     ],
+     [
+      170,
+      600
+     ],
+     [
+      40,
+      690
+     ]
+    ],
+    "extra_points": [
+     [
+      625,
+      460
+     ],
+     [
+      650,
+      497
+     ],
+     [
+      598,
+      470
+     ]
+    ],
+    "cut": "re-cut: extra sure-hand points on the fist's dark underside and either side of the lower knuckle spike (a wedge there and the underside below it were lost before)"
+   },
+   {
+    "file": "hands/L023.png",
+    "sha256": "2ed365b167b83d04a26802a3b799e98ce7c7e83426c8123c450c66da5f79a3a2",
+    "video_frame": 23,
+    "time_s": 0.917,
+    "hand": "left",
+    "pose": "left jab: drawing back",
+    "solid_pixels": 112420,
+    "bbox": [
+     0,
+     336,
+     655,
+     720
+    ],
+    "prompt_points": [
+     [
+      600,
+      410
+     ],
+     [
+      480,
+      395
+     ],
+     [
+      360,
+      530
+     ],
+     [
+      170,
+      630
+     ],
+     [
+      40,
+      700
+     ]
+    ],
+    "extra_points": [
+     [
+      600,
+      470
+     ],
+     [
+      610,
+      498
+     ],
+     [
+      565,
+      482
+     ]
+    ],
+    "cut": "re-cut: extra sure-hand points on the fist's dark underside (lost before)"
+   },
+   {
+    "file": "hands/L025.png",
+    "sha256": "635e508bdc7213e4598c58bca1685fe5a7ed46b4b7d9f13328a93f063a0dd48a",
+    "video_frame": 25,
+    "time_s": 1.0,
+    "hand": "left",
+    "pose": "left jab: nearly home",
+    "solid_pixels": 88791,
+    "bbox": [
+     0,
+     353,
+     591,
+     720
+    ],
+    "prompt_points": [
+     [
+      525,
+      445
+     ],
+     [
+      400,
+      435
+     ],
+     [
+      280,
+      570
+     ],
+     [
+      90,
+      670
+     ]
+    ],
+    "cut": "the first cut (scripts as in method), kept"
+   },
+   {
+    "file": "hands/L026.png",
+    "sha256": "36f54f25685c86764cb656f78f891876b587255e28bf41946727c6caf4ae3f01",
+    "video_frame": 26,
+    "time_s": 1.042,
+    "hand": "left",
+    "pose": "left jab: home again, a step short of rest",
+    "solid_pixels": 77815,
+    "bbox": [
+     14,
+     378,
+     554,
+     720
+    ],
+    "prompt_points": [
+     [
+      480,
+      470
+     ],
+     [
+      360,
+      470
+     ],
+     [
+      220,
+      600
+     ],
+     [
+      70,
+      690
+     ]
+    ],
+    "cut": "cut so the left jab eases home"
+   },
+   {
+    "file": "hands/L142.png",
+    "sha256": "266a04eed31374a3ab978f791bc421dfd1cc6c27b4250d1ea8d1cd2e6ed1ad7d",
+    "video_frame": 142,
+    "time_s": 5.875,
+    "hand": "left",
+    "pose": "the raised guard, held still (frames 137-145 within a few pixels), lightning crackling round the forearms",
+    "solid_pixels": 84415,
+    "bbox": [
+     0,
+     292,
+     442,
+     720
+    ],
+    "prompt_points": [
+     [
+      363,
+      392
+     ],
+     [
+      313,
+      462
+     ],
+     [
+      193,
+      592
+     ],
+     [
+      113,
+      682
+     ]
+    ],
+    "cut": "cut from frame 142 with its lightning taken out first: every pixel within 12 px of an arc taken from the nearest of frames 141, 143, 144, 140, 145, 139, 138, 137 where that part of the hand is clear of arcs, each donor first moved by that hand's own shift onto frame 142 (template matching: 0-14 px), the last 913 px painted in"
+   },
+   {
+    "file": "hands/L147.png",
+    "sha256": "487917d165cd38c27a85400f24b227ed91a54093a1fd30c590c17afb58980695",
+    "video_frame": 147,
+    "time_s": 6.083,
+    "hand": "left",
+    "pose": "the raised fists starting in",
+    "solid_pixels": 77497,
+    "bbox": [
+     10,
+     325,
+     496,
+     720
+    ],
+    "prompt_points": [
+     [
+      405,
+      410
+     ],
+     [
+      330,
+      510
+     ],
+     [
+      170,
+      650
+     ],
+     [
+      120,
+      710
+     ]
+    ],
+    "cut": "the first cut (scripts as in method), kept"
+   },
+   {
+    "file": "hands/L148.png",
+    "sha256": "ddd57954154daecfb569f19e66d3b3dfecd8045328808b75284256d6b36caa09",
+    "video_frame": 148,
+    "time_s": 6.125,
+    "hand": "left",
+    "pose": "the fists flying in to meet",
+    "solid_pixels": 82912,
+    "bbox": [
+     7,
+     367,
+     577,
+     720
+    ],
+    "prompt_points": [
+     [
+      520,
+      470
+     ],
+     [
+      400,
+      450
+     ],
+     [
+      250,
+      560
+     ],
+     [
+      120,
+      650
+     ],
+     [
+      40,
+      700
+     ]
+    ],
+    "cut": "cut for the double punch's in-between; the arc across the forearm taken out (see method: arcs_on_a_hand)"
+   },
+   {
+    "file": "hands/L167.png",
+    "sha256": "ebe03c0a1964a1a7a5828690f69513a6a1efafa2d2c6d9d6bd8a496b2330b7b8",
+    "video_frame": 167,
+    "time_s": 6.917,
+    "hand": "left",
+    "pose": "the double punch held, fists together at the centre, the lightning gone",
+    "solid_pixels": 97754,
+    "bbox": [
+     0,
+     421,
+     645,
+     720
+    ],
+    "prompt_points": [
+     [
+      580,
+      515
+     ],
+     [
+      490,
+      495
+     ],
+     [
+      270,
+      600
+     ],
+     [
+      120,
+      670
+     ],
+     [
+      40,
+      700
+     ],
+     [
+      715,
+      515
+     ],
+     [
+      840,
+      505
+     ],
+     [
+      1030,
+      580
+     ],
+     [
+      1200,
+      650
+     ],
+     [
+      1260,
+      700
+     ]
+    ],
+    "extra_points": [
+     [
+      625,
+      540
+     ],
+     [
+      665,
+      540
+     ],
+     [
+      645,
+      555
+     ]
+    ],
+    "cut": "re-cut with the other hand: both fists as one region (segment-anything prompted on both, GrabCut with neither hand the other's background), then split along the line where they meet, (647, 450) to (642, 600): the two halves abut, the knuckles touching as in the video"
+   },
+   {
+    "file": "hands/L170.png",
+    "sha256": "e9a4628664db4bbb78a970f03468e74d2cd26ab98cf6d1c354a64c7cbfd789e9",
+    "video_frame": 170,
+    "time_s": 7.042,
+    "hand": "left",
+    "pose": "the fists parting",
+    "solid_pixels": 87435,
+    "bbox": [
+     0,
+     415,
+     619,
+     720
+    ],
+    "prompt_points": [
+     [
+      535,
+      510
+     ],
+     [
+      440,
+      495
+     ],
+     [
+      290,
+      590
+     ],
+     [
+      80,
+      690
+     ]
+    ],
+    "cut": "the first cut (scripts as in method), kept"
+   },
+   {
+    "file": "hands/L172.png",
+    "sha256": "ea13011ba7f4d3320bdc83b972ca18fc958200ffb3b16b1ebae220dc8fb5a3d7",
+    "video_frame": 172,
+    "time_s": 7.125,
+    "hand": "left",
+    "pose": "settling back",
+    "solid_pixels": 72292,
+    "bbox": [
+     38,
+     410,
+     559,
+     720
+    ],
+    "prompt_points": [
+     [
+      485,
+      495
+     ],
+     [
+      360,
+      495
+     ],
+     [
+      220,
+      600
+     ],
+     [
+      60,
+      700
+     ]
+    ],
+    "cut": "the first cut (scripts as in method), kept"
+   },
+   {
+    "file": "hands/R001.png",
+    "sha256": "c6e4a0026795804e7d6fdf9724115de4aef178cce049dc1752fe42e5406c15f1",
+    "video_frame": 1,
+    "time_s": 0.0,
+    "hand": "right",
+    "pose": "both fists at rest, low at the lower corners",
+    "solid_pixels": 63066,
+    "bbox": [
+     800,
+     397,
+     1247,
+     720
+    ],
+    "prompt_points": [
+     [
+      840,
+      480
+     ],
+     [
+      990,
+      520
+     ],
+     [
+      1090,
+      620
+     ],
+     [
+      1200,
+      690
+     ]
+    ],
+    "cut": "the first cut (scripts as in method), kept"
+   },
+   {
+    "file": "hands/R026.png",
+    "sha256": "8d4f187e817224aecbaf5501cc845fe2bd662af45734a9d0988b1c1eeba00b93",
+    "video_frame": 26,
+    "time_s": 1.042,
+    "hand": "right",
+    "pose": "right jab: starting up",
+    "solid_pixels": 74694,
+    "bbox": [
+     757,
+     388,
+     1264,
+     720
+    ],
+    "prompt_points": [
+     [
+      800,
+      480
+     ],
+     [
+      930,
+      470
+     ],
+     [
+      1040,
+      590
+     ],
+     [
+      1200,
+      690
+     ]
+    ],
+    "cut": "cut for the fixed right jab"
+   },
+   {
+    "file": "hands/R027.png",
+    "sha256": "b2b871adb05c7a5946480ea1a523e2107b2fdeac29c5df3b1a75fbb8108ba701",
+    "video_frame": 27,
+    "time_s": 1.083,
+    "hand": "right",
+    "pose": "right jab: rising and turning in",
+    "solid_pixels": 85669,
+    "bbox": [
+     720,
+     358,
+     1270,
+     720
+    ],
+    "prompt_points": [
+     [
+      770,
+      430
+     ],
+     [
+      900,
+      440
+     ],
+     [
+      1060,
+      580
+     ],
+     [
+      1220,
+      680
+     ]
+    ],
+    "cut": "cut for the fixed right jab"
+   },
+   {
+    "file": "hands/R030.png",
+    "sha256": "e1d8d5adf1b8c948def567eaf33ed04cc961172e53ee0f427f8a2dfe944fc563",
+    "video_frame": 30,
+    "time_s": 1.208,
+    "hand": "right",
+    "pose": "right jab: landing, at full reach",
+    "solid_pixels": 111906,
+    "bbox": [
+     646,
+     323,
+     1280,
+     720
+    ],
+    "prompt_points": [
+     [
+      700,
+      400
+     ],
+     [
+      830,
+      390
+     ],
+     [
+      980,
+      500
+     ],
+     [
+      1150,
+      630
+     ],
+     [
+      1250,
+      700
+     ]
+    ],
+    "extra_points": [
+     [
+      672,
+      418
+     ],
+     [
+      690,
+      395
+     ],
+     [
+      665,
+      460
+     ]
+    ],
+    "cut": "cut for the fixed right jab (the step into the hit now the largest): extra sure-hand points on the fingertips and the knuckle spike"
+   },
+   {
+    "file": "hands/R033.png",
+    "sha256": "94d94a4e94a30f1fbbb333c690ac0ef697c2cb2d6c3a3c618a3699643e283471",
+    "video_frame": 33,
+    "time_s": 1.333,
+    "hand": "right",
+    "pose": "right jab: drawing back",
+    "solid_pixels": 95288,
+    "bbox": [
+     680,
+     336,
+     1280,
+     720
+    ],
+    "prompt_points": [
+     [
+      760,
+      425
+     ],
+     [
+      870,
+      420
+     ],
+     [
+      1000,
+      560
+     ],
+     [
+      1180,
+      650
+     ]
+    ],
+    "cut": "the first cut (scripts as in method), kept"
+   },
+   {
+    "file": "hands/R035.png",
+    "sha256": "c60f2fd5c934216d032bd2a69fb418d6df259cd6c3e3577e2f6a767c59ea4193",
+    "video_frame": 35,
+    "time_s": 1.417,
+    "hand": "right",
+    "pose": "right jab: nearly home",
+    "solid_pixels": 78796,
+    "bbox": [
+     728,
+     368,
+     1254,
+     720
+    ],
+    "prompt_points": [
+     [
+      815,
+      460
+     ],
+     [
+      930,
+      470
+     ],
+     [
+      1070,
+      620
+     ],
+     [
+      1220,
+      700
+     ]
+    ],
+    "cut": "the first cut (scripts as in method), kept"
+   },
+   {
+    "file": "hands/R036.png",
+    "sha256": "49e6fa321723f681ac9f0154e064bdffbafee9bf362773b90fad655d70ace9c7",
+    "video_frame": 36,
+    "time_s": 1.458,
+    "hand": "right",
+    "pose": "right jab: home again, a step short of rest",
+    "solid_pixels": 75524,
+    "bbox": [
+     752,
+     385,
+     1260,
+     720
+    ],
+    "prompt_points": [
+     [
+      800,
+      470
+     ],
+     [
+      940,
+      470
+     ],
+     [
+      1080,
+      600
+     ],
+     [
+      1210,
+      690
+     ]
+    ],
+    "cut": "cut so the right jab eases home"
+   },
+   {
+    "file": "hands/R142.png",
+    "sha256": "755be49abe15967bd7ccae343443535933cad5faef7a610d80ba98cabab0cd19",
+    "video_frame": 142,
+    "time_s": 5.875,
+    "hand": "right",
+    "pose": "the raised guard, held still (frames 137-145 within a few pixels), lightning crackling round the forearms",
+    "solid_pixels": 85956,
+    "bbox": [
+     846,
+     292,
+     1280,
+     720
+    ],
+    "prompt_points": [
+     [
+      918,
+      398
+     ],
+     [
+      978,
+      478
+     ],
+     [
+      1108,
+      618
+     ],
+     [
+      1198,
+      698
+     ]
+    ],
+    "cut": "cut from frame 142 with its lightning taken out first: every pixel within 12 px of an arc taken from the nearest of frames 141, 143, 144, 140, 145, 139, 138, 137 where that part of the hand is clear of arcs, each donor first moved by that hand's own shift onto frame 142 (template matching: 0-14 px), the last 913 px painted in"
+   },
+   {
+    "file": "hands/R147.png",
+    "sha256": "eed46e9fc4ddceee55159025b2f1d3743b4ac23b17a90f5463bb1efa2d1f8468",
+    "video_frame": 147,
+    "time_s": 6.083,
+    "hand": "right",
+    "pose": "the raised fists starting in",
+    "solid_pixels": 78949,
+    "bbox": [
+     780,
+     320,
+     1277,
+     720
+    ],
+    "prompt_points": [
+     [
+      860,
+      410
+     ],
+     [
+      960,
+      520
+     ],
+     [
+      1120,
+      640
+     ],
+     [
+      1220,
+      710
+     ]
+    ],
+    "note": "a 124 px speck apart from the hand dropped",
+    "cut": "the first cut (scripts as in method), kept"
+   },
+   {
+    "file": "hands/R148.png",
+    "sha256": "bac6fb77534a0bbda38c5586bcae140f581e2961ca4ead048f5b63566194aab4",
+    "video_frame": 148,
+    "time_s": 6.125,
+    "hand": "right",
+    "pose": "the fists flying in to meet",
+    "solid_pixels": 87576,
+    "bbox": [
+     697,
+     366,
+     1280,
+     720
+    ],
+    "prompt_points": [
+     [
+      760,
+      470
+     ],
+     [
+      880,
+      450
+     ],
+     [
+      1030,
+      560
+     ],
+     [
+      1200,
+      660
+     ],
+     [
+      1250,
+      705
+     ]
+    ],
+    "cut": "cut for the double punch's in-between; the arc across the forearm taken out (see method: arcs_on_a_hand)"
+   },
+   {
+    "file": "hands/R167.png",
+    "sha256": "adb53dfbf6570f70e84890dc922bafe859153ddf38412a9a9ca65b37c3baa3c9",
+    "video_frame": 167,
+    "time_s": 6.917,
+    "hand": "right",
+    "pose": "the double punch held, fists together at the centre, the lightning gone",
+    "solid_pixels": 99268,
+    "bbox": [
+     644,
+     422,
+     1280,
+     720
+    ],
+    "prompt_points": [
+     [
+      580,
+      515
+     ],
+     [
+      490,
+      495
+     ],
+     [
+      270,
+      600
+     ],
+     [
+      120,
+      670
+     ],
+     [
+      40,
+      700
+     ],
+     [
+      715,
+      515
+     ],
+     [
+      840,
+      505
+     ],
+     [
+      1030,
+      580
+     ],
+     [
+      1200,
+      650
+     ],
+     [
+      1260,
+      700
+     ]
+    ],
+    "extra_points": [
+     [
+      625,
+      540
+     ],
+     [
+      665,
+      540
+     ],
+     [
+      645,
+      555
+     ]
+    ],
+    "cut": "re-cut with the other hand: both fists as one region (segment-anything prompted on both, GrabCut with neither hand the other's background), then split along the line where they meet, (647, 450) to (642, 600): the two halves abut, the knuckles touching as in the video"
+   },
+   {
+    "file": "hands/R170.png",
+    "sha256": "99c3dca50b968188f8112f6cb675ac1930c84b14beadb9af48452a6eb0d5cd49",
+    "video_frame": 170,
+    "time_s": 7.042,
+    "hand": "right",
+    "pose": "the fists parting",
+    "solid_pixels": 88665,
+    "bbox": [
+     674,
+     413,
+     1280,
+     720
+    ],
+    "prompt_points": [
+     [
+      740,
+      515
+     ],
+     [
+      850,
+      490
+     ],
+     [
+      1040,
+      600
+     ],
+     [
+      1220,
+      700
+     ]
+    ],
+    "cut": "the first cut (scripts as in method), kept"
+   },
+   {
+    "file": "hands/R172.png",
+    "sha256": "0b275163650f90ad2d7606204f71c01da53873d5382fbc75a90d621062d81b63",
+    "video_frame": 172,
+    "time_s": 7.125,
+    "hand": "right",
+    "pose": "settling back",
+    "solid_pixels": 74338,
+    "bbox": [
+     745,
+     403,
+     1280,
+     720
+    ],
+    "prompt_points": [
+     [
+      815,
+      500
+     ],
+     [
+      950,
+      490
+     ],
+     [
+      1080,
+      600
+     ],
+     [
+      1230,
+      700
+     ]
+    ],
+    "cut": "the first cut (scripts as in method), kept"
+   }
+  ],
+  "effects": [
+   {
+    "file": "fx/arcs.json",
+    "sha256": "b8c60e77c7e84760dc1572b29d81eb63c349e5c16d24659ff6739d00bd461546",
+    "what": "the lightning of chosen frames as drawn bolts: per frame and hand, angular polylines in that frame's own pixels",
+    "frames": {
+     "137": {
+      "time_s": 5.667,
+      "what": "the raised guard",
+      "bolts": {
+       "L": 7,
+       "R": 11
+      }
+     },
+     "139": {
+      "time_s": 5.75,
+      "what": "the raised guard",
+      "bolts": {
+       "L": 19,
+       "R": 15
+      }
+     },
+     "140": {
+      "time_s": 5.792,
+      "what": "the raised guard",
+      "bolts": {
+       "L": 11,
+       "R": 13
+      }
+     },
+     "142": {
+      "time_s": 5.875,
+      "what": "the raised guard",
+      "bolts": {
+       "L": 8,
+       "R": 12
+      }
+     },
+     "143": {
+      "time_s": 5.917,
+      "what": "the raised guard",
+      "bolts": {
+       "L": 10,
+       "R": 14
+      }
+     },
+     "144": {
+      "time_s": 5.958,
+      "what": "the raised guard",
+      "bolts": {
+       "L": 9,
+       "R": 12
+      }
+     },
+     "145": {
+      "time_s": 6.0,
+      "what": "the raised guard",
+      "bolts": {
+       "L": 8,
+       "R": 11
+      }
+     },
+     "148": {
+      "time_s": 6.125,
+      "what": "the fists flying in",
+      "bolts": {
+       "L": 1,
+       "R": 8
+      }
+     },
+     "150": {
+      "time_s": 6.208,
+      "what": "flaring round the wrists as the fists meet",
+      "bolts": {
+       "L": 8,
+       "R": 8
+      }
+     },
+     "155": {
+      "time_s": 6.417,
+      "what": "round the wrists, held",
+      "bolts": {
+       "L": 11,
+       "R": 7
+      }
+     }
+    }
+   },
+   {
+    "file": "fx/spark200.png",
+    "sha256": "c03b87fb4898f6049cbf7b0507fb427ddefa5a23bbdfb881e25c9f70eacb2870",
+    "video_frame": 200,
+    "time_s": 8.292,
+    "what": "a ball of sparks at the centre",
+    "hands_masked_with_prompt_points": {
+     "L": [
+      [
+       420,
+       480
+      ],
+      [
+       300,
+       500
+      ],
+      [
+       170,
+       610
+      ],
+      [
+       60,
+       690
+      ]
+     ],
+     "R": [
+      [
+       860,
+       490
+      ],
+      [
+       980,
+       500
+      ],
+      [
+       1100,
+       620
+      ],
+      [
+       1220,
+       700
+      ]
+     ]
+    }
+   },
+   {
+    "file": "fx/spark201.png",
+    "sha256": "33df4c281fcd8810c6eb7724b173cb2127cdefc9da08353936da6fb1eed8194e",
+    "video_frame": 201,
+    "time_s": 8.333,
+    "what": "the sparks bursting into a star",
+    "hands_masked_with_prompt_points": {
+     "L": [
+      [
+       480,
+       470
+      ],
+      [
+       360,
+       460
+      ],
+      [
+       220,
+       600
+      ],
+      [
+       60,
+       700
+      ]
+     ],
+     "R": [
+      [
+       860,
+       490
+      ],
+      [
+       990,
+       510
+      ],
+      [
+       1110,
+       620
+      ],
+      [
+       1230,
+       700
+      ]
+     ]
+    }
+   },
+   {
+    "file": "fx/spark203.png",
+    "sha256": "fcdc3fc00ca30c18863b42ce2bc11e50a9d17cefd34e5d9667c906e97c4de300",
+    "video_frame": 203,
+    "time_s": 8.417,
+    "what": "the sparks flying apart",
+    "hands_masked_with_prompt_points": {
+     "L": [
+      [
+       540,
+       400
+      ],
+      [
+       440,
+       410
+      ],
+      [
+       300,
+       510
+      ],
+      [
+       120,
+       640
+      ]
+     ],
+     "R": [
+      [
+       870,
+       490
+      ],
+      [
+       1000,
+       510
+      ],
+      [
+       1120,
+       640
+      ],
+      [
+       1230,
+       705
+      ]
+     ]
+    }
+   },
+   {
+    "file": "fx/spark207.png",
+    "sha256": "67dba602a1aded6437fd9c99173d21842a680f78cbe030eba56b1d5a5efbc87e",
+    "video_frame": 207,
+    "time_s": 8.583,
+    "what": "a shock ring opening among the sparks",
+    "hands_masked_with_prompt_points": {
+     "L": [
+      [
+       560,
+       430
+      ],
+      [
+       460,
+       430
+      ],
+      [
+       310,
+       540
+      ],
+      [
+       100,
+       660
+      ]
+     ],
+     "R": [
+      [
+       900,
+       520
+      ],
+      [
+       1020,
+       540
+      ],
+      [
+       1130,
+       650
+      ],
+      [
+       1235,
+       705
+      ]
+     ]
+    }
+   },
+   {
+    "file": "fx/spark209.png",
+    "sha256": "2935b432c3ec584f5f2ca4240f10355afb17f3181a9e019c205340e3944e3af5",
+    "video_frame": 209,
+    "time_s": 8.667,
+    "what": "the ring wider",
+    "hands_masked_with_prompt_points": {
+     "L": [
+      [
+       420,
+       470
+      ],
+      [
+       370,
+       475
+      ],
+      [
+       220,
+       580
+      ],
+      [
+       60,
+       690
+      ]
+     ],
+     "R": [
+      [
+       930,
+       510
+      ],
+      [
+       1060,
+       530
+      ],
+      [
+       1160,
+       640
+      ],
+      [
+       1235,
+       700
+      ]
+     ]
+    }
+   },
+   {
+    "file": "fx/spark212.png",
+    "sha256": "3933f10ff57924d13c416eb059f58854982ef93f2a238d88529169f00e1957c6",
+    "video_frame": 212,
+    "time_s": 8.792,
+    "what": "embers falling",
+    "hands_masked_with_prompt_points": {
+     "L": [
+      [
+       400,
+       540
+      ],
+      [
+       290,
+       560
+      ],
+      [
+       190,
+       650
+      ],
+      [
+       60,
+       705
+      ]
+     ],
+     "R": [
+      [
+       760,
+       390
+      ],
+      [
+       880,
+       395
+      ],
+      [
+       1040,
+       500
+      ],
+      [
+       1200,
+       650
+      ]
+     ]
+    }
+   }
+  ]
+ },
+ "method": {
+  "plate": "A background plate from all 240 frames by the densest still cluster of each pixel: its luminances sorted, the window of 6 levels holding the most frames, their mean colour. The corridor is perfectly still (the torch flames, the far lamps and a falling drip aside); the hands never are, so their colours spread while the background's pile up.",
+  "trust": "The plate is trusted where at least 150 frames agree on it, or 60 do and it also shows (within 8 levels) in at least 3 frames while that side's hand is away from its rest; untrusted islands of trusted pixels under 2500 px are dropped and the untrusted region grown by 3 px. What stays untrusted is chiefly the band under the resting forearms, where the floor is hidden in nearly every frame.",
+  "difference_key": "frame minus plate, the largest channel, used only where the plate is trusted",
+  "segmentation": "Segment-anything (ViT-B, the quantized ONNX export rembg distributes; encoder sha256 181301ce3500a86c38450b56e2b71dab8008a13b1812a0d6cc812f22651e143a, decoder b11465135b7c93a1fd65141a4e2a96f1ddf2e3dab09b5eeab640bdf5f10aadbe) carries the cut through that band. Prompts per hand: 4-5 points inside it, read off a coordinate grid (fist, rune plate or gauntlet, forearm, near where the arm leaves the frame: prompt_points above); up to 6 negatives chosen automatically from trusted, matching background 90-260 px from them. The export is touchy (a box or a point on the frame's border can send the mask into the wall's mortar lines), so six prompts are tried (no box, a box 16 px or 100 px in from the arm's side; all negatives or the first 3) and the one the trusted key agrees with best is kept: points inside, plus the share of the trusted key's foreground it holds, less four times the share of it on trusted background.",
+  "grabcut": "OpenCV GrabCut (4 iterations) in a box 48 px round that mask: sure hand its inside eroded 10 px; sure background outside it grown 28 px, trusted background (key under 5), the other hand, and boxes round the torches, the drip and the far lamps; probable hand its inside and trusted foreground (key over 20) within 20 px of it. GrabCut's colour models and edge-aware smoothing put the edge on the hand's own outline.",
+  "tidy": "Keep the pieces that touch the mask's core, fill enclosed holes under 1500 px, smooth one-pixel raggedness (an opening of radius 1); then the largest piece only; the RGB of clear pixels zeroed.",
+  "lightning": "Per frame: the arcs found by colour (blue over 100, blue 40 over red and green 15 over red; white cores next to them), the runes left out (boxes round them in frames 148, 150, 155), the frame painted in under the arcs (Telea, radius 7; frame 142: its arc-free version, above), light = frame minus that. Then as bolts (scratchpad arcs.py): the light smoothed (1 px) and cut at 70, its centre lines (a skeleton, scikit-image) traced into paths between ends and forks, each simplified to straight segments (Douglas-Peucker, 2 px), every segment over 14 px kinked at its middle 3-7 px aside, alternately, and a short two-segment fork added for every 60 px of path or so (seeded by the frame number); paths more than 30 px from the hand they are drawn with dropped. The carry that lands each frame's hand on the drawn hand is in tools/fist_view.json.",
+  "sparks": "Light = frame minus plate where trusted, away from the hands (12 px round their cut-outs) and flickering pixels; kept where warm or bright and neutral (the ring), within 360 px of the burst's centre (648, 418). Only its sharp part: the very bright, and what is thin and brighter than round about (the streaks and the ring); the glow on the corridor's stones, which carried the stones and the video's fists into it, is dropped. Where a hand, a torch or the far lamps hid the burst, the light of the point opposite through its centre (the sparks fly out evenly), so no fist-shaped gap or ghost remains.",
+  "reduction": "tools/make_fist_view.py: each frame at a third of its size, centred in a 576 x 240 cell, the forearms carried on to its edges; alpha cut at one half; drawn in a few flat tones per material with the kit's hand and sleeve, an outline, rim highlights and one rune glyph as light; the bolts drawn 1 px with a halo; the sparks at 40% in a fire ramp. Its docstring has the whole.",
+  "tried_and_not_kept": {
+   "difference key alone": "clean wherever the plate is, but the floor under the resting forearms is hidden in nearly every frame, so near the lower corners the key cannot tell a forearm from the floor",
+   "GrabCut seeded from the key alone": "good on most frames, but it lost the lower forearm in the raised guard, where the dark wrap meets the dark floor in exactly that band",
+   "rembg isnet-general-use": "segmented one salient hand at a time, the other faint and partial",
+   "rembg BiRefNet (general, lite)": "clean on the one frame it finished, but at its fixed 1024 x 1024 input it needed about 12 GB and was stopped for memory on the shared build machine",
+   "the image tool": "not used: no request was made (0 of the 6 allowed); repainting would not have kept the frames consistent with each other",
+   "a temporal median of the guard": "the arcs went, but the fists rise through frames 124-142 (about 2 px a frame, measured by template matching), so the median smeared the knuckle plates away",
+   "the guard's arcs painted in from the hand round them": "the arcs' glow is wider than the arcs, and painting in from it left blue bands across the forearms",
+   "phase correlation for the hands' shifts": "too weak a response on these textures (under 0.1); masked template matching scored 0.95-1.0"
+  },
+  "software": {
+   "python": "3.13",
+   "numpy": "2.5.3",
+   "pillow": "12.3.0",
+   "opencv-python-headless": "5.0.0",
+   "onnxruntime": "1.29.0",
+   "ffmpeg": "6.1.1 (frame extraction, every frame, lossless PNG)",
+   "scikit-image": "0.26.0 (the arcs' skeletons)"
+  },
+  "recut": "For the review's fixes, scratchpad recut.py: as below, with extra sure-hand points where a cut had lost part of a fist (each a disc of 7 px sure hand, 9 px in SAM's mask); GrabCut's sure background from the difference key only further than 14 px from SAM's mask (right beside a fist its dark underside matches the dark floor, so a still floor pixel there proves nothing); GrabCut 5 iterations.",
+  "arcs_on_a_hand": "Where lightning crosses a hand (frame 148): the arcs (cyan glow and the white cores beside it) grown 7 px; the hand without them closed by a disc of radius 31 px so the outline carries across the band an arc cut, holes it left filled; inside the hand the band painted in (Telea, radius 6). The rest of the arcs' light on the iron is taken out by the tool, which draws the iron by lightness only."
+ },
+ "not_used": "the video's sound; its smoke wisps and flying debris (not light: they would darken or grey the scene); the fists of the spark section (sparks over them); frames between the chosen ones"
+}
