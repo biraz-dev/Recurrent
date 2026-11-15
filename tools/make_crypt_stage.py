@@ -126,11 +126,16 @@ WALL_VALUES = ((5, 0.16), (6, 0.38), (7, 0.32), (8, 0.14))
 LEDGER = (31, 25, 96, 101)
 LEDGER_TONE = 7
 LEDGER_BORDER = 7
-# How much grain the stones of the walls and the members take
-# (`stone_grain`), and the floor's: a little more than the vault's and the
-# ledger's, as they fill most of a view.
+# How much grain the stones of the walls take (`stone_grain`): a little
+# more than the vault's and the ledger's, as they fill most of a view. The
+# floor and the dressed members take less, so their grain measures about a
+# quarter under what it was (median |Laplacian| over the local mean inside
+# their blocks: the flags 0.92 to 0.69, the members 0.78 to 0.60): they are
+# the nearest stone in most views (a pilaster at your shoulder, the flags at
+# your feet), drawn large, where the walls' grain read busy.
 WALL_GRIT = 1.2
-GROUND_GRIT = 1.25
+GROUND_GRIT = 0.65
+MEMBER_GRIT = 0.7
 
 
 def colours(t: np.ndarray, gv: np.ndarray, gh: np.ndarray, joint: np.ndarray | None = None) -> np.ndarray:
@@ -522,7 +527,7 @@ def dressed() -> np.ndarray:
         first = first or ends
         for j, e in enumerate(ends):
             w = (ends[(j + 1) % len(ends)] - e - 1) % n + 1
-            stone(s, e + 2, y, w, h, int(rng.choice([5, 6, 6, 7])), crack=0.15, chip=0.5, pits=2, planes=0.8, t=2, grit=WALL_GRIT)
+            stone(s, e + 2, y, w, h, int(rng.choice([5, 6, 6, 7])), crack=0.15, chip=0.5, pits=2, planes=0.8, t=2, grit=MEMBER_GRIT)
     band = int(MEMBER_BAND * n)
     assert s.joint[band].all() and not s.joint[band - 50 : band].all(1).any()
     return s.pixels()
