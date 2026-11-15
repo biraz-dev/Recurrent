@@ -737,4 +737,53 @@ mod tests {
         let bare = Game::load(&bare).expect("loads");
         assert_eq!(bare.player.equipment.spare(), None);
     }
+
+    /// A real save from before the arches: the bot played run 7 to its
+    /// fourth floor, a generated floor of the first stage, and it was
+    /// saved there (version 9): `g.save()` printed as hex, before the
+    /// generator learnt its arrival niches and way-on pockets.
+    const BEFORE_THE_ARCHES: &str = concat!(
+        "5a525339070000000000000004000000010102beadf97b8d5b924d0a000000080000000214000000",
+        "14000000fe2162400000204100000000030000000800000000000000000000000000000000000000",
+        "000028000000000d00000000000000000000000005000000000000000200000003070302030d0209",
+        "01000000000000000206000000040000000d000000cdcc4c3f0000000000ffffff0001ffffffff02",
+        "0302040500",
+    );
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_save_from_before_the_arches_still_loads() {
+        let pinned = unhex(BEFORE_THE_ARCHES);
+        let g = Game::load(&pinned).expect("loads");
+        // Byte for byte: nothing was dropped or moved on the way in.
+        assert_eq!(g.save(), pinned);
+        assert_eq!(g.depth, 4);
+        assert_eq!(g.player.pos, PINNED_AT);
+        assert_eq!(g.enemies.len(), PINNED_CREATURES);
+        // And it plays on through an arch without a hitch.
+        let mut g = g;
+        let mut out = Vec::new();
+        for _ in 0..3000 {
+            if let Some(cmd) = crate::auto::next_command(&g) {
+                g.apply(cmd, &mut out);
+            }
+            g.tick(1.0 / 30.0, &mut out);
+            if !g.player.is_alive() {
+                break;
+            }
+        }
+        assert!(
+            out.iter().any(|e| matches!(e, Event::Descended { .. })),
+            "never went on"
+        );
+    }
+
+    const PINNED_AT: GridPos = GridPos::new(10, 8);
+    const PINNED_CREATURES: usize = 1;
 }

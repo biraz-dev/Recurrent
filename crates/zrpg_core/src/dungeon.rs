@@ -403,6 +403,49 @@ mod tests {
         }
     }
 
+    /// FNV-1a 64 over the walkable bitmaps of `maps`.
+    pub(crate) fn walkable_digest(maps: impl Iterator<Item = Map>) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut eat = |b: u8| {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        };
+        for m in maps {
+            eat(m.width() as u8);
+            eat(m.height() as u8);
+            for p in m.positions() {
+                eat(m.get(p).is_walkable() as u8);
+            }
+        }
+        h
+    }
+
+    /// The generated floors the digest covers: 300 runs' generated floors 2
+    /// to 39 (as `for_depth` makes `Slot::Generated(d)`), and 2000 floors
+    /// at the default size.
+    pub(crate) fn pinned_floors() -> impl Iterator<Item = (u64, GenParams)> {
+        let base = GenParams::default();
+        let runs = (0..300u64).flat_map(move |run| {
+            (2..=39u32).map(move |d| {
+                let seed = mix64(run ^ mix64(d as u64 + 1));
+                (seed, stage::params_for(&base, run, d))
+            })
+        });
+        runs.chain((0..2000u64).map(move |s| (s, base)))
+    }
+
+    /// The walkable maps of every floor in [`pinned_floors`] before the
+    /// arches: rooms, corridors and the RNG stream through them. Taken by
+    /// running this test once with 0 and copying the printed value.
+    const WALKABLE_BEFORE_THE_ARCHES: u64 = 0xa6b9_2731_e650_41a0;
+
+    #[test]
+    fn the_walkable_maps_are_as_they_were() {
+        let digest = walkable_digest(pinned_floors().map(|(s, p)| generate(s, &p).map));
+        std::println!("walkable digest: {digest:#018x}");
+        assert_eq!(digest, WALKABLE_BEFORE_THE_ARCHES);
+    }
+
     #[test]
     fn same_seed_same_floor() {
         let p = GenParams::default();
