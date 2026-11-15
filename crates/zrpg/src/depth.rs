@@ -149,9 +149,6 @@ pub(crate) enum Surface {
     Wall,
     /// The structure surface, where it is timber: grain along the member.
     Timber,
-    /// The band the trims show: dressed stone, its mouldings along the
-    /// member.
-    Trim,
     /// Dressed stone drawn for the members (the crypt's), at its own
     /// size: a course of blocks runs along the member, their end joints
     /// crossing it (a pilaster is drums, a rib voussoirs), and a face
@@ -170,9 +167,8 @@ impl Surface {
         match self {
             Surface::Wall => [along, 0.37 + across],
             Surface::Coursed => [along, across],
-            // The trims' band lies just under V 0.5 (see `level::add_trim`).
-            Surface::Trim => [along, 0.5 - (across * 0.45).min(0.15)],
-            // Texel for texel, up from the same band.
+            // Texel for texel, up from the trims' band, which lies just
+            // under V 0.5 (see `level::add_trim`).
             Surface::Dressed => [along, 0.5 - across],
             // One plank of the oak, its iron straps crossing the member.
             Surface::Timber => [0.03 + (across * 0.8).min(0.15), along],
@@ -390,6 +386,7 @@ pub(crate) fn paintings(theme: Theme) -> Paintings {
 }
 
 /// Which surface a stage's ribs, pilasters and posts are cut from.
+#[cfg(test)]
 pub(crate) fn surface_of(theme: Theme) -> Surface {
     style(theme).surface
 }

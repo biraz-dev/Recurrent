@@ -1978,7 +1978,7 @@ impl LevelGeometry {
             let into = match bays.surface() {
                 Surface::Wall | Surface::Coursed => &mut geo.walls[0],
                 Surface::Timber => &mut geo.walls[2],
-                Surface::Trim | Surface::Dressed => &mut geo.trims,
+                Surface::Dressed => &mut geo.trims,
             };
             bays.build(into, seed);
             for &(p, dir) in &bays.votives {
@@ -3159,7 +3159,7 @@ mod tests {
                 let count = |g: &LevelGeometry| match bays.surface() {
                     Surface::Wall | Surface::Coursed => g.walls[0].positions.len(),
                     Surface::Timber => g.walls[2].positions.len(),
-                    Surface::Trim | Surface::Dressed => g.trims.positions.len(),
+                    Surface::Dressed => g.trims.positions.len(),
                 };
                 assert!(count(&geo) > count(&plain), "{theme:?}: no bays built");
                 assert!(geo.ceilings.positions.len() > plain.ceilings.positions.len() * 9);
