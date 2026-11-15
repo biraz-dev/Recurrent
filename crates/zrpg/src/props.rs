@@ -36,7 +36,7 @@
 //! - one dark hanger near the **start**, between you and the first light,
 //!   where no row frames that view already;
 //! - a **find** by the floor's accent light (a grave slab by the crypt's
-//!   ghost light, a shield and a helmet by the keep's cold window, fungus
+//!   ghost light, a shield and a stool by the keep's cold window, fungus
 //!   and a cairn at the catacombs' crystal), well away from the
 //!   signature;
 //! - what the stretches between them **wear**: one thing on the wall of
@@ -796,11 +796,14 @@ const KEEP: Cast = Cast {
     wall: Some(part(&["rope_peg", "banner"], &[Face])),
     web: None,
     seam: None,
+    // (The window shines out into the room, not on its own wall, so what
+    // stands by it stands in the dark: never the helmet on its post, which
+    // in the dark is someone in a hood, waiting.)
     find: Some(Find {
         by: rig::Kind::ColdWindow,
         stands: &[
             (part(&["shield"], &[Foot]), 0.33),
-            (part(&["helmet_post"], &[Foot]), -0.33),
+            (part(&["stool_bowl"], &[Foot]), -0.33),
         ],
         lies: None,
     }),
@@ -5145,6 +5148,16 @@ mod tests {
                     );
                 }
                 assert_ne!(p.order.class, Class::Frame, "{}: {p:?}", case.name);
+                // Where its light does not fall on it (the keep's window
+                // shines out into the room), it is no tall narrow shape,
+                // someone standing in the dark: but for the shield, broad
+                // across its top.
+                let figure = p.size.y > FIGURE.0 && p.size.x < FIGURE.1;
+                assert!(
+                    lit(p.at()) || !figure || p.order.name == "shield",
+                    "{}: {p:?} stands in the dark like someone waiting",
+                    case.name
+                );
             }
             for p in props.of(Role::Accent) {
                 accents += 1;
