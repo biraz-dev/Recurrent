@@ -1,0 +1,64 @@
+{
+ "tool": "tools/paint.py",
+ "made_utc": "2026-11-14T16:59:28+00:00",
+ "api_created": 1794675522,
+ "request_id": "req_37fc51b6d4a74b5285546fc6ddbdd9f1",
+ "endpoint": "/v1/images/edits",
+ "route": "responses",
+ "mainline": "gpt-5.4-mini-2026-03-17",
+ "mainline_instructions": "Call the image tool once. Its prompt is the user's text, passed on as written: do not summarise, reorder or reword it, and add nothing to it, above all no genre, game, studio, artist or franchise names or labels.",
+ "response_id": "resp_066fb35d71d99197006af89341e81487d1b820bed452745a48",
+ "model": "gpt-image-2.5-sunburst-2026-09-08",
+ "size": "1024x1024",
+ "quality": "high",
+ "background": "opaque",
+ "output_format": "png",
+ "n": 1,
+ "prompt": "Hand-painted pixel art texture: one square carved limestone grave slab, the sealing stone of a burial, seen exactly square-on (flat, orthographic: no perspective, no floor, no wall around it, no frame, no background). The slab fills the whole image edge to edge; its outer edge is the image's edge.\n\nDesign, built of straight lines so it stays readable at a slant: a plain raised outer border one tenth of the image wide, made of four long dressed stones mitred at the corners, each with a pale lit bevel along its top and left edges and a dark shaded edge along its bottom and right. Inside it a narrow sunk channel, dark violet. Inside that a recessed square field. In the middle of the field, carved in low relief and about one third of the image wide: a simple skull seen from the front, over two crossed long bones, bold and chunky, three or four values only, lit from the upper left with a dark shadow under and to the right of it. In each corner of the field a small plain raised square boss. Nothing else in the field: flat chiselled stone.\n\nStone: pale lavender-grey limestone, the border a little paler and warmer than the field, the field a shade darker and cooler. Age with restraint: two hairline cracks, one chipped corner on the border, a little dark grime gathered in the sunk channel and round the relief, one small patch of dull grey-green lichen low on the border.\n\nStyle: as if painted by hand at a small size and enlarged: chunky visible square pixels, crisp edges, flat painterly planes of colour with a few deliberate brush marks; no speckle, no noise, no grain, no dithering, no smooth gradients, no blur, no soft haze. About 20 colours in the whole image: a ramp of lavender-greys from pale bone to deep violet shadow, a couple of blue-greys, a couple of muted warm greys, one dull lichen green. Even, neutral light across the whole image apart from the carved relief's own modelling: no light pool, no vignette, no dark corners. No text, letters, numerals, glyphs or writing of any kind. The reference image shows the wall this slab is set into: take its stone colours and its paint handling only; do not copy its layout.",
+ "references": [
+  {
+   "path": "art/generated/stage-crypt-wall/stage-crypt-wall-20261114-150945-1.png",
+   "sha256": "99b9139a8407285dae4ff2408fbfdae5d436bde13832fb02162fafe5e5366cb2",
+   "size": [
+    1536,
+    1024
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "file": "art/generated/stage-crypt-slab/stage-crypt-slab-20261114-165840-1.png",
+   "sha256": "901683652f5b70b38218542b0b28c7efd80546cdc7c51179d6cedf7387187cc6",
+   "size": [
+    1024,
+    1024
+   ],
+   "revised_prompt": "Hand-painted pixel art texture: one square carved limestone grave slab, the sealing stone of a burial, seen exactly square-on (flat, orthographic: no perspective, no floor, no wall around it, no frame, no background). The slab fills the whole image edge to edge; its outer edge is the image's edge.\n\nDesign, built of straight lines so it stays readable at a slant: a plain raised outer border one tenth of the image wide, made of four long dressed stones mitred at the corners, each with a pale lit bevel along its top and left edges and a dark shaded edge along its bottom and right. Inside it a narrow sunk channel, dark violet. Inside that a recessed square field. In the middle of the field, carved in low relief and about one third of the image wide: a simple skull seen from the front, over two crossed long bones, bold and chunky, three or four values only, lit from the upper left with a dark shadow under and to the right of it. In each corner of the field a small plain raised square boss. Nothing else in the field: flat chiselled stone.\n\nStone: pale lavender-grey limestone, the border a little paler and warmer than the field, the field a shade darker and cooler. Age with restraint: two hairline cracks, one chipped corner on the border, a little dark grime gathered in the sunk channel and round the relief, one small patch of dull grey-green lichen low on the border.\n\nStyle: as if painted by hand at a small size and enlarged: chunky visible square pixels, crisp edges, flat painterly planes of colour with a few deliberate brush marks; no speckle, no noise, no grain, no dithering, no smooth gradients, no blur, no soft haze. About 20 colours in the whole image: a ramp of lavender-greys from pale bone to deep violet shadow, a couple of blue-greys, a couple of muted warm greys, one dull lichen green. Even, neutral light across the whole image apart from the carved relief's own modelling: no light pool, no vignette, no dark corners. No text, letters, numerals, glyphs or writing of any kind. The reference image shows the wall this slab is set into: take its stone colours and its paint handling only; do not copy its layout."
+  }
+ ],
+ "usage": {},
+ "mainline_usage": {
+  "input_tokens": 4470,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cache_write_tokens_details": {
+    "ttl_12h_tokens": 0,
+    "ttl_30m_tokens": 0
+   },
+   "cached_tokens": 0
+  },
+  "output_tokens": 506,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 4976
+ },
+ "partial_images_received": 0,
+ "cost_usd": null,
+ "rates_usd_per_million": {
+  "text_in": 5.0,
+  "image_in": 8.0,
+  "image_out": 30.0
+ },
+ "seconds": 47.2
+}

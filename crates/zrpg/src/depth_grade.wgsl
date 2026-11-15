@@ -10,6 +10,11 @@
 // wind-up, a wound, a stagger) glow in its own picture, lights flaring and
 // darks staying dark, and a wind-up runs a hot rim round its outline.
 //
+// A place may also lay its light in steps: a pool of light then falls off
+// in bands, a few to each halving, that meet in an ordered dither on the
+// picture's own pixels, instead of a smooth gradient no brush would leave.
+// Only the light is stepped (light over paint), never the paint.
+//
 // Mirrors bevy_pbr's own `pbr.wgsl` fragment entry point; see
 // `atmosphere.rs` for the parameters.
 
@@ -38,6 +43,10 @@ struct DepthGrade {
     // z: desaturation at full distance (0..1), w: brightness at full distance.
     params: vec4<f32>,
     // rgb: the tint far-away colours drain toward (multiplied into the grey).
+    // w: how much of its light a wall or a ceiling right at the eye keeps
+    // (1: all of it): what stands beside you is in your own shadow, a dark
+    // frame round the view, and comes into the light over the first
+    // cell.
     tint: vec4<f32>,
     // x: how far it has dissolved (0..1), y: the pixel grid it breaks up on,
     // z: the force of a blow landing (0..1, already fading), w: seconds since.
@@ -55,6 +64,25 @@ struct DepthGrade {
     // (0 = none), w how far its emission follows its own picture (0 = a flat
     // glow, 1 = darks stay dark).
     air: vec4<f32>,
+    // The light laid in steps: x how many steps it falls through as it
+    // halves (0: it is not stepped); y the share of each step over which it
+    // is dithered into the next. z: how far the dark frame nearest the eye
+    // (`tint.w`) turns to the shade's hue (0: not at all). w: the most
+    // light that frame shows, however much falls on it (0: no limit).
+    light: vec4<f32>,
+    // The darks fall to black: x the light about which they start to (0:
+    // they do not). yzw: the colour (linear) of the light baked into a
+    // surface's vertices (their alpha above 1: a flame's glow on the stone
+    // round it), laid on the paint like any light (zero: none is).
+    ink: vec4<f32>,
+    // How far the dark frame nearest the eye (`tint.w`) reaches: darkest
+    // nearer than x, gone from y on. Each place that frames its view has
+    // its own: in the haunted halls the walls of the cell you stand in and
+    // half the next are its dark near plane. z, w: spare.
+    reach: vec4<f32>,
+    // A prop drawn as a card: x how much of the light on its card's own
+    // face it keeps where its rounded sides turn from that light (0: none).
+    fill: vec4<f32>,
 }
 
 // Where on a sprite blows land, in its quad's UVs: about the chest.
@@ -78,6 +106,18 @@ fn impact(uv: vec2<f32>, force: f32, age: f32) -> vec3<f32> {
     let bent = clamp(uv - push + vec2<f32>(shudder, 0.0), vec2<f32>(0.004), vec2<f32>(0.996));
     // Only the spreading ring catches the light, not the point it starts.
     return vec3<f32>(bent, ring * force * smoothstep(0.03, 0.15, radius));
+}
+
+// A 4 x 4 ordered dither: the threshold (0 to 1) of the picture's pixel at
+// `p`.
+fn bayer4(p: vec2<f32>) -> f32 {
+    let q = vec2<u32>(floor(p)) & vec2<u32>(3u);
+    let x = q.x;
+    let y = q.y;
+    // The 2 x 2 pattern (0 2 / 3 1), applied at two scales.
+    let a = ((x ^ y) & 1u) * 2u + (y & 1u);
+    let b = (((x >> 1u) ^ (y >> 1u)) & 1u) * 2u + ((y >> 1u) & 1u);
+    return (f32(a * 4u + b) + 0.5) / 16.0;
 }
 
 // A tell's emission on paint this light (linear) is as given; lighter
@@ -137,6 +177,11 @@ fn fragment(
     // A blow bends the picture before it is sampled.
     var bent_in = in;
     var impact_glow = 0.0;
+#ifndef PREPASS_PIPELINE
+    // Which way the surface itself faces, from how it runs across the
+    // screen (asked before any pixel is discarded): for a prop, its card.
+    let face = normalize(cross(dpdx(in.world_position.xyz), dpdy(in.world_position.xyz)));
+#endif
 #ifdef VERTEX_UVS_A
     // How far the quad's UVs move across one pixel of the screen (asked
     // before any pixel is discarded).
@@ -204,10 +249,50 @@ fn fragment(
     let weights = vec3<f32>(0.2126, 0.7152, 0.0722);
     if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
         out.color = apply_pbr_lighting(pbr_input);
+        // A prop's card is modelled round by its normals, turned 45
+        // degrees out to either side: a light beside it lights one flank
+        // and turns the other from it, and with nothing to fill it that
+        // flank went black by a fire. It keeps `fill.x` of the light its lit
+        // flank takes (the stone round it, bounced). Light straight ahead
+        // lights both flanks alike and models them as before; the flanks
+        // look no further round than the card's own normals do, so no light
+        // reaches it that its normals could not.
+        if (grade.fill.x > 0.0) {
+            let n = select(-face, face, dot(face, pbr_input.V) >= 0.0);
+            let across = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), n));
+            var flank = pbr_input;
+            flank.material.emissive = vec4<f32>(0.0, 0.0, 0.0, pbr_input.material.emissive.a);
+            flank.N = normalize(n - across);
+            flank.world_normal = flank.N;
+            let one = apply_pbr_lighting(flank).rgb;
+            flank.N = normalize(n + across);
+            flank.world_normal = flank.N;
+            let other = apply_pbr_lighting(flank).rgb;
+            out.color = vec4<f32>(max(out.color.rgb, max(one, other) * grade.fill.x), out.color.a);
+        }
+#ifdef VERTEX_COLORS
+        // Light baked into the surface (`ink.yzw`): it falls on the paint as
+        // any light does, so its joints stay dark, and it is stepped with
+        // the rest below.
+        let baked = max(in.color.a - 1.0, 0.0) * grade.ink.yzw;
+        out.color = vec4<f32>(out.color.rgb + pbr_input.material.base_color.rgb * baked, out.color.a);
+#endif
         // How lit this pixel is, against its own paint: albedo and baked
         // shading cancel out, so dark paint is never taken for shadow.
         let paint = max(dot(pbr_input.material.base_color.rgb, weights), 1e-3);
-        let illum = dot(out.color.rgb, weights) / paint;
+        var illum = dot(out.color.rgb, weights) / paint;
+        if (grade.light.x > 0.0) {
+            // The light in steps: each pixel takes the step below or the
+            // step above, by its place in the dither, near where they meet.
+            let e = log2(max(illum, 1e-4)) * grade.light.x;
+            let f = fract(e);
+            let half_w = max(grade.light.y * 0.5, 1e-3);
+            let up = smoothstep(0.5 - half_w, 0.5 + half_w, f);
+            let level = floor(e) + step(bayer4(in.position.xy), up);
+            let stepped = exp2(level / grade.light.x);
+            out.color = vec4<f32>(out.color.rgb * (stepped / max(illum, 1e-4)), out.color.a);
+            illum = stepped;
+        }
         let k = smoothstep(grade.surface.y, grade.surface.z, illum);
         let shade = mix(vec3<f32>(1.0), grade.shade.rgb, grade.shade.w);
         let key = mix(vec3<f32>(1.0), grade.key.rgb, grade.key.w);
@@ -217,12 +302,42 @@ fn fragment(
     }
 
     let d = distance(in.world_position.xyz, view.world_position.xyz);
+    // The frame nearest the eye stays dark: walls, members and the ceiling,
+    // never the floor you are about to step on.
+    if (grade.tint.w < 1.0 || grade.light.w > 0.0) {
+        let upward = smoothstep(0.3, 0.7, in.world_normal.y);
+        let framing = (1.0 - upward) * (1.0 - smoothstep(grade.reach.x, grade.reach.y, d));
+        let frame_luma = dot(out.color.rgb, weights);
+        // How much of its light it keeps: `tint.w` of it, and however
+        // much falls on it (the hand torch, a hand's breadth away) never
+        // more than would show a mid-grey stone at `light.w`: it nears
+        // that as the light grows. The limit is on the light, not on the
+        // picture, so every joint and chip of the stone keeps its value
+        // against the next.
+        var keep = grade.tint.w;
+        if (grade.light.w > 0.0) {
+            let most = grade.light.w / OWN_MID;
+            let kept = max(frame_luma / max(albedo_luma, 0.02) * grade.tint.w, 1e-5);
+            keep = keep * most * (1.0 - exp(-kept / most)) / kept;
+        }
+        // What it keeps turns to the shade's hue (`light.z`): a frame in
+        // the place's own dark, not the hand torch's brown.
+        let cold = mix(out.color.rgb, vec3<f32>(frame_luma) * grade.shade.rgb, grade.light.z * framing);
+        out.color = vec4<f32>(cold * pow(keep, framing), out.color.a);
+    }
     let t = smoothstep(grade.params.x, grade.params.y, d);
     let luma = dot(out.color.rgb, weights);
     // Bright pixels resist the distance grade.
     let td = t * (1.0 - grade.surface.w * smoothstep(0.25, 0.9, luma));
     let drained = mix(out.color.rgb, vec3<f32>(luma) * grade.tint.rgb, td * grade.params.z);
     out.color = vec4<f32>(drained * mix(1.0, grade.params.w, td), out.color.a);
+    // The darks fall to black (`ink.x`): a surface keeps l / (l + x) of its
+    // light l, so a joint in the cold fill goes to ink while the faces
+    // either side of it keep theirs, and what is lit keeps nearly all.
+    if (grade.ink.x > 0.0) {
+        let l = max(dot(out.color.rgb, weights), 0.0);
+        out.color = vec4<f32>(out.color.rgb * (l / (l + grade.ink.x)), out.color.a);
+    }
     out.color = vec4<f32>(out.color.rgb + vec3<f32>(0.7, 0.85, 1.0) * 1.6 * dream_glow, out.color.a);
     // The shockwave catches the light a little as it passes: on a creature,
     // on its paint more than on its outlines.

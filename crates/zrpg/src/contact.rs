@@ -79,12 +79,32 @@ impl ContactShadow {
     }
 }
 
+/// A pool of pale light on the ground under this entity, as something
+/// that glows throws on the floor (a wraith in the haunted halls): the
+/// pool's bands, added in `color` (linear, its strength in it) rather than
+/// laid in black, and `GLOW_WIDE` times as wide as `radius`. It lies on
+/// the ground however high its owner hovers.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct GlowPool {
+    pub radius: f32,
+    pub color: LinearRgba,
+}
+
+/// A glow's pool is this much wider than its shade's would be.
+const GLOW_WIDE: f32 = 1.6;
+/// A glow's place among blended things: just before the pools, so its
+/// owner's shade lies over it (dark at the heart, the pale light showing
+/// round the shade's rim). The two are as near the eye as each other, so
+/// without it they would be drawn in whichever order they happened to be
+/// made.
+const GLOWS_FIRST: f32 = POOLS_FIRST - 0.01;
+
 pub struct ContactPlugin;
 
 impl Plugin for ContactPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, load)
-            .add_systems(Update, follow.in_set(Frame::Present));
+            .add_systems(Update, (follow, follow_glows).in_set(Frame::Present));
     }
 }
 
@@ -93,6 +113,14 @@ struct ContactAssets {
     mesh: Handle<Mesh>,
     /// From the faintest step to the full pool.
     materials: [Handle<StandardMaterial>; STEPS],
+    /// The pool's picture in white, for glows.
+    glow_image: Handle<Image>,
+}
+
+/// A glow's pool, and whose it is.
+#[derive(Component)]
+struct GlowOf {
+    owner: Entity,
 }
 
 /// A pool, and whose it is.
@@ -111,13 +139,18 @@ fn band(d: f32) -> f32 {
 
 /// The pool's picture: black, its alpha the shade.
 fn pool_image() -> Image {
+    banded_image(0)
+}
+
+/// The pool's bands in the alpha of a picture of one grey (`level`).
+fn banded_image(level: u8) -> Image {
     let n = POOL_PX;
     let mut data = Vec::with_capacity((n * n * 4) as usize);
     for y in 0..n {
         for x in 0..n {
             let d = Vec2::new(x as f32 + 0.5, y as f32 + 0.5).distance(Vec2::splat(n as f32 / 2.0))
                 / (n as f32 / 2.0);
-            data.extend_from_slice(&[0, 0, 0, (band(d) * 255.0).round() as u8]);
+            data.extend_from_slice(&[level, level, level, (band(d) * 255.0).round() as u8]);
         }
     }
     Image::new(
@@ -155,7 +188,77 @@ fn load(
     commands.insert_resource(ContactAssets {
         mesh: meshes.add(Plane3d::default().mesh().size(1.0, 1.0)),
         materials,
+        glow_image: images.add(banded_image(255)),
     });
+}
+
+/// Keep a glow's pool under everything that throws one, and take away the
+/// pools of things that have gone. Additive and outside the fog, as a
+/// halo is; drawn just before the pools ([`GLOWS_FIRST`]), and so before
+/// the mist.
+#[allow(clippy::too_many_arguments)]
+fn follow_glows(
+    mut commands: Commands,
+    assets: Res<ContactAssets>,
+    ground: Res<GroundHeights>,
+    eyes: Query<&GlobalTransform, With<crate::view::PlayerCamera>>,
+    owners: Query<(Entity, &GlowPool, &GlobalTransform)>,
+    mut pools: Query<(Entity, &GlowOf, &mut Transform, &mut Visibility)>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut pool_of: Local<HashMap<Entity, Entity>>,
+) {
+    let eye = eyes
+        .iter()
+        .next()
+        .map_or(Vec3::new(0.0, 0.0, 1.0e4), |t| t.translation());
+    for (entity, pool, mut transform, mut visibility) in &mut pools {
+        let Ok((_, glow, at)) = owners.get(pool.owner) else {
+            pool_of.remove(&pool.owner);
+            commands.entity(entity).despawn();
+            continue;
+        };
+        let at = at.translation();
+        *transform = glow_under(glow, at, ground.at(at), eye);
+        visibility.set_if_neq(Visibility::Inherited);
+    }
+    for (owner, glow, at) in &owners {
+        if pool_of.contains_key(&owner) {
+            continue;
+        }
+        let at = at.translation();
+        let material = materials.add(StandardMaterial {
+            base_color: Color::LinearRgba(glow.color.with_alpha(1.0)),
+            base_color_texture: Some(assets.glow_image.clone()),
+            alpha_mode: AlphaMode::Add,
+            unlit: true,
+            fog_enabled: false,
+            depth_bias: GLOWS_FIRST,
+            ..default()
+        });
+        let pool = commands
+            .spawn((
+                GlowOf { owner },
+                Mesh3d(assets.mesh.clone()),
+                MeshMaterial3d(material),
+                glow_under(glow, at, ground.at(at), eye),
+                Visibility::Hidden,
+                NotShadowCaster,
+            ))
+            .id();
+        pool_of.insert(owner, pool);
+    }
+}
+
+/// Where a glow's pool lies, for a thing at `at` over ground at `ground`,
+/// seen from `eye`: on the ground under it, its long side across the line
+/// of sight, as a shade's is, and wider.
+fn glow_under(glow: &GlowPool, at: Vec3, ground: f32, eye: Vec3) -> Transform {
+    let shade = ContactShadow {
+        radius: glow.radius * GLOW_WIDE,
+        strength: 1.0,
+    };
+    let (place, _) = pool_under(&shade, at.with_y(ground), ground, eye);
+    place.with_translation(place.translation + Vec3::Y * LIFT * 0.5)
 }
 
 /// Which of the shared materials shows a pool of `strength` (`None`: too
@@ -306,6 +409,27 @@ mod tests {
         let (place, _) = pool_under(&shadow, at, 0.4, at + Vec3::Y);
         assert!((place.translation.y - (0.4 + LIFT)).abs() < 1e-6);
         assert_eq!(place.rotation, Quat::IDENTITY);
+    }
+
+    #[test]
+    fn a_glow_lies_on_the_ground_under_its_owner_and_wider() {
+        // However high its owner hovers, its glow is on the ground under
+        // it, wider than the shade it would throw, its bands white.
+        let glow = GlowPool {
+            radius: 0.3,
+            color: LinearRgba::rgb(0.1, 0.12, 0.2),
+        };
+        let eye = Vec3::new(4.5, 0.5, 10.5);
+        let place = glow_under(&glow, Vec3::new(4.5, 0.25, 7.5), 0.0, eye);
+        // Just over the shade it would throw, clear of the floor (it is
+        // drawn before the shade, `GLOWS_FIRST`, which lies over its heart).
+        assert!(place.translation.y > LIFT && place.translation.y < LIFT * 2.0);
+        assert!((place.translation.xz() - Vec2::new(4.5, 7.5)).length() < 1e-6);
+        let (shade, _) = pool_under(&ContactShadow::new(0.3), Vec3::new(4.5, 0.0, 7.5), 0.0, eye);
+        assert!(place.scale.x > shade.scale.x);
+        let image = banded_image(255);
+        let data = image.data.as_ref().unwrap();
+        assert!(data.chunks_exact(4).all(|p| p[..3] == [255, 255, 255]));
     }
 
     #[test]

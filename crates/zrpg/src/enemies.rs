@@ -57,7 +57,7 @@ use bevy::prelude::*;
 use zrpg_core::{Enemy, EnemyId, EnemyKind, EnemyState, Event, Floor, Place, Theme};
 
 use crate::atmosphere::{GradedMaterial, Look};
-use crate::contact::ContactShadow;
+use crate::contact::{ContactShadow, GlowPool};
 use crate::level::{GroundHeights, WALL_HEIGHT, cell_center};
 use crate::view::PlayerCamera;
 use crate::weapon_view::Shown;
@@ -154,6 +154,9 @@ pub const HEAD_MARGIN: f32 = 0.015;
 /// The pool of shade under a creature (`contact.rs`) reaches this far from
 /// under its feet, as a share of its height.
 const SHADOW_REACH: f32 = 0.45;
+/// The pale cold light a hovering creature throws on the haunted halls'
+/// floor (`contact::GlowPool`), at its heart (linear, added).
+const HOVER_GLOW: LinearRgba = LinearRgba::rgb(0.07, 0.085, 0.13);
 
 /// One action on a sheet: a row of six frames.
 pub struct Clip {
@@ -755,6 +758,15 @@ fn sync_roster(
         ));
         if grounded {
             sprite.insert(ContactShadow::new(height * SHADOW_REACH));
+            // In the haunted halls what hovers glows: its pale light lies
+            // on the flags under it, so it is in the place, not on it.
+            let haunted = run.floor.stage.is_some_and(|s| s.theme == Theme::Haunted);
+            if haunted && art.sheet.is_some_and(Sheet::hovers) {
+                sprite.insert(GlowPool {
+                    radius: height * SHADOW_REACH,
+                    color: HOVER_GLOW,
+                });
+            }
         }
     }
     // Keep only this floor's sheets decoded: each is a few megabytes of
@@ -1352,37 +1364,57 @@ mod tests {
     }
 
     #[test]
-    fn every_kind_stands_clear_of_a_lantern_in_its_cell() {
+    fn every_kind_stands_clear_of_a_lantern_or_a_candle_ring_in_its_cell() {
         use crate::rig::{self, Kind};
         use zrpg_core::dungeon::GenParams;
         // A lantern hangs over the middle of its cell, where a creature
         // stands, and a creature's picture turns to face you: its paint as
         // near its middle as the cage's corners are could meet the cage.
-        let reach = rig::at::LANTERN_WIDTH * 0.5 * std::f32::consts::SQRT_2;
-        let foot = rig::at::LANTERN_BOTTOM;
+        // A candle ring hangs there too, wider: its iron's outer edge, and
+        // the drip pans on its corners, are as far from the middle as its
+        // paint could reach under it; its band's underside is its foot.
+        let lantern = (
+            rig::at::LANTERN_WIDTH * 0.5 * std::f32::consts::SQRT_2,
+            rig::at::LANTERN_BOTTOM,
+            rig::at::LANTERN_LIGHT,
+        );
+        let ring = (
+            rig::at::RING_WIDTH * 0.5 + rig::at::RING_CANDLE_WIDTH,
+            rig::at::RING_BOTTOM,
+            rig::at::RING_LIGHT,
+        );
         let params = GenParams::default();
-        let (mut lanterns, mut themes) = (0, Vec::new());
+        let (mut lanterns, mut rings, mut themes) = (0, 0, Vec::new());
         for run in 0..24 {
             for depth in [3, 8, 13, 18, 23, 28] {
                 let floor = Floor::for_depth(run, depth, &params);
                 let theme = floor.stage.expect("a generated floor has a stage").theme;
                 let rig = rig::plan(&floor, rig::floor_seed(run, depth), theme);
                 let headroom = Headroom::of(&floor);
-                for f in rig.iter().filter(|f| f.kind == Kind::CeilingLantern) {
-                    lanterns += 1;
-                    if !themes.contains(&theme) {
-                        themes.push(theme);
-                    }
-                    // The cage is over the cell's middle, all of it at or
+                for f in rig
+                    .iter()
+                    .filter(|f| matches!(f.kind, Kind::CeilingLantern | Kind::CandleRing))
+                {
+                    let (reach, foot, light) = if f.kind == Kind::CandleRing {
+                        rings += 1;
+                        ring
+                    } else {
+                        lanterns += 1;
+                        if !themes.contains(&theme) {
+                            themes.push(theme);
+                        }
+                        lantern
+                    };
+                    // It hangs over the cell's middle, all of it at or
                     // above its foot; its light is where it always was.
                     let middle = cell_center(f.cell);
                     assert_eq!(f.anchor().with_y(0.0), middle);
                     assert!(f.anchor().y > foot);
-                    assert_eq!(f.light_at(), middle + Vec3::Y * rig::at::LANTERN_LIGHT);
+                    assert_eq!(f.light_at(), middle + Vec3::Y * light);
                     for kind in EnemyKind::ALL {
                         let o = outline(kind);
                         let st = Stance::of(&o, hovers(kind), &headroom);
-                        let what = format!("{kind:?} under a lantern of {theme:?}: {st:?}");
+                        let what = format!("{kind:?} under a {:?} of {theme:?}: {st:?}", f.kind);
                         // Standing, walking and at full wind-up (the zombie
                         // reared up and tilted), at the top of its bob: no
                         // paint within the cage's reach comes nearer its
@@ -1408,10 +1440,150 @@ mod tests {
                 }
             }
         }
-        // The catacombs and the fallen keep hang lanterns.
+        // The catacombs and the fallen keep hang lanterns; the crypt hangs
+        // its rings of candles.
         assert!(
             lanterns > 20 && themes.len() >= 2,
             "{lanterns} in {themes:?}"
+        );
+        assert!(rings > 10, "only {rings} candle rings");
+    }
+
+    #[test]
+    fn every_kind_walks_clear_of_what_hangs() {
+        use crate::{props, rig};
+        use zrpg_core::dungeon::GenParams;
+        use zrpg_core::{Facing, GridPos};
+        // A stage's props hang from the ceiling by its walls and between a
+        // room's lanes (`props::SIDE_HANG_MOST`). A creature stands at a
+        // cell's middle and walks the line to the middle of the next: its
+        // body and head are within the lane's half width of that line,
+        // which is what the ribs keep clear for it and what it is fitted
+        // under. Its picture turns to face you, so its paint that near its
+        // middle could meet a hanging piece wherever the piece comes that
+        // near. None does: standing, on its way, at the top of its bob and
+        // as it dies. (What it holds out past the lane's edge, an arm or a
+        // blade, may pass behind or before a hanging piece, as it passes a
+        // rib's haunch or a beam's pendant: `depth.rs`.)
+        let params = GenParams::default();
+        let mid = |p: GridPos| Vec2::new(p.x as f32 + 0.5, p.y as f32 + 0.5);
+        let way = |d: Facing| {
+            let (dx, dy) = d.delta();
+            Vec2::new(dx as f32, dy as f32)
+        };
+        let to_segment = |p: Vec2, a: Vec2, b: Vec2| {
+            let ab = b - a;
+            let t = ((p - a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+            (a + ab * t).distance(p)
+        };
+        let lane = depth::LANE_HALF;
+        let (mut hanging, mut themes, mut nearest) = (0, Vec::new(), f32::MAX);
+        for run in 0..48 {
+            for number in [3, 8, 13, 18, 23, 28] {
+                let floor = Floor::for_depth(run, number, &params);
+                let theme = floor.stage.expect("a generated floor has a stage").theme;
+                let plan = props::plan_floor(&floor, rig::floor_seed(run, number))
+                    .expect("a stage floor's props");
+                let headroom = Headroom::of(&floor);
+                // Where each kind's paint can be within the lane's half
+                // width of its middle (how far out, how high): at the top of
+                // its bob, winding up, and drifting up as it dies.
+                let paint: Vec<(EnemyKind, Vec<Vec2>)> = EnemyKind::ALL
+                    .into_iter()
+                    .map(|kind| {
+                        let o = outline(kind);
+                        let st = Stance::of(&o, hovers(kind), &headroom);
+                        let bob = 2.0 * st.hover;
+                        let mut tops: Vec<Vec2> = reaches(&o, st.scale, o.stretch)
+                            .into_iter()
+                            .map(|q| q + Vec2::Y * bob)
+                            .collect();
+                        for k in 0..=10 {
+                            let ease = k as f32 / 10.0;
+                            let (rise, stretch) = st.drift(&o, &headroom, ease, bob);
+                            let thin = 1.0 - 0.5 * DISSOLVE_STRETCH * ease;
+                            let still = Outline { roll: 0.0, ..o };
+                            let drawn = reaches(&still, st.scale, Vec2::new(thin, stretch));
+                            tops.extend(drawn.into_iter().map(|q| q + Vec2::Y * (bob + rise)));
+                        }
+                        tops.retain(|q| q.x <= lane);
+                        (kind, tops)
+                    })
+                    .collect();
+                for p in plan.pieces.iter().filter(|p| p.hangs()) {
+                    hanging += 1;
+                    if !themes.contains(&theme) {
+                        themes.push(theme);
+                    }
+                    let (at, width, bottom) = (p.at(), p.size.x, WALL_HEIGHT - p.size.y);
+                    // Its card at every yaw it may take.
+                    let swing = p.swing().min(PI);
+                    let steps = (swing / 5f32.to_radians()).ceil() as i32;
+                    let cards: Vec<(Vec2, Vec2)> = (-steps..=steps)
+                        .map(|k| {
+                            let yaw =
+                                p.order.home + (k as f32 * 5f32.to_radians()).clamp(-swing, swing);
+                            let half = Vec2::new(yaw.cos(), -yaw.sin()) * width * 0.5;
+                            (at - half, at + half)
+                        })
+                        .collect();
+                    let home = GridPos::new(at.x.floor() as i32, at.y.floor() as i32);
+                    for dy in -2..=2 {
+                        for dx in -2..=2 {
+                            let cell = GridPos::new(home.x + dx, home.y + dy);
+                            if !floor.map.is_walkable(cell) {
+                                continue;
+                            }
+                            // Standing in it, and every twentieth of the
+                            // way to the middle of each cell it steps to.
+                            let mut spots = vec![mid(cell)];
+                            for d in Facing::ALL
+                                .into_iter()
+                                .filter(|&d| floor.map.can_step(cell, d))
+                            {
+                                spots
+                                    .extend((1..=10).map(|k| mid(cell) + way(d) * 0.05 * k as f32));
+                            }
+                            for spot in spots {
+                                for &(a, b) in &cards {
+                                    let lo = to_segment(spot, a, b);
+                                    nearest = nearest.min(lo);
+                                    if lo > lane {
+                                        continue;
+                                    }
+                                    let hi = spot.distance(a).max(spot.distance(b));
+                                    let under = |q: &&Vec2| (lo - 1e-5..=hi + 1e-5).contains(&q.x);
+                                    for (kind, tops) in &paint {
+                                        for q in tops.iter().filter(under) {
+                                            assert!(
+                                                q.y <= bottom - HEAD_MARGIN + 1e-4,
+                                                "{kind:?} at {spot} (run {run}, floor {number}): \
+                                                 paint at {q} from its middle, {lo}..{hi} from {} \
+                                                 hung to {bottom} at {at}",
+                                                p.order.name
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        println!(
+            "{hanging} hanging pieces in {themes:?}; the nearest a creature's middle comes to one: \
+             {nearest:.3}"
+        );
+        // Every stage but the crypt, which hangs nothing (`props.rs`), still
+        // hangs its dark shapes, so this never passes by hanging nothing.
+        let hangs = |t: Theme| t != Theme::Crypt;
+        assert!(
+            Theme::ALL
+                .into_iter()
+                .all(|t| themes.contains(&t) == hangs(t))
+                && hanging >= 200,
+            "{hanging} in {themes:?}"
         );
     }
 

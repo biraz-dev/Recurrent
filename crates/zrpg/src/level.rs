@@ -39,6 +39,8 @@ use crate::atmosphere::{GradedMaterial, Look};
 use crate::depth::{self, Bays, PanelForm, Shade, Surface};
 use crate::dreamscape::{self, DreamAssets};
 use crate::lighting::{self, TorchAssets};
+use crate::prop_view::Orders;
+use crate::props::{self, Taken};
 use crate::rig::{self, Fixture, Kind, Mount, at};
 use crate::ruins::{self, RuinsAssets};
 use crate::stage_kits::{self, KITS, StageKit};
@@ -83,12 +85,27 @@ const DOORWAY_SPRING: f32 = 30.0 / 64.0;
 const STAIRS_LIGHT: [f32; 3] = [1.0, 0.9, 0.45];
 const TUNNEL_LIGHT: f32 = 0.6;
 const TUNNEL_END_LIGHT: f32 = 0.03;
+/// Where the stairs hold a lamp (`Dressing::stairs_lamp`): its flame stands
+/// this far short of the tunnel's end, on the last step, and its light on
+/// the stone right round it is this (linear, added).
+const STAIRS_LAMP_IN: f32 = 0.1;
+const STAIRS_LAMP_GLOW: [f32; 3] = [0.22, 0.08, 0.016];
+/// ...and its light baked into the stone round it (`add_stairs`): from its
+/// flame's heart, this far over its foot, out to this far; the stone's own
+/// shade there lifted to this much at the flame, and the light this strong.
+const STAIRS_LAMP_UP: f32 = 0.08;
+const STAIRS_LAMP_REACH: f32 = 0.65;
+const STAIRS_LAMP_PAINT: f32 = 0.55;
+const STAIRS_LAMP_HEAT: f32 = 6.0;
 const TREAD_SHADOW: f32 = 0.6;
 const NOSING: f32 = 0.035;
 const NOSING_LIGHT: f32 = 2.0;
 
 /// Wall variants, in the order of `env::WALLS`: plain, mossy, cracked, carved.
 const WALL_KINDS: usize = 4;
+/// The share of the haunted halls' walls that are their second wall (the
+/// mossy wall's slot: no stage grows moss).
+const HAUNTED_SECOND_WALL: f32 = 0.42;
 /// Chance of each wall variant except plain (cumulative order: carved,
 /// cracked, mossy).
 const CARVED: f32 = 0.04;
@@ -104,8 +121,18 @@ const VINES_BOTTOM: f32 = 0.35;
 pub(crate) const DECAL_OFFSET: f32 = 0.004;
 const FERN: f32 = 0.2;
 const FERN_SIZE: f32 = 0.42;
-/// A panel set into the floor: this wide, centred in its cell.
+/// A panel set into the floor: this wide, centred in its cell. A rug lies
+/// turned up to this much either way and up to this far off the middle
+/// each way (`Dressing::rugs`): its corners keep inside its cell.
 const INSET: f32 = 0.6;
+const RUG_TURN: f32 = 0.12;
+const RUG_SHIFT: f32 = 0.05;
+/// A rug's shade is this much wider than the rug, and this dark round its
+/// edge, falling off in steps (`rug_shade_image`).
+const RUG_SHADE_WIDE: f32 = 1.22;
+/// No two rugs lie within this many cells of each other (manhattan).
+const RUG_APART: i32 = 3;
+const RUG_SHADE: f32 = 0.62;
 /// Wall torches: candidates per wall face, how many per floor at most, and
 /// how far apart (in cells) they must be. A stage floor's light rig takes
 /// the candidates as its fill, with its own count and spacing.
@@ -125,10 +152,33 @@ pub struct Dressing {
     torch: f32,
     /// Panels set into the floor of open cells.
     inset: f32,
+    /// What of its panel picture a panel set into the floor shows: all of
+    /// it, `INSET` wide; or, where the picture is a cell of wall with a slab
+    /// set into it (the crypt's: `LEDGER`), the slab alone, joints and all
+    /// (first and last column and row, in texels), as large as in the wall.
+    inset_part: Option<[u32; 4]>,
     /// Carved panels only on a whole stretch of wall (both trim ends flush),
     /// never where a torch might hang, and without vines over them.
     panels_mid_wall: bool,
+    /// Windows are lancets of leaded glass (the haunted halls'), drawn by
+    /// their own picture, not a plain slit crossed by mullions.
+    lancets: bool,
+    /// A lamp burns at the foot of the stairs, on their last step, and
+    /// lights the end of the tunnel they go down in (the haunted halls'):
+    /// the way down is a warm light at the end of its hall, never a black
+    /// hole.
+    stairs_lamp: bool,
+    /// What lies in the floor is a rug (the haunted halls' damask), laid a
+    /// little askew, not a panel set square into the floor.
+    rugs: bool,
 }
+
+/// The crypt's grave slab: where its panel picture (`detail.png`, a cell of
+/// the wall with a ledger stone set into its middle three courses, drawn by
+/// tools/make_crypt_stage.py, whose `LEDGER` this is) has the slab, joints
+/// and all, in texels from its upper left: first and last column and row.
+/// Set into the floor, a slab is just this.
+const LEDGER: [u32; 4] = [31, 25, 96, 101];
 
 impl Dressing {
     /// The original dungeon's mix.
@@ -141,7 +191,11 @@ impl Dressing {
         fern: FERN,
         torch: TORCH,
         inset: 0.0,
+        inset_part: None,
         panels_mid_wall: false,
+        lancets: false,
+        stairs_lamp: false,
+        rugs: false,
     };
 
     /// A stage's mix, for its painted kit: carved stands for the kit's
@@ -157,11 +211,21 @@ impl Dressing {
             fern,
             torch,
             inset,
+            inset_part: None,
             panels_mid_wall: true,
+            lancets: false,
+            stairs_lamp: false,
+            rugs: false,
         };
         match theme {
-            // Damp burial vaults: frieze panels, ferns and vines.
-            Theme::Crypt => kit(0.2, 0.1, 0.2, 0.3, 0.18, 0.1),
+            // Burial vaults of dressed limestone: a ledger stone set into a
+            // wall here and there, and into the floor; nothing grows down
+            // here (ivy by candlelight was a yellow-green streak on the
+            // pale stone, a stain, not life).
+            Theme::Crypt => Dressing {
+                inset_part: Some(LEDGER),
+                ..kit(0.1, 0.0, 0.12, 0.0, 0.0, 0.1)
+            },
             // Tunnels of dull rock, panels carved in it on the walls but
             // none in the floors (pale under a lantern, one read as a
             // wooden hatch). Nothing grows: the glowing fungus is the one
@@ -172,8 +236,20 @@ impl Dressing {
             Theme::Tombs => kit(0.3, 0.08, 0.15, 0.03, 0.02, 0.16),
             // Hot, cracked depths: bare, many fires.
             Theme::EmberDeep => kit(0.12, 0.15, 0.0, 0.0, 0.0, 0.18),
-            // Cold gothic halls, not a jungle.
-            Theme::Haunted => kit(0.25, 0.1, 0.25, 0.15, 0.08, 0.06),
+            // Cold gothic halls, swept and still: crimson damask hung on
+            // the walls and laid as rugs, a blind arcade here and there,
+            // lancet windows, and nothing green (red cloth is the one
+            // colour). Nearly half their plain walls are the second wall
+            // (in the mossy wall's slot, `HAUNTED_WALL2`): the same
+            // courses with other stones, so a hall does not repeat cell
+            // after cell.
+            Theme::Haunted => Dressing {
+                lancets: true,
+                stairs_lamp: true,
+                rugs: true,
+                mossy_wall: HAUNTED_SECOND_WALL,
+                ..kit(0.3, 0.12, 0.3, 0.0, 0.0, 0.06)
+            },
             // A buried fortress: iron-banded oak, torches on the walls.
             Theme::FallenKeep => kit(0.2, 0.15, 0.15, 0.1, 0.04, 0.15),
         }
@@ -196,8 +272,11 @@ struct Gains {
     ground: f32,
     /// Structure shown as a wall face.
     structure: f32,
-    /// Detail panels, on walls and set into floors.
+    /// Detail panels carved into walls...
     detail: f32,
+    /// ...and set into floors: as light as the floor round them, which is
+    /// darker than a wall.
+    inset: f32,
     trim: f32,
     ceiling: f32,
     stairs: f32,
@@ -217,27 +296,75 @@ struct SkinStyle {
     ground_glow: f32,
     /// The tint of vines and ferns.
     foliage: Color,
+    /// Which of its paintings are drawn texel by texel ([`Drawn`]).
+    drawn: Drawn,
+}
+
+/// Which of a stage's paintings are drawn texel by texel for it, so their
+/// mips keep their joints a few cells off (`textures::with_drawn_mipmaps`):
+/// flags and courses, not a blur, where a painter would still draw them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Drawn {
+    /// None: a kit's paintings.
+    Nothing,
+    /// Its tiling ones (its walls, its ground and a ceiling of its own):
+    /// the haunted halls'.
+    Tiling,
+    /// All of them, its panels and dressed stone too: the crypt's.
+    All,
+}
+
+/// How much a stage brightens its kit's wall paint: what stands against
+/// its walls (`prop_view.rs`) starts from the same.
+pub(crate) fn wall_gain(theme: Theme) -> f32 {
+    STYLES[theme as usize].gain.wall
+}
+
+/// How much a stage brightens its kit's ground paint: what lies on its
+/// floor (`prop_view.rs`) is brightened the same.
+pub(crate) fn ground_gain(theme: Theme) -> f32 {
+    STYLES[theme as usize].gain.ground
+}
+
+/// How much of its painted colour a stage's walls keep: what stands
+/// against them (`prop_view.rs`) keeps the same, so it moves with the stone.
+pub(crate) fn wall_saturation(theme: Theme) -> f32 {
+    STYLES[theme as usize].saturation[Role::Wall as usize]
 }
 
 /// The stages' styles, in `Theme::ALL` order.
 const STYLES: [SkinStyle; 6] = [
-    // Crypt: grey-lavender limestone, lavender slate, a leaf frieze.
+    // Crypt: lavender-grey ashlar, flagstones and a vault painted for it
+    // (its ceiling is its own, `StageKit::ceiling`); the steps are the
+    // floor's flags; the trims, ribs and pilasters are dressed stone
+    // drawn for it, kept a shade under the walls: the members are dark
+    // bands the lit walls are seen between, and the nearest of them a
+    // dark frame.
     SkinStyle {
         ceiling: Role::Wall,
-        stairs: Role::Structure,
+        stairs: Role::Ground,
         gain: Gains {
-            wall: 0.96,
-            ground: 0.88,
-            structure: 0.78,
-            detail: 0.78,
-            trim: 0.84,
-            ceiling: 0.64,
-            stairs: 0.81,
+            wall: 1.15,
+            ground: 1.05,
+            structure: 0.8,
+            // Its grave slab is a cell of the wall with the slab set into
+            // it: the wall's own stone at the wall's own gain, the slab
+            // 1.05 times the stone round it as painted (it has fewer
+            // joints, so a few cells off, where its mips keep the joints'
+            // dark, it is up to 1.15 times). Set into the floor, the slab
+            // alone, a little under the flags round it as painted (seen
+            // across a floor, it is up to 1.1 times them).
+            detail: 1.15,
+            inset: 0.75,
+            trim: 0.7,
+            ceiling: 2.0,
+            stairs: 1.05,
         },
         roughness: [0.88, 0.78, 0.85, 0.85],
         saturation: [1.0; 4],
         ground_glow: 0.0,
         foliage: Color::WHITE,
+        drawn: Drawn::All,
     },
     // Catacombs: rock and tiles with ivory inlay, worn to a dull grey so
     // the torch carries rock and bone alike, and the fungus is the one
@@ -254,6 +381,7 @@ const STYLES: [SkinStyle; 6] = [
             ground: 1.06,
             structure: 0.9,
             detail: 1.39,
+            inset: 1.39,
             trim: 1.46,
             ceiling: 0.99,
             stairs: 1.31,
@@ -262,6 +390,7 @@ const STYLES: [SkinStyle; 6] = [
         saturation: [0.2, 0.25, 0.2, 0.2],
         ground_glow: 0.0,
         foliage: Color::srgb(0.81, 0.79, 0.63),
+        drawn: Drawn::Nothing,
     },
     // Tombs: ochre glyph ashlar, terracotta flags, gilded panels.
     SkinStyle {
@@ -272,6 +401,7 @@ const STYLES: [SkinStyle; 6] = [
             ground: 0.62,
             structure: 0.95,
             detail: 0.76,
+            inset: 0.76,
             trim: 1.03,
             ceiling: 0.6,
             stairs: 0.98,
@@ -280,6 +410,7 @@ const STYLES: [SkinStyle; 6] = [
         saturation: [0.75, 0.75, 0.85, 1.0],
         ground_glow: 0.0,
         foliage: Color::srgb(0.95, 0.9, 0.7),
+        drawn: Drawn::Nothing,
     },
     // EmberDeep: basalt over glowing lava paving, a pumice ceiling,
     // rust-crust stairs that never glow.
@@ -291,6 +422,7 @@ const STYLES: [SkinStyle; 6] = [
             ground: 1.57,
             structure: 1.47,
             detail: 1.38,
+            inset: 1.38,
             trim: 1.45,
             ceiling: 1.05,
             stairs: 1.58,
@@ -299,26 +431,36 @@ const STYLES: [SkinStyle; 6] = [
         saturation: [1.0; 4],
         ground_glow: 0.5,
         foliage: Color::WHITE,
+        drawn: Drawn::Nothing,
     },
-    // Haunted: silver-blue ashlar, grid tiles polished enough that the
-    // moonlight pools streak across them, gothic tracery, crimson damask
-    // panels.
+    // Haunted: silver-blue ashlar, marble slabs worn smooth enough that
+    // the moonlight pools catch on them, a blind arcade of lancets, crimson
+    // damask, and overhead a ribbed vault of the same stone, darker (its
+    // ceiling is its own, `StageKit::ceiling`); all drawn for it
+    // (tools/make_haunted_stage.py). The steps are the floor's slabs; the
+    // trims the arcade's moulded band, a shade under the walls, so the
+    // nearest of them frame the view.
     SkinStyle {
         ceiling: Role::Wall,
-        stairs: Role::Structure,
+        stairs: Role::Ground,
         gain: Gains {
-            wall: 0.92,
-            ground: 0.66,
-            structure: 0.97,
+            wall: 1.25,
+            ground: 0.95,
+            structure: 1.15,
             detail: 1.5,
-            trim: 1.05,
-            ceiling: 0.62,
-            stairs: 1.01,
+            // What lies in the floor is a rug (`Dressing::rugs`), lit as the
+            // floor it lies on: no brighter than the flags round it,
+            // however red.
+            inset: 1.35,
+            trim: 0.85,
+            ceiling: 1.15,
+            stairs: 0.9,
         },
-        roughness: [0.85, 0.4, 0.8, 0.95],
+        roughness: [0.85, 0.7, 0.8, 0.95],
         saturation: [1.0; 4],
         ground_glow: 0.0,
         foliage: Color::srgb(0.72, 0.85, 0.82),
+        drawn: Drawn::Tiling,
     },
     // FallenKeep: slate ashlar, crazy-paved flags, an oak-and-iron ceiling,
     // gunmetal panels.
@@ -330,6 +472,7 @@ const STYLES: [SkinStyle; 6] = [
             ground: 1.33,
             structure: 2.0,
             detail: 1.93,
+            inset: 1.93,
             trim: 2.0,
             ceiling: 1.67,
             stairs: 2.0,
@@ -338,6 +481,7 @@ const STYLES: [SkinStyle; 6] = [
         saturation: [1.0; 4],
         ground_glow: 0.0,
         foliage: Color::srgb(0.85, 0.9, 0.85),
+        drawn: Drawn::Nothing,
     },
 ];
 const TORCH_SPACING: i32 = 4;
@@ -353,6 +497,12 @@ const SCONCE_CUP: f32 = 1.0 - 4.5 / 24.0;
 pub(crate) const SCONCE_RIM: f32 = 1.0 - 3.0 / 24.0;
 /// The sconce's side card is as wide as its cup and plate (6 of 16 pixels).
 const SCONCE_SIDE: f32 = 6.0 / 16.0;
+/// A candelabrum's picture: its front is this share of it, its profile
+/// the rest, which stands this far out from the wall (16 texels, at 128 a
+/// metre); its flames' light baked into it at its foot and its top.
+const CANDELABRUM_FRONT: f32 = 40.0 / 56.0;
+const CANDELABRUM_OUT: f32 = 0.125;
+const CANDELABRUM_LIT: [f32; 2] = [1.2, 5.0];
 
 /// Trim profiles, as (distance out from the wall, height) from the bottom up:
 /// a chamfered skirting block where wall meets floor...
@@ -491,6 +641,11 @@ enum TrimEnd {
 
 pub struct LevelPlugin;
 
+/// The system that rebuilds the level when the floor changes: what
+/// furnishes a level (`prop_view.rs`) runs after it.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Rebuild;
+
 impl Plugin for LevelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GroundHeights>()
@@ -500,7 +655,7 @@ impl Plugin for LevelPlugin {
             .add_systems(
                 Update,
                 (
-                    rebuild_level,
+                    rebuild_level.in_set(Rebuild),
                     (
                         ruins::animate_water,
                         ruins::follow_sky,
@@ -525,6 +680,9 @@ struct Skin {
     vines: Handle<GradedMaterial>,
     fern: Handle<GradedMaterial>,
     sconce: Handle<GradedMaterial>,
+    /// The haunted halls' wall candelabra (`Kind::Candelabrum`, and the
+    /// candles that burn with no light of their own); elsewhere the sconce.
+    candelabrum: Handle<GradedMaterial>,
     /// Light rig fixtures with surfaces of their own: lava vents set into
     /// the floor and moon grates in the ceiling. (The classic set has none;
     /// its slots hold a plain floor and ceiling.)
@@ -536,6 +694,14 @@ struct Skin {
     /// Elsewhere (`None`) they are the shared plain ones.
     glow: Option<Handle<GradedMaterial>>,
     window: Option<Handle<GradedMaterial>>,
+    /// The wax of a candle ledge's candles (the classic set has none; its
+    /// slot holds a plain floor).
+    wax: Handle<GradedMaterial>,
+    /// The wall's own stone where a candle stub burns in a recess
+    /// (`depth::Glow::Candle`): lit like the wall, and showing besides by
+    /// the candle's light, which its baked colours hold. (The classic set
+    /// has none; its slot holds a plain wall.)
+    candlelit: Handle<GradedMaterial>,
 }
 
 #[derive(Resource)]
@@ -550,10 +716,15 @@ struct LevelMaterials {
     stages: [Skin; 6],
     /// Window slits: night sky, unlit, cold and bright.
     window: Handle<StandardMaterial>,
+    /// The haunted halls' lancets: leaded glass with the moon behind it
+    /// (`Dressing::lancets`).
+    lancet: Handle<StandardMaterial>,
     /// What glows at the back of a stage's recesses (`depth.rs`): plain
     /// light in its mesh's colours, added over the stone behind it, and in
     /// the haze like the stone round it.
     glow: Handle<StandardMaterial>,
+    /// The shade a rug lies in (`LevelGeometry::rug_shadows`).
+    rug_shade: Handle<StandardMaterial>,
 }
 
 impl LevelMaterials {
@@ -608,8 +779,8 @@ impl GroundHeights {
 }
 
 /// Parent of all geometry for the current floor.
-#[derive(Component)]
-struct LevelRoot {
+#[derive(Component, Default)]
+pub(crate) struct LevelRoot {
     run_seed: u64,
     depth: u32,
 }
@@ -740,10 +911,21 @@ fn load_materials(
         classic_dream,
         stages,
         window: plain.add(lighting::window_material()),
+        lancet: plain.add(lighting::lancet_material(
+            images.add(textures::cutout_image(stage_kits::LANCET)),
+        )),
         glow: plain.add(StandardMaterial {
             base_color: Color::WHITE,
             unlit: true,
             alpha_mode: AlphaMode::Add,
+            ..default()
+        }),
+        rug_shade: plain.add(StandardMaterial {
+            base_color: Color::BLACK,
+            base_color_texture: Some(images.add(rug_shade_image())),
+            unlit: true,
+            fog_enabled: false,
+            alpha_mode: AlphaMode::Blend,
             ..default()
         }),
     });
@@ -764,6 +946,8 @@ fn classic_skin(
         // The classic dressing sets nothing into its floors or ceilings.
         inset: floors[0].clone(),
         vent: floors[0].clone(),
+        wax: floors[0].clone(),
+        candlelit: walls[0].clone(),
         grate: ceiling.clone(),
         ceiling,
         stairs: make(&i.stairs, false),
@@ -772,6 +956,7 @@ fn classic_skin(
         vines: make(&i.vines, true),
         fern: make(&i.fern, true),
         sconce: make(sconce, true),
+        candelabrum: make(sconce, true),
         walls,
         floors,
         glow: None,
@@ -799,9 +984,33 @@ const WINDOW_SET_IN: f32 = 0.75;
 /// brightest thing in a haunted hall. Its bars are stone, lit as stone.
 const GRATE_GLOW: f32 = 5.0;
 /// A tracery's gaps are its darkest, deepest-cut parts: below this linear
-/// luminance a pixel is all gap, above the next all bar.
-const GAP_DARK: f32 = 0.06;
-const GAP_LIGHT: f32 = 0.16;
+/// luminance a pixel is all gap, above the next all bar. The haunted halls'
+/// arcade paints only its lancets and its quatrefoil this dark
+/// (tools/make_haunted_stage.py, `GAP_TONE`); the shade of its mouldings
+/// stays above it.
+const GAP_DARK: f32 = 0.025;
+const GAP_LIGHT: f32 = 0.035;
+/// Where a place frames its members harder (the crypt's), they are drawn
+/// this far behind what they lie against (a material's `depth_bias`, in the
+/// depth buffer's own steps): where a capital or a springing meets its
+/// wall exactly, on the line they share, the wall shows, whichever of the
+/// two is drawn last.
+const MEMBERS_BEHIND: f32 = -1.0;
+/// How much the stone inside a recess shows by the light of the candle
+/// stub burning in it, against its baked colours (`depth::add_recess`).
+const CANDLELIT: f32 = 0.9;
+/// ...and how much of the place's own light it takes besides, against
+/// the wall round it: its baked colours are the candle's light, far
+/// lighter than a wall's shade, and would turn the place's light to a
+/// pale glare.
+const CANDLELIT_FILL: f32 = 0.2;
+
+/// Candle wax: its colour under the place's lights, and how it glows
+/// under its own flame (linear; scaled down the candle by its baked shade).
+const WAX: Color = Color::srgb(0.86, 0.8, 0.66);
+const WAX_GLOW: LinearRgba = LinearRgba::rgb(0.9, 0.52, 0.2);
+/// A kit's textures are painted at this many pixels a cell.
+const KIT_CELL_PX: f32 = 128.0;
 /// A damp patch of a stage's ground: smooth enough to mirror a light as a
 /// glint, and a little more of a mirror than dry stone.
 const WET_ROUGHNESS: f32 = 0.18;
@@ -843,6 +1052,37 @@ fn doorway_cut(mut image: Image) -> Image {
         }
     }
     image
+}
+
+/// The shade a rug lies in: black, as dark as `RUG_SHADE` under the rug
+/// and falling to nothing at the edge of a square `RUG_SHADE_WIDE` times
+/// the rug's width, in three steps (light is laid in steps here, and so
+/// is shade).
+fn rug_shade_image() -> Image {
+    let n = 32usize;
+    let rug = 1.0 / RUG_SHADE_WIDE;
+    let data = (0..n * n)
+        .flat_map(|i| {
+            let at = |k: usize| ((k as f32 + 0.5) / n as f32 * 2.0 - 1.0).abs();
+            let out = at(i % n).max(at(i / n));
+            // 0 at the rug's edge, 1 at the shade's.
+            let k = ((out - rug) / (1.0 - rug)).clamp(0.0, 1.0);
+            let step = (3.0 - (k * 3.0).floor()).min(3.0) / 3.0;
+            let a = if out < rug { 1.0 } else { step };
+            [0, 0, 0, (a * RUG_SHADE * 255.0).round() as u8]
+        })
+        .collect();
+    Image::new(
+        bevy::render::render_resource::Extent3d {
+            width: n as u32,
+            height: n as u32,
+            depth_or_array_layers: 1,
+        },
+        bevy::render::render_resource::TextureDimension::D2,
+        data,
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    )
 }
 
 /// Where the moon shows through a tracery: white in its gaps, black on its
@@ -946,14 +1186,68 @@ fn kit_skin(
 ) -> Skin {
     let look = Look::stage(theme);
     debug!("stage {theme:?} wears the {} kit", kit.id);
-    // Walls and grounds tile; structure and detail are panels.
-    let tex: [Handle<Image>; 4] =
-        core::array::from_fn(|r| images.add(textures::kit_image(kit.textures[r], r < 2)));
+    // Walls and grounds tile; structure and detail are panels. A tiling
+    // painting may cover more cells than one (128 px a cell): its material
+    // shows a cell's worth of it per unit of UV, and the baked faces run on
+    // through it from cell to cell (`depth::Paintings`).
+    let mut cells = [Vec2::ONE; 5];
+    let decode = |png: &[u8], repeat: bool, drawn: bool| {
+        if drawn {
+            textures::drawn_kit_image(png, repeat)
+        } else {
+            textures::kit_image(png, repeat)
+        }
+    };
+    let (drawn_tiling, drawn_panels) = (style.drawn != Drawn::Nothing, style.drawn == Drawn::All);
+    let mut tiling = |png: &[u8], slot: usize, images: &mut Assets<Image>| {
+        let image = decode(png, true, drawn_tiling);
+        cells[slot] = Vec2::new(image.width() as f32, image.height() as f32) / KIT_CELL_PX;
+        images.add(image)
+    };
+    let tex: [Handle<Image>; 4] = [
+        tiling(kit.textures[0], 0, images),
+        tiling(kit.textures[1], 1, images),
+        images.add(decode(kit.textures[2], false, drawn_panels)),
+        images.add(decode(kit.textures[3], false, drawn_panels)),
+    ];
+    // A ceiling painted for the stage, or one cut from its kit.
+    let own_ceiling = kit.ceiling.map(|png| tiling(png, 4, images));
+    let paintings = depth::paintings(theme);
+    debug_assert_eq!(
+        cells[0].x, paintings.wall as f32,
+        "{}: the baked faces step through a wall this many cells long",
+        kit.id
+    );
+    debug_assert_eq!(
+        cells[1],
+        Vec2::splat(paintings.ground as f32),
+        "{}: a ground this many cells each way",
+        kit.id
+    );
+    let per_cell = |slot: usize| Affine2::from_scale(cells[slot].recip());
+    // The haunted halls' own pictures besides their kit's four.
+    let haunted = theme == Theme::Haunted;
     let arch_image = images.add(textures::kit_image_of(
         doorway_cut(textures::embedded(kit.arch)),
         false,
     ));
     let sconce = sconce.material(true, &look, materials);
+    // The haunted halls' candelabra are wrought iron and wax, lit as the
+    // stone round them is.
+    let candelabrum = if theme == Theme::Haunted {
+        let image = images.add(textures::cutout_image(stage_kits::HAUNTED_CANDELABRUM));
+        materials.add(look.graded(StandardMaterial {
+            base_color_texture: Some(image),
+            perceptual_roughness: 0.6,
+            metallic: 0.0,
+            reflectance: 0.3,
+            alpha_mode: AlphaMode::Mask(0.5),
+            cull_mode: None,
+            ..default()
+        }))
+    } else {
+        sconce.clone()
+    };
     // `glow` is the colour a surface glows by its own texture (black: not
     // at all).
     let mut surface =
@@ -974,26 +1268,49 @@ fn kit_skin(
         };
     let (g, plain, dark) = (&style.gain, Affine2::IDENTITY, LinearRgba::BLACK);
     let grey = |k: f32| LinearRgba::rgb(k, k, k);
-    let wall = surface(&tex[0], Role::Wall, g.wall, dark, plain);
+    let wall = surface(&tex[0], Role::Wall, g.wall, dark, per_cell(0));
+    // The place's own lights barely reach inside such a recess: what
+    // shows there is the candle's.
+    let candlelit = surface(
+        &tex[0],
+        Role::Wall,
+        g.wall * CANDLELIT_FILL,
+        grey(CANDLELIT),
+        per_cell(0),
+    );
     let ground = surface(
         &tex[1],
         Role::Ground,
         g.ground,
         grey(style.ground_glow),
-        plain,
+        per_cell(1),
     );
     let structure = surface(&tex[2], Role::Structure, g.structure, dark, plain);
     let detail = surface(&tex[3], Role::Detail, g.detail, dark, plain);
     let integrates = depth::integrates(theme);
-    // A panel set into the floor is no lighter than the floor round it.
-    let inset = if integrates {
+    // What is set into the floor: the detail panel (`Dressing::inset_part`
+    // may show a part of it), or the haunted halls' damask lying flat as a
+    // rug (their hanging falls in folds, which no rug does).
+    let inset_image = if haunted {
+        images.add(textures::kit_image(stage_kits::HAUNTED_RUG, false))
+    } else {
+        tex[3].clone()
+    };
+    // Where the stage integrates, a panel set into the floor is no lighter
+    // than the floor round it.
+    let inset_gain = if integrates {
         let [ground_l, detail_l] = [Role::Ground, Role::Detail]
             .map(|r| textures::mean_lightness(kit.textures[r as usize]));
-        let gain = g.detail.min(inset_gain(g.ground, ground_l, detail_l));
-        surface(&tex[3], Role::Detail, gain, dark, plain)
+        g.inset.min(inset_gain(g.ground, ground_l, detail_l))
     } else {
-        detail.clone()
+        g.inset
     };
+    let inset = surface(&inset_image, Role::Detail, inset_gain, dark, plain);
+    // The haunted halls' second wall.
+    let wall2 = haunted.then(|| {
+        let image = images.add(textures::drawn_kit_image(stage_kits::HAUNTED_WALL2, true));
+        surface(&image, Role::Wall, g.wall, dark, plain)
+    });
     // Trims read one band of a texture: V = band - (distance along the
     // profile), so the band sits where the trim's own V would be 0.5.
     let band = Affine2::from_translation(Vec2::new(0.0, kit.trim_band - 0.5));
@@ -1003,38 +1320,66 @@ fn kit_skin(
         Role::Structure
     };
     let trim = surface(&tex[trim_role as usize], trim_role, g.trim, dark, band);
-    let ceiling = surface(
-        &tex[style.ceiling as usize],
-        style.ceiling,
-        g.ceiling,
-        dark,
-        plain,
-    );
-    // Stairs never glow, even where the ground does.
+    let ceiling = match &own_ceiling {
+        Some(image) => surface(image, style.ceiling, g.ceiling, dark, per_cell(4)),
+        None => surface(
+            &tex[style.ceiling as usize],
+            style.ceiling,
+            g.ceiling,
+            dark,
+            per_cell(style.ceiling as usize),
+        ),
+    };
+    // Stairs never glow, even where the ground does. Where the steps are the
+    // floor's, each shows as many cells of the ground's painting as the
+    // stage lays on a step (`depth::Paintings::steps`).
+    let steps = if style.stairs == Role::Ground {
+        Affine2::from_scale(Vec2::splat(paintings.steps as f32) / cells[1])
+    } else {
+        plain
+    };
     let stairs = surface(
         &tex[style.stairs as usize],
         style.stairs,
         g.stairs,
         dark,
-        plain,
+        steps,
     );
     let arch = surface(&arch_image, Role::Wall, g.wall, dark, plain);
     // Its doorway is open: the steps go on down through it.
     if let Some(mut m) = materials.get_mut(&arch) {
         m.base.alpha_mode = AlphaMode::Mask(0.5);
     }
+    // The members and the trims, where the place frames them harder than
+    // its walls (`Look::frames_members`): the nearest of them are what you
+    // look past. Where one lies against its wall, the wall shows on the
+    // very line they meet on (`MEMBERS_BEHIND`).
+    if look.frames_members
+        && let Some(mut m) = materials.get_mut(&trim)
+    {
+        m.extension.frame_harder();
+        m.base.depth_bias = MEMBERS_BEHIND;
+    }
     // Tracery with the moon behind it: the structure surface, its bars lit
     // as stone (its own light shines down, away from it) and its gaps
     // glowing.
+    // The haunted halls' grates are drawn for them: a quatrefoil with an
+    // iron grille across it.
     let grate = {
         let structure = Role::Structure as usize;
+        let (picture, png) = if haunted {
+            let png = stage_kits::HAUNTED_GRATE;
+            (images.add(textures::kit_image(png, false)), png)
+        } else {
+            (tex[structure].clone(), kit.textures[structure])
+        };
         let mut look = look.clone();
         look.set_saturation(style.saturation[structure]);
         materials.add(look.graded(StandardMaterial {
             base_color: Color::linear_rgb(g.structure, g.structure, g.structure),
-            base_color_texture: Some(tex[structure].clone()),
+            base_color_texture: Some(picture),
             emissive: rig::MOON.to_linear() * GRATE_GLOW,
-            emissive_texture: Some(images.add(gap_mask(kit.textures[structure]))),
+            emissive_texture: Some(images.add(gap_mask(png))),
             perceptual_roughness: style.roughness[structure],
             metallic: 0.0,
             reflectance: reflectance(theme),
@@ -1061,6 +1406,17 @@ fn kit_skin(
         m.base.reflectance = WET_REFLECTANCE;
         materials.add(m)
     });
+    // Candle wax: pale tallow that the place's lights fall on, and that
+    // glows a little by itself, most just under each flame (its baked
+    // shade runs from the candle's foot to its wick).
+    let wax = materials.add(look.graded(StandardMaterial {
+        base_color: WAX,
+        emissive: WAX_GLOW,
+        perceptual_roughness: 0.6,
+        metallic: 0.0,
+        reflectance: 0.3,
+        ..default()
+    }));
     // Vines and ferns, in the walls' own saturation where the stage
     // integrates.
     let mut cutout = |image: &Handle<Image>| {
@@ -1102,9 +1458,9 @@ fn kit_skin(
     });
     Skin {
         // Mossy walls and floors are never drawn in a stage: the mossy
-        // wall's slot holds the plain wall, the mossy floor's the ground
-        // where it is damp.
-        walls: [wall.clone(), wall, structure, detail],
+        // wall's slot holds the plain wall (the haunted halls' second
+        // wall), the mossy floor's the ground where it is damp.
+        walls: [wall.clone(), wall2.unwrap_or(wall), structure, detail],
         floors: [ground.clone(), wet.unwrap_or(ground)],
         inset,
         ceiling,
@@ -1114,10 +1470,13 @@ fn kit_skin(
         vines,
         fern,
         sconce,
+        candelabrum,
         vent,
         grate,
         glow,
         window,
+        wax,
+        candlelit,
     }
 }
 
@@ -1138,6 +1497,7 @@ fn rebuild_level(
     ruins_assets: Res<RuinsAssets>,
     dream_assets: Res<DreamAssets>,
     mut ground: ResMut<GroundHeights>,
+    mut orders: ResMut<Orders>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut plain: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -1154,6 +1514,11 @@ fn rebuild_level(
     let seed = rig::floor_seed(run.run_seed, run.depth);
     let place = run.floor.place;
     let skin = mats.skin(&run.floor);
+    // What stands on this floor: a stage's props, planned below. Every
+    // other floor is left bare here; a place that furnishes itself writes
+    // its own orders after this (`Rebuild`).
+    let mut furnished = Vec::new();
+    commands.insert_resource(props::Props::default());
     let geo = match place {
         Place::Dungeon => {
             *ground = GroundHeights::default();
@@ -1186,6 +1551,14 @@ fn rebuild_level(
                         Some(&rig),
                         Some(&bays),
                     );
+                    // The stage's props stand where the rig, the bays and
+                    // the dressing left room.
+                    if props::shown() {
+                        let plan = props::plan(floor, seed, stage.theme, &rig, &bays, &geo.taken);
+                        info!("props: {}", plan.census());
+                        furnished = plan.orders();
+                        commands.insert_resource(plan);
+                    }
                     commands.insert_resource(bays);
                     geo
                 }
@@ -1221,6 +1594,9 @@ fn rebuild_level(
         }
     };
     commands.insert_resource(rig::FloorRig(geo.fixtures.clone()));
+    if orders.0 != furnished {
+        orders.0 = furnished;
+    }
     let mut dream = match place {
         Place::Dream(id) => Some(dreamscape::build(id, &dream_assets, &mut meshes)),
         _ => None,
@@ -1269,8 +1645,11 @@ fn rebuild_level(
                     (geo.vines, &skin.vines),
                     (geo.ferns, &skin.fern),
                     (geo.sconces, &skin.sconce),
+                    (geo.candelabra, &skin.candelabrum),
                     (geo.vents, &skin.vent),
                     (geo.grates, &skin.grate),
+                    (geo.wax, &skin.wax),
+                    (geo.candlelit, &skin.candlelit),
                 ]);
             for (builder, material) in parts {
                 if !builder.is_empty() {
@@ -1282,9 +1661,15 @@ fn rebuild_level(
             }
             // Window glass makes its own light (unlit), and so does what
             // glows in a recess; graded with the stone round them where the
-            // stage has its own (`Skin::glow`), else plain.
+            // stage has its own (`Skin::glow`), else plain. Lancets wear
+            // their own leaded glass.
+            let (window_graded, window_plain) = if geo.lancets {
+                (&None, &mats.lancet)
+            } else {
+                (&skin.window, &mats.window)
+            };
             for (builder, graded, plain_one) in [
-                (geo.windows, &skin.window, &mats.window),
+                (geo.windows, window_graded, window_plain),
                 (geo.glows, &skin.glow, &mats.glow),
             ] {
                 if builder.is_empty() {
@@ -1295,6 +1680,12 @@ fn rebuild_level(
                     Some(m) => parent.spawn((mesh, MeshMaterial3d(m.clone()))),
                     None => parent.spawn((mesh, MeshMaterial3d(plain_one.clone()))),
                 };
+            }
+            if !geo.rug_shadows.is_empty() {
+                parent.spawn((
+                    Mesh3d(meshes.add(geo.rug_shadows.into_mesh())),
+                    MeshMaterial3d(mats.rug_shade.clone()),
+                ));
             }
             // WebGL2 shades a dozen lights at most, the hand torch aside.
             debug_assert!(
@@ -1316,6 +1707,15 @@ fn rebuild_level(
                     halo,
                 );
             }
+            // The small flames with no light of their own, and the
+            // candelabra that burn so.
+            let mut small = |feet: &[Vec3], kind| {
+                lighting::spawn_small_flames(parent, &torch_assets, &mut plain, feet, kind);
+            };
+            small(&geo.lamps, lighting::Small::Lamp);
+            small(&geo.niche_flames, lighting::Small::NicheStub);
+            small(&geo.stubs, lighting::Small::ShelfStub);
+            lighting::spawn_votives(parent, &torch_assets, &mut plain, &geo.votives);
         });
 }
 
@@ -1352,7 +1752,7 @@ pub(crate) struct QuadBuilder {
     pub(crate) positions: Vec<[f32; 3]>,
     pub(crate) normals: Vec<[f32; 3]>,
     tangents: Vec<[f32; 4]>,
-    uvs: Vec<[f32; 2]>,
+    pub(crate) uvs: Vec<[f32; 2]>,
     pub(crate) colors: Vec<[f32; 4]>,
     indices: Vec<u32>,
 }
@@ -1446,6 +1846,8 @@ struct LevelGeometry {
     floors: [QuadBuilder; FLOOR_KINDS],
     /// Detail panels set into the floor.
     insets: QuadBuilder,
+    /// The shade a rug lies in: a little wider than it, dark at its edges.
+    rug_shadows: QuadBuilder,
     ceilings: QuadBuilder,
     /// The steps down...
     stairs: QuadBuilder,
@@ -1459,6 +1861,8 @@ struct LevelGeometry {
     vines: QuadBuilder,
     ferns: QuadBuilder,
     sconces: QuadBuilder,
+    /// Wall candelabra: the rig's (`Kind::Candelabrum`) and the votives'.
+    candelabra: QuadBuilder,
     /// The light rig's own surfaces: lava vents in the floor, moon grates in
     /// the ceiling and window slits. (Its fire boxes, lantern cages and
     /// shelves are built in the stage's structure surface, `walls[2]`; the
@@ -1466,11 +1870,37 @@ struct LevelGeometry {
     vents: QuadBuilder,
     grates: QuadBuilder,
     windows: QuadBuilder,
+    /// The wax of the candles on a candle ledge.
+    wax: QuadBuilder,
+    /// The insides of the recesses a candle stub burns in: the wall's
+    /// stone, showing by the candle's light.
+    candlelit: QuadBuilder,
+    /// Its windows are lancets (`Dressing::lancets`): one picture of
+    /// leaded glass each, no mullion quads.
+    lancets: bool,
+    /// A lamp burns at the foot of its stairs (`Dressing::stairs_lamp`).
+    stairs_lamp: bool,
     /// The cold and warm lights at the backs of a stage's recesses
     /// (`depth.rs`); the embers in a fissure are in `vents`.
     glows: QuadBuilder,
     /// Every light on the floor, for `lighting.rs` to kindle.
     fixtures: Vec<Fixture>,
+    /// The wicks of the candle stubs left burning in a stage's recesses
+    /// (`depth::Glow::Candle`): flames, no lights of their own.
+    stubs: Vec<Vec3>,
+    /// The flames of the lamps left burning beyond warm grates (their
+    /// feet; `depth::Recess::lamp`): flames, no lights of their own.
+    lamps: Vec<Vec3>,
+    /// The walls a candelabrum burns on with no light of its own
+    /// (`depth::Bays::votives`): its flames, and the stone round it baked
+    /// with their light.
+    votives: Vec<(GridPos, Facing)>,
+    /// The flames on the candle stubs in a blind arcade's niches (their
+    /// feet; `depth::Bays::niche_flames`).
+    niche_flames: Vec<Vec3>,
+    /// What the dressing put where, for whoever furnishes the floor
+    /// (`props.rs`).
+    taken: Taken,
 }
 
 /// What the dressing puts on one wall face (any but the stairs' arch).
@@ -1514,45 +1944,82 @@ pub(crate) fn dress_face(
     }
 }
 
-/// Whether a stage floor's wall of `p` toward `dir` holds a carved panel: a
-/// face the dressing carves (on a whole stretch of wall), and not where a
-/// fixture of the light rig hangs (a panel gives way to it: the light at
-/// the end of the first view may land on one). A stage that `integrates`
-/// (`depth::integrates`) sets none on the stairs' cell either, whose walls
-/// frame the way down; the others keep every panel they always had. The
-/// level builds it; the bays set it into its wall.
+/// Whether a fixture of the light rig `rig` hangs on the wall of `p` toward
+/// `dir`: a carved panel gives way to it, and no vine grows over it.
+pub(crate) fn hangs_on(rig: &[Fixture], p: GridPos, dir: Facing) -> bool {
+    rig.iter()
+        .any(|f| f.cell == p && f.mount == Mount::Wall(dir))
+}
+
+/// Whether something of the light rig `rig` stands on the floor of `p`: no
+/// panel is set into it, and no fern grows there.
+pub(crate) fn stands_on(rig: &[Fixture], p: GridPos) -> bool {
+    rig.iter()
+        .any(|f| f.cell == p && (f.mount == Mount::Floor || f.kind.stands_on_floor()))
+}
+
+/// Whether the dressing carves a panel into the wall of `p` toward `dir`
+/// (`stairs_dir`: the way the floor's stairs go down, under an arch that
+/// carries none): a kit's panel that no fixture of `rig` hangs on. A stage
+/// that `integrates` (`depth::integrates`) sets none on the stairs' cell at
+/// all, whose walls frame the way down; the others keep every panel they
+/// always had beside the arch.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn panel_at(
     map: &Map,
     p: GridPos,
     dir: Facing,
+    stairs_dir: Facing,
     seed: u64,
     d: &Dressing,
-    fixtures: &[Fixture],
+    rig: &[Fixture],
     integrates: bool,
 ) -> bool {
-    !(integrates && map.get(p) == Tile::StairsDown)
+    map.is_walkable(p)
+        && !map.is_walkable(p + dir)
+        && !(map.get(p) == Tile::StairsDown && (integrates || dir == stairs_dir))
         && dress_face(map, p, dir, seed, d).panel
-        && !fixtures
-            .iter()
-            .any(|f| f.cell == p && f.mount == Mount::Wall(dir))
+        && !hangs_on(rig, p, dir)
 }
 
-/// Whether the floor of `p` holds a panel set into it: an open cell (floor
-/// on all four sides), not the stairs, that the dressing picks, with no
-/// fixture standing on or set into it.
-pub(crate) fn inset_at(
-    map: &Map,
-    p: GridPos,
-    seed: u64,
-    d: &Dressing,
-    fixtures: &[Fixture],
-) -> bool {
-    map.get(p) != Tile::StairsDown
+/// Whether the dressing may set a panel into the floor of `p`: an open
+/// cell (walkable all round, and not the stairs) that nothing of `rig`
+/// stands on.
+fn inset_at(map: &Map, p: GridPos, seed: u64, d: &Dressing, rig: &[Fixture]) -> bool {
+    map.is_walkable(p)
+        && map.get(p) != Tile::StairsDown
         && Facing::ALL.into_iter().all(|f| map.is_walkable(p + f))
         && roll(seed, p, 50) < d.inset
-        && !fixtures
-            .iter()
-            .any(|f| f.cell == p && (f.mount == Mount::Floor || f.kind.stands_on_floor()))
+        && !stands_on(rig, p)
+}
+
+/// The cells the dressing sets a panel into the floor of (`inset_at`), in
+/// the order the level is built; where it lays rugs instead
+/// (`Dressing::rugs`), they lie well apart: two alike, one behind the
+/// other, read as a pattern stamped on the floor.
+pub(crate) fn insets(map: &Map, seed: u64, d: &Dressing, rig: &[Fixture]) -> Vec<GridPos> {
+    let mut out: Vec<GridPos> = Vec::new();
+    for p in map.positions() {
+        let apart = !d.rugs || out.iter().all(|q| q.manhattan(p) > RUG_APART);
+        if apart && inset_at(map, p, seed, d, rig) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// What the dressing of a stage floor puts where (as `rebuild_level`
+/// dresses it), for planning its props without building it on screen.
+pub(crate) fn taken(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture], bays: &Bays) -> Taken {
+    LevelGeometry::dress(
+        &floor.map,
+        floor.stairs_dir,
+        seed,
+        &Dressing::for_theme(theme),
+        Some(rig),
+        Some(bays),
+    )
+    .taken
 }
 
 /// How lucky the wall of `p` toward `dir` is for a torch: a candidate below
@@ -1567,11 +2034,38 @@ pub(crate) fn mid_wall(map: &Map, p: GridPos, dir: Facing) -> bool {
     trim_ends(map, p, dir, |_, _| true) == [TrimEnd::Flush; 2]
 }
 
+/// A candle ring's iron shows by its own candles' light, as its coffer's
+/// stone does (`depth::candlelight`): dark iron, this much of its plain
+/// shade, and on each face so much of their light (foot, top): the outer
+/// flanks of its hoop face away from the flames, but take the ring's own
+/// light at their foot from below (it burns under the ring:
+/// `rig::at::RING_LIGHT`); its inner flanks face the flames across the
+/// ring; its spokes' flanks between; the undersides of all of it are lit
+/// from below.
+const RING_IRON_SHADE: f32 = 0.25;
+const RING_IRON: [f32; 2] = [0.55, 0.28];
+const RING_LIT: [f32; 2] = [0.9, 0.6];
+const RING_SPOKE: [f32; 2] = [0.5, 0.3];
+const RING_UNDER: f32 = 0.75;
+/// The top of the hoop, this deep, where its candles' light catches it.
+/// No light of the place's falls there (the ring's own burns below it), so
+/// it glows as their wax does, this much: a warm line along the dark hoop
+/// from whichever side you see it.
+const RING_RIM: f32 = 0.006;
+const RING_RIM_GLOW: f32 = 0.35;
 /// Lantern parts: the cage's lid and floor are this thick, and its corner
 /// posts this wide; the chain is this wide.
 const LANTERN_PLATE: f32 = 0.03;
 const LANTERN_POST: f32 = 0.022;
 const CHAIN_WIDTH: f32 = 0.016;
+/// A lancet's reflection in the floor before it (`add_window`): steps out
+/// from the wall's foot (how far out each starts, and its share of the
+/// light), the light itself (linear, added), and how high over the floor
+/// it lies (above a rug's).
+const LANCET_STREAK: [(f32, f32); 4] = [(0.0, 1.0), (0.3, 0.55), (0.62, 0.25), (1.0, 0.0)];
+const LANCET_STREAK_LIGHT: [f32; 3] = [0.07, 0.095, 0.16];
+const LANCET_STREAK_RED: [f32; 3] = [0.12, 0.02, 0.03];
+const STREAK_Y: f32 = DECAL_OFFSET * 1.5;
 /// A window's mullions are this wide; its sill and lintel stand this far
 /// out and are this thick.
 const MULLION: f32 = 0.024;
@@ -1579,7 +2073,7 @@ const SILL_DEPTH: f32 = 0.05;
 const SILL_HEIGHT: f32 = 0.04;
 /// A moonbeam is this wide where it reaches the floor (it starts as wide as
 /// its grate).
-const SHAFT_FOOT: f32 = 0.8;
+pub(crate) const SHAFT_FOOT: f32 = 0.8;
 
 impl LevelGeometry {
     #[cfg(test)]
@@ -1603,23 +2097,20 @@ impl LevelGeometry {
         rig: Option<&[Fixture]>,
         bays: Option<&Bays>,
     ) -> Self {
-        let mut geo = LevelGeometry::default();
+        let mut geo = LevelGeometry {
+            lancets: d.lancets,
+            stairs_lamp: d.stairs_lamp,
+            ..default()
+        };
         let h = WALL_HEIGHT;
         let mut torch_spots: Vec<(f32, GridPos, Facing)> = Vec::new();
         // Vines keep off a wall that holds a fixture; ferns and floor panels
         // off a floor that holds one.
         let fixtures = rig.unwrap_or_default();
-        let on_wall = |p: GridPos, dir: Facing| {
-            fixtures
-                .iter()
-                .any(|f| f.cell == p && f.mount == Mount::Wall(dir))
-        };
-        let on_floor = |p: GridPos| {
-            fixtures
-                .iter()
-                .any(|f| f.cell == p && (f.mount == Mount::Floor || f.kind.stands_on_floor()))
-        };
+        let on_wall = |p: GridPos, dir: Facing| hangs_on(fixtures, p, dir);
+        let on_floor = |p: GridPos| stands_on(fixtures, p);
         let shade = bays.and_then(|b| Shade::new(map, b, seed, fixtures));
+        let insets = insets(map, seed, d, fixtures);
         let recess = |p: GridPos, dir: Facing| bays.and_then(|b| b.recess(p, dir));
         // A stage that `integrates` builds its pieces in its baked light:
         // insets, its arch and vines take the bake of what they sit on, and
@@ -1653,6 +2144,7 @@ impl LevelGeometry {
             let stairs = map.get(p) == Tile::StairsDown;
             if stairs {
                 geo.add_stairs(p, stairs_dir, Mouth::beyond(map, p, stairs_dir));
+                geo.taken.cells.extend([p, p + stairs_dir.back()]);
             } else {
                 match &shade {
                     // A stage's floor: dry, and wet where a patch is damp.
@@ -1669,15 +2161,35 @@ impl LevelGeometry {
                         );
                     }
                 }
-                if inset_at(map, p, seed, d, fixtures) {
+                if insets.contains(&p) {
                     match baked {
+                        // Where the stage integrates, cut into the floor's
+                        // light with a dark hem.
                         Some(shade) => shade.inset(&mut geo.insets, p, INSET * 0.5, framed),
-                        None => geo.add_inset(p, (nw + ne + se + sw) * 0.25 * FLOOR_BRIGHTNESS),
+                        None => {
+                            let light = (nw + ne + se + sw) * 0.25 * FLOOR_BRIGHTNESS;
+                            // A rug is laid by hand: a little turned and off
+                            // the cell's middle (a panel set into the floor
+                            // is square to it).
+                            let askew = d.rugs.then(|| {
+                                let k = |salt| roll(seed, p, salt) * 2.0 - 1.0;
+                                (k(51) * RUG_TURN, Vec2::new(k(52), k(53)) * RUG_SHIFT)
+                            });
+                            match (&shade, d.inset_part) {
+                                // A slab set into a stage's floor is lit as
+                                // the floor round it is, corner for corner.
+                                (Some(shade), Some(_)) => {
+                                    geo.add_inset(p, |q| shade.floor_color(p, q), d.inset_part, askew);
+                                }
+                                _ => geo.add_inset(p, |_| [light, light, light, 1.0], d.inset_part, askew),
+                            }
+                        }
                     }
+                    geo.taken.floors.push(p);
                 }
             }
             match &shade {
-                Some(shade) => shade.ceiling(&mut geo.ceilings, p),
+                Some(shade) => shade.ceiling(&mut geo.ceilings, &mut geo.walls[0], p),
                 None => geo.ceilings.quad_shaded(
                     [
                         Vec3::new(x0, h, z0),
@@ -1742,22 +2254,30 @@ impl LevelGeometry {
                 if stairs && dir == stairs_dir {
                     match baked {
                         // The arch's picture, cut and baked as its wall.
-                        Some(shade) => shade.wall(&mut geo.arch, p, dir),
+                        Some(shade) => shade.wall(&mut geo.arch, p, dir, false),
                         None => {
                             let (foot, top) = (light * WALL_FOOT_SHADE, light * WALL_TOP_SHADE);
                             geo.arch.quad_shaded(wall, UV, [foot, foot, top, top]);
                         }
                     }
+                    geo.taken.dressed.push((p, dir));
                     continue;
                 }
                 let mut face = dress_face(map, p, dir, seed, d);
                 // A panel gives way to a fixture (the light at the end of
-                // the first view may land on one), and, where the stage
-                // integrates, stands nowhere by the stairs (`panel_at`,
-                // which the bays share).
-                if face.panel && !panel_at(map, p, dir, seed, d, fixtures, integrates) {
+                // the first view may land on one), to the candles that end a
+                // hall's view (`depth::Bays::votives`), and, where the stage
+                // integrates, stands nowhere by the stairs: `panel_at`,
+                // which the bays share.
+                let votive = bays.is_some_and(|b| b.votives.contains(&(p, dir)));
+                if face.panel
+                    && (votive || !panel_at(map, p, dir, stairs_dir, seed, d, fixtures, integrates))
+                {
                     face.kind = 0;
                     face.panel = false;
+                }
+                if face.kind != 0 {
+                    geo.taken.dressed.push((p, dir));
                 }
                 match &shade {
                     Some(shade) => {
@@ -1767,7 +2287,7 @@ impl LevelGeometry {
                             // in that stone, the carving at its back.
                             (true, PanelForm::Recessed) => {
                                 let [stone, _, _, carving] = &mut geo.walls;
-                                shade.wall(stone, p, dir);
+                                shade.wall(stone, p, dir, true);
                                 let into = depth::PanelInto {
                                     wall: stone,
                                     back: carving,
@@ -1777,15 +2297,23 @@ impl LevelGeometry {
                             (true, PanelForm::Flush) => {
                                 shade.flush_panel(&mut geo.walls[face.kind], p, dir);
                             }
-                            _ => shade.wall(&mut geo.walls[face.kind], p, dir),
+                            _ => shade.wall(&mut geo.walls[face.kind], p, dir, face.kind < 2),
                         }
                         if let Some(recess) = recess(p, dir) {
                             let into = depth::RecessInto {
-                                wall: &mut geo.walls[face.kind],
+                                wall: if recess.glow == depth::Glow::Candle {
+                                    &mut geo.candlelit
+                                } else {
+                                    &mut geo.walls[face.kind]
+                                },
                                 glow: &mut geo.glows,
                                 ember: &mut geo.vents,
                             };
                             depth::add_recess(into, recess);
+                            for (foot, tall) in recess.stubs() {
+                                geo.add_stub(foot, tall);
+                            }
+                            geo.lamps.extend(recess.lamp());
                         }
                         if shade.window_set_in(p, dir) {
                             shade.window_reveal(&mut geo.walls[0], p, dir);
@@ -1803,6 +2331,8 @@ impl LevelGeometry {
                 let salt = 10 + dir as u64;
                 let clear = !face.panel && !on_wall(p, dir) && recess(p, dir).is_none();
                 if clear && roll(seed, p, salt + 10) < d.vines {
+                    geo.taken.dressed.push((p, dir));
+                    geo.taken.vines.push((p, dir));
                     let out = -forward * DECAL_OFFSET;
                     match baked {
                         // In their wall's light, a little darker for their
@@ -1857,11 +2387,16 @@ impl LevelGeometry {
         // The stage's ribs, pilasters and posts, in its own stone or timber.
         if let Some(bays) = bays {
             let into = match bays.surface() {
-                Surface::Wall => &mut geo.walls[0],
+                Surface::Wall | Surface::Coursed => &mut geo.walls[0],
                 Surface::Timber => &mut geo.walls[2],
-                Surface::Trim => &mut geo.trims,
+                Surface::Dressed => &mut geo.trims,
             };
             bays.build(into, seed);
+            for &(p, dir) in &bays.votives {
+                geo.add_candelabrum(p, dir);
+                geo.votives.push((p, dir));
+            }
+            geo.niche_flames.extend(&bays.niche_flames);
         }
         match rig {
             Some(rig) => {
@@ -1972,19 +2507,47 @@ impl LevelGeometry {
     }
 
     /// A detail panel set into the floor of cell `p`, lit as the floor
-    /// around it.
-    fn add_inset(&mut self, p: GridPos, light: f32) {
-        let c = cell_center(p) + Vec3::Y * DECAL_OFFSET;
-        let h = INSET * 0.5;
-        self.insets.quad(
+    /// around it (`light` at each corner): its whole picture, `INSET` wide,
+    /// or just `part` of it (in texels: first and last column and row), as
+    /// large as it is on a wall. `askew`: a rug's turn (radians) and shift
+    /// off the cell's middle; a rug lies in its own shade.
+    fn add_inset(
+        &mut self,
+        p: GridPos,
+        light: impl Fn(Vec3) -> [f32; 4],
+        part: Option<[u32; 4]>,
+        askew: Option<(f32, Vec2)>,
+    ) {
+        let (turn, shift) = askew.unwrap_or((0.0, Vec2::ZERO));
+        let c = cell_center(p) + Vec3::new(shift.x, DECAL_OFFSET, shift.y);
+        let r = Quat::from_rotation_y(turn);
+        let (h, uvs) = match part {
+            None => (Vec2::splat(INSET * 0.5), UV),
+            Some([x0, y0, x1, y1]) => {
+                let at = |texel: u32| texel as f32 / KIT_CELL_PX;
+                let (u0, v0, u1, v1) = (at(x0), at(y0), at(x1 + 1), at(y1 + 1));
+                (
+                    Vec2::new(u1 - u0, v1 - v0) * 0.5,
+                    [[u0, v1], [u1, v1], [u1, v0], [u0, v0]],
+                )
+            }
+        };
+        let rect = |h: Vec2, at: Vec3| {
             [
-                c + Vec3::new(-h, 0.0, h),
-                c + Vec3::new(h, 0.0, h),
-                c + Vec3::new(h, 0.0, -h),
-                c + Vec3::new(-h, 0.0, -h),
-            ],
-            light,
-        );
+                at + r * Vec3::new(-h.x, 0.0, h.y),
+                at + r * Vec3::new(h.x, 0.0, h.y),
+                at + r * Vec3::new(h.x, 0.0, -h.y),
+                at + r * Vec3::new(-h.x, 0.0, -h.y),
+            ]
+        };
+        let corners = rect(h, c);
+        self.insets.quad_rgba(corners, uvs, corners.map(light));
+        // A rug lies in its own shade, which shows round its edges: it
+        // sits on the floor rather than floating over it.
+        if askew.is_some() {
+            let under = c - Vec3::Y * DECAL_OFFSET * 0.5;
+            self.rug_shadows.quad(rect(h * RUG_SHADE_WIDE, under), 1.0);
+        }
     }
 
     /// A light rig fixture's own geometry, from the stage's own surfaces
@@ -2002,13 +2565,22 @@ impl LevelGeometry {
         };
         match f.kind {
             Kind::WallTorch | Kind::Candles => self.add_sconce(f.cell, wall()),
+            Kind::CandleLedge => self.add_candle_ledge(f.cell, wall()),
+            Kind::Candelabrum => self.add_candelabrum(f.cell, wall()),
             Kind::Crystal => self.add_shelf(f.cell, wall()),
             Kind::ColdWindow => self.add_window(f.cell, wall(), set_in),
             Kind::GhostLight => {}
             Kind::Brazier => self.add_brazier(f.cell, wall()),
             Kind::LavaVent => self.add_vent(f.cell),
             Kind::CeilingLantern => self.add_lantern(f.cell),
+            Kind::CandleRing => self.add_candle_ring(f.cell),
             Kind::MoonGrate => self.add_grate(f.cell),
+        }
+        match f.mount {
+            Mount::Wall(dir) => self.taken.lights.push((f.cell, dir)),
+            Mount::Corner(dir) => self.taken.corners.push((f.cell, dir)),
+            Mount::Floor => self.taken.floors.push(f.cell),
+            Mount::Ceiling => self.taken.ceilings.push(f.cell),
         }
         self.fixtures.push(*f);
     }
@@ -2055,6 +2627,152 @@ impl LevelGeometry {
         );
     }
 
+    /// A candle ledge on the wall of `p` toward `dir`: a stone shelf on a
+    /// corbel, in the wall's own stone, and on it the wax candles
+    /// (`rig::at::LEDGE_CANDLES`), each a little post of wax that glows
+    /// toward its wick, standing in a puddle of its own drippings.
+    fn add_candle_ledge(&mut self, p: GridPos, dir: Facing) {
+        let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
+        let wall = cell_center(p) + f * 0.5;
+        let top = at::LEDGE_TOP;
+        // The shelf, its top catching the candles' light...
+        add_box(
+            &mut self.walls[0],
+            wall - f * at::LEDGE_DEPTH * 0.5,
+            across(dir, at::LEDGE_WIDTH * 0.5, at::LEDGE_DEPTH * 0.5),
+            [top - at::LEDGE_THICK, top],
+            BoxShade {
+                sides: [0.8, 1.0],
+                lid: Some(1.0),
+                base: Some(0.4),
+            },
+        );
+        // ...and the corbel under it, stepping back to the wall.
+        for (width, depth, drop) in [(0.66, 0.72, 0.04), (0.42, 0.46, 0.08), (0.2, 0.22, 0.12)] {
+            add_box(
+                &mut self.walls[0],
+                wall - f * at::LEDGE_DEPTH * depth * 0.5,
+                across(
+                    dir,
+                    at::LEDGE_WIDTH * width * 0.5,
+                    at::LEDGE_DEPTH * depth * 0.5,
+                ),
+                [
+                    top - at::LEDGE_THICK - drop,
+                    top - at::LEDGE_THICK - drop + 0.04,
+                ],
+                BoxShade {
+                    sides: [0.5, 0.72],
+                    lid: None,
+                    base: Some(0.3),
+                },
+            );
+        }
+        // Wax run over the ledge's lip and set: three drips down its
+        // front, of uneven lengths.
+        let lip = wall - f * (at::LEDGE_DEPTH + 0.004);
+        for (x, long) in [(-0.15, 0.03), (-0.02, 0.055), (0.11, 0.022)] {
+            add_box(
+                &mut self.wax,
+                (lip + r * x).with_y(0.0),
+                across(dir, at::CANDLE_WIDTH * 0.42, 0.004),
+                [top - long, top + 0.004],
+                BoxShade {
+                    sides: [0.3, 0.42],
+                    lid: None,
+                    base: Some(0.3),
+                },
+            );
+        }
+        let row = wall - f * at::LEDGE_CANDLES_OUT + Vec3::Y * top;
+        for (x, tall, _) in at::LEDGE_CANDLES {
+            let foot = row + r * x;
+            // The puddle: a low, wider pad of wax.
+            add_box(
+                &mut self.wax,
+                foot.with_y(0.0),
+                Vec2::splat(at::CANDLE_WIDTH * 0.95),
+                [top, top + 0.008],
+                BoxShade {
+                    sides: [0.3, 0.34],
+                    lid: Some(0.4),
+                    base: None,
+                },
+            );
+            // The candle: dull at its foot, glowing under the flame.
+            add_box(
+                &mut self.wax,
+                foot.with_y(0.0),
+                Vec2::splat(at::CANDLE_WIDTH * 0.5),
+                [top, top + tall],
+                BoxShade {
+                    sides: [0.32, 1.0],
+                    lid: Some(1.0),
+                    base: None,
+                },
+            );
+        }
+    }
+
+    /// A stub of candle standing at `foot`, `tall`: a pad of spilt wax
+    /// and a short thick candle, glowing under its flame like a ledge's.
+    fn add_stub(&mut self, foot: Vec3, tall: f32) {
+        add_box(
+            &mut self.wax,
+            foot,
+            Vec2::splat(at::CANDLE_WIDTH * 1.1),
+            [foot.y, foot.y + 0.007],
+            BoxShade {
+                sides: [0.3, 0.34],
+                lid: Some(0.4),
+                base: None,
+            },
+        );
+        add_box(
+            &mut self.wax,
+            foot,
+            Vec2::splat(at::CANDLE_WIDTH * 0.6),
+            [foot.y, foot.y + tall],
+            BoxShade {
+                sides: [0.4, 1.0],
+                lid: Some(1.0),
+                base: None,
+            },
+        );
+        self.stubs.push(foot + Vec3::Y * tall);
+    }
+
+    /// A wall candelabrum on the wall of cell `p` toward `dir`: a card
+    /// across the wall, its foot (the backplate) on the stone, leaning out
+    /// to `rig::at::CANDELABRUM_LEAN` at its top so its candles hold their
+    /// flames clear of the wall (`rig::wicks`); and its profile on a card
+    /// out of the wall under its middle, so from along the wall it reaches
+    /// out to its candles. Its candles are lit by their own flames: its
+    /// vertices are baked with their light (`depth::Shade`), hot at the
+    /// top, less at its foot.
+    fn add_candelabrum(&mut self, p: GridPos, dir: Facing) {
+        let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
+        let [w, h] = at::CANDELABRUM_SIZE;
+        let wall = cell_center(p) + f * (0.5 - DECAL_OFFSET * 2.0);
+        let foot = wall + Vec3::Y * at::CANDELABRUM_BOTTOM;
+        let top = foot + Vec3::Y * h - f * at::CANDELABRUM_LEAN;
+        let half = r * w * 0.5;
+        let [low, high] = CANDELABRUM_LIT.map(|k| [1.0, 1.0, 1.0, 1.0 + k]);
+        let front = CANDELABRUM_FRONT;
+        self.candelabra.quad_rgba(
+            [foot - half, foot + half, top + half, top - half],
+            [[0.0, 1.0], [front, 1.0], [front, 0.0], [0.0, 0.0]],
+            [low, low, high, high],
+        );
+        let out = -f * CANDELABRUM_OUT;
+        let up = Vec3::Y * h;
+        self.candelabra.quad_rgba(
+            [foot, foot + out, foot + out + up, foot + up],
+            [[front, 1.0], [1.0, 1.0], [1.0, 0.0], [front, 0.0]],
+            [low, low, high, high],
+        );
+    }
+
     /// The little shelf a crystal stands on, on the wall of `p` toward `dir`.
     fn add_shelf(&mut self, p: GridPos, dir: Facing) {
         let f = grid_dir(dir);
@@ -2075,7 +2793,8 @@ impl LevelGeometry {
     /// A slit of night sky in the wall of `p` toward `dir`, crossed by
     /// mullions, on a stone sill under a lintel. The glass is brightest at
     /// the top. `set_in`: it lies back in a reveal (`depth::WINDOW_DEPTH`);
-    /// else it is laid on the wall.
+    /// else it is laid on the wall. A lancet (`Dressing::lancets`) is
+    /// larger, and its leads and its pointed head are its picture's.
     fn add_window(&mut self, p: GridPos, dir: Facing, set_in: bool) {
         let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
         let back = if set_in {
@@ -2084,12 +2803,20 @@ impl LevelGeometry {
             -DECAL_OFFSET
         };
         let wall = cell_center(p) + f * (0.5 + back);
-        let (bottom, top) = (
-            at::WINDOW_MIDDLE - at::WINDOW_HEIGHT * 0.5,
-            at::WINDOW_MIDDLE + at::WINDOW_HEIGHT * 0.5,
-        );
-        let half = r * at::WINDOW_WIDTH * 0.5;
+        let (width, height, middle) = if self.lancets {
+            (at::LANCET_WIDTH, at::LANCET_HEIGHT, at::LANCET_MIDDLE)
+        } else {
+            (at::WINDOW_WIDTH, at::WINDOW_HEIGHT, at::WINDOW_MIDDLE)
+        };
+        let (bottom, top) = (middle - height * 0.5, middle + height * 0.5);
+        let half = r * width * 0.5;
         let y = |h: f32| Vec3::Y * h;
+        // A lancet's picture is its own light, brightest in its head.
+        let glow = if self.lancets {
+            [0.85, 0.85, 1.0, 1.0]
+        } else {
+            [0.7, 0.7, 1.0, 1.0]
+        };
         self.windows.quad_shaded(
             [
                 wall - half + y(bottom),
@@ -2098,33 +2825,63 @@ impl LevelGeometry {
                 wall - half + y(top),
             ],
             UV,
-            [0.7, 0.7, 1.0, 1.0],
+            glow,
         );
-        // Mullions: dark iron in front of the glass, one up and one across.
+        if self.lancets {
+            // Its reflection in the polished flags: a streak of its light
+            // out from the wall's foot, in a few flat steps, as a painter
+            // lays a reflection (plain light over the floor).
+            // Silver down its middle, the crimson of the glass's border
+            // panes either side.
+            let foot = cell_center(p) + f * 0.5 + y(STREAK_Y);
+            let w = r * width * 0.4;
+            for pair in LANCET_STREAK.windows(2) {
+                let [(a0, k), (a1, _)] = [pair[0], pair[1]];
+                let (near, far) = (foot - f * a0, foot - f * a1);
+                for (from, to, light) in [
+                    (-1.0, -0.5, LANCET_STREAK_RED),
+                    (-0.5, 0.5, LANCET_STREAK_LIGHT),
+                    (0.5, 1.0, LANCET_STREAK_RED),
+                ] {
+                    let c = (Vec3::from(light) * k).extend(1.0).to_array();
+                    let (a, b) = (w * from, w * to);
+                    self.glows.quad_rgba(
+                        [near + b, near + a, far + a, far + b],
+                        [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+                        [c; 4],
+                    );
+                }
+            }
+        }
+        // Mullions: dark iron in front of the glass, one up and one across
+        // (a lancet's leads are in its picture).
         let bar = wall - f * DECAL_OFFSET;
         let (thin, dark) = (r * MULLION * 0.5, 0.06);
-        self.windows.quad(
-            [
-                bar - thin + y(bottom),
-                bar + thin + y(bottom),
-                bar + thin + y(top),
-                bar - thin + y(top),
-            ],
-            dark,
-        );
-        let cross = at::WINDOW_MIDDLE + at::WINDOW_HEIGHT * 0.12;
-        self.windows.quad(
-            [
-                bar - half + y(cross - MULLION * 0.5),
-                bar + half + y(cross - MULLION * 0.5),
-                bar + half + y(cross + MULLION * 0.5),
-                bar - half + y(cross + MULLION * 0.5),
-            ],
-            dark,
-        );
-        // The sill and the lintel, in the stage's structure stone.
+        if !self.lancets {
+            self.windows.quad(
+                [
+                    bar - thin + y(bottom),
+                    bar + thin + y(bottom),
+                    bar + thin + y(top),
+                    bar - thin + y(top),
+                ],
+                dark,
+            );
+            let cross = at::WINDOW_MIDDLE + at::WINDOW_HEIGHT * 0.12;
+            self.windows.quad(
+                [
+                    bar - half + y(cross - MULLION * 0.5),
+                    bar + half + y(cross - MULLION * 0.5),
+                    bar + half + y(cross + MULLION * 0.5),
+                    bar - half + y(cross + MULLION * 0.5),
+                ],
+                dark,
+            );
+        }
+        // The sill and the lintel, in the stage's structure stone (a
+        // lancet's pointed head wants no lintel).
         let frame = cell_center(p) + f * (0.5 - SILL_DEPTH * 0.5);
-        let span = across(dir, at::WINDOW_WIDTH * 0.5 + 0.04, SILL_DEPTH * 0.5);
+        let span = across(dir, width * 0.5 + 0.04, SILL_DEPTH * 0.5);
         add_box(
             &mut self.walls[2],
             frame,
@@ -2136,17 +2893,19 @@ impl LevelGeometry {
                 base: None,
             },
         );
-        add_box(
-            &mut self.walls[2],
-            frame,
-            span,
-            [top, top + SILL_HEIGHT],
-            BoxShade {
-                sides: [0.6, 0.7],
-                lid: None,
-                base: Some(0.5),
-            },
-        );
+        if !self.lancets {
+            add_box(
+                &mut self.walls[2],
+                frame,
+                span,
+                [top, top + SILL_HEIGHT],
+                BoxShade {
+                    sides: [0.6, 0.7],
+                    lid: None,
+                    base: Some(0.5),
+                },
+            );
+        }
     }
 
     /// Lava rock set into the floor of `p`. It glows by itself, so no baked
@@ -2217,8 +2976,136 @@ impl LevelGeometry {
         }
     }
 
+    /// A candle ring hanging over the middle of `p`, just under the
+    /// ceiling, in its coffer (`depth.rs` cuts it, and hangs the chain in
+    /// it): an eight-sided iron hoop on four spokes and a hub, and a wax
+    /// candle on a drip pan at each of its corners, standing up into the
+    /// coffer (`rig::at::RING_CANDLES`; their flames are `lighting.rs`'s).
+    /// The iron shows by its own candles' light, as the coffer's stone is
+    /// lit by them: dark on the hoop's outside, lit on its inside, and lit
+    /// from below, where the ring's own light burns. All of it hangs above
+    /// your eyes: undersides show, lids never do.
+    fn add_candle_ring(&mut self, p: GridPos) {
+        let c = cell_center(p).with_y(0.0);
+        let (y0, y1) = (at::RING_BOTTOM, at::RING_BOTTOM + at::RING_BAND);
+        let corner = |i: usize| {
+            let (x, z) = at::ring_corner(i % 8);
+            c + Vec3::new(x, 0.0, z)
+        };
+        // A quad wound to face `toward`.
+        let facing = |q: [Vec3; 4], toward: Vec3| {
+            if (q[1] - q[0]).cross(q[2] - q[0]).dot(toward) >= 0.0 {
+                q
+            } else {
+                [q[1], q[0], q[3], q[2]]
+            }
+        };
+        let uv = [[0.2, 0.3], [0.3, 0.3], [0.3, 0.2], [0.2, 0.2]];
+        let (up0, up1) = (Vec3::Y * y0, Vec3::Y * y1);
+        // Iron with `k` of its candles' light on it.
+        let lit = |k: f32| {
+            depth::candlelight(RING_IRON_SHADE, k)
+                .extend(1.0)
+                .to_array()
+        };
+        let (iron, wax) = (&mut self.candlelit, &mut self.wax);
+        // A bar from `a` to `b`, `half` thick each way: its two flanks (the
+        // one to its left going from `a` to `b`, which on the hoop is its
+        // outer one, shaded `left`; the other `right`; the top `rim` of
+        // both lit by the candles) and its underside.
+        let mut bar = |a: Vec3, b: Vec3, half: f32, [left, right]: [[f32; 2]; 2], rim: f32| {
+            let n = Vec3::Y.cross(b - a).normalize() * half;
+            let lip = up1 - Vec3::Y * rim;
+            for (side, shade) in [(n, left), (-n, right)] {
+                let flank = |lo: Vec3, hi: Vec3| {
+                    facing(
+                        [a + side + lo, b + side + lo, b + side + hi, a + side + hi],
+                        side,
+                    )
+                };
+                iron.quad_rgba(
+                    flank(up0, lip),
+                    uv,
+                    [lit(shade[0]), lit(shade[0]), lit(shade[1]), lit(shade[1])],
+                );
+                if rim > 0.0 {
+                    wax.quad_shaded(flank(lip, up1), uv, [RING_RIM_GLOW; 4]);
+                }
+            }
+            iron.quad_rgba(
+                facing(
+                    [a - n + up0, b - n + up0, b + n + up0, a + n + up0],
+                    Vec3::NEG_Y,
+                ),
+                uv,
+                [lit(RING_UNDER); 4],
+            );
+        };
+        // The hoop, dark outside, lit inside and along its top; the spokes.
+        for i in 0..8 {
+            bar(
+                corner(i),
+                corner(i + 1),
+                at::RING_THICK * 0.5,
+                [RING_IRON, RING_LIT],
+                RING_RIM,
+            );
+        }
+        for i in 0..4 {
+            bar(
+                corner(i),
+                corner(i + 4),
+                at::RING_THICK * 0.3,
+                [RING_SPOKE; 2],
+                0.0,
+            );
+        }
+        // The hub, up to the ceiling, where the coffer's chain takes it.
+        add_box_in(
+            iron,
+            c,
+            Vec2::splat(at::RING_THICK),
+            [y0, WALL_HEIGHT],
+            BoxShade {
+                sides: RING_SPOKE,
+                lid: None,
+                base: Some(RING_UNDER),
+            },
+            lit,
+        );
+        let pan = y1 + at::RING_PAN;
+        for (i, (tall, _)) in at::RING_CANDLES.into_iter().enumerate() {
+            let foot = corner(i);
+            // The drip pan, in iron, and the candle on it: dull at its
+            // foot, glowing under the flame.
+            add_box_in(
+                &mut self.candlelit,
+                foot,
+                Vec2::splat(at::RING_CANDLE_WIDTH * 0.8),
+                [y1, pan],
+                BoxShade {
+                    sides: RING_LIT,
+                    lid: None,
+                    base: Some(RING_UNDER),
+                },
+                lit,
+            );
+            add_box(
+                &mut self.wax,
+                foot,
+                Vec2::splat(at::RING_CANDLE_WIDTH * 0.5),
+                [pan, pan + tall],
+                BoxShade {
+                    sides: [0.4, 1.0],
+                    lid: None,
+                    base: None,
+                },
+            );
+        }
+    }
+
     /// Tracery set into the ceiling of `p`, glowing with the moon behind it
-    /// (its beam is `lighting.rs`'s, built by [`shaft_mesh`]).
+    /// (its beam is `lighting.rs`'s).
     fn add_grate(&mut self, p: GridPos) {
         let c = cell_center(p);
         let h = at::GRATE_SIZE * 0.5;
@@ -2249,6 +3136,7 @@ impl LevelGeometry {
         let dir = walls[(roll(seed, p, 31) * walls.len() as f32) as usize % walls.len()];
         let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
         let base = cell_center(p) + f * 0.3 + r * ((roll(seed, p, 32) - 0.5) * 0.5);
+        self.taken.ferns.push((p, dir, base));
         let half = FERN_SIZE * 0.5;
         let left = cell_center(p) + f * 0.5 - r * 0.5;
         let bake = baked.map(|s| (s, s.wall_bake(p, dir)));
@@ -2437,6 +3325,50 @@ impl LevelGeometry {
             [[0.5 - h, 1.], [0.5 + h, 1.], [0.5 + h, 0.], [0.5 - h, 0.]],
             TUNNEL_END_LIGHT,
         );
+        if self.stairs_lamp {
+            // A lamp on the last step, against the tunnel's end, and its
+            // light round it (plain light over the stone): on the end's
+            // foot, dying away a third of the way up, and on the step it
+            // stands on, dying away toward you.
+            self.lamps.push(at(end - STAIRS_LAMP_IN, 0.0, lowest));
+            let g = end - DECAL_OFFSET * 2.0;
+            let up = |k: f32| lowest + (ceiling(g) - lowest) * k;
+            let glow = Vec3::from(STAIRS_LAMP_GLOW);
+            let rows = [(up(0.0), 1.0), (up(0.12), 0.45), (up(0.35), 0.0)];
+            for pair in rows.windows(2) {
+                let [(y0, k0), (y1, k1)] = [pair[0], pair[1]];
+                let (c0, c1) = ((glow * k0).extend(1.0), (glow * k1).extend(1.0));
+                self.glows.quad_rgba(
+                    [at(g, -h, y0), at(g, h, y0), at(g, h, y1), at(g, -h, y1)],
+                    [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+                    [c0, c0, c1, c1].map(|c| c.to_array()),
+                );
+            }
+            let (near, y) = (end - run * 1.5, lowest + DECAL_OFFSET);
+            let (c0, c1) = (Vec3::ZERO.extend(1.0), (glow * 0.8).extend(1.0));
+            self.glows.quad_rgba(
+                [at(near, -h, y), at(near, h, y), at(g, h, y), at(g, -h, y)],
+                [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+                [c0, c0, c1, c1].map(|c| c.to_array()),
+            );
+            // Its light baked into the stone round it, as the halls' flames
+            // are (`depth::Shade`, in each vertex's alpha above 1): the
+            // tunnel's end, the last of its walls and its last steps come
+            // out of the dark round it, in the steps the light is laid in.
+            let flame = at(end - STAIRS_LAMP_IN, 0.0, lowest) + Vec3::Y * STAIRS_LAMP_UP;
+            for b in [&mut self.stair_walls, &mut self.stairs] {
+                for (p, c) in b.positions.iter().zip(b.colors.iter_mut()) {
+                    let d = Vec3::from(*p).distance(flame);
+                    let k = 1.0 - smoothstep(0.05, STAIRS_LAMP_REACH, d);
+                    if k > 0.0 {
+                        for v in &mut c[..3] {
+                            *v = v.max(STAIRS_LAMP_PAINT * k);
+                        }
+                        c[3] = c[3].max(1.0 + STAIRS_LAMP_HEAT * k * k);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -2490,6 +3422,18 @@ fn across(dir: Facing, along: f32, out: f32) -> Vec2 {
 /// faces' size, so a small box shows a small piece of its surface rather
 /// than all of it squeezed.
 fn add_box(into: &mut QuadBuilder, mid: Vec3, half: Vec2, span: [f32; 2], shade: BoxShade) {
+    add_box_in(into, mid, half, span, shade, |b| [b, b, b, 1.0]);
+}
+
+/// [`add_box`], each of its shades turned into a vertex colour by `color`.
+fn add_box_in(
+    into: &mut QuadBuilder,
+    mid: Vec3,
+    half: Vec2,
+    span: [f32; 2],
+    shade: BoxShade,
+    color: impl Fn(f32) -> [f32; 4],
+) {
     let base = Vec3::new(mid.x, 0.0, mid.z);
     let (y0, y1) = (Vec3::Y * span[0], Vec3::Y * span[1]);
     let tall = span[1] - span[0];
@@ -2509,21 +3453,21 @@ fn add_box(into: &mut QuadBuilder, mid: Vec3, half: Vec2, span: [f32; 2], shade:
         let face = base + n * out;
         let (l, r) = (face - right * wide, face + right * wide);
         let [foot, top] = shade.sides;
-        into.quad_shaded(
+        into.quad_rgba(
             [l + y0, r + y0, r + y1, l + y1],
             piece(wide * 2.0, tall),
-            [foot, foot, top, top],
+            [foot, foot, top, top].map(&color),
         );
     }
     let corner = |sx: f32, sz: f32| base + Vec3::new(sx * half.x, 0.0, sz * half.y);
     let uv = piece(half.x * 2.0, half.y * 2.0);
     if let Some(lid) = shade.lid {
         let c = [(-1., 1.), (1., 1.), (1., -1.), (-1., -1.)].map(|(x, z)| corner(x, z) + y1);
-        into.quad_shaded(c, uv, [lid; 4]);
+        into.quad_rgba(c, uv, [color(lid); 4]);
     }
     if let Some(under) = shade.base {
         let c = [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)].map(|(x, z)| corner(x, z) + y0);
-        into.quad_shaded(c, uv, [under; 4]);
+        into.quad_rgba(c, uv, [color(under); 4]);
     }
 }
 
@@ -2544,40 +3488,6 @@ fn crown_shade(y: f32) -> f32 {
 }
 
 /// Unit world vector for a grid direction (north is -Z).
-/// The beam that falls from a moon grate, around a cell's centre on the
-/// floor: two crossed cards, as wide as the grate at the top, widening and
-/// fading out (vertex alpha) toward the floor.
-pub(crate) fn shaft_mesh() -> Mesh {
-    shaft().into_mesh()
-}
-
-fn shaft() -> QuadBuilder {
-    let mut b = QuadBuilder::default();
-    let (top, h, foot) = (
-        WALL_HEIGHT - DECAL_OFFSET * 2.0,
-        at::GRATE_SIZE * 0.5,
-        SHAFT_FOOT * 0.5,
-    );
-    for across in [Vec3::X, Vec3::Z] {
-        b.quad_rgba(
-            [
-                -across * foot,
-                across * foot,
-                across * h + Vec3::Y * top,
-                -across * h + Vec3::Y * top,
-            ],
-            UV,
-            [
-                [1.0, 1.0, 1.0, 0.0],
-                [1.0, 1.0, 1.0, 0.0],
-                [1.0, 1.0, 1.0, 1.0],
-                [1.0, 1.0, 1.0, 1.0],
-            ],
-        );
-    }
-    b
-}
-
 pub fn grid_dir(dir: Facing) -> Vec3 {
     let (dx, dy) = dir.delta();
     Vec3::new(dx as f32, 0.0, dy as f32)
@@ -2701,9 +3611,9 @@ mod tests {
                     None,
                 );
                 let count = |g: &LevelGeometry| match bays.surface() {
-                    Surface::Wall => g.walls[0].positions.len(),
+                    Surface::Wall | Surface::Coursed => g.walls[0].positions.len(),
                     Surface::Timber => g.walls[2].positions.len(),
-                    Surface::Trim => g.trims.positions.len(),
+                    Surface::Dressed => g.trims.positions.len(),
                 };
                 assert!(count(&geo) > count(&plain), "{theme:?}: no bays built");
                 assert!(geo.ceilings.positions.len() > plain.ceilings.positions.len() * 9);
@@ -2860,7 +3770,7 @@ mod tests {
                 for (i, a) in rig.iter().enumerate() {
                     for b in &rig[i + 1..] {
                         assert!(
-                            a.cell.manhattan(b.cell) >= rig::SPACING,
+                            a.cell.manhattan(b.cell) >= rig::spacing(a.kind, b.kind),
                             "{theme:?} seed {seed}: fixtures too close"
                         );
                     }
@@ -2897,6 +3807,7 @@ mod tests {
         };
         for theme in Theme::ALL {
             let mut built = [0; 4];
+            let mut crypt_ledges = 0;
             for seed in 0..12 {
                 let (_, geo) = rigged(theme, seed);
                 for b in [&geo.grates, &geo.walls[2]] {
@@ -2948,10 +3859,88 @@ mod tests {
                 {
                     built[i] += usize::from(!b.is_empty());
                 }
+                // Candle wax stands on its ledge, in the room, within the
+                // ledge's reach of a wall, and only where a candle ledge
+                // is: the crypt's.
+                let ledges = geo
+                    .fixtures
+                    .iter()
+                    .filter(|f| f.kind == Kind::CandleLedge)
+                    .count();
+                // The crypt's other wax is the stubs burning in its
+                // recesses: set into the wall, past the room's edge, each
+                // with a wick for a flame, and the stone round them drawn
+                // by their light.
+                let stubs = geo.stubs.len();
+                // And the candles of its hanging rings, over the middle
+                // of their cells, standing up from the ring into its
+                // coffer.
+                let rings: Vec<Vec3> = geo
+                    .fixtures
+                    .iter()
+                    .filter(|f| f.kind == Kind::CandleRing)
+                    .map(|f| cell_center(f.cell))
+                    .collect();
+                let on_ring = |p: &[f32; 3]| {
+                    rings.iter().any(|c| {
+                        (Vec3::from(*p) - *c).with_y(0.0).length() < at::RING_WIDTH * 0.5 + 0.03
+                            && (at::RING_BOTTOM..at::RING_ROOF).contains(&p[1])
+                    })
+                };
+                assert_eq!(
+                    geo.wax.is_empty(),
+                    ledges + stubs + rings.len() == 0,
+                    "{theme:?}: wax"
+                );
+                assert!(
+                    rings.is_empty() || theme == Theme::Crypt,
+                    "{theme:?}: rings"
+                );
+                assert!(ledges == 0 || theme == Theme::Crypt, "{theme:?}: ledges");
+                assert!(stubs == 0 || theme == Theme::Crypt, "{theme:?}: stubs");
+                // What shows by candlelight: the stone round the stubs, and
+                // a ring's iron.
+                assert_eq!(
+                    geo.candlelit.is_empty(),
+                    stubs == 0 && rings.is_empty(),
+                    "{theme:?}"
+                );
+                let mut in_wall = 0;
+                for p in &geo.wax.positions {
+                    if on_ring(p) {
+                        continue;
+                    }
+                    if !inside(p) {
+                        // A stub, in its recess: no deeper than a recess
+                        // goes, between its sill and its head.
+                        let deep = |c: f32| (0.7..1.0).contains(&c) || (11.0..11.3).contains(&c);
+                        assert!(deep(p[0]) || deep(p[2]), "stub at {p:?}");
+                        assert!((0.2..0.6).contains(&p[1]), "stub at {p:?}");
+                        in_wall += 1;
+                        continue;
+                    }
+                    // A ledge's candles, and the wax run down its lip (a
+                    // hair proud of it, no further down than a candle's
+                    // width or two).
+                    let reach = at::LEDGE_DEPTH + 0.01;
+                    let by_wall = |c: f32| c - 1.0 < reach || 11.0 - c < reach;
+                    assert!(by_wall(p[0]) || by_wall(p[2]), "{p:?}");
+                    let tallest = at::LEDGE_CANDLES.iter().map(|c| c.1).fold(0.0, f32::max);
+                    assert!(
+                        (at::LEDGE_TOP - 0.06..=at::LEDGE_TOP + tallest + 1e-5).contains(&p[1]),
+                        "wax at {p:?}"
+                    );
+                }
+                assert_eq!(in_wall > 0, stubs > 0, "{theme:?}: stubs' wax");
+                crypt_ledges += ledges;
+                built[3] += usize::from(!geo.candelabra.is_empty());
             }
+            assert_eq!(crypt_ledges > 0, theme == Theme::Crypt, "{theme:?}: ledges");
             // Each stage builds its own fixtures, and only those: windows
             // end the haunted halls and are the fallen keep's accent; every
-            // stage holds sconces (torches, or the haunted halls' candles).
+            // stage holds sconces (torches and candles, or the haunted
+            // halls' candelabra) but the crypt, whose light is all candles
+            // on ledges and in rings.
             let [vents, grates, windows, sconces] = built.map(|n| n > 0);
             assert_eq!(vents, theme == Theme::EmberDeep, "{theme:?}: vents");
             assert_eq!(grates, theme == Theme::Haunted, "{theme:?}: grates");
@@ -2960,36 +3949,250 @@ mod tests {
                 matches!(theme, Theme::Haunted | Theme::FallenKeep),
                 "{theme:?}: windows"
             );
-            assert!(sconces, "{theme:?}: sconces");
+            assert_eq!(sconces, theme != Theme::Crypt, "{theme:?}: sconces");
         }
     }
 
     #[test]
-    fn moonbeams_fall_from_the_grate_and_fade_to_the_floor() {
-        let shaft = shaft();
-        let h = at::GRATE_SIZE * 0.5;
-        for (p, c) in shaft.positions.iter().zip(&shaft.colors) {
-            let (across, y) = (p[0].abs().max(p[2].abs()), p[1]);
-            if y > 0.5 {
-                // As wide as the grate at the top, and full there...
-                assert!((across - h).abs() < 1e-6 && c[3] == 1.0);
-            } else {
-                // ...wider and gone at the floor.
-                assert!((across - SHAFT_FOOT * 0.5).abs() < 1e-6 && c[3] == 0.0);
+    fn the_haunted_halls_windows_are_lancets_and_no_others_are() {
+        // A lancet is one quad of leaded glass, its own picture: no mullion
+        // quads, as wide and tall as `rig::at` has it, with its foot on a
+        // sill and no lintel over its pointed head; every other stage keeps
+        // its slit, crossed by two mullions.
+        for theme in Theme::ALL {
+            let lancets = Dressing::for_theme(theme).lancets;
+            assert_eq!(lancets, theme == Theme::Haunted, "{theme:?}");
+            for seed in 0..12 {
+                let (rig, geo) = rigged(theme, seed);
+                assert_eq!(geo.lancets, lancets);
+                let windows = rig.iter().filter(|f| f.kind == Kind::ColdWindow).count();
+                let quads = geo.windows.positions.len() / 4;
+                assert_eq!(quads, windows * if lancets { 1 } else { 3 }, "{theme:?}");
+                if !lancets {
+                    assert!(
+                        geo.glows
+                            .positions
+                            .iter()
+                            .all(|p| (p[1] - STREAK_Y).abs() > 1e-6),
+                        "{theme:?}: a reflection in the floor"
+                    );
+                    continue;
+                }
+                // Each lancet is reflected in the floor before it, in
+                // steps, each silver between two bands of crimson: plain
+                // light over the flags, nothing else lies there.
+                let streaks = geo
+                    .glows
+                    .positions
+                    .chunks(4)
+                    .filter(|q| q.iter().all(|p| (p[1] - STREAK_Y).abs() < 1e-6))
+                    .count();
+                assert_eq!(streaks, windows * (LANCET_STREAK.len() - 1) * 3);
+                for glass in geo.windows.positions.chunks(4) {
+                    let ys = glass.iter().map(|p| p[1]);
+                    let (lo, hi) = (ys.clone().fold(f32::MAX, f32::min), ys.fold(0.0, f32::max));
+                    assert!((hi - lo - at::LANCET_HEIGHT).abs() < 1e-5);
+                    assert!(hi < CROWN[0].y, "a lancet's head runs into the crown");
+                    let (a, b) = (Vec3::from(glass[0]), Vec3::from(glass[1]));
+                    assert!(((a - b).length() - at::LANCET_WIDTH).abs() < 1e-5);
+                }
+            }
+        }
+        // Its picture: a pointed head cut out above opaque glass and leads.
+        let image = textures::cutout_image(stage_kits::LANCET);
+        assert_eq!((image.width(), image.height()), (64, 128));
+        let data = image.data.as_ref().unwrap();
+        let alpha = |x: usize, y: usize| data[(y * 64 + x) * 4 + 3];
+        assert_eq!(alpha(0, 0), 0, "the corner beside its head is clear");
+        assert_eq!(alpha(32, 64), 255, "its glass is whole");
+    }
+
+    #[test]
+    fn lamps_burn_only_behind_the_haunted_halls_warm_grates() {
+        // A lamp left burning beyond a warm grate is a flame with no light
+        // of its own: it never adds to the rig, and stands in its recess.
+        let mut lamps = 0;
+        for theme in Theme::ALL {
+            for seed in 0..12 {
+                let floor = room_floor();
+                let (rig, geo) = rigged(theme, seed);
+                let bays = depth::plan(&floor, seed, theme, &rig);
+                let warm: Vec<Vec3> = bays.recesses.iter().filter_map(|r| r.lamp()).collect();
+                assert_eq!(geo.lamps.len(), warm.len(), "{theme:?}");
+                assert!(geo.lamps.iter().all(|l| warm.contains(l)), "{theme:?}");
+                assert_eq!(geo.fixtures.len(), rig.len());
+                if theme != Theme::Haunted {
+                    assert!(geo.lamps.is_empty(), "{theme:?}: a lamp");
+                }
+                lamps += geo.lamps.len();
+            }
+        }
+        assert!(lamps > 0, "no warm grate in a dozen haunted rooms");
+    }
+
+    #[test]
+    fn the_haunted_halls_rugs_lie_askew_within_their_cells() {
+        // A rug is laid by hand: turned a little and off the middle, its
+        // corners inside its cell. Every other stage's panels sit square in
+        // the middle of theirs.
+        for theme in Theme::ALL {
+            let mut turned = 0;
+            for seed in 0..12 {
+                let (_, geo) = rigged(theme, seed);
+                for ps in geo.insets.positions.chunks(4) {
+                    let corners: Vec<Vec3> = ps.iter().map(|p| Vec3::from(*p)).collect();
+                    let center = corners.iter().sum::<Vec3>() / 4.0;
+                    let cell = Vec3::new(center.x.floor() + 0.5, center.y, center.z.floor() + 0.5);
+                    for c in &corners {
+                        let off = (*c - cell).abs();
+                        assert!(off.x < 0.45 && off.z < 0.45, "{theme:?}: {c:?}");
+                    }
+                    let edge = corners[1] - corners[0];
+                    let square = edge.x.abs() < 1e-5 || edge.z.abs() < 1e-5;
+                    turned += usize::from(!square);
+                    if theme != Theme::Haunted {
+                        assert!(square, "{theme:?}: a turned panel");
+                        assert!((center - cell).length() < 1e-5, "{theme:?}");
+                    }
+                }
+            }
+            assert_eq!(turned > 0, theme == Theme::Haunted, "{theme:?}");
+        }
+    }
+
+    #[test]
+    fn the_haunted_halls_rugs_lie_apart_and_in_their_own_shade() {
+        // No two rugs within RUG_APART cells of each other, each with its
+        // shade under it (a little wider); no other stage's panel has one.
+        for theme in Theme::ALL {
+            for seed in 0..12 {
+                let (_, geo) = rigged(theme, seed);
+                let cells: Vec<GridPos> = geo
+                    .insets
+                    .positions
+                    .chunks(4)
+                    .map(|ps| {
+                        let c = ps.iter().map(|p| Vec3::from(*p)).sum::<Vec3>() / 4.0;
+                        GridPos::new(c.x.floor() as i32, c.z.floor() as i32)
+                    })
+                    .collect();
+                let shades = geo.rug_shadows.positions.len() / 4;
+                if theme != Theme::Haunted {
+                    assert_eq!(shades, 0, "{theme:?}");
+                    continue;
+                }
+                assert_eq!(shades, cells.len(), "{theme:?}");
+                for (i, a) in cells.iter().enumerate() {
+                    for b in &cells[i + 1..] {
+                        assert!(
+                            a.manhattan(*b) > RUG_APART,
+                            "{theme:?}: rugs at {a:?} and {b:?}"
+                        );
+                    }
+                }
             }
         }
     }
 
     #[test]
+    fn only_the_haunted_halls_hang_candelabra_and_their_flames_stand_on_the_wicks() {
+        // Candelabra (the rig's and the votives') hang only in the haunted
+        // halls. Their picture's candles: each wick's column holds wax
+        // whose top row is where `rig::wicks` stands its flame, within a
+        // texel.
+        for theme in Theme::ALL {
+            for seed in 0..6 {
+                let (_, geo) = rigged(theme, seed);
+                let hung = !geo.candelabra.is_empty();
+                if theme != Theme::Haunted {
+                    assert!(!hung && geo.votives.is_empty(), "{theme:?}");
+                }
+            }
+        }
+        let image = textures::embedded(stage_kits::HAUNTED_CANDELABRUM);
+        let (w, h) = (image.width() as usize, image.height() as usize);
+        let data = image.data.as_ref().unwrap();
+        let front = (w as f32 * CANDELABRUM_FRONT).round() as usize;
+        let [cw, ch] = at::CANDELABRUM_SIZE;
+        for [along, up] in at::CANDELABRUM_WICKS {
+            let x = ((along / cw + 0.5) * front as f32) as usize;
+            // The topmost painted row in that column, under the wick.
+            let top = (0..h)
+                .find(|&y| data[(y * w + x) * 4 + 3] > 0 && data[(y * w + x) * 4] > 100)
+                .expect("a candle under each wick");
+            let at = (h - top) as f32 / h as f32 * ch;
+            assert!(
+                (at - up).abs() < ch / h as f32 * 1.5,
+                "wick {along}: {at} against {up}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_lamp_burns_at_the_foot_of_the_haunted_halls_stairs() {
+        // Only the haunted halls light the end of the tunnel their stairs
+        // go down in: a lamp on its last step (a flame with no light of its
+        // own, nothing of the rig's) and its glow on the end's stone.
+        const { assert!(!Dressing::CLASSIC.stairs_lamp) };
+        let (p, dir) = (GridPos::new(3, 3), Facing::North);
+        for theme in Theme::ALL {
+            let mut geo = LevelGeometry {
+                stairs_lamp: Dressing::for_theme(theme).stairs_lamp,
+                ..default()
+            };
+            geo.add_stairs(p, dir, Mouth::Doorway);
+            let haunted = theme == Theme::Haunted;
+            assert_eq!(geo.lamps.len(), usize::from(haunted), "{theme:?}");
+            assert_eq!(geo.glows.is_empty(), !haunted, "{theme:?}");
+            assert!(geo.fixtures.is_empty());
+            let lowest = -((STAIR_STEPS + TUNNEL_STEPS) as f32) * STAIR_DROP;
+            let end = 0.5 + TUNNEL_STEPS as f32 / STAIR_STEPS as f32;
+            for &lamp in &geo.lamps {
+                assert!((lamp.y - lowest).abs() < 1e-5, "{lamp:?}");
+                let along = (lamp - cell_center(p)).dot(grid_dir(dir));
+                assert!((along - (end - STAIRS_LAMP_IN)).abs() < 1e-4, "{along}");
+            }
+            // Its light is baked into the stone round it (alpha above 1),
+            // the tunnel's end and its last steps; nowhere else is.
+            let baked = |b: &QuadBuilder| b.colors.iter().filter(|c| c[3] > 1.0).count();
+            let (walls, steps) = (baked(&geo.stair_walls), baked(&geo.stairs));
+            assert_eq!(
+                walls > 0 && steps > 0,
+                haunted,
+                "{theme:?}: {walls}, {steps}"
+            );
+            for c in geo.stair_walls.colors.iter().chain(&geo.stairs.colors) {
+                assert!((1.0..=1.0 + STAIRS_LAMP_HEAT).contains(&c[3]), "{c:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_haunted_halls_paint_their_own_ceiling() {
+        // The haunted halls' kit has a ceiling of its own: a vault bay a
+        // cell, 128 texels square, that tiles. (The crypt's is its own too,
+        // a vault of two cells each way: `stage_kits_decode`.)
+        let kit = &KITS[Theme::Haunted as usize];
+        let image = textures::kit_image(kit.ceiling.expect("a vault of its own"), true);
+        assert_eq!((image.width(), image.height()), (128, 128));
+    }
+
+    #[test]
     fn glow_maps_light_only_what_should_glow() {
-        // The moon shows through a tracery's gaps, not its bars; most of a
-        // vent's rock is dark crust, its cracks burn far past white.
-        let mask = gap_mask(KITS[Theme::Haunted as usize].textures[Role::Structure as usize]);
+        // The moon shows through a grate's opening, not its frame or the
+        // bars of its grille; most of a vent's rock is dark crust, its
+        // cracks burn far past white.
+        let mask = gap_mask(stage_kits::HAUNTED_GRATE);
+        let n = mask.width() as usize;
         let data = mask.data.as_ref().unwrap();
-        let first = &data[..128 * 128 * 4];
+        let first = &data[..n * n * 4];
         let glowing = first.chunks_exact(4).filter(|p| p[0] > 128).count();
-        let share = glowing as f32 / (128.0 * 128.0);
-        assert!((0.25..0.6).contains(&share), "{share} of the tracery glows");
+        let share = glowing as f32 / (n * n) as f32;
+        assert!((0.12..0.45).contains(&share), "{share} of the grate glows");
+        // Its middle is open; its rim and the middle of a bar are not.
+        let at = |x: usize, y: usize| first[(y * n + x) * 4];
+        assert!(at(n / 2 + 3, n / 2 + 3) > 128);
+        assert!(at(1, 1) < 128 && at(n / 2 + 3, n / 2 - 1) < 128);
         // A vent: cut to its cracks and its middle, so the floor's stones
         // meet it; the crust it keeps is dark, and its cores burn yellow,
         // a few of its pixels.
@@ -3123,8 +4326,13 @@ mod tests {
             for seed in 0..12 {
                 let (rig, geo) = rigged(theme, seed);
                 let bays = depth::plan(&room_floor(), seed, theme, &rig);
-                // No moss: the mossy floor's slot holds the damp patches.
-                assert!(geo.walls[1].is_empty(), "{theme:?}: no moss");
+                // No moss: the mossy wall's slot holds the haunted halls'
+                // second wall, the mossy floor's the damp patches.
+                assert_eq!(
+                    geo.walls[1].is_empty(),
+                    theme != Theme::Haunted,
+                    "{theme:?}: no moss, and the second wall only in the haunted halls"
+                );
                 assert_eq!(
                     geo.floors[1].is_empty(),
                     bays.damp.is_empty(),
@@ -3268,30 +4476,227 @@ mod tests {
 
     #[test]
     fn stage_kits_decode() {
-        for kit in &KITS {
-            for png in kit.textures.iter().chain([&kit.arch]) {
-                let image = textures::embedded(png);
-                assert_eq!((image.width(), image.height()), (128, 128), "{}", kit.id);
+        let size = |png: &[u8]| {
+            let image = textures::embedded(png);
+            (image.width(), image.height())
+        };
+        for (kit, theme) in KITS.iter().zip(Theme::ALL) {
+            // Panels and the arch are a cell's: 128 px square. A tiling
+            // painting covers as many cells as the stage lays it on
+            // (`depth::Paintings`), at 128 px a cell: a wall along its
+            // length (it is one cell high), a floor or a ceiling both ways.
+            let n = depth::paintings(theme);
+            let (wall, ground, ceiling) = (n.wall as u32, n.ground as u32, n.ceiling as u32);
+            for png in [kit.textures[3], kit.arch] {
+                assert_eq!(size(png), (128, 128), "{}", kit.id);
+            }
+            // The structure is a cell's too; dressed stone drawn for a
+            // stage's members (the crypt's) is a cell of it at twice the
+            // texels, since a member is often the nearest thing in view.
+            let dressed = depth::surface_of(theme) == Surface::Dressed;
+            let side = if dressed { 256 } else { 128 };
+            assert_eq!(size(kit.textures[2]), (side, side), "{}", kit.id);
+            assert_eq!(size(kit.textures[0]), (128 * wall, 128), "{}: wall", kit.id);
+            assert_eq!(
+                size(kit.textures[1]),
+                (128 * ground, 128 * ground),
+                "{}: ground",
+                kit.id
+            );
+            // Only a stage whose stone is drawn for it (the crypt, the
+            // haunted halls) has a ceiling of its own; the others cut
+            // theirs from the kit's four.
+            assert_eq!(
+                kit.ceiling.is_some(),
+                matches!(theme, Theme::Crypt | Theme::Haunted),
+                "{}: ceiling",
+                kit.id
+            );
+            if let Some(png) = kit.ceiling {
+                assert_eq!(
+                    size(png),
+                    (128 * ceiling, 128 * ceiling),
+                    "{}: ceiling",
+                    kit.id
+                );
             }
             assert!(
                 (0.17..=1.0).contains(&kit.trim_band),
                 "{}: trim band",
                 kit.id
             );
-            // A kit the dreams already carry is embedded once.
-            if let Some(dream) = crate::dream_pool::THEMES.iter().find(|t| t.id == kit.id) {
-                for (a, b) in kit.textures.iter().zip(&dream.textures) {
-                    assert!(
-                        std::ptr::eq(a.as_ptr(), b.as_ptr()),
-                        "{}: embedded twice",
-                        kit.id
-                    );
-                }
-            }
         }
         for png in [stage_kits::VINES, stage_kits::FERN] {
             let image = textures::embedded(png);
             assert_eq!((image.width(), image.height()), (64, 64));
+        }
+    }
+
+    #[test]
+    fn the_crypts_grave_slab_is_its_walls_own_stone() {
+        // The crypt's panel picture is a cell of its wall with a ledger
+        // stone set into the middle three courses (`LEDGER`): its other
+        // rows are the wall's first metre, texel for texel, and every texel
+        // is one of the wall's own colours. The slab is ringed by a joint
+        // as dark as the wall's, and inside it the border's inner edge is
+        // shaded along the top and the left (where the field is sunk under
+        // it): a dark line most of the slab's width, and one most of its
+        // height. Gained as a panel, the slab is 0.85 to 1.1 times the
+        // wall's light; set into the floor, 0.6 to 1.05 times the ground's;
+        // and its hue is the wall's.
+        let kit = &KITS[Theme::Crypt as usize];
+        let gain = &STYLES[Theme::Crypt as usize].gain;
+        let rgb = |png: &[u8]| {
+            let image = textures::embedded(png);
+            let w = image.width() as usize;
+            let data = image.data.expect("decoded image has data");
+            (
+                w,
+                data.chunks_exact(4)
+                    .map(|p| [p[0], p[1], p[2]])
+                    .collect::<Vec<[u8; 3]>>(),
+            )
+        };
+        let ((ww, wall), (_, ground), (dw, detail)) = (
+            rgb(kit.textures[0]),
+            rgb(kit.textures[1]),
+            rgb(kit.textures[3]),
+        );
+        let lin = |c: u8| {
+            let c = c as f32 / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let rgb_lin = |p: &[u8; 3]| Vec3::new(lin(p[0]), lin(p[1]), lin(p[2]));
+        let lum = |p: &[u8; 3]| rgb_lin(p).dot(Vec3::new(0.2126, 0.7152, 0.0722));
+        let mean = |px: &[[u8; 3]]| px.iter().map(rgb_lin).sum::<Vec3>() / px.len() as f32;
+        let [x0, y0, x1, y1] = LEDGER.map(|v| v as usize);
+        let at = |x: usize, y: usize| &detail[y * dw + x];
+        for y in (0..detail.len() / dw).filter(|&y| y < y0 || y > y1) {
+            for x in 0..dw {
+                assert_eq!(at(x, y), &wall[y * ww + x], "({x}, {y}): not the wall's");
+            }
+        }
+        let colours: std::collections::HashSet<[u8; 3]> = wall.iter().copied().collect();
+        assert!(
+            detail.iter().all(|p| colours.contains(p)),
+            "a colour not the wall's"
+        );
+        // The joint: no lighter than the wall's joints (its two darkest
+        // tones: a joint, and where two cross).
+        let mut tones: Vec<f32> = colours.iter().map(lum).collect();
+        tones.sort_by(f32::total_cmp);
+        let joint = tones[1] + 1e-6;
+        for x in x0..=x1 {
+            assert!(
+                lum(at(x, y0)) <= joint && lum(at(x, y1)) <= joint,
+                "the joint at {x}"
+            );
+        }
+        for y in y0..=y1 {
+            assert!(
+                lum(at(x0, y)) <= joint && lum(at(x1, y)) <= joint,
+                "the joint at {y}"
+            );
+        }
+        let slab: Vec<[u8; 3]> = (y0..=y1)
+            .flat_map(|y| (x0..=x1).map(move |x| (x, y)))
+            .map(|(x, y)| *at(x, y))
+            .collect();
+        let slab_mean = mean(&slab);
+        let middle = slab_mean.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+        // The border's inner edge: a row in the slab's upper quarter, and a
+        // column in its left quarter, dark most of the way along.
+        let dark = |texels: &mut dyn Iterator<Item = &[u8; 3]>| {
+            let all: Vec<f32> = texels.map(lum).collect();
+            all.iter().filter(|&&l| l < middle * 0.7).count() as f32 / all.len() as f32
+        };
+        let (w, h) = (x1 - x0, y1 - y0);
+        let top = (y0 + 2..y0 + h / 4)
+            .map(|y| dark(&mut (x0 + 2..x1 - 1).map(|x| at(x, y))))
+            .fold(0.0, f32::max);
+        let left = (x0 + 2..x0 + w / 4)
+            .map(|x| dark(&mut (y0 + 2..y1 - 1).map(|y| at(x, y))))
+            .fold(0.0, f32::max);
+        assert!(
+            top > 0.6 && left > 0.6,
+            "the border's inner edge: {top} {left}"
+        );
+        let luma = |c: Vec3| c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+        let on_wall = luma(slab_mean) * gain.detail / (luma(mean(&wall)) * gain.wall);
+        let on_floor = luma(slab_mean) * gain.inset / (luma(mean(&ground)) * gain.ground);
+        assert!((0.85..=1.1).contains(&on_wall), "on a wall: {on_wall}");
+        assert!((0.6..=1.05).contains(&on_floor), "in a floor: {on_floor}");
+        // The same hue (OKLab), as painted.
+        let hue = |c: Vec3| {
+            let lms = Vec3::new(
+                0.412_221_5 * c.x + 0.536_332_5 * c.y + 0.051_446 * c.z,
+                0.211_903_5 * c.x + 0.680_699_5 * c.y + 0.107_397 * c.z,
+                0.088_302_5 * c.x + 0.281_718_8 * c.y + 0.629_978_7 * c.z,
+            )
+            .map(f32::cbrt);
+            let a = 1.977_998_5 * lms.x - 2.428_592_2 * lms.y + 0.450_593_7 * lms.z;
+            let b = 0.025_904 * lms.x + 0.782_771_8 * lms.y - 0.808_675_8 * lms.z;
+            b.atan2(a).to_degrees()
+        };
+        let gap = (hue(slab_mean) - hue(mean(&wall))).abs();
+        assert!(gap.min(360.0 - gap) < 10.0, "hue {gap}");
+    }
+
+    #[test]
+    fn the_crypts_members_are_cut_clear_of_the_bed_joints() {
+        // The crypt's ribs, pilasters and posts, like its trims, show its
+        // dressed stone running along them, texel for texel, from the
+        // trims' band up. A member up to 0.19 wide (a pilaster is 0.18)
+        // reads rows that lie inside one course: none is a bed joint,
+        // which would run down a pilaster as a dark line.
+        let kit = &KITS[Theme::Crypt as usize];
+        assert_eq!(
+            kit.trim_band, 0.5,
+            "the band the members' rows are counted from"
+        );
+        assert!(!kit.trim_from_wall);
+        let stone = textures::embedded(kit.textures[2]);
+        let (w, h) = (stone.width() as usize, stone.height() as usize);
+        let data = stone.data.as_ref().unwrap();
+        let rows: Vec<f32> = (0..h)
+            .map(|y| {
+                let row = &data[y * w * 4..(y + 1) * w * 4];
+                row.chunks_exact(4)
+                    .map(|p| p[0] as f32 + p[1] as f32 + p[2] as f32)
+                    .sum::<f32>()
+                    / w as f32
+            })
+            .collect();
+        let mut sorted = rows.clone();
+        sorted.sort_by(f32::total_cmp);
+        let (darkest, median) = (sorted[0], sorted[h / 2]);
+        // The stone does have bed joints: rows far darker than its blocks.
+        assert!(darkest < median * 0.6, "{darkest} against {median}");
+        assert_eq!(depth::surface_of(Theme::Crypt), Surface::Dressed);
+        let mut read = std::collections::BTreeSet::new();
+        for step in 1..=38 {
+            let across = step as f32 * 0.005;
+            let [_, v] = Surface::Dressed.uv(0.3, across);
+            let y = ((v * h as f32) as usize).min(h - 1);
+            // (A block's shaded foot is darker than its face, a joint far
+            // darker than either.)
+            assert!(
+                rows[y] > median * 0.65,
+                "a member {across} wide reads row {y}, a joint ({} against {median})",
+                rows[y]
+            );
+            read.insert(y);
+        }
+        // And more than a row or two of it: a member has a face.
+        assert!(read.len() >= 16, "{} rows", read.len());
+        // The trims read the same band (`add_trim`: V runs up from 0.5).
+        for step in 1..=26 {
+            let y = (((0.5 - step as f32 * 0.005) * h as f32) as usize).min(h - 1);
+            assert!(rows[y] > median * 0.65, "a trim reads row {y}, a joint");
         }
     }
 
@@ -3904,7 +5309,7 @@ mod tests {
                 }
                 let shade = Shade::new(&floor.map, &bays, seed, &rig).unwrap();
                 let mut own = QuadBuilder::default();
-                shade.wall(&mut own, floor.stairs, floor.stairs_dir);
+                shade.wall(&mut own, floor.stairs, floor.stairs_dir, false);
                 assert_eq!(geo.arch.positions, own.positions, "{theme:?}");
                 assert_eq!(geo.arch.colors, own.colors, "{theme:?}");
                 arches += 1;
