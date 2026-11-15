@@ -4344,7 +4344,11 @@ mod tests {
         let mut sorted = row.clone();
         sorted.sort_by(f32::total_cmp);
         let median = sorted[h / 2];
-        let beds: Vec<usize> = (0..h).filter(|&y| row[y] < 0.6 * median).collect();
+        // A bed joint and the shaded foot of the course over it, where
+        // that is as dark, are one bed: its lowest row.
+        let beds: Vec<usize> = (0..h)
+            .filter(|&y| row[y] < 0.6 * median && !(y + 1 < h && row[y + 1] < 0.6 * median))
+            .collect();
         let foot = |y: usize| 1.0 - (y + 1) as f32 / h as f32;
         let bed_at = |height: f32| {
             beds.iter()
@@ -4360,10 +4364,11 @@ mod tests {
             bed_at(sill) && bed_at(head),
             "{sill}, {head}: beds at {beds:?}"
         );
-        // Between the cornice and the skirting, three courses and no
-        // more: nothing else there is as dark as a joint, row on row.
+        // Between the cornice and the skirting, the carved band and four
+        // courses you can count, and no more: nothing else there is as
+        // dark as a joint, row on row.
         let shown = |y: &&usize| (0.07..=0.87).contains(&foot(**y));
-        assert_eq!(beds.iter().filter(shown).count(), 4, "{beds:?}");
+        assert_eq!(beds.iter().filter(shown).count(), 6, "{beds:?}");
     }
 
     #[test]
