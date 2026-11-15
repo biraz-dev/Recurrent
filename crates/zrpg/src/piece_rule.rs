@@ -73,6 +73,14 @@ impl Piece {
         self.colors.iter().map(|c| oklab(*c).x).sum::<f32>() / self.colors.len().max(1) as f32
     }
 
+    /// The perceived lightness below which `share` of its pixels fall.
+    pub(crate) fn lightness_at(&self, share: f32) -> f32 {
+        let mut l: Vec<f32> = self.colors.iter().map(|c| oklab(*c).x).collect();
+        l.sort_by(f32::total_cmp);
+        let i = ((l.len() as f32 * share) as usize).min(l.len().saturating_sub(1));
+        l.get(i).copied().unwrap_or(0.0)
+    }
+
     /// The spread of its lightness over its mean.
     pub(crate) fn contrast(&self) -> f32 {
         let l: Vec<f32> = self.colors.iter().map(|c| oklab(*c).x).collect();
