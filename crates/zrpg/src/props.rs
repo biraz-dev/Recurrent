@@ -18,9 +18,11 @@
 //!   It is whole or it goes to the next light: its chief piece where the
 //!   light falls on the floor (under a cone of light, inside the cone),
 //!   nothing green within a cell of it, and its small lit piece by it
-//!   (candles with their halo, a jar by the table, a candelabra by the
-//!   shaft, a seam of lava at the columns' foot). The chief piece is drawn
-//!   a step brighter than the stone;
+//!   (candles, a jar by the table, a candelabra by the shaft, a seam of
+//!   lava at the columns' foot). The chief piece is drawn as the stone it
+//!   stands by is: it stands out by standing in its light, never by a
+//!   gain of its own. No piece wears a halo: one that should seem to shine
+//!   stands at a light of the rig;
 //! - one lived-in **vignette** by the middle of your way: at a wall's
 //!   foot or in a corner, in the light and as near it as there is a place
 //!   for, looked at left of the middle of its view (where neither your
@@ -206,12 +208,15 @@ pub const CREATURE_TALL: f32 = 0.962;
 pub const CREATURE_FAR: f32 = 2.75;
 
 /// The most a floor holds: standing, hanging, on its walls, on its floor,
-/// with a halo, and in all.
+/// with a halo, and in all. No piece wears a halo: a halo stands only
+/// where a light of the rig stands, so a piece that should seem to shine
+/// stands at one (the candles at the crypt's candles, the fungus at the
+/// catacombs' crystal).
 pub const MAX_STANDING: usize = 12;
 pub const MAX_HANGING: usize = 6;
 pub const MAX_WALL: usize = 5;
 pub const MAX_FLOOR: usize = 6;
-pub const MAX_HALOS: usize = 4;
+pub const MAX_HALOS: usize = 0;
 pub const MAX_PIECES: usize = 30;
 /// The most uprights a signature holds, and loose things a floor.
 pub const MAX_SIGNATURE_UPRIGHT: usize = 3;
@@ -521,7 +526,6 @@ struct Part {
     aside: bool,
     /// The arrangement is not whole without it: its small lit piece.
     needed: bool,
-    halo: Option<(f32, Color)>,
     glow: f32,
 }
 
@@ -534,7 +538,6 @@ const fn part(names: &'static [&'static str], spots: &'static [Spot]) -> Part {
         frame: false,
         aside: false,
         needed: false,
-        halo: None,
         glow: 0.0,
     }
 }
@@ -571,13 +574,6 @@ impl Part {
     const fn needed(self) -> Part {
         Part {
             needed: true,
-            ..self
-        }
-    }
-
-    const fn halo(self, radius: f32, color: Color) -> Part {
-        Part {
-            halo: Some((radius, color)),
             ..self
         }
     }
@@ -623,16 +619,14 @@ const DARK: Part = part(&[], &[]).frame();
 use Spot::{Corner, Drape, Face, Foot, Hang, Vertex, Web};
 const FLOOR: Spot = Spot::Floor;
 
-/// The fungus glows the green of the catacombs' shrine crystal; this
-/// strongly, with a halo of that colour.
-const FUNGUS: Color = Color::srgb(0.55, 1.0, 0.5);
-const FUNGUS_GLOW: f32 = 2.5;
+/// The fungus glows the green of the catacombs' shrine crystal
+/// (`prop_view`'s glow tint), this strongly: its paint shows as it is,
+/// lit from within, and lights nothing round it.
+const FUNGUS_GLOW: f32 = 1.0;
 /// Lava in a seam of the ember deep's floor glows this strongly; under
 /// the kettle, at about a third of it.
 const SEAM_GLOW: f32 = 6.0;
 const KETTLE_GLOW: f32 = 1.8;
-/// A lamp left burning low.
-const LAMP: Color = Color::srgb(1.0, 0.79, 0.47);
 
 const TOMBS: Cast = Cast {
     place: "tombs",
@@ -665,11 +659,11 @@ const TOMBS: Cast = Cast {
 const CRYPT: Cast = Cast {
     place: "crypt",
     host: (rig::Kind::Candles, rig::Role::Key),
+    // (The bier is a coffin, never a pile of skulls: skulls lie only as
+    // remains, a few on the floor.)
     signature: &[
-        part(&["coffin", "skull_pile"], &[Foot, Corner]).listed(),
-        part(&["candles"], &[Foot, Corner, Vertex])
-            .halo(0.1, rig::CANDLE)
-            .needed(),
+        part(&["coffin"], &[Foot, Corner]),
+        part(&["candles"], &[Foot, Corner, Vertex]).needed(),
         part(&["plaque_wreath"], &[Face]),
         part(&["urn_plinth"], &[Corner, Foot]),
         part(&["cobweb"], &[Web]),
@@ -677,8 +671,10 @@ const CRYPT: Cast = Cast {
     row_vertex: &["chain_shackle"],
     row_side: &["chain_shackle"],
     start: part(&["chain_shackle"], &[Hang, Vertex]).frame(),
+    // (A candlestick knocked over, not a skull dressed as one; where it is
+    // too long to lie by a light, candles burnt down.)
     vignette: &[
-        part(&["skull_candle"], &[Corner, Foot]).halo(0.12, rig::CANDLE),
+        part(&["fallen_candlestick", "candles"], &[Corner, Foot]).listed(),
         part(&["skull_scatter"], &[FLOOR]),
     ],
     loose: &[
@@ -700,9 +696,7 @@ const CATACOMBS: Cast = Cast {
     place: "catacombs",
     host: (rig::Kind::WallTorch, rig::Role::Focal),
     signature: &[
-        part(&["fungus_rock"], &[Corner, Foot, Vertex])
-            .glow(FUNGUS_GLOW)
-            .halo(0.2, FUNGUS),
+        part(&["fungus_rock"], &[Corner, Foot, Vertex]).glow(FUNGUS_GLOW),
         part(&["cairn"], &[Corner, Foot]),
         part(&["stalagmite_short"], &[Corner, Foot, Vertex]),
         part(&["pool_small"], &[FLOOR]),
@@ -715,9 +709,7 @@ const CATACOMBS: Cast = Cast {
     start: part(&["stalactite_long"], &[Hang, Vertex]).frame(),
     vignette: &[
         part(&["cairn"], &[Corner, Foot]),
-        part(&["lantern_rope"], &[Foot, Corner])
-            .halo(0.08, LAMP)
-            .needed(),
+        part(&["lantern_rope"], &[Foot, Corner]).needed(),
     ],
     loose: &[
         part(&["bone_scatter"], &[FLOOR]),
@@ -729,12 +721,7 @@ const CATACOMBS: Cast = Cast {
     find: Some(Find {
         by: rig::Kind::Crystal,
         stands: &[
-            (
-                part(&["fungus"], &[Foot])
-                    .glow(FUNGUS_GLOW)
-                    .halo(0.14, FUNGUS),
-                0.28,
-            ),
+            (part(&["fungus"], &[Foot]).glow(FUNGUS_GLOW), 0.28),
             (part(&["cairn"], &[Foot]), -0.33),
         ],
         lies: None,
@@ -1993,13 +1980,6 @@ impl Planner<'_> {
             o.shadow_from = light;
             o.shadow_most = reach.unwrap_or(0.0);
         }
-        o.halo = part.halo.filter(|_| {
-            self.pieces
-                .iter()
-                .filter(|p| p.order.halo.is_some())
-                .count()
-                < MAX_HALOS
-        });
         if part.glow > 0.0 {
             let glowing = self
                 .pieces
@@ -2264,8 +2244,8 @@ impl Planner<'_> {
     /// host's own light, nothing green about it, its small lit piece by
     /// it); failing that, where it is seen; failing that, at the first
     /// host that has room. Its chief piece always stands where its host's
-    /// light falls: out of the pool, a chief piece "a step brighter" is
-    /// murk against a dark wall.
+    /// light falls: it is drawn as the stone round it is, so out of the
+    /// pool it is murk against a dark wall.
     fn signature(&mut self) {
         let hosts = self.hosts();
         let names = self.cast.signature[0].names.len();
@@ -4592,7 +4572,7 @@ mod tests {
                 "{name}"
             );
             assert!(count(&|p| p.spot == Spot::Floor) <= MAX_FLOOR, "{name}");
-            assert!(count(&|p| p.order.halo.is_some()) <= MAX_HALOS, "{name}");
+            // (No piece wears a halo: `no_prop_wears_a_halo`.)
             assert!(count(&|p| p.role == Role::Loose) <= MAX_LOOSE, "{name}");
             assert!(
                 count(&|p| p.role == Role::Signature && p.upright() && !p.hangs())
@@ -4630,6 +4610,73 @@ mod tests {
         let typical = total as f32 / cases().len() as f32;
         println!("pieces a floor: {typical:.1} on average, {most} at most");
         assert!((6.0..=18.0).contains(&typical), "{typical} pieces a floor");
+    }
+
+    #[test]
+    fn no_prop_wears_a_halo() {
+        // A halo stands only where a light of the rig stands: no piece
+        // wears one, the candles, the fungus and the lantern included, and
+        // nothing handed to the kit asks for one.
+        for case in cases() {
+            let halos = case
+                .props
+                .orders()
+                .iter()
+                .filter(|o| o.halo.is_some())
+                .count();
+            assert_eq!(halos, MAX_HALOS, "{}", case.name);
+        }
+    }
+
+    #[test]
+    fn no_chief_piece_is_a_skull() {
+        // Skulls lie only as remains, a few on a floor: never an
+        // arrangement's chief piece, nor a skull dressed as a candlestick.
+        // The crypt's bier is a coffin.
+        for theme in Theme::ALL {
+            let cast = cast(theme);
+            for part in [cast.signature.first(), cast.vignette.first()]
+                .into_iter()
+                .flatten()
+            {
+                for name in part.names {
+                    assert!(!name.contains("skull"), "{theme:?}: {name}");
+                }
+            }
+        }
+        assert_eq!(cast(Theme::Crypt).signature[0].names, ["coffin"]);
+        assert_eq!(
+            cast(Theme::Crypt).vignette[0].names,
+            ["fallen_candlestick", "candles"]
+        );
+        // Wherever a cast has a skull, it lies on the floor, as remains.
+        for theme in Theme::ALL {
+            let cast = cast(theme);
+            let parts = cast
+                .signature
+                .iter()
+                .chain(cast.vignette)
+                .chain(cast.loose)
+                .chain([&cast.start])
+                .chain(&cast.wall)
+                .chain(&cast.web)
+                .chain(&cast.seam)
+                .chain(cast.find.iter().flat_map(|f| f.stands.iter().map(|s| &s.0)));
+            for part in parts {
+                for name in part.names.iter().filter(|n| n.contains("skull")) {
+                    assert_eq!(part.spots, [FLOOR], "{theme:?}: {name}");
+                }
+            }
+        }
+        for case in cases() {
+            for p in case.props.pieces.iter().filter(|p| p.hero) {
+                assert_eq!(p.order.class, Class::Hero, "{}", case.name);
+                assert!(!p.order.name.contains("skull"), "{}: {p:?}", case.name);
+                if case.theme == Theme::Crypt {
+                    assert_eq!(p.order.name, "coffin", "{}", case.name);
+                }
+            }
+        }
     }
 
     #[test]

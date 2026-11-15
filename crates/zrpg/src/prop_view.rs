@@ -23,19 +23,22 @@
 //! All of a place's props share one picture with four mip levels
 //! (`textures::prop_mipmaps`) and a handful of materials: cut-out and lit
 //! like the stone around them, in a few strengths ([`Class`]): as bright
-//! as the walls, a step brighter for an arrangement's chief piece, a dark
-//! one for pieces meant to stand as shapes before a light, and one for
-//! flats (what stands lit keeps a share of its lit flank's light on its
-//! shaded one, [`CARD_FILL`], so no side of it goes black beside a fire);
-//! a blended one for floor art; and a plain dark one for far
-//! silhouettes. What stands is tied to the floor: a card by a pool of
+//! as the walls (an arrangement's chief piece too: no piece is lifted
+//! above the stone it stands by), a dark one for pieces meant to stand as
+//! shapes before a light, and one for flats (what stands lit keeps a share
+//! of its lit flank's light on its shaded one, [`CARD_FILL`], so no side
+//! of it goes black beside a fire); a blended one for floor art, as bright
+//! as the ground; and a plain dark one for far silhouettes. Each is graded
+//! as the stone round it is: the place's whole split tone, and the share
+//! of its painted colour its walls keep. What stands is tied to the floor:
+//! a card by a pool of
 //! shade under it, a fixed flat by a strip of shade along its foot, and a
 //! piece with a light of its own (`Order::shadow_from`) by one shadow
 //! thrown away from that light. Fixed flats and wall decals are merged into
 //! one mesh per material, floor decals into one; cards, whatever hangs and
 //! whatever moves by itself (`life::motion_of`) are entities of their own,
 //! each with a [`PropPiece`] and a [`Sway`] that small life may write to.
-//! No prop is a light: one that should seem to shine wears a halo, and the
+//! No prop is a light: a prop that should shine stands at a rig light. The
 //! paint of one that glows can be lit by its sheet's glow mask.
 
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
@@ -44,7 +47,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use zrpg_core::{Floor, Place, Theme};
+use zrpg_core::{Floor, Place};
 
 use crate::atmosphere::{GradedMaterial, Look};
 use crate::contact::{self, ContactShadow};
@@ -195,7 +198,9 @@ pub enum Style {
 pub enum Class {
     /// As the walls are.
     Lit,
-    /// A step brighter than the walls: an arrangement's chief piece.
+    /// An arrangement's chief piece, for whoever counts them: drawn as the
+    /// walls are, like any lit piece. It stands out by where it stands, in
+    /// its light, never by a gain of its own.
     Hero,
     /// Dark ([`FRAME_GAIN`], or [`HUNG_GAIN`] for what hangs): a shape
     /// before a light, framing the view.
@@ -239,7 +244,9 @@ pub struct Order {
     /// How strongly its glowing paint shines by itself (0: not at all).
     /// Only art marked as glowing has any.
     pub glow: f32,
-    /// A halo of this radius and colour about it.
+    /// A halo of this radius and colour about it. The stages' props never
+    /// wear one (`props::MAX_HALOS`): a halo stands only where a light of
+    /// the rig stands.
     pub halo: Option<(f32, Color)>,
     /// The light that throws its shadow, for a piece that is to throw one
     /// (only what stands on the ground throws one), and the furthest the
@@ -410,7 +417,8 @@ fn sheet_size(sheet: &PropSheet) -> UVec2 {
     UVec2::new(be(16), be(20))
 }
 
-/// How bright each class of prop is drawn on a floor.
+/// How each class of prop is drawn on a floor: how bright, and how much of
+/// its painted colour it keeps before it is lit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Gains {
     pub lit: f32,
@@ -419,40 +427,39 @@ pub struct Gains {
     pub frame: f32,
     pub hung: f32,
     pub flat: f32,
+    /// Floor art.
+    pub soft: f32,
     pub web: f32,
+    /// Every lit class's share of its painted colour (1 as painted).
+    pub saturation: f32,
 }
 
-/// How much brighter than its walls a stage draws its props, and an
-/// arrangement's chief piece: tuned in captures, so that the props sit
-/// with the stone and the chief piece one clear step above it (the
-/// crypt's and the haunted halls' stone is dim and their chief pieces
-/// are its own colour).
-fn stage_gains(theme: Theme) -> (f32, f32) {
-    match theme {
-        Theme::Tombs => (1.0, 1.15),
-        Theme::Crypt => (1.0, 1.45),
-        Theme::Catacombs => (1.0, 1.2),
-        Theme::Haunted => (1.1, 1.45),
-        Theme::FallenKeep => (1.0, 1.25),
-        Theme::EmberDeep => (1.0, 1.2),
-    }
-}
-
-/// A floor's gains: in a stage, what its walls are brightened by, times
-/// the stage's own; the dark class at [`FRAME_GAIN`] and [`HUNG_GAIN`] of
-/// the walls'.
+/// A floor's gains. In a stage, every lit piece is brightened as its walls
+/// are (an arrangement's chief piece and the flats too: no class lifts a
+/// piece above the stone it stands by), floor art as its ground is, and
+/// the dark class at [`FRAME_GAIN`] and [`HUNG_GAIN`] of the walls' (it
+/// only ever darkens, and stands only before a far light: `props.rs`);
+/// every piece keeps the share of its painted colour its walls keep. A
+/// cobweb, painted dark, is drawn at [`WEB_GAIN`] of the walls'. Anywhere
+/// else, the paint as it is.
 pub fn gains(floor: &Floor) -> Gains {
-    let (wall, (lit, hero)) = match (floor.place, floor.stage) {
-        (Place::Dungeon, Some(stage)) => (level::wall_gain(stage.theme), stage_gains(stage.theme)),
-        _ => (1.0, (1.0, 1.0)),
+    let (wall, ground, saturation) = match (floor.place, floor.stage) {
+        (Place::Dungeon, Some(stage)) => (
+            level::wall_gain(stage.theme),
+            level::ground_gain(stage.theme),
+            level::wall_saturation(stage.theme),
+        ),
+        _ => (1.0, 1.0, 1.0),
     };
     Gains {
-        lit: wall * lit,
-        hero: wall * hero,
+        lit: wall,
+        hero: wall,
         frame: wall * FRAME_GAIN,
         hung: wall * HUNG_GAIN,
-        flat: wall * lit,
+        flat: wall,
+        soft: ground,
         web: wall * WEB_GAIN,
+        saturation,
     }
 }
 
@@ -949,6 +956,15 @@ fn glow_tint(place: &str) -> Option<Color> {
     (place == "catacombs").then_some(Color::srgb(0.55, 1.0, 0.5))
 }
 
+/// Whether a place's glowing paint drains into the haze with distance like
+/// the stone round it, rather than resisting it as bright paint does: the
+/// catacombs' fungus, so a far one melts into their pale haze instead of
+/// punching a hole in it. The ember deep's lava keeps resisting, so a far
+/// seam still shows its colour, as a far light does.
+fn glow_drains(place: &str) -> bool {
+    place == "catacombs"
+}
+
 /// What glows of a sheet (`textures::glow_mask`), if any of its props do:
 /// in its paint's own colours, or all in the place's one ([`glow_tint`]).
 fn sheet_glow(sheet: &PropSheet) -> Option<Image> {
@@ -1053,7 +1069,8 @@ impl PropPictures {
                 });
                 return Some(Wear::Plain(material.clone()));
             }
-            Paint::Cut(Class::Lit) | Paint::Soft => gains.lit,
+            Paint::Cut(Class::Lit) => gains.lit,
+            Paint::Soft => gains.soft,
             Paint::Cut(Class::Hero) => gains.hero,
             Paint::Cut(Class::Frame) => gains.frame,
             Paint::Hung => gains.hung,
@@ -1072,10 +1089,17 @@ impl PropPictures {
             base.emissive = LinearRgba::rgb(glow, glow, glow);
             base.emissive_texture = Some(mask.clone());
         }
-        let mut material = look.graded_prop(base, fill_of(key));
-        if key.paint == Paint::Cut(Class::Web) {
-            material.extension.set_saturation(WEB_SATURATION);
-        }
+        let saturation = if key.paint == Paint::Cut(Class::Web) {
+            WEB_SATURATION
+        } else {
+            gains.saturation
+        };
+        let resist = if glow > 0.0 && glow_drains(key.place) {
+            0.0
+        } else {
+            look.resist()
+        };
+        let material = look.graded_prop(base, fill_of(key), saturation, resist);
         let material = graded.add(material);
         place.graded.insert(key, material.clone());
         Some(Wear::Graded(material))
@@ -1250,7 +1274,7 @@ const _: () = assert!(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zrpg_core::Game;
+    use zrpg_core::{Game, Theme};
 
     /// Every (place, name) in the manifest the sheets are made from.
     fn manifest() -> Vec<(String, String)> {
@@ -1475,7 +1499,9 @@ mod tests {
         assert!((top.dot(still.rotation * Vec3::X) + 0.3_f32.sin()).abs() < 1e-6);
     }
 
-    /// A bier as the crypt might set one out, and one of everything else.
+    /// A bier much as the crypt sets one out, and one of everything else
+    /// the kit can draw: a halo too, which no stage's props ask for
+    /// (`props::MAX_HALOS`).
     fn orders() -> Vec<Order> {
         let at = Vec3::new(4.5, 0.0, 2.1);
         let candle = Color::srgb(1.0, 0.72, 0.42);
@@ -1656,29 +1682,6 @@ mod tests {
         let dark = silhouette_material(sheet);
         assert!(dark.unlit && !dark.fog_enabled);
         assert_eq!(dark.alpha_mode, AlphaMode::Mask(0.5));
-        // The dark class is a share of the lit one, on every stage.
-        for theme in zrpg_core::Theme::ALL {
-            let mut floor = Game::new(5).floor;
-            floor.place = Place::Dungeon;
-            floor.stage = Some(zrpg_core::Stage {
-                theme,
-                number: 1,
-                first_floor: true,
-            });
-            let g = gains(&floor);
-            let wall = level::wall_gain(theme);
-            assert!(g.lit >= wall && g.lit <= wall * 1.2, "{theme:?}");
-            // An arrangement's chief piece: a step above the stone, no
-            // more than half as bright again.
-            assert!(g.hero > g.lit && g.hero <= wall * 1.5, "{theme:?}");
-            assert_eq!(g.frame, wall * FRAME_GAIN);
-            assert_eq!(g.hung, wall * HUNG_GAIN);
-            assert!(g.frame < g.hung && g.hung < g.lit, "{theme:?}");
-            assert_eq!(g.flat, g.lit);
-            // A cobweb, painted dark, is drawn well above its wall.
-            assert_eq!(g.web, wall * WEB_GAIN);
-            assert!(g.web > g.hero, "{theme:?}");
-        }
         // What stands lit and modelled round keeps a share of its lit
         // flank's light on its shaded one; what is dark, and what lies on
         // a surface, none.
@@ -1706,6 +1709,58 @@ mod tests {
         let shade = shadow_material(Handle::<Image>::default());
         assert!(shade.unlit && shade.alpha_mode == AlphaMode::Blend);
         assert!(DECALS_FIRST < shade.depth_bias && shade.depth_bias < contact::POOLS_FIRST);
+    }
+
+    /// The first floor of a stage of `theme`.
+    fn stage_floor(theme: Theme) -> Floor {
+        let mut floor = Game::new(5).floor;
+        floor.place = Place::Dungeon;
+        floor.stage = Some(zrpg_core::Stage {
+            theme,
+            number: 1,
+            first_floor: true,
+        });
+        floor
+    }
+
+    #[test]
+    fn class_gains_never_lift_a_piece() {
+        // On every stage a lit piece is as bright as the walls it stands
+        // by, an arrangement's chief piece and a flat too, and floor art
+        // as its ground: no class lifts a piece above its host. The dark
+        // classes only darken. Every piece keeps the walls' share of its
+        // painted colour.
+        for theme in Theme::ALL {
+            let g = gains(&stage_floor(theme));
+            let wall = level::wall_gain(theme);
+            assert_eq!((g.lit, g.hero, g.flat), (wall, wall, wall), "{theme:?}");
+            assert_eq!(g.soft, level::ground_gain(theme), "{theme:?}");
+            assert_eq!(g.frame, wall * FRAME_GAIN);
+            assert_eq!(g.hung, wall * HUNG_GAIN);
+            assert!(g.frame < g.hung && g.hung < g.lit, "{theme:?}");
+            assert_eq!(g.saturation, level::wall_saturation(theme), "{theme:?}");
+        }
+        // The tombs' and the catacombs' walls keep less than all of their
+        // paint, and so do their props.
+        assert!(gains(&stage_floor(Theme::Tombs)).saturation < 1.0);
+        assert!(gains(&stage_floor(Theme::Catacombs)).saturation < 1.0);
+        // Off the stages, the paint as it is.
+        let ruins = gains(&zrpg_core::ruins::floor());
+        assert_eq!(
+            (ruins.lit, ruins.hero, ruins.soft, ruins.saturation),
+            (1.0, 1.0, 1.0, 1.0)
+        );
+    }
+
+    #[test]
+    fn only_the_catacombs_fungus_melts_into_the_haze() {
+        // Glowing paint drains with distance in the catacombs (their pale
+        // haze swallows a far fungus); the ember deep's lava resists it,
+        // as the stone's bright pixels do.
+        assert!(glow_drains("catacombs"));
+        for place in ["ember", "dream", "crypt", "keep"] {
+            assert!(!glow_drains(place), "{place}");
+        }
     }
 
     #[test]

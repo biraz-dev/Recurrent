@@ -451,17 +451,31 @@ impl Look {
         }
     }
 
-    /// For props: the split tone at 0.7 of its strength and colours as
-    /// painted. A prop belongs to its room, so it takes most of the tone
-    /// the stone round it takes, but its own paint (an ochre jar, a red
-    /// banner) is not drained with the walls'. A prop drawn as a card keeps
-    /// `fill` of the light on its card's face where its rounded sides turn
-    /// from that light (`depth_grade.wgsl`).
-    pub fn graded_prop(&self, base: StandardMaterial, fill: f32) -> GradedMaterial {
+    /// How much bright pixels resist the distance grade here (0 not at
+    /// all), as the stone's do.
+    pub fn resist(&self) -> f32 {
+        self.grade.surface.w
+    }
+
+    /// For props: the whole split tone, as the stone round them takes it,
+    /// keeping `saturation` of their painted colour (the share their walls
+    /// keep, so a piece moves with the stone), and `resist` against
+    /// distance (the stone's, [`Look::resist`]; 0 for glowing paint that
+    /// should melt into the haze far off). A prop belongs to its room: it
+    /// takes the light, hue and tone of what it stands by, never a grade of
+    /// its own. A prop drawn as a card keeps `fill` of the light on its
+    /// card's face where its rounded sides turn from that light
+    /// (`depth_grade.wgsl`).
+    pub fn graded_prop(
+        &self,
+        base: StandardMaterial,
+        fill: f32,
+        saturation: f32,
+        resist: f32,
+    ) -> GradedMaterial {
         let mut look = self.clone();
-        look.grade.shade.w *= 0.7;
-        look.grade.key.w *= 0.7;
-        look.grade.surface.x = 1.0;
+        look.grade.surface.x = saturation;
+        look.grade.surface.w = resist;
         look.grade.fill.x = fill;
         look.graded(base)
     }
@@ -603,12 +617,6 @@ impl DepthGrade {
         (self.grade.dream.z, self.grade.dream.w)
     }
 
-    /// How much of its painted colour the surface keeps before it is lit:
-    /// 1 as painted, 0 grey.
-    pub fn set_saturation(&mut self, saturation: f32) {
-        self.grade.surface.x = saturation;
-    }
-
     /// A creature's tells: a hot rim round its outline, `rim` bright (0:
     /// none), and its emission following its own picture by `own` (0: a
     /// flat glow; 1: lit parts flare, darks stay dark).
@@ -669,12 +677,32 @@ mod tests {
             assert_eq!(look.grade.fill, Vec4::ZERO);
             assert_eq!(look.graded(base()).extension.grade.fill, Vec4::ZERO);
             assert_eq!(look.graded_actor(base()).extension.grade.fill, Vec4::ZERO);
-            let prop = look.graded_prop(base(), 0.7).extension.grade;
+            let prop = look.graded_prop(base(), 0.7, 1.0, 0.6).extension.grade;
             assert_eq!(prop.fill, Vec4::new(0.7, 0.0, 0.0, 0.0));
             assert_eq!(
-                look.graded_prop(base(), 0.0).extension.grade.fill,
+                look.graded_prop(base(), 0.0, 1.0, 0.6).extension.grade.fill,
                 Vec4::ZERO
             );
+        }
+    }
+
+    #[test]
+    fn a_prop_takes_the_whole_tone_of_its_place() {
+        // The split tone at its full strength, as the stone round it takes
+        // it; the share of its paint and the resistance to distance it is
+        // given; nothing else of its own.
+        let base = StandardMaterial::default;
+        for look in every_look() {
+            let stone = look.graded(base()).extension.grade;
+            let prop = look.graded_prop(base(), 0.5, 0.75, 0.0).extension.grade;
+            assert_eq!((prop.shade, prop.key), (stone.shade, stone.key));
+            assert_eq!(prop.surface, stone.surface.with_x(0.75).with_w(0.0));
+            assert_eq!(
+                (prop.params, prop.tint, prop.air),
+                (stone.params, stone.tint, stone.air)
+            );
+            let resisting = look.graded_prop(base(), 0.0, 1.0, look.resist());
+            assert_eq!(resisting.extension.grade.surface.w, stone.surface.w);
         }
     }
 

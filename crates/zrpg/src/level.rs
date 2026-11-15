@@ -227,6 +227,18 @@ pub(crate) fn wall_gain(theme: Theme) -> f32 {
     STYLES[theme as usize].gain.wall
 }
 
+/// How much a stage brightens its kit's ground paint: what lies on its
+/// floor (`prop_view.rs`) is brightened the same.
+pub(crate) fn ground_gain(theme: Theme) -> f32 {
+    STYLES[theme as usize].gain.ground
+}
+
+/// How much of its painted colour a stage's walls keep: what stands
+/// against them (`prop_view.rs`) keeps the same, so it moves with the stone.
+pub(crate) fn wall_saturation(theme: Theme) -> f32 {
+    STYLES[theme as usize].saturation[Role::Wall as usize]
+}
+
 /// The stages' styles, in `Theme::ALL` order.
 const STYLES: [SkinStyle; 6] = [
     // Crypt: grey-lavender limestone, lavender slate, a leaf frieze.
