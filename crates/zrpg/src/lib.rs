@@ -34,6 +34,8 @@ mod palettes;
 mod pause;
 mod persist;
 mod picker;
+#[cfg(test)]
+pub(crate) mod piece_rule;
 mod platform;
 mod prop_sheets;
 pub mod prop_view;

@@ -209,7 +209,7 @@ you where you are (`tools/make_stage_kits.py`):
 | Stage | Kit | What you see |
 |---|---|---|
 | Crypt | crypt-catacombs | lavender-grey ashlar, small bevelled flagstones, dressed-stone ribs and trims, carved grave slabs (painted for it: `tools/make_crypt_stage.py`) |
-| Catacombs | bone-cavern | deep teal rock, teal tiles inlaid with ivory, ribs of bone |
+| Catacombs | bone-cavern | dull grey rock, tiles inlaid with ivory, panels carved in the rock itself |
 | Tombs | desert-life-sanctuary | ochre glyph ashlar, terracotta flags, gilded tree-of-life panels |
 | EmberDeep | volcanic-wildlands | basalt over glowing lava paving, a pumice ceiling |
 | Haunted | gothic-night-castle | silver-blue ashlar, grid tiles, tracery, crimson damask |
@@ -219,6 +219,30 @@ Carved panels hang only on a whole stretch of wall, never where a torch
 might, and some open floors carry a panel set into them; the stairs open
 under an arch built from each kit's wall and structure, and the trims are
 cut from a band of the kit that wraps without a seam.
+
+Every piece takes the light, hue and value of what it sits on, as the
+pieces of the fallen keep's corridors do: no panel, trim, arch or glow
+carries a light, a colour or a brightness of its own. The stages built to
+that rule (`depth::integrates`) are the catacombs, the ember deep and the
+fallen keep. For them the kit tool caps each piece's gain so it is no
+lighter than its wall (in perceived lightness), sets each trim's band at its
+wall's lightness, recolours the catacombs' carvings and members into their
+rock, with its grain and its own colours, and cuts each arch's ring in its
+members' value. In the game their carved panels are set a little way into
+their walls in a frame of the wall's stone with a shaded joint (the keep's
+riveted iron panels keep their whole face, their ends shaded where they
+meet the stone), floor panels are cut into the floor's light with a dark
+hem, and the arch and vines take the baked light of the wall they belong
+to. The trims take the light of the wall beside them, cut where the wall
+is, so a corner's shade stays in the corner and a lit wall's trims are lit;
+they are dark only along their joints. The keep's oak trims and its bracken
+keep the flat shades they had: baked, a blind judge saw dark stripes along
+its seams and a dead plant in the corridor the owner holds up as the bar.
+What glows in a fissure lights the stone round it in two steps and is
+graded with distance as light is, keeping its colour; the keep's windows
+are set back in a reveal of their stone, its cold light on them. The crypt
+and the haunted halls are left to their own loops, and the tombs stay as
+they were, which a blind judge preferred (`piece_rule.rs` holds the tests).
 
 `tools/make_patchwork.py` builds the patchworks (and `make_dreamscape.py`
 the sanctum) from the kits' modules, following their contract: metres and

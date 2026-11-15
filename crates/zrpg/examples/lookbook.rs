@@ -40,7 +40,11 @@
 //! stage, on one dressing of its first floor, its signature seen from your
 //! way, a row from its line's start, its vignette and a wide piece seen as
 //! near along its wall as your way sees it (each where the floor has one);
-//! then the ruins', the dream rooms' and small life's (none yet).
+//! then the ruins', the dream rooms' and small life's (none yet). Last, for
+//! each stage, how its pieces sit in what holds them: one of its carved
+//! panels face on from a cell or two off (one with a torch or candles
+//! beside it on its wall first) and from three (`panel`, `panel-far`), and a
+//! panel set into its floor from the cell before it (`inset`).
 //!
 //! `--only a,b` visits just the views whose names contain one of those
 //! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
@@ -487,6 +491,26 @@ fn views(seed: u64) -> Vec<View> {
     ruins_views(&mut out);
     dream_views(&mut out);
     life_views(seed, &stages, &mut out);
+    // How a stage's pieces sit in what holds them: one of its carved panels
+    // face on (one with a light beside it on its own wall first, the light
+    // falling across it), and the same panel from three cells back; then a
+    // panel set into its floor.
+    for (name, _, floor) in &stages {
+        let near = out.len();
+        if let Some((view, cell, dir)) = facing_a_panel(name, seed, near, floor) {
+            out.push(view);
+            let at = (0..3).fold(cell, |p, _| p + dir.back());
+            let map = &floor.map;
+            if map.is_walkable(at) && map.in_sight(at, cell) && map.get(at) != Tile::StairsDown {
+                out.push(View {
+                    dress_as: Some(near),
+                    ..View::new(format!("{name}-panel-far"), floor.clone(), at, dir)
+                });
+            }
+        }
+        let view = out.len();
+        out.extend(over_an_inset(name, seed, view, floor));
+    }
     out
 }
 
@@ -554,6 +578,63 @@ fn come_up_to(name: &str, seed: u64, view: usize, floor: &Floor) -> Vec<View> {
         }
     }
     out
+}
+
+/// A carved panel of `floor` (`depth::carved_faces`, as the game will dress
+/// the floor when it is shown as view `view`), face on from a cell back, or
+/// two where one will not do: first one with a torch or candles on its own
+/// wall in a cell beside it. The view, and the panel's cell and wall.
+fn facing_a_panel(
+    name: &str,
+    seed: u64,
+    view: usize,
+    floor: &Floor,
+) -> Option<(View, GridPos, Facing)> {
+    let theme = floor.stage?.theme;
+    let dressed = rig::floor_seed(seed, depth_of(view));
+    let plan = rig::plan(floor, dressed, theme);
+    let mut faces = zrpg::depth::carved_faces(floor, dressed, theme, &plan);
+    // None by the stairs (a stage still on its loop keeps panels there),
+    // so every stage's view is the one it has always been.
+    faces.retain(|&(p, _)| p != floor.stairs);
+    let lit = |&(p, dir): &(GridPos, Facing)| {
+        plan.iter().any(|f| {
+            matches!(f.kind, Kind::WallTorch | Kind::Candles)
+                && f.mount == Mount::Wall(dir)
+                && (f.cell == p + dir.left() || f.cell == p + dir.right())
+        })
+    };
+    faces.sort_by_key(|face| !lit(face));
+    let map = &floor.map;
+    faces.into_iter().find_map(|(cell, dir)| {
+        [1, 2].into_iter().find_map(|back| {
+            let at = (0..back).fold(cell, |p, _| p + dir.back());
+            (map.is_walkable(at) && map.in_sight(at, cell) && map.get(at) != Tile::StairsDown).then(
+                || {
+                    let view = View::new(format!("{name}-panel"), floor.clone(), at, dir);
+                    (view, cell, dir)
+                },
+            )
+        })
+    })
+}
+
+/// A panel set into the floor of `floor` (`depth::inset_cells`, as the game
+/// will dress it when it is shown as view `view`), from the cell before it
+/// down its longest line.
+fn over_an_inset(name: &str, seed: u64, view: usize, floor: &Floor) -> Option<View> {
+    let theme = floor.stage?.theme;
+    let dressed = rig::floor_seed(seed, depth_of(view));
+    let plan = rig::plan(floor, dressed, theme);
+    let map = &floor.map;
+    zrpg::depth::inset_cells(floor, dressed, theme, &plan)
+        .into_iter()
+        .find_map(|cell| {
+            let dir = longest(map, cell);
+            let at = cell + dir.back();
+            (map.is_walkable(at) && map.get(at) != Tile::StairsDown)
+                .then(|| View::new(format!("{name}-inset"), floor.clone(), at, dir))
+        })
 }
 
 /// The blows, pressed at these seconds: a jab, two (left, right), and a

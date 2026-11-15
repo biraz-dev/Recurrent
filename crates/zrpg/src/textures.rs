@@ -94,7 +94,14 @@ pub fn drawn_kit_image(png: &[u8], repeat: bool) -> Image {
 /// 0.5) with mips that keep its coverage ([`cutout_mipmaps`]) and the kits'
 /// sampler, clamped at its edges.
 pub fn cutout_image(png: &[u8]) -> Image {
-    kit_sampler(cutout_mipmaps(embedded(png)), false)
+    cutout_image_of(embedded(png))
+}
+
+/// A cutout worked out from a kit texture (decoded with [`embedded`]), with
+/// the mips and sampler [`cutout_image`] gives: far off it keeps both its
+/// coverage and the colour of what it covers.
+pub fn cutout_image_of(image: Image) -> Image {
+    kit_sampler(cutout_mipmaps(image), false)
 }
 
 /// A picture worked out from a painted kit texture pixel by pixel, with the
@@ -122,6 +129,51 @@ pub fn kit_image_mapped(png: &[u8], repeat: bool, f: impl Fn(Vec3) -> Vec3) -> I
             .collect(),
     );
     kit_sampler(with_mipmaps(image), repeat)
+}
+
+/// The sRGB transfer function, undone (`c` from 0 to 1).
+pub(crate) fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.040_45 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// A linear sRGB colour in OKLab: perceived lightness (L), then a and b.
+pub(crate) fn oklab(c: Vec3) -> Vec3 {
+    let lms = Vec3::new(
+        0.412_221_46 * c.x + 0.536_332_55 * c.y + 0.051_445_995 * c.z,
+        0.211_903_5 * c.x + 0.680_699_5 * c.y + 0.107_396_96 * c.z,
+        0.088_302_46 * c.x + 0.281_718_85 * c.y + 0.629_978_7 * c.z,
+    )
+    .max(Vec3::ZERO)
+    .map(f32::cbrt);
+    Vec3::new(
+        0.210_454_26 * lms.x + 0.793_617_8 * lms.y - 0.004_072_047 * lms.z,
+        1.977_998_5 * lms.x - 2.428_592_2 * lms.y + 0.450_593_7 * lms.z,
+        0.025_904_037 * lms.x + 0.782_771_77 * lms.y - 0.808_675_77 * lms.z,
+    )
+}
+
+/// The linear colours of a painted PNG's opaque pixels (alpha half or more).
+pub(crate) fn opaque_colors(png: &[u8]) -> Vec<Vec3> {
+    let image = embedded(png);
+    let data = image.data.as_ref().expect("decoded image has data");
+    data.chunks_exact(4)
+        .filter(|p| p[3] >= 128)
+        .map(|p| {
+            Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32).map(|c| srgb_to_linear(c / 255.0))
+        })
+        .collect()
+}
+
+/// The mean perceived lightness (OKLab L) of a painted PNG's opaque pixels:
+/// how light a surface reads, which a speckled one's mean linear light
+/// overstates (its few bright flecks weigh most).
+pub(crate) fn mean_lightness(png: &[u8]) -> f32 {
+    let colors = opaque_colors(png);
+    colors.iter().map(|c| oklab(*c).x).sum::<f32>() / colors.len().max(1) as f32
 }
 
 /// The kits' sampler: crisp pixels up close, mips blended far off.
