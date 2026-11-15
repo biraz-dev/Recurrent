@@ -991,6 +991,37 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
     bays
 }
 
+/// The wall faces of a stage floor that hold a carved panel, as the level
+/// dresses them (`level::panel_at`): never on the stairs' cell, never where
+/// a fixture of `rig` hangs. In reading order, each cell's faces in
+/// `Facing::ALL` order.
+pub fn carved_faces(
+    floor: &Floor,
+    seed: u64,
+    theme: Theme,
+    rig: &[Fixture],
+) -> Vec<(GridPos, Facing)> {
+    let map = &floor.map;
+    let dressing = Dressing::for_theme(theme);
+    map.positions()
+        .filter(|&p| map.is_walkable(p) && p != floor.stairs)
+        .flat_map(|p| Facing::ALL.into_iter().map(move |dir| (p, dir)))
+        .filter(|&(p, dir)| {
+            !map.is_walkable(p + dir) && level::panel_at(map, p, dir, seed, &dressing, rig)
+        })
+        .collect()
+}
+
+/// The cells of a stage floor with a panel set into their floor, as the
+/// level dresses them (`level::inset_at`), in reading order.
+pub fn inset_cells(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Vec<GridPos> {
+    let map = &floor.map;
+    let dressing = Dressing::for_theme(theme);
+    map.positions()
+        .filter(|&p| map.is_walkable(p) && level::inset_at(map, p, seed, &dressing, rig))
+        .collect()
+}
+
 /// East for east and west, south for south and north: the way a rib runs.
 trait AbsFacing {
     fn abs_facing(self) -> Facing;

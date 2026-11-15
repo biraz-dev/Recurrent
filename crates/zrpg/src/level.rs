@@ -1291,6 +1291,44 @@ pub(crate) fn dress_face(
     }
 }
 
+/// Whether a stage floor's wall of `p` toward `dir` holds a carved panel: a
+/// face the dressing carves (on a whole stretch of wall), not on the
+/// stairs' cell, and not where a fixture of the light rig hangs (a panel
+/// gives way to it: the light at the end of the first view may land on
+/// one). The level builds it; the bays set it into its wall.
+pub(crate) fn panel_at(
+    map: &Map,
+    p: GridPos,
+    dir: Facing,
+    seed: u64,
+    d: &Dressing,
+    fixtures: &[Fixture],
+) -> bool {
+    map.get(p) != Tile::StairsDown
+        && dress_face(map, p, dir, seed, d).panel
+        && !fixtures
+            .iter()
+            .any(|f| f.cell == p && f.mount == Mount::Wall(dir))
+}
+
+/// Whether the floor of `p` holds a panel set into it: an open cell (floor
+/// on all four sides), not the stairs, that the dressing picks, with no
+/// fixture standing on or set into it.
+pub(crate) fn inset_at(
+    map: &Map,
+    p: GridPos,
+    seed: u64,
+    d: &Dressing,
+    fixtures: &[Fixture],
+) -> bool {
+    map.get(p) != Tile::StairsDown
+        && Facing::ALL.into_iter().all(|f| map.is_walkable(p + f))
+        && roll(seed, p, 50) < d.inset
+        && !fixtures
+            .iter()
+            .any(|f| f.cell == p && (f.mount == Mount::Floor || f.kind.stands_on_floor()))
+}
+
 /// How lucky the wall of `p` toward `dir` is for a torch: a candidate below
 /// `Dressing::torch`, the luckiest first.
 pub(crate) fn torch_roll(seed: u64, p: GridPos, dir: Facing) -> f32 {
@@ -1394,8 +1432,7 @@ impl LevelGeometry {
                         );
                     }
                 }
-                let open = Facing::ALL.into_iter().all(|f| map.is_walkable(p + f));
-                if open && roll(seed, p, 50) < d.inset && !on_floor(p) {
+                if inset_at(map, p, seed, d, fixtures) {
                     geo.add_inset(p, (nw + ne + se + sw) * 0.25 * FLOOR_BRIGHTNESS);
                 }
             }
@@ -1442,8 +1479,9 @@ impl LevelGeometry {
                 }
                 let mut face = dress_face(map, p, dir, seed, d);
                 // A panel gives way to a fixture (the light at the end of
-                // the first view may land on one).
-                if face.panel && on_wall(p, dir) {
+                // the first view may land on one), and stands nowhere by
+                // the stairs (`panel_at`, which the bays share).
+                if face.panel && !panel_at(map, p, dir, seed, d, fixtures) {
                     face.kind = 0;
                     face.panel = false;
                 }
