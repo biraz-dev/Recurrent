@@ -122,7 +122,8 @@ pub const VERTEX_HANG_MOST: f32 = 0.4;
 /// A piece this wide or wider at a wall's foot stands only on a wall that
 /// ends a view or faces the way into its room, in the middle of one face,
 /// where your way does not run along it (no sliver: [`HERO_TURNED`]), and
-/// turns this far toward you either way.
+/// turns this far toward you either way (where the stage seats its
+/// pieces, not at all: it lies square along its wall).
 pub const WIDE: f32 = 0.6;
 pub const WIDE_SWING: f32 = 12.0 * PI / 180.0;
 /// A smaller piece at a wall's foot turns as far as the first of these
@@ -177,8 +178,9 @@ pub const HERO_TURNED: f32 = 28.0 * PI / 180.0;
 /// wall's foot shows at least this much of its face from your way: a
 /// seated slab is a box painted face on, and seen at 28 degrees (its 12
 /// degree turn and 16 of the view's) the crypt's bier was a flat card at a
-/// slant, its lid sheared into the wall. (It is seen from your way on
-/// fewer floors so: 12 of the 80 test floors, from 16 or more.)
+/// slant, its lid sheared into the wall (it now lies square along its
+/// wall: `Planner::foot_cand`). It is seen from your way on fewer floors
+/// so: 11 of the 80 test floors, from 16 or more.
 pub const SEATED_WIDE_TURNED: f32 = 40.0 * PI / 180.0;
 /// What stands with it keeps left of this bearing, where your blade does
 /// not cover it (the blade covers the lower right of the frame, near or
@@ -1840,10 +1842,14 @@ impl Planner<'_> {
         }
         let c = mid(q) + dir2(dir) * (0.5 - FOOT_OUT) + dir2(dir.right()) * along;
         let home = yaw_of(-dir2(dir));
-        let swings: &[f32] = if w >= WIDE {
-            &[WIDE_SWING]
-        } else {
-            &FOOT_SWINGS
+        // (Where the stage seats its pieces a wide one lies square along
+        // its wall, as a slab set against it: turned toward you, the
+        // crypt's bier stood at a slant to its wall, one end into the
+        // stone, and seen along the wall it was a card, its lid sheared.)
+        let swings: &[f32] = match (w >= WIDE, self.seats()) {
+            (true, true) => &[0.0],
+            (true, false) => &[WIDE_SWING],
+            (false, _) => &FOOT_SWINGS,
         };
         let swing = swings.iter().copied().find(|&swing| {
             half * swing.sin() <= FOOT_OUT - WALL_GAP + 1e-4
@@ -5248,7 +5254,7 @@ mod tests {
             n - crypt_n
         );
         assert!(
-            share(crypt, crypt_n) >= 0.14,
+            share(crypt, crypt_n) >= 0.13,
             "the crypt's biers seen: {crypt} of {crypt_n}"
         );
         assert!(share(whole, signed) >= 0.8, "whole: {whole} of {signed}");
@@ -5771,7 +5777,13 @@ mod tests {
                             "{name}"
                         );
                     }
-                    (Spot::Foot, form) => assert!(w < WIDE && form == Form::Flat, "{name}"),
+                    // (A wide one lies square along its wall where the
+                    // stage seats its pieces.)
+                    (Spot::Foot, form) => assert!(
+                        (w < WIDE || prop_view::INTO_STONE.contains(&p.order.place))
+                            && form == Form::Flat,
+                        "{name}"
+                    ),
                     (Spot::Hang, _) => assert!(w <= SIDE_HANG_MOST && p.hangs(), "{name}"),
                     (Spot::Face | Spot::Web | Spot::Floor | Spot::Drape | Spot::Niche, form) => {
                         assert_eq!(form, Form::Decal, "{name}")
