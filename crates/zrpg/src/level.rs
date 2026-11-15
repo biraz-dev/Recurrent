@@ -414,7 +414,8 @@ const STYLES: [SkinStyle; 6] = [
             detail: 1.0,
             inset: 1.0,
             trim: 1.2,
-            // Its starred slabs are as light as the walls under them.
+            // Its slabs of the walls' stone are as light as the walls under
+            // them: one masonry from the floor's edge into the vault.
             ceiling: 1.8,
             stairs: 1.0,
         },

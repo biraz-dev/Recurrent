@@ -13,10 +13,10 @@ near-black, shade that turns red-brown as it darkens, a sand of low
 saturation in the middle values, a pale dry cream at the top) and a
 terracotta one a shade redder for the floor's flags (`TERRACOTTA`). The
 fire is the only warm, saturated colour in the place; the stone takes it.
-The gilded notes are the thin gilt line round a carved panel and the
-stars overhead (`GILT`); the cool counter to the fire is the ceiling's
-night-blue paint (`NIGHT`), and a little worn ochre and faience pigment
-stays in the carved band (`OCHRE`, `FAIENCE`). Every surface then takes
+The gilded note is the thin gilt line round a carved panel (`GILT`), and
+a little worn ochre and faience pigment stays in the carved band
+(`OCHRE`, `FAIENCE`). The ceiling is the walls' own stone: one masonry
+from the floor's edge to the vault. Every surface then takes
 the stone's grain (`grit`, as the keep's kit stone carries it: each texel
 a little lighter or darker and warmer or cooler than the next, quartz
 grains and pits), and sand: in some of the flags' joints, in thin drifts
@@ -45,18 +45,18 @@ writes, under crates/zrpg/assets/stages/desert-life-sanctuary/:
                                its blocks, fitted to it (rosettes, lotus
                                and bud, water, a winged disc, a cartouche),
                                never the same on two side by side
-    ground.png     256 x 256   terracotta flags on a grid of a quarter
+    ground.png     256 x 256   terracotta flags on a grid of an eighth
                                metre, two metres square: squares and
-                               oblongs of one to three units, each its own
+                               oblongs of two to four units, each its own
                                value, worn pale in its middle, its bedding
                                across it, pitted, chipped and cracked, the
                                joints dark but where sand has lodged
-    ceiling.png    256 x 256   slabs laid across the lane in courses of a
-                               quarter metre, plastered and painted a
-                               night of indigo, strewn with small stars
-                               of dull gilt by hand (a loose lattice, each
-                               off its place), the paint flaked to grey
-                               plaster here and there
+    ceiling.png    256 x 256   great slabs of the walls' own sandstone
+                               laid across the lane in courses of a
+                               quarter metre, drawn as the walls' blocks
+                               are, a tone under them, with old soot in a
+                               few broad dabs: the masonry runs on from
+                               the walls into the vault
     structure.png  256 x 256   dressed sandstone for the trims, lintels,
                                piers and posts, at twice the texels, drawn
                                as the wall's blocks are: its course under
@@ -156,13 +156,9 @@ def _tinted(gain: tuple[float, float, float]) -> np.ndarray:
 
 
 # The pigments left on the carved band, worn and dulled by the dark: a red
-# ochre and a faience blue-green, the stone's own values. The ceiling's
-# paint, the night over a king's sleep: a deep indigo, low in saturation,
-# that the fire turns to a warm dark grey and the cool dusk keeps blue, so
-# the vault is the place's cool counter to its fire.
+# ochre and a faience blue-green, the stone's own values.
 OCHRE = _tinted((1.24, 0.88, 0.72))
 FAIENCE = _tinted((0.84, 0.97, 1.0))
-NIGHT = _tinted((0.7, 0.78, 1.12))
 PIGMENTS = (None, OCHRE, FAIENCE)
 # Sand: what the dry air has laid on the flags and low on the walls, a
 # pale dust of the stone's own colour, greyed.
@@ -656,16 +652,17 @@ def frieze(s: mason.Sheet, beds: mason.Sheet) -> np.ndarray:
 
 
 def ground() -> np.ndarray:
-    """Flags on a quarter-metre grid, two metres square: squares and
-    oblongs of one to three units, laid so no four meet at a point more
+    """Flags on an eighth-metre grid, two metres square: squares and
+    oblongs of two to four units (a quarter to half a metre, three or four
+    across a passage), laid so no four meet at a point more
     than seldom, each its own value, worn pale in its middle, the bedding
     of the stone across it, pitted and chipped, the joints dark."""
-    n, unit = 2 * PX, PX // 4
+    n, unit = 2 * PX, PX // 8
     cells = n // unit
     s = mason.Sheet(n, n, 7207)
     rng = s.rng
     taken = np.zeros((cells, cells), dtype=bool)
-    sizes = [((2, 2), 5.0), ((2, 1), 3.0), ((1, 2), 3.0), ((3, 2), 2.0), ((2, 3), 2.0), ((1, 1), 1.0), ((3, 1), 0.6), ((1, 3), 0.6)]
+    sizes = [((3, 3), 4.0), ((3, 2), 3.0), ((2, 3), 3.0), ((4, 3), 2.5), ((3, 4), 2.5), ((4, 2), 1.5), ((2, 4), 1.5), ((2, 2), 1.2), ((4, 4), 0.8)]
     weights = np.array([w for _, w in sizes])
     weights = weights / weights.sum()
     # No flag darker than 4: a near-black one read as a hole in the floor.
@@ -681,8 +678,12 @@ def ground() -> np.ndarray:
                 if not taken[np.ix_(ys, xs)].any():
                     break
             else:
-                w, h = 1, 1
-                ys, xs = [cy], [cx]
+                # The last gaps take the largest flag that fits them.
+                for w, h in ((2, 2), (2, 1), (1, 2), (1, 1)):
+                    ys = [(cy + j) % cells for j in range(h)]
+                    xs = [(cx + i) % cells for i in range(w)]
+                    if not taken[np.ix_(ys, xs)].any():
+                        break
             taken[np.ix_(ys, xs)] = True
             base = int(rng.choice(tones))
             ashlar(s, cx * unit, cy * unit, w * unit, h * unit, base, worn=1.0, strata=0.6, pits=5, chip=0.6, crack=0.3)
@@ -698,85 +699,32 @@ def ground() -> np.ndarray:
     return np.roll(px, (unit // 2, unit // 2), (0, 1))
 
 
-def star(cx: float, cy: float, size: float) -> np.ndarray:
-    """A five-pointed star's texels on a sheet of `PX * 2` square, its middle
-    at (cx, cy), its points `size` from the middle."""
-    n = 2 * PX
-    yy, xx = np.mgrid[0:n, 0:n] + 0.5
-    dx, dy = xx - cx, yy - cy
-    r = np.hypot(dx, dy)
-    a = np.arctan2(dx, -dy)
-    # The star's edge: from a point (`size`) to the notch between two.
-    k = np.abs(((a / (2 * np.pi / 5)) % 1.0) - 0.5) * 2
-    edge = size * (0.42 + 0.58 * k**1.6)
-    return r < edge
-
-
 def ceiling() -> np.ndarray:
-    """Slabs laid across the lane, two metres square, eight courses of a
-    quarter metre, slabs half a metre to a metre long, plastered and
-    painted as the night over a king's sleep: a deep indigo (`NIGHT`),
-    the fire's warm grey where it falls on it and blue in the dusk beyond,
-    strewn with small stars of dull gilt by a painter's hand (a loose
-    lattice a quarter metre apart, each a little off its place, some
-    larger, some only a fleck, some gone). Along the slabs' joints and in
-    patches the paint has flaked and shows the grey plaster it was laid
-    on, a dark lip where the paint's edge stands. The slab joints stay
-    dark: a ceiling that is built, and painted."""
+    """Great slabs of the walls' own sandstone laid across the lane, two
+    metres square: eight courses of a quarter metre, slabs half a metre to
+    a metre long, each cut from one of the quarry's beds as the walls'
+    blocks are (`BEDS`) and drawn as they are (`ashlar`: a lit arris, a
+    shaded foot, flat planes, bedding, pits), a tone under the walls so
+    the vault sits over them, the fire's spill falling on it as on the
+    walls. No paint and no stars: one stone from the floor's edge to the
+    vault, so a ceiling continues the masonry it rests on. Old soot from
+    the braziers lies in a few broad dabs, stepped through the dither,
+    darker toward where the slabs meet."""
     n = 2 * PX
     s = mason.Sheet(n, n, 7309)
-    lay_courses(s, (32,) * 8, 60, 120, ((4, 0.3), (5, 0.4), (6, 0.3)), worn=0.0, strata=0.5, pits=3, chip=0.4, crack=0.2)
+    beds = mason.Sheet(n, n, 1)
+    beds.t[:] = 0
+    lay_courses(s, (32,) * 8, 60, 120, ((4, 0.25), (5, 0.4), (6, 0.25), (7, 0.1)), ramps=beds, worn=0.0, strata=0.8, pits=4, chip=0.5, crack=0.25)
     rng = s.rng
-    stone = SANDSTONE[np.clip(s.t, 0, len(SANDSTONE) - 1)]
-    # The paint: two or three close values of indigo, mottled by the
-    # brush and by age, the joints black.
-    mottle = mason.smooth(rng, n, n, 4) * 0.6 + mason.smooth(rng, n, n, 2) * 0.4
-    tone = np.where(mottle > 0.3, 5, np.where(mottle < -0.55, 3, 4))
-    tone = np.where(s.joint, 1, tone)
-    painted = NIGHT[tone]
-    # Where the paint has flaked: along the joints (the damp worked
-    # there) and in a few broad patches.
-    near_joint = s.joint.copy()
-    for _ in range(3):
-        near_joint = near_joint | np.roll(near_joint, 1, 0) | np.roll(near_joint, -1, 0) | np.roll(near_joint, 1, 1) | np.roll(near_joint, -1, 1)
-    flake_n = mason.smooth(rng, n, n, 9) + mason.smooth(rng, n, n, 3) * 0.35
-    flaked = ((flake_n > 0.86) | (near_joint & (flake_n > 0.68))) & ~s.joint
-    # What shows where it has flaked is the pale plaster the paint was
-    # laid on, greyed, a value over the paint: never the warm of the stars.
-    plaster = _tinted((0.95, 0.95, 0.93))[np.clip(s.t + 1, 0, len(SANDSTONE) - 1)]
-    out = np.where(flaked[..., None], plaster, painted)
-    # The paint's edge over a flake: a dark lip on the flake's upper and
-    # left side, where the paint stands proud of the stone.
-    lip = flaked & ~(np.roll(flaked, 1, 0) & np.roll(flaked, 1, 1))
-    out[lip & ~s.joint] = NIGHT[1]
-    # The stars.
-    gilt = np.zeros((n, n), dtype=np.int64) - 1
-    yy, xx = np.mgrid[0:n, 0:n] + 0.5
-    for row in range(8):
-        for i in range(8):
-            if rng.random() < 0.1:
-                continue
-            cx = i * 32 + (8 if row % 2 else 24) + rng.normal(0, 2.4)
-            cy = row * 32 + 16 + rng.normal(0, 2.4)
-            roll = rng.random()
-            if roll < 0.22:
-                # A fleck: one bright texel and one dull.
-                x, y = int(cx) % n, int(cy) % n
-                gilt[y, x] = 2
-                gilt[y, (x + 1) % n] = 1
-                continue
-            size = 3.7 if roll < 0.85 else 5.0
-            st = star(cx, cy, size)
-            gilt[st] = 1
-            # Lit along its upper left.
-            up = st & ~np.roll(st, 1, 0)
-            left = st & ~np.roll(st, 1, 1)
-            gilt[up | left] = 2
-            gilt[st & (np.hypot(xx - cx, yy - cy) < 1.0)] = 3
-    wear = mason.smooth(rng, n, n, 4)
-    on = (gilt >= 0) & ~s.joint & ~flaked & (wear > -0.55)
-    out[on] = GILT[np.clip(gilt[on], 0, len(GILT) - 1)]
-    out = grit(out, grit_field(7313, n, n), amount=0.07, specks=0.006)
+    out = coloured(s, beds)
+    # Soot: a few broad dabs where smoke has gathered, a tone or two down
+    # through the ordered dither, never on a joint.
+    soot = np.clip((mason.smooth(rng, n, n, 48) - 0.55) * 1.2, 0, 1)
+    soot = np.where(s.joint, 0.0, soot)
+    dark = (out.astype(float) * 0.86).astype(np.uint8)
+    on = soot > BAYER[np.arange(n)[:, None] % 4, np.arange(n)[None, :] % 4]
+    out = np.where(on[..., None], dark, out)
+    out = grit(out, grit_field(7313, n, n), amount=0.08)
     return np.roll(out, (24, 40), (0, 1))
 
 

@@ -475,27 +475,28 @@ impl Look {
                 baked: None,
                 actor: ACTOR,
             },
-            // Sandstone by firelight against a cool dark: the fire is the
-            // one warm, saturated colour, and the stone takes it. The fill
-            // is a cool mauve and bright enough that the unlit stone shows
-            // block by block, arris and pit, in a dusk of its own: what
-            // the fire lights goes to a dry cream, what it does not to a
-            // mauve grey, and the joints to black (the ink), so warm and
-            // cool part every view. The haze is a deep violet, a little
-            // lighter than the joints and cooler than the stone, so the
-            // far end of a passage is a violet room seen past the near
-            // warmth, never a black hole.
+            // Sandstone by firelight: the fire is the one warm, saturated
+            // colour, and the stone takes it. The fill is a dim mauve,
+            // bright enough that the unlit stone shows block by block,
+            // arris and pit: what the fire lights goes to a dry cream,
+            // what it does not to a dusky grey, and the joints to black
+            // (the ink). The shade turns umber on its way down, not blue,
+            // and the haze is a deep warm dark a little lighter than the
+            // joints, so the far end of a passage is stone in shadow,
+            // never a blue-black hole under a warm vault. The torch in
+            // your hand burns warmer and reaches further than elsewhere:
+            // the flags before you are lit stone, not a dark field.
             Theme::Tombs => Air {
-                sky: [0.075, 0.06, 0.12],
+                sky: [0.072, 0.054, 0.062],
                 density: 0.135,
-                ambient: [0.66, 0.62, 0.78],
+                ambient: [0.68, 0.62, 0.72],
                 brightness: 80.0,
-                torch: [1.0, 0.8, 0.56],
-                shade: [0.86, 0.9, 1.2, 0.5],
+                torch: [1.0, 0.76, 0.5],
+                shade: [0.96, 0.88, 0.98, 0.5],
                 key: [1.1, 1.0, 0.84, 0.35],
-                drain: [0.84, 0.86, 1.08],
+                drain: [0.92, 0.86, 0.94],
                 drained: DRAINED,
-                hand: HAND,
+                hand: (4400.0, 4.6),
                 hood: HOODED,
                 // Its light is laid in steps, three to a halving, dithered
                 // where two meet: a brazier's pool on the flags is rings of

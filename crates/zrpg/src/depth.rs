@@ -526,9 +526,10 @@ fn style(theme: Theme) -> Style {
             lancet_spill: 0.0,
             grime: (0.35, [0.86, 0.76, 0.62]),
             damp: 0.0,
-            // Its ceiling is built (slabs, plastered and painted a night
-            // of gilt stars) and is baked nearly as light as its walls'
-            // tops: a ceiling you see, never a dark band over the view.
+            // Its ceiling is built (great slabs of the walls' own
+            // sandstone) and is baked nearly as light as its walls' tops:
+            // the masonry runs on into the vault, never a dark band or a
+            // panel of another stuff over the view.
             ceiling: 0.85,
             // Its own walls, flags and ceiling slabs, two cells each
             // before they repeat; its steps show all of the flags'.
