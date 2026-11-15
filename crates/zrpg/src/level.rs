@@ -4044,11 +4044,15 @@ mod tests {
     fn the_haunted_halls_rugs_lie_askew_within_their_cells() {
         // A rug is laid by hand: turned a little and off the middle, its
         // corners inside its cell. Every other stage's panels sit square in
-        // the middle of theirs.
+        // the middle of theirs (where the stage integrates, a panel is cut
+        // on the floor's grid with a hem round it, `Shade::inset`: its
+        // pieces together sit in the middle).
         for theme in Theme::ALL {
             let mut turned = 0;
             for seed in 0..12 {
                 let (_, geo) = rigged(theme, seed);
+                let mut bounds: std::collections::HashMap<GridPos, (Vec3, Vec3)> =
+                    std::collections::HashMap::new();
                 for ps in geo.insets.positions.chunks(4) {
                     let corners: Vec<Vec3> = ps.iter().map(|p| Vec3::from(*p)).collect();
                     let center = corners.iter().sum::<Vec3>() / 4.0;
@@ -4062,7 +4066,18 @@ mod tests {
                     turned += usize::from(!square);
                     if theme != Theme::Haunted {
                         assert!(square, "{theme:?}: a turned panel");
-                        assert!((center - cell).length() < 1e-5, "{theme:?}");
+                    }
+                    let at = GridPos::new(cell.x.floor() as i32, cell.z.floor() as i32);
+                    let b = bounds.entry(at).or_insert((Vec3::MAX, Vec3::MIN));
+                    for c in &corners {
+                        *b = (b.0.min(*c), b.1.max(*c));
+                    }
+                }
+                if theme != Theme::Haunted {
+                    for (at, (lo, hi)) in bounds {
+                        let mid = (lo + hi) * 0.5;
+                        let cell = Vec2::new(at.x as f32 + 0.5, at.y as f32 + 0.5);
+                        assert!((mid.xz() - cell).length() < 1e-5, "{theme:?}: {at:?}");
                     }
                 }
             }
