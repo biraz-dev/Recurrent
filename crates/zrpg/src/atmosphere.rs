@@ -603,6 +603,12 @@ impl DepthGrade {
         (self.grade.dream.z, self.grade.dream.w)
     }
 
+    /// How much of its painted colour the surface keeps before it is lit:
+    /// 1 as painted, 0 grey.
+    pub fn set_saturation(&mut self, saturation: f32) {
+        self.grade.surface.x = saturation;
+    }
+
     /// A creature's tells: a hot rim round its outline, `rim` bright (0:
     /// none), and its emission following its own picture by `own` (0: a
     /// flat glow; 1: lit parts flare, darks stay dark).

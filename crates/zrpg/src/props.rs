@@ -1636,6 +1636,7 @@ impl Planner<'_> {
                                 order: Order {
                                     home: yaw_of(-dir2(dir)),
                                     mirror,
+                                    class: Class::Web,
                                     ..Order::new(
                                         place,
                                         name,
@@ -5356,6 +5357,8 @@ mod tests {
                     "{name}"
                 );
                 assert_eq!(p.order.scale, 1.0, "{name}");
+                // A cobweb, and only a cobweb, is drawn as one: pale.
+                assert_eq!(p.order.class == Class::Web, p.spot == Spot::Web, "{name}");
             }
         }
     }

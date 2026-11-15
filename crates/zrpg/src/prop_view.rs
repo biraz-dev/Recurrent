@@ -74,6 +74,11 @@ pub const HUNG_GAIN: f32 = 0.7;
 /// ahead lights both flanks alike, so it models them as before. The dark
 /// classes keep none: they are shapes before a light.
 pub const CARD_FILL: f32 = 0.5;
+/// A cobweb is drawn this many times as bright as its wall, and keeps this
+/// share of its painted colour: its art is a dark violet, lit as the wall
+/// is it came out at a quarter of the stone's light, a stain in the corner.
+pub const WEB_GAIN: f32 = 4.0;
+pub const WEB_SATURATION: f32 = 0.25;
 /// A thrown shadow is no longer than this, and one shorter than
 /// [`SHADOW_LEAST`] is not drawn.
 pub const SHADOW_MOST: f32 = 0.6;
@@ -197,6 +202,10 @@ pub enum Class {
     Frame,
     /// For fixed flats.
     Flat,
+    /// A cobweb: its threads, painted dark, drawn pale and grey and well
+    /// above the wall's brightness, as dust on a web catches the light
+    /// ([`WEB_GAIN`], [`WEB_SATURATION`]).
+    Web,
 }
 
 /// One prop to draw.
@@ -410,6 +419,7 @@ pub struct Gains {
     pub frame: f32,
     pub hung: f32,
     pub flat: f32,
+    pub web: f32,
 }
 
 /// How much brighter than its walls a stage draws its props, and an
@@ -442,6 +452,7 @@ pub fn gains(floor: &Floor) -> Gains {
         frame: wall * FRAME_GAIN,
         hung: wall * HUNG_GAIN,
         flat: wall * lit,
+        web: wall * WEB_GAIN,
     }
 }
 
@@ -1047,6 +1058,7 @@ impl PropPictures {
             Paint::Cut(Class::Frame) => gains.frame,
             Paint::Hung => gains.hung,
             Paint::Cut(Class::Flat) => gains.flat,
+            Paint::Cut(Class::Web) => gains.web,
         };
         if let Some(material) = place.graded.get(&key) {
             return Some(Wear::Graded(material.clone()));
@@ -1060,7 +1072,11 @@ impl PropPictures {
             base.emissive = LinearRgba::rgb(glow, glow, glow);
             base.emissive_texture = Some(mask.clone());
         }
-        let material = graded.add(look.graded_prop(base, fill_of(key)));
+        let mut material = look.graded_prop(base, fill_of(key));
+        if key.paint == Paint::Cut(Class::Web) {
+            material.extension.set_saturation(WEB_SATURATION);
+        }
+        let material = graded.add(material);
         place.graded.insert(key, material.clone());
         Some(Wear::Graded(material))
     }
@@ -1659,6 +1675,9 @@ mod tests {
             assert_eq!(g.hung, wall * HUNG_GAIN);
             assert!(g.frame < g.hung && g.hung < g.lit, "{theme:?}");
             assert_eq!(g.flat, g.lit);
+            // A cobweb, painted dark, is drawn well above its wall.
+            assert_eq!(g.web, wall * WEB_GAIN);
+            assert!(g.web > g.hero, "{theme:?}");
         }
         // What stands lit and modelled round keeps a share of its lit
         // flank's light on its shaded one; what is dark, and what lies on
