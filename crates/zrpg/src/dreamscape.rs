@@ -52,6 +52,7 @@ const SANCTUM_REPEATS: [bool; 4] = [true, true, false, false];
 /// A patchwork's all repeat: its long thin panels run on past the texture.
 const PATCHWORK_REPEATS: [bool; 4] = [true; 4];
 /// The roles' places in those tables.
+const WALL: usize = 0;
 const GROUND: usize = 1;
 const STRUCTURE: usize = 2;
 #[cfg(test)]
@@ -372,6 +373,18 @@ impl Built {
             }
         };
         (role(GROUND), role(STRUCTURE))
+    }
+
+    /// The material of the walls about `cell`: the wall a blind arch there
+    /// is walled up with.
+    pub fn wall_skin(&self, assets: &DreamAssets, cell: GridPos) -> Handle<GradedMaterial> {
+        match &self.cells {
+            None => assets.sanctum[WALL].1.clone(),
+            Some(cells) => {
+                let theme = cells.theme_at(crate::level::cell_center(cell)).unwrap_or(0);
+                assets.theme_materials[theme * 4 + WALL].clone()
+            }
+        }
     }
 }
 

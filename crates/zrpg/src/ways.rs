@@ -1104,63 +1104,22 @@ pub(crate) fn add_arrival(
     sill(sill_into, p, o);
 }
 
-/// The afterglow of the place you came from, as you arrive: on the seal
-/// behind you, on a band of the floor ahead (where the first view first
-/// shows it: `near` and `far` from the start's centre), and on the front
-/// ends of a niche's side walls. White: its material's colour is stepped
-/// down by `arch::afterglow`.
-pub(crate) fn add_afterglow(
-    into: &mut QuadBuilder,
-    p: &Plane,
-    o: &Opening,
-    niche: bool,
-    eye_floor: f32,
-    seal: f32,
-) {
-    let outline = o.outline();
-    let full = [1.0, 1.0, 1.0, 1.0];
-    let half = [0.5, 0.5, 0.5, 1.0];
-    for pair in outline.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        let pts = [Vec2::new(a.x, 0.0), Vec2::new(b.x, 0.0), b, a];
-        face(
-            into,
-            pts.map(|v| p.at(v.x, v.y, seal - 0.01)),
-            [[0.0, 0.0]; 4],
-            [full; 4],
-            -p.f,
-        );
-    }
-    // The start's centre is half a cell out from the arch's wall.
-    let lift = crate::level::DECAL_OFFSET;
-    let band = |into: &mut QuadBuilder, near: f32, far: f32, c: [f32; 4]| {
-        let (d0, d1) = (-0.5 - near, -0.5 - far);
-        let pts = [
-            p.at(-0.3, lift, d0),
-            p.at(0.3, lift, d0),
-            p.at(0.3, lift, d1),
-            p.at(-0.3, lift, d1),
-        ];
-        face(into, pts, [[0.0, 0.0]; 4], [c; 4], Vec3::Y);
-    };
-    let mid = eye_floor + (1.05 - 0.62);
-    band(into, eye_floor, mid, full);
-    band(into, mid, mid + 0.45, half);
-    if niche {
-        // The niche's side walls' front ends, as the canvas's edges show
-        // them: at half strength, so near the eye.
-        for side in [-1.0f32, 1.0] {
-            let u = side * (0.5 - lift);
-            let pts = [
-                p.at(u, 0.0, -0.75),
-                p.at(u, 0.0, -1.0),
-                p.at(u, 0.6, -1.0),
-                p.at(u, 0.6, -0.75),
-            ];
-            face(into, pts, [[0.0, 0.0]; 4], [half; 4], -p.r * side);
-        }
-    }
+/// The afterglow of the place you came from, as you arrive: a light in
+/// the sealed arch behind you, at the middle of its opening a little before
+/// its seal, shining out of it, so it falls on the reveal, the walls beside
+/// it and the floor ahead as any light does (`arch::Afterglow`). Where it
+/// burns, and the way it shines.
+pub(crate) fn afterglow_at(p: &Plane, o: &Opening, seal: f32) -> (Vec3, Vec3) {
+    (
+        p.at(0.0, o.height() * AFTERGLOW_HIGH, seal - AFTERGLOW_OUT),
+        -p.f,
+    )
 }
+
+/// The afterglow's light stands this far up its opening (of its height)
+/// and this far before its seal.
+const AFTERGLOW_HIGH: f32 = 0.45;
+const AFTERGLOW_OUT: f32 = 0.18;
 
 /// The ruins' gate: a trilithon of their sandstone at the statue's feet,
 /// 0.62 wide and 1.25 high, its piers 0.14 wide, its lintel 0.16 deep, in
@@ -1262,22 +1221,133 @@ pub(crate) fn add_disc(into: &mut QuadBuilder, centre: Vec3, normal: Vec3, radiu
     }
 }
 
-/// How far before the wall a blind arch's seal stands (a dream's arch you
-/// arrive through, stood against the room's wall).
-/// (The kits' walls stand a little proud of their cells' edges: the arch
-/// stands this far before the edge, against them.)
+/// How far before the wall a blind arch stands (a dream's arch you arrive
+/// through, stood against the room's wall), and its seal: the kits' walls
+/// stand a little proud of their cells' edges, and their panels prouder
+/// still, so the arch stands this far before the edge, against them, and
+/// its seal stands well forward in its depth, before any panel (a shallow
+/// reveal, shaded).
 pub(crate) const BLIND_OUT: f32 = 0.06;
-pub(crate) const BLIND_SEAL: f32 = -BLIND_OUT - 0.012;
+pub(crate) const BLIND_SEAL: f32 = -BLIND_OUT - GATE_DEPTH * 0.9;
 
 /// The arch you arrive through in a dream: `o`'s gate stood with its back
-/// against the room's wall (whose face `p` is), its opening sealed a hair
-/// before the wall, dark, in the room's own structure.
-pub(crate) fn add_blind(members: &mut QuadBuilder, p: &Plane, o: &Opening, s: &WayStyle) {
+/// against the room's wall (whose face `p` is), its round head built of
+/// voussoirs as the opening's own outline runs, into `members` (the room's
+/// structure); its opening walled up a hair before the wall, in shade, into
+/// `seal` (the room's own wall, mapped as walls are). The kits' structure
+/// is painted once over a piece (some clamp at their edges), so the whole
+/// gate takes its painting once across, never past its edges.
+pub(crate) fn add_blind(
+    members: &mut QuadBuilder,
+    seal: &mut QuadBuilder,
+    p: &Plane,
+    o: &Opening,
+    s: &WayStyle,
+) {
     let gate = Plane {
         mid: p.mid - p.f * (BLIND_OUT + GATE_DEPTH * 0.5),
         ..*p
     };
-    add_standing(members, &gate, o, s);
+    let m = Mapping {
+        surface: s.surface,
+        du: 0.0,
+        light: &unlit,
+    };
+    let top = o.top.max(o.height()).max(1e-3);
+    // The structure's painting runs up one pier, round the head and down
+    // the other as one band (as a moulding would): across the band from
+    // the opening's edge to the frame's, along it from foot to foot.
+    let across = o.hole.max(o.outer).max(1e-3);
+    let band = |x: f32| (0.5 - x.abs() / (2.0 * across)).clamp(0.0, 1.0);
+    let (inner, outer) = (band(o.half), band(o.outer));
+    let mids: Vec<f32> = {
+        let mut along = vec![o.jamb_top];
+        for pair in o.head.windows(2) {
+            let mid = |(i, o): (Vec2, Vec2)| (i + o) * 0.5;
+            let step = (mid(pair[1]) - mid(pair[0])).length();
+            along.push(along.last().copied().unwrap_or(0.0) + step);
+        }
+        along
+    };
+    let whole = mids.last().copied().unwrap_or(0.0) + o.jamb_top;
+    let v_at = |along: f32| (1.0 - along / whole.max(1e-3)).clamp(0.0, 1.0);
+    let depth = GATE_DEPTH;
+    // The piers, then the head's voussoirs (a block each, its key a step
+    // lighter), each a prism through the gate's depth, with its corners'
+    // places on the band.
+    type Piece = ([Vec2; 4], [[f32; 2]; 4], f32);
+    let mut pieces: Vec<Piece> = [-1.0f32, 1.0]
+        .iter()
+        .enumerate()
+        .map(|(i, &side)| {
+            let (a, b) = (side * o.half, side * o.outer);
+            let (a, b) = (a.min(b), a.max(b));
+            let pts = [
+                Vec2::new(a, 0.0),
+                Vec2::new(b, 0.0),
+                Vec2::new(b, o.jamb_top),
+                Vec2::new(a, o.jamb_top),
+            ];
+            let along = |y: f32| if side < 0.0 { y } else { whole - y };
+            (
+                pts,
+                pts.map(|v| [band(v.x), v_at(along(v.y))]),
+                STEPS[i * 2],
+            )
+        })
+        .collect();
+    for (i, pair) in o.head.windows(2).enumerate() {
+        let ((i0, o0), (i1, o1)) = (pair[0], pair[1]);
+        let key = o.keystone == Some(i);
+        let st = STEPS[(i + 1) % 3] * if key { 1.06 } else { 1.0 };
+        let (v0, v1) = (v_at(mids[i]), v_at(mids[i + 1]));
+        pieces.push((
+            [i0, i1, o1, o0],
+            [[inner, v0], [inner, v1], [outer, v1], [outer, v0]],
+            st,
+        ));
+    }
+    for (pts, uvs, st) in pieces {
+        let c = |v: Vec2, part: f32| m.color(v, top, part, st);
+        for (d, toward) in [(-depth * 0.5, -gate.f), (depth * 0.5, gate.f)] {
+            face(
+                members,
+                pts.map(|v| gate.at(v.x, v.y, d)),
+                uvs,
+                pts.map(|v| c(v, 1.0)),
+                toward,
+            );
+        }
+        let body = (pts[0] + pts[1] + pts[2] + pts[3]) * 0.25;
+        for k in 0..4 {
+            let (a, b) = (pts[k], pts[(k + 1) % 4]);
+            if (b - a).length_squared() < 1e-10 {
+                continue;
+            }
+            // An underside (facing down into the opening) in its shade.
+            let toward = away(&gate, a, b, body);
+            let part = if toward.y < -0.3 { SOFFIT } else { RETURN };
+            let lift = [0.0, depth / whole.max(1e-3)];
+            let (ua, ub) = (uvs[k], uvs[(k + 1) % 4]);
+            face(
+                members,
+                [
+                    gate.at(a.x, a.y, -depth * 0.5),
+                    gate.at(b.x, b.y, -depth * 0.5),
+                    gate.at(b.x, b.y, depth * 0.5),
+                    gate.at(a.x, a.y, depth * 0.5),
+                ],
+                [
+                    ua,
+                    ub,
+                    [ub[0], (ub[1] + lift[1]).min(1.0)],
+                    [ua[0], (ua[1] + lift[1]).min(1.0)],
+                ],
+                [c(a, part), c(b, part), c(b, part * 0.8), c(a, part * 0.8)],
+                toward,
+            );
+        }
+    }
     let outline = o.outline();
     let c =
         |y: f32| grey(SEAL_LIGHT[0] + (SEAL_LIGHT[1] - SEAL_LIGHT[0]) * (y / o.height().max(1e-3)));
@@ -1285,7 +1355,7 @@ pub(crate) fn add_blind(members: &mut QuadBuilder, p: &Plane, o: &Opening, s: &W
         let (a, b) = (pair[0], pair[1]);
         let pts = [Vec2::new(a.x, 0.0), Vec2::new(b.x, 0.0), b, a];
         face(
-            members,
+            seal,
             pts.map(|v| p.at(v.x, v.y, BLIND_SEAL)),
             pts.map(|v| [v.x + 0.5, 1.0 - v.y]),
             pts.map(|v| c(v.y)),
@@ -1609,22 +1679,59 @@ mod tests {
         }
     }
 
+    /// How much of the arrival's first view (60 degrees up and down, the
+    /// eye `EYE_BACK` behind the start's centre and `eye` up, 320 by 240)
+    /// shows floor within `reach` of the afterglow's light `at`, standing
+    /// before the arch `p` (looking away from it).
+    fn afterglow_in_view(p: &Plane, at: Vec3, eye: f32, reach: f32) -> f32 {
+        let start = p.mid - p.f * 0.5;
+        let ahead = -p.f;
+        let eye = start - ahead * crate::view::EYE_BACK + Vec3::Y * eye;
+        let half = (crate::view::FOV_DEGREES.to_radians() * 0.5).tan();
+        let (w, h) = (320, 240);
+        let mut hit = 0;
+        for j in 0..h {
+            for i in 0..w {
+                let x = ((i as f32 + 0.5) / w as f32 * 2.0 - 1.0) * half * w as f32 / h as f32;
+                let y = (1.0 - (j as f32 + 0.5) / h as f32 * 2.0) * half;
+                let right = ahead.cross(Vec3::Y);
+                let dir = (ahead + right * x + Vec3::Y * y).normalize();
+                if dir.y >= -1e-4 {
+                    continue;
+                }
+                let q = eye + dir * (-eye.y / dir.y);
+                // On the floor of the start's cell or the one ahead.
+                let lateral = (q - start).dot(right).abs();
+                let along = (q - start).dot(ahead);
+                if lateral <= 0.5 && along <= 1.5 && q.distance(at) <= reach {
+                    hit += 1;
+                }
+            }
+        }
+        hit as f32 / (w * h) as f32
+    }
+
     #[test]
-    fn the_afterglow_lies_where_the_first_view_shows_it() {
+    fn the_afterglow_is_in_your_first_view() {
         let p = Plane {
             mid: Vec3::new(0.5, 0.0, 0.0),
             f: Vec3::Z,
             r: Vec3::NEG_X,
         };
-        let o = opening(&crate::depth::way_style(None), false, 0, GridPos::new(0, 0));
-        let mut b = QuadBuilder::default();
-        add_afterglow(&mut b, &p, &o, true, 0.62, SEAL);
-        // Some of it lies on the floor 0.62 to 1.5 ahead of the start's
-        // centre (half a cell from the wall).
-        assert!(
-            b.positions
-                .iter()
-                .any(|v| v[1] < 0.01 && (-v[2] - 0.5) >= 0.6)
-        );
+        // A stage's sealed arch, and a dream's blind one, each from the
+        // eye that arrives before it; the light reaches 1.6 at least
+        // (`level.rs` cuts it no shorter where it would leak).
+        for style in styles() {
+            let o = opening(&style, false, 0, GridPos::new(0, 0));
+            let (at, ahead) = afterglow_at(&p, &o, SEAL);
+            assert!(at.y > 0.2 && at.y < o.height(), "{style:?}");
+            assert!(ahead.dot(p.f) < -0.99, "it shines out of the arch");
+            let seen = afterglow_in_view(&p, at, crate::view::EYE_HEIGHT, 1.6);
+            assert!(seen >= 0.03, "{style:?}: {seen}");
+        }
+        let (o, _) = dream_portal();
+        let (at, _) = afterglow_at(&p, &o, BLIND_SEAL);
+        let seen = afterglow_in_view(&p, at, 0.75, 1.6);
+        assert!(seen >= 0.03, "a dream: {seen}");
     }
 }

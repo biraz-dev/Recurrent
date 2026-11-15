@@ -1440,7 +1440,7 @@ fn rebuild_level(
     )> = None;
     // In a dream, the arch you arrive through, stood against the room's
     // wall behind you, in that room's structure.
-    let mut blind: Option<(QuadBuilder, Handle<GradedMaterial>)> = None;
+    let mut blind: Vec<(QuadBuilder, Handle<GradedMaterial>)> = Vec::new();
     let geo = match place {
         Place::Dungeon => {
             *ground = GroundHeights::default();
@@ -1535,7 +1535,6 @@ fn rebuild_level(
                 let floor_under = slab(&run.floor, DREAM_SLAB);
                 if let Some(ring) = dream_assets.ring() {
                     ways::add_disc(&mut geo.card, ring.centre, ring.normal, ring.radius);
-                    geo.card_light = Some(ring.centre + ring.normal * 0.004);
                 }
                 if let Some(built) = dream.as_mut() {
                     built.light_the_ring(&dream_assets, way_light);
@@ -1557,21 +1556,21 @@ fn rebuild_level(
                     r,
                 };
                 let (o, style) = ways::dream_portal();
-                let mut members = QuadBuilder::default();
-                ways::add_blind(&mut members, &face, &o, &style);
-                ways::add_afterglow(
-                    &mut geo.afterglow,
-                    &face,
-                    &o,
-                    false,
-                    AFTERGLOW_NEAR_TALL,
-                    ways::BLIND_SEAL,
-                );
-                let structure = dream
+                let (mut members, mut seal) = (QuadBuilder::default(), QuadBuilder::default());
+                ways::add_blind(&mut members, &mut seal, &face, &o, &style);
+                geo.afterglow = Some(ways::afterglow_at(&face, &o, ways::BLIND_SEAL));
+                // Its frame in the room's structure, its opening walled up
+                // in the room's own wall.
+                let (structure, wall) = dream
                     .as_ref()
-                    .map(|b| b.way_skin(&dream_assets, start).1)
-                    .unwrap_or(skin.walls[0].clone());
-                blind = Some((members, structure));
+                    .map(|b| {
+                        (
+                            b.way_skin(&dream_assets, start).1,
+                            b.wall_skin(&dream_assets, start),
+                        )
+                    })
+                    .unwrap_or((skin.walls[0].clone(), skin.walls[0].clone()));
+                blind = vec![(members, structure), (seal, wall)];
             }
             geo
         }
@@ -1596,6 +1595,19 @@ fn rebuild_level(
             ..default()
         })
     });
+    // The afterglow burns as this place's own lights do: as its way on's
+    // arch light, or a dream's middle light.
+    let afterglow_lumens = geo
+        .fixtures
+        .iter()
+        .find(|f| f.kind == Kind::Arch)
+        .map(|f| f.light.lumens)
+        .or_else(|| {
+            let mut l: Vec<f32> = dream.as_ref()?.glows.iter().map(|g| g.2).collect();
+            l.sort_by(f32::total_cmp);
+            l.get(l.len() / 2).copied()
+        })
+        .unwrap_or(AFTERGLOW_LUMENS);
     // Came through an arch (not a resume, a restart or a tool's floor): the
     // light of the place you came from lingers a beat round the sealed arch
     // behind you.
@@ -1631,9 +1643,9 @@ fn rebuild_level(
                 }
                 _ => {}
             }
-            if let Some((members, material)) = blind.filter(|(b, _)| !b.is_empty()) {
+            for (part, material) in blind.into_iter().filter(|(b, _)| !b.is_empty()) {
                 parent.spawn((
-                    Mesh3d(meshes.add(members.into_mesh())),
+                    Mesh3d(meshes.add(part.into_mesh())),
                     MeshMaterial3d(material),
                     bevy::light::NotShadowCaster,
                 ));
@@ -1677,35 +1689,31 @@ fn rebuild_level(
                     ));
                 }
             }
-            // The glimpse, and its light's small hot core (fog-free, like a
-            // flame), where the light at its end shows.
+            // The glimpse: a view on, with nothing burning on it.
             if let Some(card) = card {
                 parent.spawn((
                     Mesh3d(meshes.add(geo.card.into_mesh())),
                     MeshMaterial3d(card),
                     bevy::light::NotShadowCaster,
                 ));
-                if let Some(at) = geo.card_light {
-                    lighting::spawn_arch_core(parent, &mut meshes, &mut plain, at, way_light);
-                }
             }
-            if let Some(from) = came_from.filter(|_| !geo.afterglow.is_empty()) {
-                let material = plain.add(StandardMaterial {
-                    base_color: Color::BLACK,
-                    unlit: true,
-                    alpha_mode: AlphaMode::Add,
-                    ..default()
-                });
+            if let (Some(from), Some((at, ahead))) = (came_from, geo.afterglow) {
                 let c = arch::way_light(from);
+                let lumens = afterglow_lumens * AFTERGLOW_SHARE;
+                let range = reach_ahead(&run.floor.map, run.floor.start, at, ahead);
                 parent.spawn((
-                    Mesh3d(meshes.add(geo.afterglow.into_mesh())),
-                    MeshMaterial3d(material.clone()),
-                    bevy::light::NotShadowCaster,
-                    arch::Afterglow {
-                        since: 0.0,
-                        color: LinearRgba::rgb(c.red, c.green, c.blue) * AFTERGLOW_LIGHT,
-                        material,
+                    SpotLight {
+                        color: Color::linear_rgb(c.red, c.green, c.blue),
+                        intensity: lumens * arch::afterglow_strength(0.0),
+                        range,
+                        radius: 0.1,
+                        shadow_maps_enabled: false,
+                        inner_angle: AFTERGLOW_CONE * 0.5,
+                        outer_angle: AFTERGLOW_CONE,
+                        ..default()
                     },
+                    Transform::from_translation(at).looking_to(ahead, Vec3::Y),
+                    arch::Afterglow { since: 0.0, lumens },
                 ));
             }
             // The air breathing through the way on's arch.
@@ -1776,14 +1784,33 @@ fn rebuild_level(
         });
 }
 
-/// How strong the afterglow of the place you came from is (linear, added
-/// over the stone), before it cools.
-const AFTERGLOW_LIGHT: f32 = 0.2;
-/// Where the first view first shows the floor ahead of a dungeon's start
-/// (from its centre): the afterglow is laid from there.
-const AFTERGLOW_NEAR: f32 = 0.62;
-/// ...and of a dream's, whose eye stands higher.
-const AFTERGLOW_NEAR_TALL: f32 = 1.1;
+/// The afterglow of the place you came from burns this share of this
+/// place's arch light (or a dream's middle light), or these lumens where
+/// there is neither; it shines out of its arch, this far off its axis at
+/// most (radians), so nothing behind the arch's wall takes it; and it
+/// reaches this far, where it would not leak.
+const AFTERGLOW_SHARE: f32 = 6.0;
+const AFTERGLOW_LUMENS: f32 = 2_700.0;
+const AFTERGLOW_CONE: f32 = 1.35;
+const AFTERGLOW_RANGE: f32 = 2.6;
+
+/// How far a light at `at` shining `ahead` (out of a wall, toward `cell`)
+/// may reach: short of every walkable cell before the wall that `cell`
+/// cannot see (behind the wall, it does not shine).
+fn reach_ahead(map: &Map, cell: GridPos, at: Vec3, ahead: Vec3) -> f32 {
+    let r = AFTERGLOW_RANGE.ceil() as i32 + 1;
+    let mut reach = AFTERGLOW_RANGE;
+    for dy in -r..=r {
+        for dx in -r..=r {
+            let c = GridPos::new(cell.x + dx, cell.y + dy);
+            let before = (cell_center(c) - at).dot(ahead) > 0.0;
+            if before && map.is_walkable(c) && !map.in_sight(cell, c) {
+                reach = reach.min(rig::distance_to_cell(at, c));
+            }
+        }
+    }
+    reach
+}
 /// The ruins' gate stands with its back this far in from the way on's far
 /// edge (against the dais); a dream's portal is centred on the closed edge.
 const RUINS_GATE_BACK: f32 = 0.0;
@@ -1842,7 +1869,6 @@ fn standing_way(
         0.0,
         ways::card_square(o),
     );
-    geo.card_light = Some(plane.at(0.0, o.height() * 0.6, -0.004));
     let y = if floor.place == Place::Ruins {
         RUINS_SLAB
     } else {
@@ -1851,22 +1877,21 @@ fn standing_way(
     (members, slab(floor, y))
 }
 
-/// What the way on's glimpse shows: where it leads's paint, haze and light,
-/// and the line you will look down when you arrive there.
-fn glimpse_scene(run: &Run, lead: &arch::Lead, told: Option<(u64, u32)>) -> glimpse::Scene {
+/// The next place's paint (wall, ground, ceiling), its haze's colour and
+/// thickness, and whether its far ends glow (a dream's), for its glimpse.
+type GlimpsePaints = (
+    glimpse::Paint,
+    glimpse::Paint,
+    glimpse::Paint,
+    Vec3,
+    f32,
+    bool,
+);
+
+fn glimpse_paints(next: zrpg_core::dungeon::Whereabouts) -> GlimpsePaints {
     use zrpg_core::dungeon::Whereabouts;
-    let (seed, n) = told.unwrap_or((run.run_seed, run.depth + 1));
-    let next = Floor::for_depth(seed, n.max(1), &run.params);
-    let len = {
-        let (mut p, mut k) = (next.start, 0u8);
-        while k < 5 && next.map.can_step(p, next.start_facing) {
-            p = p + next.start_facing;
-            k += 1;
-        }
-        k.max(1)
-    };
     let paint = |png: &[u8], gain: f32| glimpse::Paint::of(png, gain);
-    let (wall, ground, ceiling, fog, haze, glows) = match lead.next {
+    match next {
         Whereabouts {
             place: Place::Dungeon,
             theme: Some(theme),
@@ -1909,8 +1934,35 @@ fn glimpse_scene(run: &Run, lead: &arch::Lead, told: Option<(u64, u32)>) -> glim
                 false,
             )
         }
+    }
+}
+
+/// The colour a glimpse is lit in (linear, largest channel 1): the colour
+/// you will cross through to where it leads, a stage's field (its light
+/// story's hue), or a dream's own wash.
+fn glimpse_light(next: zrpg_core::dungeon::Whereabouts) -> Vec3 {
+    let c = match next.place {
+        Place::Dream(_) => arch::way_light(next),
+        _ => arch::field(next).to_linear(),
     };
-    let l = arch::way_light(lead.next);
+    let c = Vec3::new(c.red, c.green, c.blue);
+    c / c.max_element().max(1e-6)
+}
+
+/// What the way on's glimpse shows: where it leads's paint, haze and light,
+/// and the line you will look down when you arrive there.
+fn glimpse_scene(run: &Run, lead: &arch::Lead, told: Option<(u64, u32)>) -> glimpse::Scene {
+    let (seed, n) = told.unwrap_or((run.run_seed, run.depth + 1));
+    let next = Floor::for_depth(seed, n.max(1), &run.params);
+    let (len, end) = {
+        let (mut p, mut k) = (next.start, 0u8);
+        while k < 5 && next.map.can_step(p, next.start_facing) {
+            p = p + next.start_facing;
+            k += 1;
+        }
+        (k.max(1), p)
+    };
+    let (wall, ground, ceiling, fog, haze, glows) = glimpse_paints(lead.next);
     // Where you stand looking in: before a pocket's arch, from the cell
     // before it; before a gate, from the cell before the way on.
     let (half, height, back, eye) = if lead.reach >= arch::REACH_PASSAGE {
@@ -1936,14 +1988,29 @@ fn glimpse_scene(run: &Run, lead: &arch::Lead, told: Option<(u64, u32)>) -> glim
         ceiling,
         fog,
         haze,
-        light: Vec3::new(l.red, l.green, l.blue),
+        light: glimpse_light(lead.next),
         len,
-        half,
         height,
         eye,
         back,
         card,
         glows,
+        // The room's light stands on the side where that place opens out
+        // at the line's end (rolled, where it opens both ways or neither).
+        side: {
+            let open = |d: Facing| next.map.is_walkable(end + d);
+            let (right, left) = (
+                open(next.start_facing.right()),
+                open(next.start_facing.left()),
+            );
+            if right != left {
+                if right { 1.0 } else { -1.0 }
+            } else if mix64(seed ^ u64::from(n)) & 1 == 0 {
+                1.0
+            } else {
+                -1.0
+            }
+        },
     }
 }
 
@@ -2091,12 +2158,11 @@ struct LevelGeometry {
     ceilings: QuadBuilder,
     /// The sills across the arches' openings.
     sills: QuadBuilder,
-    /// The glimpse in the way on's arch, and where its light's core burns.
+    /// The glimpse in the way on's arch.
     card: QuadBuilder,
-    card_light: Option<Vec3>,
-    /// The afterglow of the place you came from, round the sealed arch you
-    /// arrive through.
-    afterglow: QuadBuilder,
+    /// Where the afterglow of the place you came from burns, in the sealed
+    /// arch you arrive through.
+    afterglow: Option<(Vec3, Vec3)>,
     /// A way on standing free (a floor too small for a pocket): its gate,
     /// in the wall's own stone.
     gate: QuadBuilder,
@@ -2548,7 +2614,7 @@ impl LevelGeometry {
                 }
                 if let Some(way) = way_at(p, dir) {
                     let _ = (wall, light);
-                    geo.add_way(map, way, seed, shade.as_ref(), bays, way_light);
+                    geo.add_way(way, seed, shade.as_ref(), bays, way_light);
                     geo.taken.dressed.push((p, dir));
                     continue;
                 }
@@ -2891,7 +2957,6 @@ impl LevelGeometry {
     /// way on) or its seal and afterglow (the one you arrive through).
     fn add_way(
         &mut self,
-        map: &Map,
         way: &Way,
         seed: u64,
         shade: Option<&Shade>,
@@ -2954,22 +3019,9 @@ impl LevelGeometry {
                 ways::PASSAGE,
                 ways::card_square(&o),
             );
-            self.card_light = Some(plane.at(0.0, o.passage_height() * 0.6, ways::PASSAGE - 0.004));
         } else {
             ways::add_arrival(into, &plane, &o, &style, &light, seed, cell);
-            let niche = Facing::ALL
-                .into_iter()
-                .filter(|&d| map.is_walkable(cell + d))
-                .count()
-                == 1;
-            ways::add_afterglow(
-                &mut self.afterglow,
-                &plane,
-                &o,
-                niche,
-                AFTERGLOW_NEAR,
-                ways::SEAL,
-            );
+            self.afterglow = Some(ways::afterglow_at(&plane, &o, ways::SEAL));
         }
     }
 
@@ -2993,7 +3045,6 @@ impl LevelGeometry {
             0.0,
             ways::card_square(&o),
         );
-        self.card_light = Some(plane.at(0.0, o.height() * 0.6, -0.004));
     }
 
     /// A brazier's fire box in the corner of `p` between its walls toward
@@ -3702,6 +3753,71 @@ pub fn cell_center(p: GridPos) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A glimpse of each place as seen from before a pocket's arch, its
+    /// line `len` long.
+    fn stage_glimpse(next: zrpg_core::dungeon::Whereabouts, len: u8, side: f32) -> glimpse::Scene {
+        let (wall, ground, ceiling, fog, haze, glows) = glimpse_paints(next);
+        let o = ways::opening(&depth::way_style(None), false, 0, GridPos::new(0, 0));
+        let height = o.passage_height();
+        glimpse::Scene {
+            wall,
+            ground,
+            ceiling,
+            fog,
+            haze,
+            light: glimpse_light(next),
+            len,
+            height,
+            eye: 0.5,
+            back: 1.5 + crate::view::EYE_BACK + ways::PASSAGE,
+            card: (o.half.max(height * 0.5) + 0.02, height * 0.5),
+            glows,
+            side,
+        }
+    }
+
+    /// Every place's glimpse comes through in the colour you will cross
+    /// through to it: the hue of its lit texels is within 30 degrees of its
+    /// field's (a stage's) or its way light's (a dream's), whichever way its
+    /// light stands.
+    #[test]
+    fn every_glimpse_takes_its_places_colour() {
+        use zrpg_core::dungeon::Whereabouts;
+        let hue = |c: Vec3| {
+            let lab = textures::oklab(c);
+            lab.z.atan2(lab.y).to_degrees()
+        };
+        let mut places: Vec<Whereabouts> = Theme::ALL
+            .iter()
+            .map(|&t| Whereabouts {
+                place: Place::Dungeon,
+                theme: Some(t),
+            })
+            .collect();
+        places.extend((1..zrpg_core::dream::count() as u8).map(|id| Whereabouts {
+            place: Place::Dream(id),
+            theme: None,
+        }));
+        for w in places {
+            for (len, side) in [(1u8, 1.0), (4, -1.0)] {
+                let img = glimpse::paint(&stage_glimpse(w, len, side));
+                let lit: Vec<Vec3> = img
+                    .data
+                    .unwrap()
+                    .chunks(4)
+                    .map(|p| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) / 255.0)
+                    .filter(|c| c.max_element() > 0.12)
+                    .map(|c| c.map(textures::srgb_to_linear))
+                    .collect();
+                assert!(lit.len() > 64, "{w:?}: hardly lit");
+                let mean = lit.iter().copied().sum::<Vec3>() / lit.len() as f32;
+                let want = glimpse_light(w);
+                let gap = ((hue(mean) - hue(want) + 540.0) % 360.0 - 180.0).abs();
+                assert!(gap <= 30.0, "{w:?}: {gap} degrees off its colour");
+            }
+        }
+    }
 
     /// Going through a standing arch, the eye glides up to it (the ruins'
     /// gate, every dream's portal or the sanctum's ring, a gate on a floor
