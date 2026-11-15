@@ -99,7 +99,7 @@ impl Perk {
             Perk::Bloodthirst => "Heal 1 Health per kill",
             Perk::Regeneration => "Slowly heal over time",
             Perk::Scholar => "+15% XP",
-            Perk::Pilgrim => "Heal 3 more on each new floor",
+            Perk::Pilgrim => "Heal 3 more each time you pass through an arch",
             Perk::Concussion => "Staggered foes reel longer",
         }
     }

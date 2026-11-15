@@ -46,6 +46,14 @@
 //! beside it on its wall first) and from three (`panel`, `panel-far`), and a
 //! panel set into its floor from the cell before it (`inset`).
 //!
+//! After those, the arches (`arch` and `arrival` in each name): each
+//! stage's way on from as far down its line as four cells and from in its
+//! cell, the sealed arch you arrive through (from the cell before it,
+//! looking back), and its grand arch into a dream (its fourth floor's, from
+//! the cell before it); then the ruins' gate and the sanctum's ring from in
+//! their cells, and where you arrive in the sanctum and the dreams. Every
+//! view's arch leads where its floor's really does in the lookbook's run.
+//!
 //! `--only a,b` visits just the views whose names contain one of those
 //! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
 //! a level, some Health and Chi spent) to look at it. `--steady` takes a

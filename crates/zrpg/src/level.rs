@@ -1623,14 +1623,7 @@ fn rebuild_level(
                     bevy::light::NotShadowCaster,
                 ));
                 if let Some(at) = geo.card_light {
-                    lighting::spawn_arch_core(
-                        parent,
-                        &torch_assets,
-                        &mut meshes,
-                        &mut plain,
-                        at,
-                        way_light,
-                    );
+                    lighting::spawn_arch_core(parent, &mut meshes, &mut plain, at, way_light);
                 }
             }
             if let Some(from) = came_from.filter(|_| !geo.afterglow.is_empty()) {

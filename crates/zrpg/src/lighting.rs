@@ -1103,11 +1103,10 @@ impl Small {
 /// Small flames of `kind`, with no light of their own, standing on their
 /// `feet` (the wicks they burn on).
 /// The light at the end of an arch's glimpse: a small hot core, fog-free
-/// like a flame, in where it leads's colour, and a halo that shrinks in
-/// the haze as flames' halos do. (The glimpse round it takes the fog.)
+/// like a flame, in where it leads's colour. (The glimpse round it takes
+/// the fog; a halo round the core swelled into a disc as you walked in.)
 pub fn spawn_arch_core(
     parent: &mut ChildSpawnerCommands,
-    assets: &TorchAssets,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     at: Vec3,
@@ -1126,20 +1125,10 @@ pub fn spawn_arch_core(
         Transform::from_translation(at),
         bevy::light::NotShadowCaster,
     ));
-    let glow = materials.add(halo_material(&assets.halo_image, Color::LinearRgba(color)));
-    let halo = Halo {
-        at,
-        radius: ARCH_HALO,
-        phase: 0.0,
-        motion: Motion::Steady,
-        walls: [None; 2],
-    };
-    spawn_halo_card(parent, assets, glow, halo);
 }
 
-/// The arch's light: its core's size, and its halo's radius.
-const ARCH_CORE: f32 = 0.036;
-const ARCH_HALO: f32 = 0.12;
+/// The arch's light: its core's size.
+const ARCH_CORE: f32 = 0.028;
 
 pub fn spawn_small_flames(
     parent: &mut ChildSpawnerCommands,
@@ -1333,7 +1322,7 @@ pub fn spawn_fixture(
     }
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn flicker(
     time: Res<Time>,
     run: Res<Run>,
@@ -1358,10 +1347,15 @@ fn flicker(
         Without<PointLight>,
     >,
     mut held: Query<&mut Transform, With<HandTorchLight>>,
+    screen: Option<Res<crate::view::ScreenFade>>,
 ) {
     let t = time.elapsed_secs();
     // The dead see no torchlight.
     let fade = if run.player.is_alive() { 1.0 } else { 0.35 };
+    // The torch in your hand dims as the picture dithers into an arch's
+    // colour: held at your chest by the passage's wall, its spill would
+    // flare there.
+    let held_fade = fade * (1.0 - screen.map_or(0.0, |s| s.amount));
     // Each place burns its own colour, and sizes and holds the torch in
     // your hand its own way.
     let look = Look::of(&run.floor);
@@ -1384,7 +1378,7 @@ fn flicker(
             (true, None) => (look.hand_torch.lumens, look.hand_torch.range),
             (true, Some(_)) => (spill, spill_range),
         };
-        light.intensity = base * f.factor(t) * fade;
+        light.intensity = base * f.factor(t) * if hand { held_fade } else { fade };
         if hand {
             visibility.set_if_neq(lit(base > 0.0));
             if light.range != range {
@@ -1409,7 +1403,7 @@ fn flicker(
         let Some((inner, outer)) = hood else {
             continue;
         };
-        light.intensity = look.hand_torch.lumens * f.factor(t) * fade;
+        light.intensity = look.hand_torch.lumens * f.factor(t) * held_fade;
         if light.range != look.hand_torch.range {
             light.range = look.hand_torch.range;
         }

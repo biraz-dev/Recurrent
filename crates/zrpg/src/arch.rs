@@ -51,7 +51,7 @@ pub const START: Grade = Grade {
 pub const HOLD_SECS: f32 = 0.05;
 /// A frame advances the dither by no more than this, so a long frame (the
 /// next area being built) never jumps it.
-pub const FRAME_CLAMP: f32 = 1.0 / 30.0;
+pub const FRAME_CLAMP: f32 = 0.1;
 /// How far into the arch the glide takes the eye: into a built passage, or
 /// up to a standing arch (a gate, a portal, a ring), short of its picture.
 pub const REACH_PASSAGE: f32 = 0.9;
