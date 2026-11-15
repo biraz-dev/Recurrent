@@ -119,17 +119,18 @@ CHROMA_WEIGHT = 2.0
 TRIM_FROM_WALL = ("bone-cavern",)
 # Kits whose stage textures are made elsewhere: the files under OUT are
 # read as they stand, a ceiling among them. For each, the tool that draws
-# them, the band of its structure its trims and members show (its bottom V:
-# drawn for it, not looked for), and the pictures besides its four that the
-# tool draws and the table embeds.
+# them, and the pictures besides its four that the tool draws and the table
+# embeds...
 PAINTED = {
-    "crypt-catacombs": ("tools/make_crypt_stage.py", 0.5, ("ceiling", "arch")),
+    "crypt-catacombs": ("tools/make_crypt_stage.py", ("ceiling", "arch")),
     "gothic-night-castle": (
         "tools/make_haunted_stage.py",
-        1.0,
         ("ceiling", "arch", "wall2", "rug", "window", "candelabrum", "grate"),
     ),
 }
+# ...and the band of their structure their trims and members show (its
+# bottom V): drawn for it, not looked for. Those tools read it here too.
+OWN_BAND = {"crypt-catacombs": 0.5, "gothic-night-castle": 1.0}
 # The haunted halls' lancet window (RGBA), second wall, rug, candelabrum and
 # moon grate, drawn with the rest of their surfaces.
 LANCET = "gothic-night-castle"
@@ -467,7 +468,7 @@ def main() -> None:
         painted = {r: load(OUT / f"{kid}/{r}.png" if own else files[r]) for r in ROLES}
         calmed = calm(painted) if kid in CALM else {}
         if own:
-            tool, _, extras = PAINTED[kid]
+            tool, extras = PAINTED[kid]
             for extra in extras:
                 assert (OUT / f"{kid}/{extra}.png").exists(), f"{kid}: run {tool} first"
         elif pooled:
@@ -490,7 +491,7 @@ def main() -> None:
             save_png(Image.fromarray(arch(wall, structure)), OUT / f"{kid}/arch.png")
         band, ratio = best_band(structure)
         if own:
-            band = PAINTED[kid][1]
+            band = OWN_BAND[kid]
         from_wall = not own and (ratio > WRAP_LIMIT or kid in TRIM_FROM_WALL)
         if from_wall:
             band = busiest_band(wall)
