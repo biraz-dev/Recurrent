@@ -119,12 +119,16 @@ struct Crossing {
 }
 
 /// How this area came into view: dithering in over `out` seconds out of
-/// `field`, and whether its name is announced (come in through an arch).
+/// `field`, whether its name is announced, and whether it was come into
+/// through an arch (a crossing's dither keeps its pace on a slow device; a
+/// start's or a resume's clears on the clock, so a slow renderer never sits
+/// on a blank field for long).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Arrival {
     out: f32,
     field: Color,
     announce: bool,
+    through: bool,
 }
 
 /// What a crossing hands to the area it leads to, across the snap.
@@ -238,6 +242,7 @@ impl Animator {
                 out: arch::START.out,
                 field: Color::BLACK,
                 announce: false,
+                through: false,
             },
             handoff: None,
             arrived_for: -arch::HOLD_SECS,
@@ -257,6 +262,7 @@ impl Animator {
             out: arch::START.out,
             field: arch::field(game.floor.whereabouts()),
             announce: false,
+            through: false,
         });
         anim
     }
@@ -273,8 +279,10 @@ impl Animator {
             if shows || self.held_for >= arch::MOST_HELD {
                 self.arrived_for = (self.arrived_for + dt.min(arch::HOLD_CLAMP)).min(0.0);
             }
-        } else {
+        } else if self.arrival.through {
             self.arrived_for += dt.min(arch::FRAME_CLAMP);
+        } else {
+            self.arrived_for += dt.min(arch::START_CLAMP);
         }
     }
 
@@ -598,6 +606,7 @@ pub(crate) fn drive_player(
                 out: h.out,
                 field: h.field,
                 announce: h.announce,
+                through: true,
             });
         *anim = Animator::arriving(&run, arrival);
         return;
@@ -832,6 +841,7 @@ fn cross(anim: &mut Animator, run: &mut Game, dt: f32, buf: &mut Vec<Event>) {
                 out: c.grade.out,
                 field: c.field,
                 announce: false,
+                through: true,
             };
             anim.arrived_for = -arch::HOLD_SECS;
             anim.held_for = 0.0;
@@ -1643,6 +1653,39 @@ mod tests {
             t += testing::DT;
             assert!(t < arch::MOST_HELD + 1.0, "held for ever");
         }
+    }
+
+    #[test]
+    fn a_start_shows_the_place_within_a_few_slow_frames() {
+        // A renderer drawing a frame a second (software WebGL): a start or
+        // a resume clears on the clock, within a few frames...
+        let mut anim = Animator::new(Pose::default(), (0, 1));
+        let mut frames = 0;
+        while anim.fade().0 > 0.0 {
+            anim.advance_arrival(1.0, true);
+            frames += 1;
+            assert!(
+                frames <= 4,
+                "a start sat on its colour for {frames} slow frames"
+            );
+        }
+        // ...while a walk through an arch keeps its pace, frame by frame.
+        let mut through = Animator::new(Pose::default(), (0, 1));
+        through.arrival = Arrival {
+            out: arch::BETWEEN.out,
+            field: Color::BLACK,
+            announce: true,
+            through: true,
+        };
+        let mut frames = 0;
+        while through.fade().0 > 0.0 {
+            through.advance_arrival(1.0, true);
+            frames += 1;
+        }
+        assert!(
+            frames > 6,
+            "a crossing skipped through its dither in {frames} frames"
+        );
     }
 
     #[test]

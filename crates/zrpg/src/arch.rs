@@ -56,6 +56,10 @@ pub const FRAME_CLAMP: f32 = 0.1;
 /// than this, so one long frame (the next area being built) never carries
 /// the dither past the hold.
 pub const HOLD_CLAMP: f32 = 1.0 / 30.0;
+/// A run's start or a resume, with no walk to keep in step, clears on the
+/// clock instead (a frame counts for no more than this), so a slow renderer
+/// shows the place within a few frames rather than sitting on its colour.
+pub const START_CLAMP: f32 = 0.5;
 /// The field holds solid until the area is built and the renderer can draw
 /// it, but never longer than this.
 pub const MOST_HELD: f32 = 3.0;
