@@ -168,16 +168,13 @@ impl Dressing {
             // green. No rib bone on the walls: its long grain read as
             // timber, a wall of it as a lining of boards, however pale.
             Theme::Catacombs => kit(0.15, 0.0, 0.0, 0.0, 0.0, 0.1),
-            // Sealed royal tombs: gilded panels, well lit, dry: nothing
-            // grows.
-            Theme::Tombs => kit(0.3, 0.08, 0.15, 0.0, 0.0, 0.16),
+            // Sealed royal tombs: gilded panels, well lit.
+            Theme::Tombs => kit(0.3, 0.08, 0.15, 0.03, 0.02, 0.16),
             // Hot, cracked depths: bare, many fires.
             Theme::EmberDeep => kit(0.12, 0.15, 0.0, 0.0, 0.0, 0.18),
             // Cold gothic halls, not a jungle.
             Theme::Haunted => kit(0.25, 0.1, 0.25, 0.15, 0.08, 0.06),
-            // A buried fortress: iron-banded oak, torches on the walls; a
-            // little ivy, and dry bracken in a corner here and there
-            // (`fern_tint`).
+            // A buried fortress: iron-banded oak, torches on the walls.
             Theme::FallenKeep => kit(0.2, 0.15, 0.15, 0.1, 0.04, 0.15),
         }
     }
@@ -266,8 +263,7 @@ const STYLES: [SkinStyle; 6] = [
         ground_glow: 0.0,
         foliage: Color::srgb(0.81, 0.79, 0.63),
     },
-    // Tombs: ochre glyph ashlar, terracotta flags, gilded panels; the
-    // frieze and plinth at their wall's own lightness.
+    // Tombs: ochre glyph ashlar, terracotta flags, gilded panels.
     SkinStyle {
         ceiling: Role::Wall,
         stairs: Role::Structure,
@@ -276,7 +272,7 @@ const STYLES: [SkinStyle; 6] = [
             ground: 0.62,
             structure: 0.95,
             detail: 0.76,
-            trim: 1.36,
+            trim: 1.03,
             ceiling: 0.6,
             stairs: 0.98,
         },
@@ -439,16 +435,6 @@ const VINES_CUTS_ACROSS: [f32; 7] = [0.0, 0.14, 0.32, 0.5, 0.68, 0.86, 1.0];
 const VINES_CUTS_UP: [f32; 4] = [VINES_BOTTOM, 0.7, 0.87, 1.0];
 /// A fern's top takes its wall's light at this height (about its own).
 const FERN_TOP: f32 = 0.42;
-
-/// The tint of a stage's ferns: its foliage's, but the fallen keep's
-/// bracken has dried to the brown of the flags it grows between (green, it
-/// was the keep's one green, and lighter than its flags).
-fn fern_tint(theme: Theme, style: &SkinStyle) -> Color {
-    match theme {
-        Theme::FallenKeep => Color::srgb(0.78, 0.66, 0.5),
-        _ => style.foliage,
-    }
-}
 
 /// What the stairs go down under: a dungeon's arch, through its open
 /// doorway, or (in the ruins and the dreams, whose own walls stand there)
@@ -1075,12 +1061,15 @@ fn kit_skin(
         m.base.reflectance = WET_REFLECTANCE;
         materials.add(m)
     });
-    // Vines and ferns, in the walls' own saturation.
-    let mut cutout = |image: &Handle<Image>, tint: Color| {
+    // Vines and ferns, in the walls' own saturation where the stage
+    // integrates.
+    let mut cutout = |image: &Handle<Image>| {
         let mut look = look.clone();
-        look.set_saturation(style.saturation[Role::Wall as usize]);
+        if integrates {
+            look.set_saturation(style.saturation[Role::Wall as usize]);
+        }
         materials.add(look.graded(StandardMaterial {
-            base_color: tint,
+            base_color: style.foliage,
             base_color_texture: Some(image.clone()),
             perceptual_roughness: 0.9,
             metallic: 0.0,
@@ -1090,10 +1079,7 @@ fn kit_skin(
             ..default()
         }))
     };
-    let (vines, fern) = (
-        cutout(&foliage[0], style.foliage),
-        cutout(&foliage[1], fern_tint(theme, style)),
-    );
+    let (vines, fern) = (cutout(&foliage[0]), cutout(&foliage[1]));
     // What glows at the back of a recess, and window glass: plain light in
     // their meshes' colours (the glow added over the stone behind it), in
     // the haze and graded with distance like the stone round them, the glow
@@ -1529,10 +1515,12 @@ pub(crate) fn dress_face(
 }
 
 /// Whether a stage floor's wall of `p` toward `dir` holds a carved panel: a
-/// face the dressing carves (on a whole stretch of wall), not on the
-/// stairs' cell, and not where a fixture of the light rig hangs (a panel
-/// gives way to it: the light at the end of the first view may land on
-/// one). The level builds it; the bays set it into its wall.
+/// face the dressing carves (on a whole stretch of wall), and not where a
+/// fixture of the light rig hangs (a panel gives way to it: the light at
+/// the end of the first view may land on one). A stage that `integrates`
+/// (`depth::integrates`) sets none on the stairs' cell either, whose walls
+/// frame the way down; the others keep every panel they always had. The
+/// level builds it; the bays set it into its wall.
 pub(crate) fn panel_at(
     map: &Map,
     p: GridPos,
@@ -1540,8 +1528,9 @@ pub(crate) fn panel_at(
     seed: u64,
     d: &Dressing,
     fixtures: &[Fixture],
+    integrates: bool,
 ) -> bool {
-    map.get(p) != Tile::StairsDown
+    !(integrates && map.get(p) == Tile::StairsDown)
         && dress_face(map, p, dir, seed, d).panel
         && !fixtures
             .iter()
@@ -1633,13 +1622,14 @@ impl LevelGeometry {
         let shade = bays.and_then(|b| Shade::new(map, b, seed, fixtures));
         let recess = |p: GridPos, dir: Facing| bays.and_then(|b| b.recess(p, dir));
         // A stage that `integrates` builds its pieces in its baked light:
-        // trims, insets, its arch, vines and ferns take the bake of what
-        // they sit on (elsewhere they keep their flat shades), and its
+        // insets, its arch and vines take the bake of what they sit on, and
+        // so do its trims and ferns where it bakes those too
+        // (`depth::bakes_trims`); elsewhere they keep their flat shades. Its
         // carved panels sit in their walls as its `panel_form` has them.
         let theme = bays.and_then(Bays::theme);
-        let baked = shade
-            .as_ref()
-            .filter(|_| theme.is_some_and(depth::integrates));
+        let integrates = theme.is_some_and(depth::integrates);
+        let baked = shade.as_ref().filter(|_| integrates);
+        let baked_trims = baked.filter(|_| theme.is_some_and(depth::bakes_trims));
         let form = theme.map_or(PanelForm::Off, depth::panel_form);
         let framed = theme.is_some_and(depth::panel_framed);
         for p in map.positions().filter(|&p| map.is_walkable(p)) {
@@ -1719,7 +1709,7 @@ impl LevelGeometry {
                 let crown_ends = trim_ends(map, p, dir, |_, _| true);
                 let base_ends =
                     has_baseboard(p, dir).then(|| trim_ends(map, p, dir, has_baseboard));
-                match baked {
+                match baked_trims {
                     // Each in the light of the wall beside it, cut where the
                     // wall is cut, so its corners' shade, its grime and the
                     // spill of a glow fall across both alike; dark only
@@ -1762,9 +1752,10 @@ impl LevelGeometry {
                 }
                 let mut face = dress_face(map, p, dir, seed, d);
                 // A panel gives way to a fixture (the light at the end of
-                // the first view may land on one), and stands nowhere by
-                // the stairs (`panel_at`, which the bays share).
-                if face.panel && !panel_at(map, p, dir, seed, d, fixtures) {
+                // the first view may land on one), and, where the stage
+                // integrates, stands nowhere by the stairs (`panel_at`,
+                // which the bays share).
+                if face.panel && !panel_at(map, p, dir, seed, d, fixtures, integrates) {
                     face.kind = 0;
                     face.panel = false;
                 }
@@ -1860,7 +1851,7 @@ impl LevelGeometry {
             // No fern stands before a recess.
             let recessed = Facing::ALL.into_iter().any(|dir| recess(p, dir).is_some());
             if !stairs && !on_floor(p) && !recessed && roll(seed, p, 30) < d.fern {
-                geo.add_fern(map, p, seed, baked);
+                geo.add_fern(map, p, seed, baked_trims);
             }
         }
         // The stage's ribs, pilasters and posts, in its own stone or timber.
@@ -3201,6 +3192,80 @@ mod tests {
         }
     }
 
+    /// A corridor along row 2 (cells 1 to 9) with the stairs at its middle,
+    /// going down under an arch in its north wall: the stairs' cell's south
+    /// wall, across from the arch, is a whole stretch of wall.
+    fn stairs_corridor() -> Floor {
+        let mut map = Map::filled(11, 5, Tile::Wall);
+        for x in 1..10 {
+            map.set(GridPos::new(x, 2), Tile::Floor);
+        }
+        let stairs = GridPos::new(5, 2);
+        map.set(stairs, Tile::StairsDown);
+        Floor {
+            map,
+            start: GridPos::new(1, 2),
+            start_facing: Facing::East,
+            stairs,
+            stairs_dir: Facing::North,
+            enemy_spawns: Vec::new(),
+            place: Place::Dungeon,
+            stage: None,
+        }
+    }
+
+    #[test]
+    fn a_stage_still_on_its_loop_keeps_its_panels_by_the_stairs() {
+        // Across from the stairs' arch, a stage still on its loop carves a
+        // panel wherever its dressing rolls one and no fixture hangs, as it
+        // always has; a stage that integrates sets none on the stairs'
+        // cell. The level and the bays agree either way.
+        let floor = stairs_corridor();
+        let wall = (floor.stairs, Facing::South);
+        for theme in Theme::ALL {
+            let d = Dressing::for_theme(theme);
+            let mut carved = 0;
+            for seed in 0..60 {
+                let rig = rig::plan(&floor, seed, theme);
+                let bays = depth::plan(&floor, seed, theme, &rig);
+                let geo = LevelGeometry::dress(
+                    &floor.map,
+                    floor.stairs_dir,
+                    seed,
+                    &d,
+                    Some(&rig),
+                    Some(&bays),
+                );
+                let carving = &geo.walls[3];
+                let drawn = carving
+                    .positions
+                    .chunks(4)
+                    .zip(carving.normals.chunks(4))
+                    .any(|(ps, ns)| {
+                        let center = ps.iter().map(|p| Vec3::from(*p)).sum::<Vec3>() / 4.0;
+                        wall_of(center, Vec3::from(ns[0])) == wall
+                    });
+                let hung = rig
+                    .iter()
+                    .any(|f| f.cell == wall.0 && f.mount == Mount::Wall(wall.1));
+                let rolled = dress_face(&floor.map, wall.0, wall.1, seed, &d).panel && !hung;
+                let want = rolled && !depth::integrates(theme);
+                assert_eq!(drawn, want, "{theme:?} seed {seed}: a panel by the stairs");
+                let planned = depth::carved_faces(&floor, seed, theme, &rig).contains(&wall);
+                assert_eq!(
+                    planned, want,
+                    "{theme:?} seed {seed}: planned by the stairs"
+                );
+                carved += usize::from(drawn);
+            }
+            assert_eq!(
+                carved > 0,
+                !depth::integrates(theme),
+                "{theme:?}: {carved} panels by the stairs in 60 floors"
+            );
+        }
+    }
+
     #[test]
     fn stage_kits_decode() {
         for kit in &KITS {
@@ -3388,8 +3453,8 @@ mod tests {
     }
 
     // The integration rule (`piece_rule.rs`): every piece takes the light,
-    // hue and value of what it sits on. The stages whose own loops are open
-    // (`depth::LOOPS_OPEN`) are left to them.
+    // hue and value of what it sits on. The stages that do not integrate
+    // (`depth::LOOPS_OPEN`, `depth::HELD_BACK`) are left to their loops.
 
     /// How tall a band of its texture a trim shows (`tools/make_stage_kits.py`).
     const TRIM_SPAN: f32 = 0.17;
@@ -3588,26 +3653,21 @@ mod tests {
                 Dressing::for_theme(theme),
             );
             let sat = style.saturation[Role::Wall as usize];
-            let leaves = |png: &[u8], tint: Color| {
-                let tint = Vec3::from_array(tint.to_linear().to_f32_array_no_alpha());
+            let leaves = |png: &[u8]| {
+                let tint = style.foliage.to_linear().to_f32_array_no_alpha();
                 let colors = textures::opaque_colors(png).into_iter();
-                Piece::from_colors(colors.map(|c| c * tint).collect())
+                Piece::from_colors(colors.map(|c| c * Vec3::from_array(tint)).collect())
             };
-            for (what, share, png, tint, host) in [
-                (
-                    "vines",
-                    d.vines,
-                    stage_kits::VINES,
-                    style.foliage,
-                    Role::Wall,
-                ),
-                (
-                    "fern",
-                    d.fern,
-                    stage_kits::FERN,
-                    fern_tint(theme, style),
-                    Role::Ground,
-                ),
+            // A stage that keeps its ferns as they were (`depth::bakes_trims`:
+            // the fallen keep's) leaves them out.
+            let fern = if depth::bakes_trims(theme) {
+                d.fern
+            } else {
+                0.0
+            };
+            for (what, share, png, host) in [
+                ("vines", d.vines, stage_kits::VINES, Role::Wall),
+                ("fern", fern, stage_kits::FERN, Role::Ground),
             ] {
                 if share <= 0.0 {
                     continue;
@@ -3617,10 +3677,7 @@ mod tests {
                 } else {
                     style.gain.ground
                 };
-                let (piece, host) = (
-                    leaves(png, tint),
-                    Piece::of(kit.textures[host as usize], gain),
-                );
+                let (piece, host) = (leaves(png), Piece::of(kit.textures[host as usize], gain));
                 let r = piece.lightness() / host.lightness();
                 assert!(r <= FOLIAGE_MOST, "{theme:?} {what}: {r:.2} times its host");
                 let gap = widest_gap((piece.mean(), sat), (host.mean(), sat), &lights(theme));
@@ -3652,8 +3709,8 @@ mod tests {
 
     #[test]
     fn trims_take_the_light_of_the_wall_beside_them() {
-        for theme in integrated() {
-            let mut checked = 0;
+        for theme in integrated().filter(|&t| depth::bakes_trims(t)) {
+            let (mut checked, mut faces) = (0, 0);
             for seed in 0..3 {
                 let floor = room_floor();
                 let (rig, geo) = rigged(theme, seed);
@@ -3674,7 +3731,21 @@ mod tests {
                     let bake = shade.wall_bake(cell, dir);
                     let trim = if mid.y < 0.5 { &SKIRTING } else { &CORNICE };
                     let piece = (mid - left).dot(r).clamp(0.0, 1.0);
-                    for (p, c) in quad.iter().zip(colors) {
+                    // Which segment of its profile the quad is: its first two
+                    // corners lie on that segment's first point (out from
+                    // the wall, up), its last two on its last.
+                    let wall = left + r * 0.5;
+                    let point = |q: [f32; 3]| {
+                        let q = Vec3::from(q);
+                        Vec2::new((wall - q).dot(grid_dir(dir)), q.y)
+                    };
+                    let (a, b) = (point(quad[0]), point(quad[2]));
+                    let segment = trim
+                        .profile
+                        .windows(2)
+                        .position(|s| s[0].distance(a) < 1e-4 && s[1].distance(b) < 1e-4)
+                        .unwrap_or_else(|| panic!("{theme:?}: a trim at {mid} on no segment"));
+                    for (i, (p, c)) in quad.iter().zip(colors).enumerate() {
                         let q = Vec3::from(*p);
                         let u = (q - left).dot(r);
                         cut_at.push((cell, dir, u));
@@ -3685,6 +3756,16 @@ mod tests {
                             (0.35..=1.05).contains(&k),
                             "{theme:?}: a trim at {q} is {k:.2} of its wall's light beside it"
                         );
+                        // Its faces (each segment that takes nine tenths of
+                        // that light or more) are the stone round them: no
+                        // darker than about the light beside them.
+                        if trim.light[segment][usize::from(i >= 2)] >= 0.9 {
+                            assert!(
+                                k >= 0.85,
+                                "{theme:?}: a trim's face at {q} is {k:.2} of its wall's light beside it"
+                            );
+                            faces += 1;
+                        }
                         checked += 1;
                     }
                 }
@@ -3703,6 +3784,10 @@ mod tests {
                 }
             }
             assert!(checked > 100, "{theme:?}: {checked} trim vertices");
+            assert!(
+                faces * 2 > checked,
+                "{theme:?}: {faces} of {checked} on faces"
+            );
         }
     }
 
@@ -3892,6 +3977,8 @@ mod tests {
                 }
                 let shade = Shade::new(&floor.map, &bays, seed, &rig).unwrap();
                 panels += bays.panels.len();
+                // How many pieces of each planned panel's field are drawn.
+                let mut fields = vec![0; bays.panels.len()];
                 let b = &geo.walls[3];
                 let quads = b
                     .positions
@@ -3905,44 +3992,104 @@ mod tests {
                         .cross(corner(2) - corner(0))
                         .normalize();
                     let (cell, dir) = wall_of(mid, n);
-                    let panel = bays.panel(cell, dir).expect("a carving where a panel is");
+                    let i = bays
+                        .panels
+                        .iter()
+                        .position(|x| (x.cell, x.dir) == (cell, dir))
+                        .expect("a carving where a panel is");
+                    let panel = &bays.panels[i];
                     let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
                     let face = cell_center(cell) + f * 0.5;
                     let bake = shade.wall_bake(cell, dir);
-                    for ((p, c), uv) in quad.iter().zip(colors).zip(uvs) {
-                        let q = Vec3::from(*p);
-                        let (behind, along) = ((q - face).dot(f), (q - face).dot(r));
-                        match form {
-                            PanelForm::Recessed => {
-                                let k = c[1] / bake.light(along + 0.5, q.y).y;
+                    // Each corner: across from the face's middle, up, behind
+                    // the face, and its share of its wall's light there.
+                    let corners: Vec<(f32, f32, f32, f32)> = quad
+                        .iter()
+                        .zip(colors)
+                        .map(|(p, c)| {
+                            let q = Vec3::from(*p);
+                            let along = (q - face).dot(r);
+                            let k = c[1] / bake.light(along + 0.5, q.y).y;
+                            (along, q.y, (q - face).dot(f), k)
+                        })
+                        .collect();
+                    match form {
+                        PanelForm::Recessed => {
+                            let (w, hem) = (panel.half, depth::PANEL_HEM);
+                            for (&(along, y, behind, _), uv) in corners.iter().zip(uvs) {
                                 // Its back lies behind the wall, inside the
-                                // panel's outline, in its wall's light; the
-                                // hem at the outline is in shade.
-                                assert!(behind >= depth::PANEL_DEPTH - 1e-4, "{theme:?}: {q}");
-                                assert!(along.abs() <= panel.half + 1e-4, "{theme:?}: {q}");
-                                assert!(q.y >= panel.sill - 1e-4 && q.y <= panel.head + 1e-4);
-                                let edge = (along.abs() - panel.half).abs() < 1e-4
-                                    || (q.y - panel.sill).abs() < 1e-4
-                                    || (q.y - panel.head).abs() < 1e-4;
-                                if edge {
-                                    assert!(k <= 0.6, "{theme:?}: a panel's hem at {q} is {k:.2}");
-                                }
-                                assert!(k <= 0.86, "{theme:?}: a panel's back at {q} is {k:.2}");
-                                // It shows its face's own part of its
+                                // panel's outline...
+                                assert!(behind >= depth::PANEL_DEPTH - 1e-4, "{theme:?}: {mid}");
+                                assert!(along.abs() <= w + 1e-4, "{theme:?}: {mid}");
+                                assert!(y >= panel.sill - 1e-4 && y <= panel.head + 1e-4);
+                                // ...and shows its face's own part of its
                                 // picture, at the wall's texel size.
-                                let own = [along + 0.5, 1.0 - q.y];
+                                let own = [along + 0.5, 1.0 - y];
                                 assert!(
                                     (uv[0] - own[0]).abs() < 1e-4 && (uv[1] - own[1]).abs() < 1e-4,
-                                    "{theme:?}: a panel's back at {q} shows {uv:?}"
+                                    "{theme:?}: a panel's back at {mid} shows {uv:?}"
                                 );
                             }
-                            PanelForm::Flush => {
-                                // The whole face, in the wall's plane.
-                                assert!(behind.abs() < 1e-4, "{theme:?}: {q}");
+                            // Every piece of it is its hem, in shade where it
+                            // meets the stone round it, or its field, in its
+                            // wall's light.
+                            let outline = corners.iter().any(|&(along, y, ..)| {
+                                (along.abs() - w).abs() < 1e-4
+                                    || (y - panel.sill).abs() < 1e-4
+                                    || (y - panel.head).abs() < 1e-4
+                            });
+                            let field = corners.iter().all(|&(along, y, ..)| {
+                                along.abs() <= w - hem + 1e-4
+                                    && y >= panel.sill + hem - 1e-4
+                                    && y <= panel.head - hem + 1e-4
+                            });
+                            assert!(
+                                outline != field,
+                                "{theme:?}: a panel's back at {mid} is neither its hem nor its field"
+                            );
+                            let (what, lo, hi) = if field {
+                                ("field", 0.75, 0.86)
+                            } else {
+                                ("hem", 0.0, 0.6)
+                            };
+                            for &(.., k) in &corners {
+                                assert!(
+                                    (lo..=hi).contains(&k),
+                                    "{theme:?}: a panel's {what} at {mid} is {k:.2} of its wall's light"
+                                );
                             }
-                            PanelForm::Off => unreachable!("{theme:?} integrates"),
+                            fields[i] += usize::from(field);
                         }
+                        PanelForm::Flush => {
+                            // The whole face, in the wall's plane...
+                            for &(_, _, behind, _) in &corners {
+                                assert!(behind.abs() < 1e-4, "{theme:?}: {mid}");
+                            }
+                            // ...and, clear of its shaded ends, foot and head
+                            // (and of the grime, which climbs to its own
+                            // height at every cut), in its wall's light.
+                            let field = corners.iter().all(|&(along, y, ..)| {
+                                along.abs() <= 0.36 + 1e-4 && (0.45..=0.94 + 1e-4).contains(&y)
+                            });
+                            if field {
+                                for &(.., k) in &corners {
+                                    assert!(
+                                        (0.75..=1.25).contains(&k),
+                                        "{theme:?}: a flush panel at {mid} is {k:.2} of its wall's light"
+                                    );
+                                }
+                                fields[i] += 1;
+                            }
+                        }
+                        PanelForm::Off => unreachable!("{theme:?} integrates"),
                     }
+                }
+                // Every panel planned is drawn, its field and all.
+                for (panel, &n) in bays.panels.iter().zip(&fields) {
+                    assert!(
+                        n > 0,
+                        "{theme:?} seed {seed}: {panel:?} is planned but not drawn"
+                    );
                 }
                 // A flush panel's ends are shaded as joints: at each end, it
                 // is darker than across its middle at the same height.
@@ -3976,17 +4123,23 @@ mod tests {
                         };
                         // Above the grime, which climbs to its own height
                         // at every cut.
+                        let mut ends = 0;
                         for &(along, y, end) in &own {
                             if (along.abs() - 0.5).abs() > 1e-4 || !(0.45..0.9).contains(&y) {
                                 continue;
                             }
-                            if let Some(middle) = light(0.0, y) {
-                                assert!(
-                                    end <= middle * 0.65,
-                                    "{theme:?}: {panel:?}'s end {end} at ({along}, {y}), middle {middle}"
-                                );
-                            }
+                            let middle =
+                                light(0.0, y).expect("a flush panel cut across its middle");
+                            assert!(
+                                end <= middle * 0.65,
+                                "{theme:?}: {panel:?}'s end {end} at ({along}, {y}), middle {middle}"
+                            );
+                            ends += 1;
                         }
+                        assert!(
+                            ends >= 4,
+                            "{theme:?}: {panel:?}'s shaded ends are not drawn"
+                        );
                     }
                 }
                 // Its reveal is the wall's own stone: four faces into it.

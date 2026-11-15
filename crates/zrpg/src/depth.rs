@@ -61,7 +61,7 @@
 //! `contact.rs`.
 
 use bevy::prelude::*;
-use zrpg_core::{Facing, Floor, GridPos, Map, Theme};
+use zrpg_core::{Facing, Floor, GridPos, Map, Theme, Tile};
 
 use crate::level::{
     self, Dressing, QuadBuilder, WALL_HEIGHT, cell_center, grid_dir, roll, smoothstep,
@@ -223,8 +223,8 @@ pub enum PanelForm {
     /// stone beside it: the fallen keep's iron panels, whose riveted frame
     /// is their own joint (set in, the recess would crop it away).
     Flush,
-    /// The whole face, laid in as it always was: the crypt's and the
-    /// haunted halls', which their own loops set.
+    /// The whole face, laid in as it always was: the stages that do not
+    /// [`integrate`](integrates).
     Off,
 }
 
@@ -234,18 +234,37 @@ pub enum PanelForm {
 /// and take it on themselves.
 pub const LOOPS_OPEN: [Theme; 2] = [Theme::Crypt, Theme::Haunted];
 
+/// The stages a blind judge preferred as they were, view for view, over
+/// their build to the integration rule: the tombs (their archivolt cut in
+/// its members' value read as a dull ring pinstriped in black, and a lit
+/// niche's stepped spill as a lighter panel set into its wall). They keep
+/// what they had until a loop of their own takes the rule on and wins.
+pub const HELD_BACK: [Theme; 1] = [Theme::Tombs];
+
 /// Whether a stage's pieces are built to the integration rule: trims,
 /// insets, the arch, vines and ferns take their host's baked light, glows
-/// are graded with the stone round them, and so on.
+/// are graded with the stone round them, a warm or an ember glow lights
+/// its stone in steps, and so on. Every other stage draws as it did.
 pub fn integrates(theme: Theme) -> bool {
-    !LOOPS_OPEN.contains(&theme)
+    !LOOPS_OPEN.contains(&theme) && !HELD_BACK.contains(&theme)
+}
+
+/// Whether a stage that [`integrates`] bakes its trims (the skirting and
+/// the cornice) and its ferns in the light of what they sit on too. The
+/// fallen keep's trims and bracken stay in the flat shades they always
+/// had: baked, its oak trims read as dark stripes along its seams beside
+/// posts they no longer matched, and its bracken as a dead plant, in the
+/// corridor the owner holds up as the bar (a blind judge preferred them as
+/// they were).
+pub fn bakes_trims(theme: Theme) -> bool {
+    integrates(theme) && theme != Theme::FallenKeep
 }
 
 pub fn panel_form(theme: Theme) -> PanelForm {
     match theme {
-        Theme::Catacombs | Theme::Tombs | Theme::EmberDeep => PanelForm::Recessed,
+        _ if !integrates(theme) => PanelForm::Off,
         Theme::FallenKeep => PanelForm::Flush,
-        Theme::Crypt | Theme::Haunted => PanelForm::Off,
+        _ => PanelForm::Recessed,
     }
 }
 
@@ -1097,9 +1116,10 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
 }
 
 /// The wall faces of a stage floor that hold a carved panel, as the level
-/// dresses them (`level::panel_at`): never on the stairs' cell, never where
-/// a fixture of `rig` hangs. In reading order, each cell's faces in
-/// `Facing::ALL` order.
+/// dresses them (`level::panel_at`): never where a fixture of `rig` hangs,
+/// nor in the arch the stairs go down under, and, where the stage
+/// [`integrates`], nowhere on the stairs' cell. In reading order, each
+/// cell's faces in `Facing::ALL` order.
 pub fn carved_faces(
     floor: &Floor,
     seed: u64,
@@ -1108,11 +1128,15 @@ pub fn carved_faces(
 ) -> Vec<(GridPos, Facing)> {
     let map = &floor.map;
     let dressing = Dressing::for_theme(theme);
+    let integrates = integrates(theme);
     map.positions()
-        .filter(|&p| map.is_walkable(p) && p != floor.stairs)
+        .filter(|&p| map.is_walkable(p))
         .flat_map(|p| Facing::ALL.into_iter().map(move |dir| (p, dir)))
         .filter(|&(p, dir)| {
-            !map.is_walkable(p + dir) && level::panel_at(map, p, dir, seed, &dressing, rig)
+            let arch = map.get(p) == Tile::StairsDown && dir == floor.stairs_dir;
+            !map.is_walkable(p + dir)
+                && !arch
+                && level::panel_at(map, p, dir, seed, &dressing, rig, integrates)
         })
         .collect()
 }
@@ -1902,6 +1926,9 @@ pub(crate) struct Shade<'a> {
     /// The walls a window is set into (a stage that `integrates`: its
     /// glass lies back in a reveal; elsewhere it is laid on the wall).
     windows: Vec<(GridPos, Facing)>,
+    /// Whether a warm or an ember glow lights the stone round it in steps
+    /// (a stage that `integrates`); elsewhere its light fades smoothly.
+    stepped: bool,
 }
 
 /// A window set into its wall: how far its glass lies behind the wall's
@@ -1935,8 +1962,9 @@ impl WallBake<'_, '_> {
     /// its cell) and `y` up it: dark at its foot and under the ceiling, in
     /// inside corners and behind pilasters, bright at an outside corner,
     /// sooted over a flame, grimed low if it is one of the grimy ones, of
-    /// its own value and hue, and tinted by a cold glow set into it. (A warm
-    /// or an ember glow lights it in steps, [`stepped`](Self::stepped).)
+    /// its own value and hue, and tinted by a glow set into it. (Where the
+    /// stage lights stone in steps, a warm or an ember glow does so in
+    /// [`stepped`](Self::stepped) instead.)
     pub(crate) fn light(&self, u: f32, y: f32) -> Vec3 {
         let shade = self.shade;
         let (f, r) = (grid_dir(self.dir), self.r);
@@ -1991,33 +2019,52 @@ impl WallBake<'_, '_> {
             * behind
             * contact
             * shade.sooted(q);
-        // A cold glow in this wall lights the stone round it (nothing at the
-        // wall's own ends, so it meets its neighbours): brightest at its top.
-        let spill = match (self.hole, self.glow) {
-            (Some(x), Glow::Cold) => {
+        // A glow in this wall lights the stone round it (nothing at the
+        // wall's own ends, so it meets its neighbours), fading smoothly: a
+        // cold one brightest at its top, the others low down. Where the
+        // stage lights stone in steps, a warm or an ember one is left to
+        // `stepped`.
+        let smooth = match self.glow {
+            Glow::None => false,
+            Glow::Cold => true,
+            Glow::Warm | Glow::Ember => !shade.stepped,
+        };
+        let spill = match self.hole.filter(|_| smooth) {
+            Some(x) => {
                 let reach = SPILL_REACH.min(0.5 - x.half);
                 let across = ((u - 0.5).abs() - x.half).max(0.0) / reach;
                 let below = (x.sill - y).max(0.0) / SPILL_REACH;
                 let above = (y - x.head).max(0.0) / SPILL_REACH;
                 let d = Vec2::new(across, below.max(above)).length();
-                let k = 0.5 + 0.5 * smoothstep(x.sill, x.head, y);
-                Glow::Cold.spill() * k * (1.0 - smoothstep(0.0, 1.0, d))
+                let k = match self.glow {
+                    Glow::Cold => 0.5 + 0.5 * smoothstep(x.sill, x.head, y),
+                    _ => 1.0 - 0.6 * smoothstep(x.sill, x.head, y),
+                };
+                self.glow.spill() * k * (1.0 - smoothstep(0.0, 1.0, d))
             }
-            _ => Vec3::ZERO,
+            None => Vec3::ZERO,
         };
         (drift * tint * light * (Vec3::ONE + spill)).min(Vec3::splat(BAKE_MOST))
     }
 
+    /// The opening whose warm or ember glow lights this face in steps, where
+    /// the stage lights stone so.
+    fn steps(&self) -> Option<Hole> {
+        let warm = matches!(self.glow, Glow::Warm | Glow::Ember);
+        self.hole.filter(|_| warm && self.shade.stepped)
+    }
+
     /// What lights a piece of the face whose middle is at (u, y), on top of
     /// [`light`](Self::light), as a tint (1: nothing): a warm or an ember
-    /// glow's spill, in its two steps round the opening (`SPILL_STEPS`),
-    /// strongest low down; a flush panel's shaded foot and head.
+    /// glow's spill, where the stage lights stone in steps, in its two
+    /// steps round the opening (`SPILL_STEPS`), strongest low down; a flush
+    /// panel's shaded foot and head.
     pub(crate) fn stepped(&self, u: f32, y: f32) -> Vec3 {
         let mut tint = Vec3::ONE;
         if self.flush && !(FLUSH_BAND..=1.0 - FLUSH_BAND).contains(&y) {
             tint *= FLUSH_BAND_LIGHT;
         }
-        if let (Some(x), Glow::Warm | Glow::Ember) = (self.hole, self.glow) {
+        if let Some(x) = self.steps() {
             let across = ((u - 0.5).abs() - x.half).max(0.0);
             let off = across.max((x.sill - y).max(0.0)).max((y - x.head).max(0.0));
             let share = if off < SPILL_STEPS[0] {
@@ -2040,7 +2087,7 @@ impl WallBake<'_, '_> {
         if self.flush {
             up.extend([FLUSH_BAND, 1.0 - FLUSH_BAND]);
         }
-        if let (Some(x), Glow::Warm | Glow::Ember) = (self.hole, self.glow) {
+        if let Some(x) = self.steps() {
             for step in SPILL_STEPS {
                 across.extend([0.5 - x.half - step, 0.5 + x.half + step]);
                 up.extend([x.sill - step, x.head + step]);
@@ -2159,6 +2206,7 @@ impl<'a> Shade<'a> {
             damp,
             coffers,
             windows,
+            stepped: bays.theme.is_some_and(integrates),
         })
     }
 
@@ -2299,13 +2347,19 @@ impl<'a> Shade<'a> {
             .product()
     }
 
-    /// What the cold glows of recesses add to the floor at `q` (a tint: 1
-    /// where none is near): a wedge of their light at the foot of their
-    /// wall, the same from whichever cell asks. (A warm or an ember glow
-    /// lights it in steps: [`floor_steps`](Self::floor_steps).)
+    /// What the glowing recesses add to the floor at `q` (a tint: 1 where
+    /// none is near): a wedge of their light at the foot of their wall, the
+    /// same from whichever cell asks. (Where the stage lights stone in
+    /// steps, a warm or an ember glow does so in
+    /// [`floor_steps`](Self::floor_steps) instead.)
     fn floor_spill(&self, q: Vec3) -> Vec3 {
         let mut tint = Vec3::ONE;
-        for x in self.bays.recesses.iter().filter(|x| x.glow == Glow::Cold) {
+        let smooth = |x: &&Recess| match x.glow {
+            Glow::None => false,
+            Glow::Cold => true,
+            Glow::Warm | Glow::Ember => !self.stepped,
+        };
+        for x in self.bays.recesses.iter().filter(smooth) {
             let (f, r) = (grid_dir(x.dir), grid_dir(x.dir.right()));
             let foot = cell_center(x.cell) + f * 0.5;
             let rel = (q - foot).with_y(0.0);
@@ -2323,12 +2377,14 @@ impl<'a> Shade<'a> {
         tint
     }
 
-    /// The warm and ember glows that light the floor of `p` in steps.
+    /// The warm and ember glows that light the floor of `p` in steps (none
+    /// where the stage does not light stone so).
     fn stepped_glows(&self, p: GridPos) -> impl Iterator<Item = &Recess> {
+        let stepped = self.stepped;
         self.bays
             .recesses
             .iter()
-            .filter(move |x| x.cell == p && matches!(x.glow, Glow::Warm | Glow::Ember))
+            .filter(move |x| stepped && x.cell == p && matches!(x.glow, Glow::Warm | Glow::Ember))
     }
 
     /// What a warm or an ember glow adds to a piece of the floor whose
@@ -2969,7 +3025,6 @@ pub fn lowest_rib(theme: Theme, seed: u64, off: f32) -> f32 {
 mod tests {
     use super::*;
     use std::collections::HashMap;
-    use zrpg_core::Tile;
     use zrpg_core::dungeon::GenParams;
 
     /// Run seeds, and depths whose floors are the first of the six stages
@@ -3550,24 +3605,19 @@ mod tests {
                 QuadBuilder::default(),
                 QuadBuilder::default(),
             );
-            // A warm or an ember glow lights its wall and the floor at its
-            // foot in steps, on purpose: those are left out.
-            let stepped = |p: GridPos| {
-                case.bays
-                    .recesses
-                    .iter()
-                    .any(|r| r.cell == p && matches!(r.glow, Glow::Warm | Glow::Ember))
-            };
+            // Where the stage lights stone in steps, a warm or an ember glow
+            // lights its wall and the floor at its foot so, on purpose:
+            // those are left out.
+            let steps =
+                |r: &Recess| integrates(case.theme) && matches!(r.glow, Glow::Warm | Glow::Ember);
+            let stepped = |p: GridPos| case.bays.recesses.iter().any(|r| r.cell == p && steps(r));
             for p in map.positions().filter(|&p| map.is_walkable(p)) {
                 if !stepped(p) {
                     shade.floor(&mut floor, &mut wet, p);
                 }
                 shade.ceiling(&mut ceiling, p);
                 for dir in Facing::ALL {
-                    let glowing = case
-                        .bays
-                        .recess(p, dir)
-                        .is_some_and(|r| matches!(r.glow, Glow::Warm | Glow::Ember));
+                    let glowing = case.bays.recess(p, dir).is_some_and(steps);
                     if !map.is_walkable(p + dir) && !glowing {
                         shade.wall(&mut walls, p, dir);
                     }
@@ -3799,7 +3849,13 @@ mod tests {
             planned += panels.len();
             let style = case.style();
             for p in &case.bays.panels {
-                assert_ne!(p.cell, case.floor.stairs, "{}", case.name());
+                // Never in the stairs' arch; where the stage integrates,
+                // nowhere on their cell (the others keep what they had).
+                let stairs = (case.floor.stairs, case.floor.stairs_dir);
+                assert_ne!((p.cell, p.dir), stairs, "{}", case.name());
+                if integrates(case.theme) {
+                    assert_ne!(p.cell, case.floor.stairs, "{}", case.name());
+                }
                 assert_eq!(p.kind, RecessKind::Panel);
                 // Its outline clears the skirting, the cornice and the
                 // pilasters, so the wall's own stone frames it all round.
@@ -3820,12 +3876,14 @@ mod tests {
 
     #[test]
     fn glowing_recesses_light_their_stone_in_steps() {
-        // Round a warm or an ember glow its wall is lit in steps: the stone
-        // in the first step is at least 1.3 times as light as that wall
-        // half a cell from it, the second step lies between, and every
-        // piece of a step is lit alike (no ramp across it). A cold glow's
-        // wall keeps its soft tint.
-        let mut steps = 0;
+        // Where a stage integrates, round a warm or an ember glow its wall
+        // is lit in steps: the stone in the first step is at least 1.3
+        // times as light as that wall half a cell from it, the second step
+        // lies between, and every piece of a step is lit alike (no ramp
+        // across it). A cold glow's wall keeps its soft tint, and so does
+        // every glow's where the stage does not integrate, as it always
+        // has (its light fading smoothly, `WallBake::light`).
+        let (mut steps, mut smooth) = (0, 0);
         for case in cases().step_by(2) {
             let map = &case.floor.map;
             let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
@@ -3839,6 +3897,13 @@ mod tests {
                 );
                 let far = bake.stepped(0.02, 0.5);
                 match x.glow {
+                    Glow::Warm | Glow::Ember if !integrates(case.theme) => {
+                        assert_eq!(near, Vec3::ONE, "{}: {x:?}", case.name());
+                        let foot = cell_center(x.cell) + grid_dir(x.dir) * 0.5;
+                        let lit = shade.floor_steps(x.cell, foot - grid_dir(x.dir) * 0.05);
+                        assert_eq!(lit, Vec3::ONE, "{}", case.name());
+                        smooth += 1;
+                    }
                     Glow::Warm | Glow::Ember => {
                         let lum = |v: Vec3| v.dot(Vec3::new(0.2126, 0.7152, 0.0722));
                         assert!(lum(near) >= 1.3 * lum(far), "{}: {x:?}", case.name());
@@ -3874,6 +3939,7 @@ mod tests {
                 }
             }
         }
-        assert!(steps > 20, "{steps} glowing recesses");
+        assert!(steps > 20, "{steps} glowing recesses lit in steps");
+        assert!(smooth > 5, "{smooth} glowing recesses lit smoothly");
     }
 }

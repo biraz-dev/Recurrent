@@ -14,7 +14,8 @@
 //!   place's lights, its mean colour's OKLab hue is within `HUE_MOST` of
 //!   its host's whenever both carry colour (`CHROMA_LEAST`).
 //!
-//! The stages in `depth::LOOPS_OPEN` are left to their own loops.
+//! The stages that do not `depth::integrates` (`depth::LOOPS_OPEN`,
+//! `depth::HELD_BACK`) are left to their own loops.
 
 use bevy::prelude::*;
 use zrpg_core::Theme;

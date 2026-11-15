@@ -501,6 +501,9 @@ fn facing_a_panel(
     let dressed = rig::floor_seed(seed, depth_of(view));
     let plan = rig::plan(floor, dressed, theme);
     let mut faces = zrpg::depth::carved_faces(floor, dressed, theme, &plan);
+    // None by the stairs (a stage still on its loop keeps panels there),
+    // so every stage's view is the one it has always been.
+    faces.retain(|&(p, _)| p != floor.stairs);
     let lit = |&(p, dir): &(GridPos, Facing)| {
         plan.iter().any(|f| {
             matches!(f.kind, Kind::WallTorch | Kind::Candles)

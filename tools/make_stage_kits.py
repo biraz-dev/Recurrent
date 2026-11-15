@@ -37,7 +37,7 @@ than its neighbouring pixels do), and brightness gains that would bring each
 surface to today's levels.
 
 Every piece takes the light, hue and value of the wall it sits on. For the
-kits in INTEGRATED (the stages whose own loops are done) the gains of the
+kits in INTEGRATED (the stages that `depth::integrates`) the gains of the
 pieces (carved panels, structure, the trims' band) are capped so that none
 is lighter than its wall in perceived lightness (mean OKLab L), with no
 floor under them, and the trims' band is set at its wall's lightness (as
@@ -127,9 +127,11 @@ LUMA = np.array([0.2126, 0.7152, 0.0722])
 
 # Every piece takes the light, hue and value of the wall it sits on (a carved
 # panel, a structure face or fixture part, the trims' band, the arch's ring).
-# These kits follow that rule; the crypt's and the haunted halls' get it
-# from their own loops, so theirs are written as before.
-INTEGRATED = ("bone-cavern", "desert-life-sanctuary", "volcanic-wildlands", "armory")
+# These kits follow that rule (the stages that `depth::integrates`); the
+# crypt's and the haunted halls' get it from their own loops, and the tombs'
+# (a blind judge preferred them as they were) from a loop of their own, so
+# theirs are written as before.
+INTEGRATED = ("bone-cavern", "volcanic-wildlands", "armory")
 # The most a piece's mean OKLab lightness may be, at its gain, against its
 # wall's at the wall's (the gains print caps them there).
 MOST = {"detail": 1.0, "structure": 1.0, "trim": 1.0}
