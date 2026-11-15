@@ -162,12 +162,11 @@ impl Dressing {
         match theme {
             // Damp burial vaults: frieze panels, ferns and vines.
             Theme::Crypt => kit(0.2, 0.1, 0.2, 0.3, 0.18, 0.1),
-            // Tunnels of teal rock, panels carved in it on the walls but
+            // Tunnels of dull rock, panels carved in it on the walls but
             // none in the floors (pale under a lantern, one read as a
-            // wooden hatch). Nothing grows: vines and ferns sat apart from
-            // the rock in hue. No rib bone on the walls: its long grain
-            // read as timber, a wall of it as a lining of boards, however
-            // pale.
+            // wooden hatch). Nothing grows: the glowing fungus is the one
+            // green. No rib bone on the walls: its long grain read as
+            // timber, a wall of it as a lining of boards, however pale.
             Theme::Catacombs => kit(0.15, 0.0, 0.0, 0.0, 0.0, 0.1),
             // Sealed royal tombs: gilded panels, well lit, dry: nothing
             // grows.
@@ -243,12 +242,13 @@ const STYLES: [SkinStyle; 6] = [
         ground_glow: 0.0,
         foliage: Color::WHITE,
     },
-    // Catacombs: deep teal rock, teal tiles with ivory inlay. Its carved
-    // panels and its members (the arch's ring, a crystal's shelf, a
-    // lantern's cage) are cut from the rock itself (`tools/make_stage_kits.py`
-    // recolours them into its family) and wear its saturation, the members
-    // a step darker; the trims run in the rock (the kit's trim band is the
-    // wall's) and the steps are the floor's tiles.
+    // Catacombs: rock and tiles with ivory inlay, worn to a dull grey so
+    // the torch carries rock and bone alike, and the fungus is the one
+    // green. Its carved panels and its members (the arch's ring, a
+    // crystal's shelf, a lantern's cage) are cut from the rock itself
+    // (`tools/make_stage_kits.py` recolours them into its family), the
+    // members a step darker; the trims run in the rock (the kit's trim
+    // band is the wall's) and the steps are the floor's tiles.
     SkinStyle {
         ceiling: Role::Wall,
         stairs: Role::Ground,
@@ -262,7 +262,7 @@ const STYLES: [SkinStyle; 6] = [
             stairs: 1.31,
         },
         roughness: [0.9, 0.75, 0.7, 0.75],
-        saturation: [0.8, 0.9, 0.8, 0.8],
+        saturation: [0.2, 0.25, 0.2, 0.2],
         ground_glow: 0.0,
         foliage: Color::srgb(0.81, 0.79, 0.63),
     },

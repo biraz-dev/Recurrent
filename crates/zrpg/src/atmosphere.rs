@@ -302,20 +302,20 @@ impl Look {
                 key: [1.15, 1.0, 0.82, 0.35],
                 drain: [0.97, 0.95, 1.0],
             },
-            // Teal rock and old bone: a dim fill that leans green (what
-            // light there is down here has come a long way through wet
-            // rock), a teal haze a little paler than the dark so the far
-            // end of a tunnel stands off from the ribs before it, warm
-            // lanterns.
+            // Dull rock and old bone under warm lanterns: a dim grey fill
+            // (cool grey in the rock's shade), a haze of pale bone-grey a
+            // little lighter than the dark, so the far end of a tunnel
+            // stands off from the ribs before it, never green: the green
+            // is the fungus's and the shrine crystal's alone.
             Theme::Catacombs => Air {
-                sky: [0.045, 0.1, 0.105],
+                sky: [0.084, 0.084, 0.087],
                 density: 0.16,
-                ambient: [0.62, 0.8, 0.7],
+                ambient: [0.74, 0.765, 0.79],
                 brightness: 19.0,
                 torch: [1.0, 0.82, 0.58],
-                shade: [1.02, 1.0, 0.97, 0.35],
+                shade: [0.98, 1.0, 1.04, 0.35],
                 key: [1.15, 1.0, 0.8, 0.35],
-                drain: [0.8, 1.0, 1.08],
+                drain: [0.95, 0.97, 1.02],
             },
             // Ochre and gold: a maroon-umber fill and red-leaning shadows,
             // as the kit's concept has them; brazier light. The haze is

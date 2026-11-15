@@ -92,9 +92,9 @@ impl Air {
                 near: (0.8, 2.4),
                 ..mist
             }),
-            // Thin, teal-grey, creeping.
+            // Thin, pale grey, creeping.
             Theme::Catacombs => Some(Air {
-                color: [0.4, 0.62, 0.6],
+                color: [0.55, 0.56, 0.58],
                 opacity: 0.42,
                 heights: [0.04, 0.1],
                 drift: Vec2::new(0.008, 0.005),

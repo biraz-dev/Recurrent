@@ -209,7 +209,7 @@ you where you are (`tools/make_stage_kits.py`):
 | Stage | Kit | What you see |
 |---|---|---|
 | Crypt | crypt-catacombs | grey-lavender limestone, lavender slate, a leaf frieze, rosette panels |
-| Catacombs | bone-cavern | deep teal rock, teal tiles inlaid with ivory, panels carved in the rock itself |
+| Catacombs | bone-cavern | dull grey rock, tiles inlaid with ivory, panels carved in the rock itself |
 | Tombs | desert-life-sanctuary | ochre glyph ashlar, terracotta flags, gilded tree-of-life panels |
 | EmberDeep | volcanic-wildlands | basalt over glowing lava paving, a pumice ceiling |
 | Haunted | gothic-night-castle | silver-blue ashlar, grid tiles, tracery, crimson damask |
