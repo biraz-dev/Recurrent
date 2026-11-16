@@ -2,21 +2,25 @@
 //! floor on the CPU from that place's own paint, haze and light (rendering
 //! the next floor into the arch would cost too much on WebGL2 and phones).
 //!
-//! It is a view on, not a picture of a light: past the passage the way
-//! opens into a hall of the next place's stone, seen from where you stand
-//! before the arch, so its floor runs on from the passage's without a kink
-//! as far as the line you will look down when you arrive there, to the
-//! wall that ends it. The hall is wider and taller than the opening, so
-//! what shows through it is floor going away to a far wall, never a box
-//! nested in a box. A light you do not see stands off to one side, up near
-//! the roof: its pool lies on the floor and the far wall takes it, brightest
-//! on its side, and the air about it takes its colour; the rest stays in
-//! the place's dark. The light falls off smoothly (no bands, which seen end
-//! on would nest into frames), and every surface takes it in the next
-//! place's colour, its own stone's colour only a slight shift; its values
-//! keep to the place's masses: no brighter than 0.45, broad areas under
-//! 0.16, the rest dark. The card takes this place's fog like the frame
-//! round it, and nothing burns on it.
+//! It is the passage going on: past the card the passage carries on in
+//! the next place's stone, as wide and tall as the opening, as far as the
+//! line you will look down when you arrive there (and never short: its far
+//! end stays small), and there it turns, to the side where that place opens
+//! out. Its light stands round that corner, unseen: it falls on the far
+//! wall and the floor at the turn and on the wall across from it, in steps
+//! of a third of a halving, and the corner throws the rest of the passage
+//! into its shadow; so the light comes round a corner, brightest where it
+//! falls, to one side, never nested round the middle, and nothing burns on
+//! the card. The way on's own light lies on the passage's first stretch,
+//! smoothly and dim, so the card's edges meet the passage's dark end.
+//!
+//! At the back of a passage the card is paint, lit by the passage's own
+//! light and graded as its stone is (`level.rs`): in the colour of this
+//! place's stone under the way on's light, the next place's stone only a
+//! slight shift, and as light where its light falls as this place's stone,
+//! a step up ([`Scene::value`]). In a gate standing free it is plain light
+//! in where it leads's colour, kept to the place's masses, and takes this
+//! place's fog like the frame round it.
 //!
 //! [`paint`] is pure: the same scene, the same picture.
 
@@ -26,47 +30,58 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 /// The card's side, in texels: square and a power of two, for its mips.
 pub const PX: u32 = 64;
-/// The display value of the brightest light, at most.
-const BRIGHTEST: f32 = 0.45;
+/// The display value nothing on the card passes (the masses: one bright
+/// thing, and the card is not it).
+const MOST: f32 = 0.6;
 /// How many texels a unit of the next place's stone covers.
 const TEXELS: f32 = 128.0;
-/// The hall: half its width, its height, and how far its far wall stands
-/// past the line's end (and at least how far from the card).
-const HALL_HALF: f32 = 2.5;
-const HALL_HIGH: f32 = 1.0;
-const HALL_PAST: f32 = 1.0;
-const HALL_LEAST: f32 = 4.0;
+/// The passage runs on at least this far before it turns, and turns into
+/// a passage this long, which ends in the dark.
+const LEAST: f32 = 5.0;
+const LONGEST: f32 = 7.0;
+const TURN: f32 = 2.0;
+/// The turn is this wide (along the passage), at its end.
+const OPEN: f32 = 1.2;
 /// Its floor's joints are closed from this far on (seen low and far off,
 /// they would read as the treads of a stair).
 const CLOSED_FROM: f32 = 1.5;
-/// The light in it, which you do not see: this far to one side, this high,
-/// and this far before the far wall.
-const LAMP: Vec3 = Vec3::new(0.6, 0.4, 1.4);
+/// The light round the corner, which you do not see: this far past the
+/// corner, and this high (of the passage's height).
+const LAMP_OUT: f32 = 0.25;
+const LAMP_HIGH: f32 = 0.55;
+const LAMP_BACK: f32 = 0.6;
 /// How the light falls: about `KEY` times its lambert near it, half by
-/// `FALL` away, and so on smoothly.
-const KEY: f32 = 4.5;
-const FALL: f32 = 1.0;
-/// The air round the light takes its colour, to this value (display),
+/// `FALL` away, in steps of a third of a halving.
+const KEY: f32 = 1.5;
+const FALL: f32 = 0.55;
+const STEPS: f32 = 3.0;
+/// What the lit floor at the turn throws back into the passage's shadow,
 /// falling off over this distance.
-const AIR: f32 = 0.3;
-const AIR_FALL: f32 = 0.9;
-/// The haze is this much of the next place's own (its far wall stands
-/// further off than its lines run), and takes at most this much of what
-/// lies behind it.
+const BOUNCE: f32 = 0.16;
+const BOUNCE_FALL: f32 = 0.7;
+/// The haze is this much of the next place's own, takes at most this much
+/// of what lies behind it, and lit stone resists it by this share.
 const HAZE: f32 = 0.6;
-const FOG_MOST: f32 = 0.95;
-/// The way on's own light stands just before the card: the passage's
-/// first stretch is lit by it as the passage is, falling smoothly away.
-const NEAR: f32 = 0.12;
-const NEAR_FALL: f32 = 1.4;
+const FOG_MOST: f32 = 0.92;
+const FOG_RESIST: f32 = 0.7;
+/// The way on's own light stands up in the mouth of the passage, just
+/// before the card: the passage's first stretch takes it as the passage
+/// does, smoothly (steps seen end on would nest into frames), the floor
+/// most, the ceiling least.
+const NEAR: f32 = 0.15;
+const NEAR_AT: Vec3 = Vec3::new(0.0, 0.85, -0.5);
+const NEAR_FALL: f32 = 1.6;
 /// The least light anything takes (the dark, never a hole).
-const AMBIENT: f32 = 0.07;
+const AMBIENT: f32 = 0.05;
 /// Ceilings take the light this much less: they lie away from it.
-const CEILING: f32 = 0.3;
-/// How much of its own colour a stone keeps under the next place's light
-/// (a slight shift: the light's colour leads), and how far a texel's grain
-/// may lift or sink it from the stone's mean.
+const CEILING: f32 = 0.35;
+/// How much of its own colour a stone keeps under the light (a slight
+/// shift: the light's colour leads), and how far a texel's grain may lift
+/// or sink it from the stone's mean.
 const STONE_HUE: f32 = 0.3;
+/// As paint in its passage, a slighter shift still: the passage's colour
+/// leads.
+const PASSAGE_STONE_HUE: f32 = 0.15;
 const GRAIN: (f32, f32) = (0.55, 1.5);
 /// A dream's light, deepened, so its wash comes through this place's drain.
 const DREAM_TINT: f32 = 1.6;
@@ -78,8 +93,10 @@ pub struct Paint {
     pub texels: Vec<[f32; 3]>,
     /// The place's gain on it.
     pub gain: f32,
-    /// Its texels' mean luminance, the gain taken in.
+    /// Its texels' mean luminance, and their mean colour (sRGB), the gain
+    /// taken in.
     pub mean: f32,
+    pub colour: Vec3,
 }
 
 impl Paint {
@@ -100,14 +117,15 @@ impl Paint {
                 }
             })
             .collect::<Vec<[f32; 3]>>();
-        let mean = texels.iter().map(|&c| lum(Vec3::from(c))).sum::<f32>()
-            / texels.len().max(1) as f32
-            * gain;
+        let n = texels.len().max(1) as f32;
+        let mean = texels.iter().map(|&c| lum(Vec3::from(c))).sum::<f32>() / n * gain;
+        let colour = texels.iter().map(|&c| Vec3::from(c)).sum::<Vec3>() / n * gain;
         Paint {
             size,
             texels,
             gain,
             mean,
+            colour,
         }
     }
 
@@ -146,12 +164,15 @@ pub struct Scene {
     /// The next place's haze (sRGB) and how thick it is (per cell).
     pub fog: Vec3,
     pub haze: f32,
-    /// Where it leads's light (linear, largest channel 1).
+    /// The colour it is lit in, largest channel 1: where it leads's light
+    /// (linear); or, as paint (`lit`), its passage's (sRGB, as its texels
+    /// are).
     pub light: Vec3,
     /// The line you look down on arriving there, in cells (1 to 5).
     pub len: u8,
-    /// The opening's height; and how high the eye stands, and how far
-    /// before the card (along the way in).
+    /// The opening: half its width and its height; and how high the eye
+    /// stands, and how far before the card (along the way in).
+    pub half: f32,
     pub height: f32,
     pub eye: f32,
     pub back: f32,
@@ -159,22 +180,41 @@ pub struct Scene {
     pub card: (f32, f32),
     /// The dreams' far ends lean toward their light, not into the dark.
     pub glows: bool,
-    /// Which side of the line the room's light stands (1: right, -1: left).
+    /// Which way the passage turns at the line's end, where the light
+    /// stands (1: right, -1: left).
     pub side: f32,
+    /// How light it is where its light falls: as paint lit by its
+    /// passage's own light (`lit`), exactly this ([`lit_value`]), the
+    /// passage's stone's a step up; as plain light (a gate standing free),
+    /// the display value its brightest light reaches.
+    pub value: f32,
+    pub lit: bool,
 }
 
 /// Paint the glimpse: `PX` square, sRGB, white-based (its material adds
 /// nothing).
 pub fn paint(scene: &Scene) -> Image {
-    let mut data = Vec::with_capacity((PX * PX * 4) as usize);
-    for j in 0..PX {
-        for i in 0..PX {
-            let c = texel(scene, i, j);
-            for ch in [c.x, c.y, c.z] {
-                data.push((ch.clamp(0.0, 1.0) * 255.0).round() as u8);
-            }
-            data.push(255);
+    let mut texels: Vec<Vec3> = (0..PX)
+        .flat_map(|j| (0..PX).map(move |i| (i, j)))
+        .map(|(i, j)| texel(scene, i, j))
+        .collect();
+    if scene.lit {
+        // As paint: where its light falls (its lightest twentieth, by its
+        // largest channel) it is exactly `value`, whatever the stone and
+        // the light it was painted from.
+        let k = scene.value / lit_value(&texels).max(1e-4);
+        for c in &mut texels {
+            let v = *c * k;
+            let m = v.max_element();
+            *c = if m > 1.0 { v / m } else { v };
         }
+    }
+    let mut data = Vec::with_capacity((PX * PX * 4) as usize);
+    for c in texels {
+        for ch in [c.x, c.y, c.z] {
+            data.push((ch.clamp(0.0, 1.0) * 255.0).round() as u8);
+        }
+        data.push(255);
     }
     Image::new(
         Extent3d {
@@ -187,6 +227,15 @@ pub fn paint(scene: &Scene) -> Image {
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
     )
+}
+
+/// How light a picture is where its light falls: the mean of the largest
+/// channel over its lightest twentieth.
+pub fn lit_value(texels: &[Vec3]) -> f32 {
+    let mut v: Vec<f32> = texels.iter().map(|c| c.max_element()).collect();
+    v.sort_by(f32::total_cmp);
+    let top = &v[v.len() - (v.len() / 20).max(1)..];
+    top.iter().sum::<f32>() / top.len() as f32
 }
 
 fn lum(c: Vec3) -> f32 {
@@ -218,6 +267,47 @@ fn inside(eye: Vec3, dir: Vec3, t0: f32, lo: Vec3, hi: Vec3) -> (f32, Vec3) {
     best
 }
 
+/// Where a ray through the card meets the passage beyond it: the distance
+/// along it, the point, and the face's normal (into the passage). The
+/// passage runs `len` on, `half` either side and `high` up, and at its end
+/// turns `side`ward into a passage as wide, which ends `TURN` on.
+fn trace(
+    eye: Vec3,
+    dir: Vec3,
+    start: f32,
+    half: f32,
+    high: f32,
+    len: f32,
+    side: f32,
+) -> (f32, Vec3, Vec3) {
+    let (t, normal) = inside(
+        eye,
+        dir,
+        start,
+        Vec3::new(-half, 0.0, 0.0),
+        Vec3::new(half, high, len),
+    );
+    let p = eye + dir * t.min(1e3);
+    let turn = (len - OPEN).max(0.0);
+    if normal.x * side < -0.5 && p.z >= turn - 1e-4 {
+        // Through the turn.
+        let (x0, x1) = if side > 0.0 {
+            (half, half + TURN)
+        } else {
+            (-half - TURN, -half)
+        };
+        let (t2, n2) = inside(
+            eye,
+            dir,
+            t,
+            Vec3::new(x0, 0.0, turn),
+            Vec3::new(x1, high, len),
+        );
+        return (t2, eye + dir * t2.min(1e3), n2);
+    }
+    (t, p, normal)
+}
+
 /// One texel's display colour (sRGB).
 fn texel(s: &Scene, i: u32, j: u32) -> Vec3 {
     let (half_card, mid) = s.card;
@@ -226,23 +316,16 @@ fn texel(s: &Scene, i: u32, j: u32) -> Vec3 {
     let y = mid + half_card - (j as f32 + 0.5) / PX as f32 * 2.0 * half_card;
     let eye = Vec3::new(0.0, s.eye, -s.back);
     let dir = (Vec3::new(u, y, 0.0) - eye).normalize();
-    let len = s.len.clamp(1, 5) as f32;
+    let half = s.half.max(0.05);
+    let high = s.height.max(0.2);
+    let len = (s.len.clamp(1, 5) as f32).clamp(LEAST, LONGEST);
     let side = if s.side < 0.0 { -1.0 } else { 1.0 };
     let start = if dir.z.abs() > 1e-6 {
         -eye.z / dir.z
     } else {
         0.0
     };
-    // Into the hall, to the wall that ends the line.
-    let far_wall = (len + HALL_PAST).max(HALL_LEAST);
-    let (t, normal) = inside(
-        eye,
-        dir,
-        start,
-        Vec3::new(-HALL_HALF, 0.0, 0.0),
-        Vec3::new(HALL_HALF, HALL_HIGH.max(s.height), far_wall),
-    );
-    let p = eye + dir * t.min(1e3);
+    let (t, p, normal) = trace(eye, dir, start, half, high, len, side);
     let (paint, mean) = if normal.y > 0.5 && p.z > CLOSED_FROM {
         (s.ground.closed(p.x, p.z), s.ground.mean)
     } else if normal.y > 0.5 {
@@ -254,47 +337,71 @@ fn texel(s: &Scene, i: u32, j: u32) -> Vec3 {
     } else {
         (s.wall.at(p.x + 0.5, 1.0 - p.y), s.wall.mean)
     };
-    // Its light: lambert, falling off smoothly.
-    let lamp = Vec3::new(side * LAMP.x, LAMP.y, far_wall - LAMP.z);
+    // The light round the corner, unseen; the corner shades the passage
+    // short of the turn from it.
+    let turn = (len - OPEN).max(0.0);
+    let lamp = Vec3::new(side * (half + LAMP_OUT), high * LAMP_HIGH, len - LAMP_BACK);
     let to = lamp - p;
     let d = to.length().max(1e-3);
-    let key = (KEY * normal.dot(to / d).max(0.0) / (1.0 + (d / FALL).powi(2))).min(1.0);
+    let shaded = p.x * side < half - 1e-3 && {
+        let s_at = (side * half - p.x) / (lamp.x - p.x);
+        p.z + s_at * (lamp.z - p.z) < turn - 1e-3
+    };
+    let key = if shaded {
+        0.0
+    } else {
+        KEY * normal.dot(to / d).max(0.0) / (1.0 + (d / FALL).powi(2))
+    };
+    // What the lit floor at the turn throws back.
+    let corner = Vec3::new(side * half, 0.0, len - LAMP_BACK);
+    let bounce = BOUNCE * (-p.distance(corner) / BOUNCE_FALL).exp();
+    // The round-the-corner light in steps, a third of a halving each.
+    let key = (key + bounce).min(1.0);
+    let key = if key > 1e-3 {
+        ((key.log2() * STEPS).floor() / STEPS).exp2()
+    } else {
+        0.0
+    };
     // The way on's own light on the passage's first stretch.
-    let near = NEAR * (-p.z.max(0.0) / NEAR_FALL).exp();
-    let light = (key + near + AMBIENT) * if normal.y < -0.5 { CEILING } else { 1.0 };
-    // Every surface in where it leads's colour, its own stone's only a
-    // slight shift; its grain as painted, about the stone's mean.
-    let tint = if s.glows {
+    let at = Vec3::new(NEAR_AT.x, high * NEAR_AT.y, NEAR_AT.z);
+    let to_near = at - p;
+    let dn = to_near.length().max(1e-3);
+    let near = NEAR * normal.dot(to_near / dn).max(0.0) / (1.0 + (dn / NEAR_FALL).powi(2));
+    let light = (key + near + AMBIENT).min(1.0) * if normal.y < -0.5 { CEILING } else { 1.0 };
+    // Every surface in the light's colour, its own stone's only a slight
+    // shift; its grain as painted, about the stone's mean.
+    let tint = if s.lit {
+        s.light
+    } else if s.glows {
         let t = crate::arch::saturate(s.light, DREAM_TINT);
         t / t.max_element().max(1e-6)
     } else {
         s.light.lerp(Vec3::ONE, 0.1)
     };
     let l = lum(paint).max(1e-3);
-    let hue = Vec3::ONE.lerp(paint / l, STONE_HUE);
+    let hue = Vec3::ONE.lerp(paint / l, if s.lit { PASSAGE_STONE_HUE } else { STONE_HUE });
     let grain = (l / mean.max(0.02)).clamp(GRAIN.0, GRAIN.1);
-    let lit = hue * tint * (BRIGHTEST * light.min(1.0) * grain);
-    // Haze with distance: the next place's own, dark, but lit in the
-    // light's colour about the light.
+    let most = if s.lit { 1.0 } else { MOST };
+    let lit = hue * tint * (s.value.min(most) * light * grain);
+    // Haze with distance, toward the next place's own dark; lit stone
+    // resists it.
     let depth = (t - start).max(0.0);
-    let fog = (1.0 - (-(s.haze * HAZE * depth).powi(2)).exp()).min(FOG_MOST);
-    let dark = if s.glows {
+    let fog =
+        (1.0 - (-(s.haze * HAZE * depth).powi(2)).exp()).min(FOG_MOST) * (1.0 - FOG_RESIST * light);
+    let dark = if s.lit {
+        // As paint in its passage, the dark takes the passage's colour.
+        tint * lum(s.fog)
+    } else if s.glows {
         s.fog.lerp(s.light * 0.3, 0.5)
     } else {
         s.fog
     };
-    let glow = (-(p.distance(lamp) / AIR_FALL).powi(2)).exp();
-    let air = dark.min(Vec3::splat(0.16)).lerp(tint * AIR, glow);
-    let c = lit.lerp(air, fog);
+    let c = lit.lerp(dark.min(Vec3::splat(0.16)), fog);
     // Kept to the masses, scaled by its largest channel, never clipped one
     // by one.
     let c = c.max(Vec3::ZERO);
     let m = c.max_element();
-    if m > BRIGHTEST {
-        c * (BRIGHTEST / m)
-    } else {
-        c
-    }
+    if m > most { c * (most / m) } else { c }
 }
 
 #[cfg(test)]
@@ -307,6 +414,7 @@ mod tests {
             texels: vec![[v, v * 0.9, v * 0.8]; 4],
             gain: 1.0,
             mean: lum(Vec3::new(v, v * 0.9, v * 0.8)),
+            colour: Vec3::new(v, v * 0.9, v * 0.8),
         };
         Scene {
             wall: flat(0.5),
@@ -316,12 +424,15 @@ mod tests {
             haze: 0.3,
             light: Vec3::new(1.0, 0.6, 0.2),
             len: 4,
+            half: 0.3,
             height: 0.75,
             eye: 0.5,
             back: 2.6,
             card: (0.4, 0.375),
             glows: false,
             side: 1.0,
+            value: 0.4,
+            lit: false,
         }
     }
 
@@ -336,7 +447,7 @@ mod tests {
     fn a_glimpse_keeps_its_value_masses() {
         let s = scene();
         for c in texels(&s) {
-            assert!(c.max_element() <= BRIGHTEST + 1e-4, "{c}");
+            assert!(c.max_element() <= s.value + 1e-4, "{c}");
             assert!(c.min_element() >= 0.0);
         }
     }

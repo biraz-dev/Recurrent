@@ -139,6 +139,15 @@ pub(crate) fn srgb_to_linear(c: f32) -> f32 {
     }
 }
 
+/// The sRGB transfer function (`c` from 0 to 1).
+pub(crate) fn linear_to_srgb(c: f32) -> f32 {
+    if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
+
 /// A linear sRGB colour in OKLab: perceived lightness (L), then a and b.
 pub(crate) fn oklab(c: Vec3) -> Vec3 {
     let lms = Vec3::new(
