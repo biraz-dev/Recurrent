@@ -104,6 +104,9 @@ const GRASS_AT_WALL: usize = 3;
 const GRASS_SIZE: f32 = 0.16;
 const GRASS_GROWTH: f32 = 0.9;
 const GRASS_IN_PAVING: f32 = 0.35;
+/// Reeds in the pool's shallows stand from its bed, this tall and more,
+/// so their upper half shows over the water.
+const REED_SIZE: f32 = 0.3;
 /// Vine card size; it hangs from the top of the stone behind it, a 4 m
 /// wall or a lower one.
 const VINES_SIZE: Vec2 = Vec2::new(0.62, 0.95);
@@ -555,6 +558,18 @@ fn foliage(faces: &[(GridPos, Facing)], stone: &[[Vec3; 3]], tops: &[[Vec3; 3]])
                     toward,
                     width: a.max(b),
                 });
+            }
+        }
+        // Reeds where the pool's shallows meet the stone, standing up out
+        // of the water.
+        if ground(cell) == Ground::Water {
+            for j in 0..GRASS_AT_WALL as u64 {
+                if roll(50 + j) < 0.7 {
+                    let size = REED_SIZE * (1.0 + GRASS_GROWTH * roll(60 + j));
+                    let slide = (roll(70 + j) - 0.5) * 0.9;
+                    let at = floor + toward * (WALL_FACE - size * 0.32 - 0.01) + along * slide;
+                    tuft(&near, cell, at, along, size, roll(80 + j) * 0.5);
+                }
             }
         }
         // Grass and weeds along the wall's foot.

@@ -374,16 +374,22 @@ def water() -> np.ndarray:
             if rng.random() < 0.85:
                 t[y, xx] = max(t[y, xx], crest)
     # A glint or two where the sky's light lies on the crests.
-    for _ in range(30):
+    for _ in range(14):
         x, y = int(rng.integers(0, n)), int(rng.integers(0, n))
-        run = int(rng.integers(1, 4))
+        run = int(rng.integers(2, 5))
         for i in range(run):
             t[y, (x + i) % n] = 7 if 0 < i < run - 1 or run == 1 else 6
     px = WATER[t]
     # Lily pads: discs of three greens, darker on the side away from the
     # light, a notch cut to their heart, a dark ring of water under them.
-    for _ in range(5):
-        cx, cy, r = rng.uniform(0, n), rng.uniform(0, n), rng.uniform(4.5, 8.5)
+    pads = []
+    for _ in range(6):
+        # Pads grow in little rafts: one or two beside the first.
+        cx, cy = rng.uniform(0, n), rng.uniform(0, n)
+        pads.append((cx, cy, rng.uniform(5.5, 8.5)))
+        for _ in range(int(rng.integers(1, 3))):
+            pads.append((cx + rng.uniform(-18, 18), cy + rng.uniform(-9, 9), rng.uniform(3.5, 6.0)))
+    for cx, cy, r in pads:
         notch = rng.uniform(0, 2 * np.pi)
         for y in range(int(cy - r - 2), int(cy + r + 3)):
             for x in range(int(cx - r * 1.3 - 2), int(cx + r * 1.3 + 3)):
@@ -401,7 +407,7 @@ def water() -> np.ndarray:
                 elif dist <= r + 1.3 and dy > -r * 0.3:
                     px[yy, xx] = WATER[0]
     # Leaves fallen from the vines: little ochre ovals, lit on one edge.
-    for _ in range(14):
+    for _ in range(9):
         cx, cy = int(rng.integers(0, n)), int(rng.integers(0, n))
         long = int(rng.integers(3, 5))
         for i in range(long):
