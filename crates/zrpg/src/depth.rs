@@ -406,6 +406,15 @@ pub fn bakes_trims(theme: Theme) -> bool {
     integrates(theme) && theme != Theme::FallenKeep
 }
 
+/// Whether a stage runs a skirting and a cornice along its walls. The
+/// catacombs do not: their walls are rubble laid against the rock, and the
+/// rubble meets the flags and the rock overhead as it was laid, with only
+/// the shade of the joint (`FLOOR_CONTACT`, the walls' baked tops), never a
+/// moulded band of another stone between them.
+pub fn has_trims(theme: Theme) -> bool {
+    theme != Theme::Catacombs
+}
+
 pub fn panel_form(theme: Theme) -> PanelForm {
     match theme {
         _ if !integrates(theme) => PanelForm::Off,
@@ -816,7 +825,11 @@ fn style(theme: Theme) -> Style {
             rib_every: 2,
             through_frame: false,
         },
-        // Teal rock: rough ribs on lumps of it, rough shelves, wet floors.
+        // Rubble-lined rock: rough ribs on lumps of it, rough burial
+        // shelves (a stub of candle left in some, a small lit place in the
+        // dark), wet floors. Its own walls, flags and rock overhead, two
+        // cells each before they repeat; its torches bake their light into
+        // the rock round them, so a flame lights its wall in rings.
         Theme::Catacombs => Style {
             form: Form::Rough,
             surface: Surface::Wall,
@@ -830,19 +843,25 @@ fn style(theme: Theme) -> Style {
             recesses: 5,
             recess_size: [0.3, 0.22, 0.46, 0.22],
             shrine: None,
-            glow: (0.0, Glow::None),
+            glow: (0.4, Glow::Candle),
             warm: 0.0,
             lancet_spill: 0.0,
-            grime: (0.5, [0.7, 0.82, 0.84]),
+            grime: (0.5, [0.7, 0.78, 0.86]),
             damp: 0.16,
             ceiling: 0.6,
-            paintings: Paintings::CELL,
+            paintings: Paintings {
+                wall: 2,
+                ground: 2,
+                ceiling: 2,
+                by_place: false,
+                steps: 2,
+            },
             votives: 0,
-            flame_bake: 0.0,
+            flame_bake: 1.0,
             rib_soffit: RIB_UNDER,
             niche_candles: false,
             grate_spill: 0.0,
-            fires: 0.0,
+            fires: 1.2,
             pool: 0.0,
             rib_every: 2,
             through_frame: false,
@@ -4276,24 +4295,30 @@ impl<'a> Shade<'a> {
             }
         }
         // A box's four sides about `mid`, `w` wide, between two heights.
+        // Where the ceiling's painting spans more cells than one, each
+        // corner takes its picture from where it is (along its face, and
+        // its height), so a post's face and the lid's in the same plane
+        // meet on the same texel; a cell's painting keeps the patch it
+        // always had.
         let tint = self.drift(c, 1) * self.style.ceiling;
+        let by_place = self.style.paintings.ceiling > 1;
         let mut sides = |mid: Vec3, w: f32, [y0, y1]: [f32; 2], light: f32| {
             for out in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
                 let along = Vec3::Y.cross(out);
                 let at = |s: f32, y: f32| mid.with_y(y) + out * w * 0.5 + along * s * 0.5;
+                let corners = [at(-w, y0), at(w, y0), at(w, y1), at(-w, y1)];
                 let (u, v) = (0.4, 0.6);
-                face_rgb(
-                    into,
-                    [at(-w, y0), at(w, y0), at(w, y1), at(-w, y1)],
+                let uvs = if by_place {
+                    corners.map(|q| [0.5 + (q - c).dot(along), v - (q.y - lip)])
+                } else {
                     [
                         [u, v],
                         [u + w, v],
                         [u + w, v - (y1 - y0)],
                         [u, v - (y1 - y0)],
-                    ],
-                    [tint * light; 4],
-                    out,
-                );
+                    ]
+                };
+                face_rgb(into, corners, uvs, [tint * light; 4], out);
             }
         };
         let [cage, hook] = CAGE_SHADE;
@@ -5493,12 +5518,13 @@ mod tests {
     }
 
     #[test]
-    fn only_the_haunted_halls_and_the_tombs_bake_their_flames_into_the_stone() {
+    fn only_the_haunted_halls_the_tombs_and_the_catacombs_bake_their_flames_into_the_stone() {
         // Every vertex of every other stage's floor, ceiling and walls has
         // an alpha of 1 (no light baked in); in the haunted halls (their
-        // candles) and the tombs (their braziers, torches and the stubs in
-        // their offering niches) the stone and the flags right by a flame
-        // are baked hot, and those far from any are not.
+        // candles), the tombs (their braziers, torches and the stubs in
+        // their offering niches) and the catacombs (their torches and the
+        // stubs in their burial shelves) the stone and the flags right by a
+        // flame are baked hot, and those far from any are not.
         for case in cases() {
             let map = &case.floor.map;
             let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
@@ -5517,7 +5543,7 @@ mod tests {
             all.colors.extend(&wet.colors);
             all.colors.extend(&coffers.colors);
             let baked = all.colors.iter().filter(|c| c[3] > 1.0).count();
-            if !matches!(case.theme, Theme::Haunted | Theme::Tombs) {
+            if !matches!(case.theme, Theme::Haunted | Theme::Tombs | Theme::Catacombs) {
                 assert_eq!(baked, 0, "{}", case.name());
                 continue;
             }
@@ -5579,10 +5605,10 @@ mod tests {
         // Their ground's painting spans two cells each way and is laid by
         // its place on the floor: a floor's UVs are its place (its material
         // shows a cell's worth of the painting per unit), and a step shows
-        // as much of it as a cell of floor does. The crypt's and the tombs'
-        // paintings are two cells each, stepped through from cell to cell,
-        // their steps showing all of their flags' painting; every other
-        // stage's are a cell's.
+        // as much of it as a cell of floor does. The crypt's, the tombs'
+        // and the catacombs' paintings are two cells each, stepped through
+        // from cell to cell, their steps showing all of their flags'
+        // painting; every other stage's are a cell's.
         for theme in Theme::ALL {
             let p = paintings(theme);
             let want = match theme {
@@ -5591,7 +5617,7 @@ mod tests {
                     by_place: true,
                     ..Paintings::CELL
                 },
-                Theme::Crypt | Theme::Tombs => Paintings {
+                Theme::Crypt | Theme::Tombs | Theme::Catacombs => Paintings {
                     wall: 2,
                     ground: 2,
                     ceiling: 2,
@@ -5745,12 +5771,17 @@ mod tests {
         // Cold light behind the bars in the haunted halls and the fallen
         // keep, embers in the ember deep's fissures, a lamp's warmth in
         // some of the tombs' niches, candle stubs in most of the crypt's
-        // burial shelves, and nowhere else.
+        // burial shelves and in some of the catacombs', and nowhere else.
         for theme in Theme::ALL {
             let glows = glowing.get(&theme).copied().unwrap_or(0) > 0;
             let should = matches!(
                 theme,
-                Theme::Haunted | Theme::FallenKeep | Theme::EmberDeep | Theme::Tombs | Theme::Crypt
+                Theme::Haunted
+                    | Theme::FallenKeep
+                    | Theme::EmberDeep
+                    | Theme::Tombs
+                    | Theme::Crypt
+                    | Theme::Catacombs
             );
             assert_eq!(glows, should, "{theme:?}");
         }
@@ -5988,7 +6019,8 @@ mod tests {
                 let stubs = r.stubs();
                 assert_eq!(stubs.is_empty(), r.glow != Glow::Candle, "{}", case.name());
                 assert!(
-                    r.glow != Glow::Candle || matches!(case.theme, Theme::Crypt | Theme::Tombs)
+                    r.glow != Glow::Candle
+                        || matches!(case.theme, Theme::Crypt | Theme::Tombs | Theme::Catacombs)
                 );
                 let (f, right) = (grid_dir(r.dir), grid_dir(r.dir.right()));
                 let face = cell_center(r.cell) + f * 0.5;

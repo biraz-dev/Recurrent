@@ -410,31 +410,40 @@ const STYLES: [SkinStyle; 6] = [
         foliage: Color::WHITE,
         drawn: Drawn::All,
     },
-    // Catacombs: rock and tiles with ivory inlay, worn to a dull grey so
-    // the torch carries rock and bone alike, and the fungus is the one
-    // green. Its carved panels and its members (the arch's ring, a
-    // crystal's shelf, a lantern's cage) are cut from the rock itself
-    // (`tools/make_stage_kits.py` recolours them into its family), the
-    // members a step darker; the trims run in the rock (the kit's trim
-    // band is the wall's) and the steps are the floor's tiles.
+    // Catacombs: tunnels of dull rock lined with rubble, big rough flags
+    // underfoot and the rock overhead cut flat, all drawn for it
+    // (tools/make_catacombs_stage.py) in one low ramp of grey-brown whose
+    // shade turns slate, so the lantern and the torch carry the colour and
+    // the fungus is the one green. Its carved slab is a cell of the wall
+    // with the slab let into it, at the wall's own gain; its members (the
+    // arch's ring, a crystal's shelf, a lantern's cage, the trims) are the
+    // rock squared into blocks, a step under the walls; the steps are the
+    // floor's flags.
     SkinStyle {
         ceiling: Role::Wall,
         stairs: Role::Ground,
         gain: Gains {
-            wall: 1.47,
-            ground: 1.06,
-            structure: 0.9,
-            detail: 1.39,
-            inset: 1.39,
-            trim: 1.46,
-            ceiling: 0.99,
-            stairs: 1.31,
+            wall: 1.7,
+            ground: 1.45,
+            structure: 1.5,
+            detail: 1.7,
+            inset: 1.45,
+            trim: 1.5,
+            // The rock overhead is drawn darker than the walls (soot and
+            // its own shade): over the view, a dark mass.
+            ceiling: 2.0,
+            stairs: 1.45,
         },
-        roughness: [0.9, 0.75, 0.7, 0.75],
-        saturation: [0.2, 0.25, 0.2, 0.2],
+        roughness: [0.9, 0.82, 0.88, 0.88],
+        // A quarter of their painted colour, as the props painted for
+        // every cave keep (`prop_view::gains`): the stalagmites and heaps
+        // sit grey in the rock. The rock is painted with four times its
+        // colour for it (`make_catacombs_stage.py`'s `SATURATION`), so it
+        // shows as drawn.
+        saturation: [0.25; 4],
         ground_glow: 0.0,
         foliage: Color::srgb(0.81, 0.79, 0.63),
-        drawn: Drawn::Nothing,
+        drawn: Drawn::All,
     },
     // Tombs: great coursed blocks of sandstone, terracotta flags, slabs
     // laid across overhead (its ceiling is its own, `StageKit::ceiling`),
@@ -2748,6 +2757,7 @@ impl LevelGeometry {
         let baked_trims = baked.filter(|_| theme.is_some_and(depth::bakes_trims));
         let form = theme.map_or(PanelForm::Off, depth::panel_form);
         let framed = theme.is_some_and(depth::panel_framed);
+        let trims = theme.is_none_or(depth::has_trims);
         for p in map.positions().filter(|&p| map.is_walkable(p)) {
             let (x0, z0) = (p.x as f32, p.y as f32);
             let (x1, z1) = (x0 + 1.0, z0 + 1.0);
@@ -2856,8 +2866,11 @@ impl LevelGeometry {
                 // Crown molding runs along every wall (over an arch, but for
                 // a grand one, whose pilasters rise to the ceiling);
                 // baseboards along every wall but an arch's.
-                let has_baseboard = |q: GridPos, d: Facing| way_at(q, d).is_none();
-                let has_crown = |q: GridPos, d: Facing| !way_at(q, d).is_some_and(|w| w.grand);
+                // None at all where the stage runs no trims
+                // (`depth::has_trims`).
+                let has_baseboard = |q: GridPos, d: Facing| trims && way_at(q, d).is_none();
+                let has_crown =
+                    |q: GridPos, d: Facing| trims && !way_at(q, d).is_some_and(|w| w.grand);
                 // Where a doorway is built in the room's wall at this end
                 // (this wall the room's, beside the doorway, or the
                 // corridor's, through it), the cornice stops square at the
@@ -4526,6 +4539,63 @@ mod tests {
     }
 
     #[test]
+    fn the_catacombs_rubble_meets_the_flags_and_the_rock_with_no_trims() {
+        // The catacombs run no skirting and no cornice: their rubble meets
+        // the flags and the rock overhead with only the joint's shade. The
+        // other stages keep theirs.
+        for theme in Theme::ALL {
+            let (_, geo) = rigged(theme, 3);
+            assert_eq!(
+                geo.trims.positions.is_empty(),
+                theme == Theme::Catacombs,
+                "{theme:?}"
+            );
+            assert_eq!(depth::has_trims(theme), theme != Theme::Catacombs);
+        }
+    }
+
+    #[test]
+    fn the_catacombs_rock_shows_as_drawn_under_their_grade() {
+        // The game keeps a quarter of the catacombs' painted colour, as
+        // their props keep of theirs (`prop_view::gains`), so the caves'
+        // stalagmites sit grey in the rock; the rock is painted with four
+        // times its colour for it (tools/make_catacombs_stage.py). Under
+        // the grade each surface is a dull grey-brown: some colour,
+        // never the kit's old teal, never a saturated brown.
+        let style = &STYLES[Theme::Catacombs as usize];
+        assert!(
+            style
+                .saturation
+                .iter()
+                .all(|&s| s == wall_saturation(Theme::Catacombs))
+        );
+        let kit = &KITS[Theme::Catacombs as usize];
+        let ceiling = kit.ceiling.expect("the catacombs draw their rock overhead");
+        for (what, png, s) in [
+            ("wall", kit.textures[0], style.saturation[0]),
+            ("ground", kit.textures[1], style.saturation[1]),
+            ("ceiling", ceiling, style.saturation[0]),
+        ] {
+            let colors = textures::opaque_colors(png);
+            let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
+            let luma = mean.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+            let shown = Vec3::splat(luma).lerp(mean, s);
+            let lab = Oklaba::from(LinearRgba::rgb(shown.x, shown.y, shown.z));
+            let (chroma, hue) = (lab.a.hypot(lab.b), lab.b.atan2(lab.a).to_degrees());
+            assert!(
+                (0.004..=0.04).contains(&chroma),
+                "{what}: chroma {chroma:.3}"
+            );
+            // The rock overhead is mostly shade, which turns slate: only
+            // the walls and the flags are held to the warm side.
+            assert!(
+                what == "ceiling" || (20.0..=110.0).contains(&hue),
+                "{what}: hue {hue:.0}"
+            );
+        }
+    }
+
+    #[test]
     fn torches_are_few_and_spread_out() {
         let map = room();
         // The original dungeon keeps its few torches, well apart.
@@ -4692,7 +4762,7 @@ mod tests {
                 );
                 assert!(ledges == 0 || theme == Theme::Crypt, "{theme:?}: ledges");
                 assert!(
-                    stubs == 0 || matches!(theme, Theme::Crypt | Theme::Tombs),
+                    stubs == 0 || matches!(theme, Theme::Crypt | Theme::Tombs | Theme::Catacombs),
                     "{theme:?}: stubs"
                 );
                 // What shows by candlelight: the stone round the stubs, and
@@ -5283,11 +5353,14 @@ mod tests {
                 kit.id
             );
             // Only a stage whose stone is drawn for it (the crypt, the
-            // haunted halls) has a ceiling of its own; the others cut
-            // theirs from the kit's four.
+            // haunted halls, the tombs, the catacombs) has a ceiling of its
+            // own; the others cut theirs from the kit's four.
             assert_eq!(
                 kit.ceiling.is_some(),
-                matches!(theme, Theme::Crypt | Theme::Haunted | Theme::Tombs),
+                matches!(
+                    theme,
+                    Theme::Crypt | Theme::Haunted | Theme::Tombs | Theme::Catacombs
+                ),
                 "{}: ceiling",
                 kit.id
             );
@@ -5725,7 +5798,7 @@ mod tests {
 
     #[test]
     fn trims_take_the_light_of_the_wall_beside_them() {
-        for theme in integrated().filter(|&t| depth::bakes_trims(t)) {
+        for theme in integrated().filter(|&t| depth::bakes_trims(t) && depth::has_trims(t)) {
             let (mut checked, mut faces) = (0, 0);
             for seed in 0..3 {
                 let floor = room_floor();
