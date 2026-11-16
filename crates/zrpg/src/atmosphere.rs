@@ -598,7 +598,7 @@ impl Look {
                 // a warm black (a cold blue fill turned the unlit basalt
                 // and the members blue-grey, panels of another place).
                 ambient: [0.8, 0.69, 0.66],
-                brightness: 95.0,
+                brightness: 112.0,
                 // Its fires burn an ember orange.
                 torch: [1.0, 0.56, 0.24],
                 // The shade falls toward a warm umber black, never a
@@ -625,9 +625,9 @@ impl Look {
                 // the frame's turn greys what it keeps, and a seam of lava
                 // at your shoulder greyed to a salmon pink.
                 frame: Frame {
-                    keep: 0.7,
+                    keep: 0.8,
                     hue: 0.2,
-                    most: 0.17,
+                    most: 0.2,
                     reach: (0.4, 1.3),
                     members: false,
                 },
@@ -769,7 +769,7 @@ impl Look {
             },
             actor: air.actor,
             frames_members: frame.members,
-            mip_bias: if theme == Theme::Tombs {
+            mip_bias: if matches!(theme, Theme::Tombs | Theme::EmberDeep) {
                 TOMBS_MIP_BIAS
             } else {
                 0.0
@@ -1122,21 +1122,26 @@ mod tests {
     }
 
     #[test]
-    fn only_the_tombs_and_the_ruins_draw_their_surfaces_from_a_finer_mip() {
+    fn only_the_tombs_the_ruins_and_the_ember_deep_draw_their_surfaces_from_a_finer_mip() {
         // The tombs' and the ruins' hand-placed stone keeps its grain a few
         // cells off (the ruins' sunlit paving, seen at a slant, would
         // otherwise smear into streaks): their surfaces are drawn from half
         // a mip finer than their distance asks, no more (a whole mip would
-        // shimmer as you walk). Every other look is drawn as its distance
-        // asks.
-        for bias in [Look::stage(Theme::Tombs).mip_bias, Look::RUINS.mip_bias] {
+        // shimmer as you walk). So are the Ember deep's plates, seen low and
+        // long down its passages (a blind judge read them as blurred).
+        // Every other look is drawn as its distance asks.
+        for bias in [
+            Look::stage(Theme::Tombs).mip_bias,
+            Look::RUINS.mip_bias,
+            Look::stage(Theme::EmberDeep).mip_bias,
+        ] {
             assert!((-0.8..=-0.3).contains(&bias), "{bias}");
         }
         let mut others = vec![Look::DUNGEON, Look::SANCTUM, Look::DREAM];
         others.extend(
             Theme::ALL
                 .into_iter()
-                .filter(|&t| t != Theme::Tombs)
+                .filter(|&t| !matches!(t, Theme::Tombs | Theme::EmberDeep))
                 .map(Look::stage),
         );
         others.extend((0..crate::dream_pool::THEMES.len()).map(crate::dreamscape::theme_look));

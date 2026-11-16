@@ -517,7 +517,10 @@ const STYLES: [SkinStyle; 6] = [
         gain: Gains {
             wall: 4.9,
             ground: 4.0,
-            structure: 3.7,
+            // Its members a step under the walls: the rock's own coves
+            // and columns sitting back into it, never a lit frame laid
+            // before it.
+            structure: 3.3,
             detail: 4.9,
             inset: 4.4,
             // (It runs no trims; the band they would read is held to
