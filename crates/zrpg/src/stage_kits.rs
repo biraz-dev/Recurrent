@@ -202,8 +202,8 @@ mod tests {
         let wall = crate::textures::embedded(kit.textures[0]);
         assert_eq!(
             (wall.width(), wall.height()),
-            (512, 128),
-            "four metres of wall"
+            (256, 128),
+            "two metres of wall"
         );
         for (what, png) in [("ground", kit.textures[1]), ("ceiling", ceiling)] {
             let g = grain(png);

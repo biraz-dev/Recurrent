@@ -72,22 +72,6 @@ pub const ARCH_MIN_RANGE: f32 = 0.6;
 /// It burns this much of the slot it takes: it stands right in its opening,
 /// by the stone it lights.
 const ARCH_LUMENS: f32 = 0.45;
-/// ...but in the catacombs this much: their way on burns the green of
-/// their shrine crystal, kept low (`arch::way_light`), and at the full
-/// share it washed the rubble round the arch a dull olive, the one view of
-/// the place that left its warm family. A lower glow leaves that rock to
-/// the warm light of the place and the arch's green to its opening.
-const ARCH_LUMENS_CATACOMBS: f32 = 0.22;
-const _: () = assert!(ARCH_LUMENS_CATACOMBS < ARCH_LUMENS);
-
-/// The share of its slot the way on's arch burns in `theme`.
-fn arch_share(theme: Theme) -> f32 {
-    if theme == Theme::Catacombs {
-        ARCH_LUMENS_CATACOMBS
-    } else {
-        ARCH_LUMENS
-    }
-}
 /// A focal face ends a straight run of at least this many walkable cells...
 const FOCAL_RUN: i32 = 3;
 /// ...and a floor has at most this many focal fixtures (a stage whose way
@@ -823,20 +807,20 @@ pub fn motif(theme: Theme) -> Motif {
             key: spec(
                 CeilingLantern,
                 Color::srgb(1.0, 0.75, 0.42),
-                18000.0,
+                15000.0,
                 2.6,
                 Some(LANTERN_CONE),
             ),
             // Torches where the long lines end, bright enough that the
             // wall a tunnel ends on is the lit thing you walk toward.
-            focal: torch(16000.0, 3.8),
+            focal: torch(12000.0, 3.6),
             // One more than most: more of its long tunnels end on a lit
             // wall, not a dark hole.
             max_focal: MAX_FOCAL + 1,
             accent: accent(Crystal, SHRINE, 1500.0, None),
             // Torches down the tunnels, each a pool on its wall and the
             // flags below it, with dark rock between.
-            fill: Some(torch(8000.0, 3.4)),
+            fill: Some(torch(6000.0, 3.3)),
             max_fill: MAX_LIGHTS,
             fill_corridors_only: false,
         },
@@ -1396,7 +1380,7 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme) -> Vec<Fixture> {
     let arch = Spec {
         kind: Kind::Arch,
         color: CANDLE,
-        lumens: way_down.lumens * arch_share(theme),
+        lumens: way_down.lumens * ARCH_LUMENS,
         range: way_down.range.min(ARCH_RANGE),
         cone: None,
     };
@@ -2056,40 +2040,6 @@ mod tests {
         let a = rig.iter().find(|f| f.kind == Kind::Arch).unwrap();
         assert_eq!(a.light.color, Color::LinearRgba(light));
         assert_eq!(a.cell, floor.stairs);
-    }
-
-    #[test]
-    fn the_catacombs_way_on_glows_low_and_every_other_place_as_before() {
-        // The catacombs' arch burns a lower share of its slot than any
-        // other place's (its green kept to the opening, not washed over
-        // the rubble round it); every other place's is the same share.
-        for (_, _, floor, rig) in floors() {
-            let theme = floor.stage.unwrap().theme;
-            let Some(a) = rig.iter().find(|f| f.kind == Kind::Arch) else {
-                continue;
-            };
-            let m = motif(theme);
-            let slot = match m.fill {
-                Some(fill)
-                    if matches!(
-                        fill.kind,
-                        Kind::WallTorch | Kind::Candles | Kind::CandleLedge | Kind::Candelabrum
-                    ) =>
-                {
-                    fill
-                }
-                _ => m.focal,
-            };
-            let want = if theme == Theme::Catacombs {
-                ARCH_LUMENS_CATACOMBS
-            } else {
-                ARCH_LUMENS
-            };
-            assert!(
-                (a.light.lumens - slot.lumens * want).abs() < 1e-3,
-                "{theme:?}"
-            );
-        }
     }
 
     #[test]
