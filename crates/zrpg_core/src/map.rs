@@ -18,7 +18,7 @@ impl Tile {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Map {
     width: i32,
     height: i32,
