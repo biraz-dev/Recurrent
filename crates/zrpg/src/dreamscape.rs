@@ -425,6 +425,27 @@ pub fn theme_at(id: DreamId, cell: GridPos) -> usize {
     }
 }
 
+/// The paint of the structure (its way on's portal is built of it) of the
+/// room `cell` is in, in patchwork dream `id`, and that room's pool theme;
+/// and the material a picture standing in that room wears: lit as the
+/// room's own structure is, by its light and with its look, its paint
+/// carrying nothing of its own (`level.rs`, the glimpse in its way on). It
+/// throws back no sheen of your torch: it is a way on, not a pane.
+pub(crate) fn room_structure(id: DreamId, cell: GridPos) -> (&'static [u8], usize) {
+    let theme = theme_at(id, cell);
+    (THEMES[theme].textures[STRUCTURE], theme)
+}
+
+pub(crate) fn room_picture(theme: usize, image: Handle<Image>) -> GradedMaterial {
+    theme_look(theme).graded(StandardMaterial {
+        base_color_texture: Some(image),
+        perceptual_roughness: 1.0,
+        metallic: 0.0,
+        reflectance: 0.0,
+        ..default()
+    })
+}
+
 /// The pool theme of the room you arrive in, in dream `id`.
 pub fn start_theme(id: DreamId) -> usize {
     theme_at(id, zrpg_core::dream::floor(id).start)

@@ -1554,6 +1554,7 @@ fn rebuild_level(
     mut orders: ResMut<Orders>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut plain: ResMut<Assets<StandardMaterial>>,
+    mut lit_cards: ResMut<Assets<GradedMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut built_for: Local<Option<arch::ArchLeadsTo>>,
     mut arrived: Option<ResMut<arch::Arrived>>,
@@ -1744,7 +1745,11 @@ fn rebuild_level(
     let card = (!geo.card.is_empty()).then(|| {
         let scene = glimpse_scene(&run, &lead, told.0);
         let image = images.add(textures::kit_image_of(glimpse::paint(&scene), false));
-        plain.add(card_material(image))
+        // A dream's, lit as the room round it is; else unlit.
+        match room_stone(&run.floor, &lead) {
+            Some((_, theme)) => Card::Lit(lit_cards.add(dreamscape::room_picture(theme, image))),
+            None => Card::Unlit(plain.add(card_material(image))),
+        }
     });
     // The afterglow burns as this place's own lights do: as its way on's
     // arch light, or a dream's middle light.
@@ -1841,14 +1846,24 @@ fn rebuild_level(
                 }
             }
             // The glimpse: a view on, with nothing burning on it.
-            if let Some(card) = card {
-                parent.spawn((
-                    Mesh3d(meshes.add(geo.card.into_mesh())),
-                    MeshMaterial3d(card),
-                    bevy::light::NotShadowCaster,
-                    // It breathes with the light from beyond.
-                    lighting::ThresholdCard,
-                ));
+            match card {
+                Some(Card::Unlit(card)) => {
+                    parent.spawn((
+                        Mesh3d(meshes.add(geo.card.into_mesh())),
+                        MeshMaterial3d(card),
+                        bevy::light::NotShadowCaster,
+                        // It breathes with the light from beyond.
+                        lighting::ThresholdCard,
+                    ));
+                }
+                Some(Card::Lit(card)) => {
+                    parent.spawn((
+                        Mesh3d(meshes.add(geo.card.into_mesh())),
+                        MeshMaterial3d(card),
+                        bevy::light::NotShadowCaster,
+                    ));
+                }
+                None => {}
             }
             if let (Some(from), Some((at, ahead))) = (came_from, geo.afterglow) {
                 let c = arch::way_light(from);
@@ -1935,6 +1950,34 @@ fn rebuild_level(
             small(&geo.stubs, lighting::Small::ShelfStub);
             lighting::spawn_votives(parent, &torch_assets, &mut plain, &geo.votives);
         });
+}
+
+/// What the glimpse wears: unlit ([`card_material`]), or, in a dream room,
+/// lit as the room's own stone is ([`room_stone`]).
+enum Card {
+    Unlit(Handle<StandardMaterial>),
+    Lit(Handle<GradedMaterial>),
+}
+
+/// A dream room's way on stands free in the room, in the room's own light
+/// (its fill, its exhibits' pools, your torch), not at the back of a lit
+/// passage: its glimpse is lit by that light as the portal round it is,
+/// painted a little under that portal's stone and in its colour (where it
+/// leads's stone only a slight shift), so from every distance it sits at
+/// its value and in its hue, the next place going on in the light you
+/// stand in, never a slab glowing in where it leads's colour. The paint of
+/// the structure its portal is built of, and the room's pool theme; `None`
+/// but in a patchwork dream's gate (the sanctum's ring burns with where it
+/// leads's light).
+fn room_stone(floor: &Floor, lead: &arch::Lead) -> Option<(glimpse::Paint, usize)> {
+    let Place::Dream(id) = floor.place else {
+        return None;
+    };
+    if id == zrpg_core::dream::SANCTUM || lead.reach >= arch::REACH_PASSAGE {
+        return None;
+    }
+    let (png, theme) = dreamscape::room_structure(id, floor.stairs);
+    Some((glimpse::Paint::of(png, 1.0), theme))
 }
 
 /// The glimpse's material: its light baked in (`glimpse.rs`), so it is
@@ -2214,6 +2257,28 @@ fn stone_value(stone: &glimpse::Paint) -> f32 {
         * stone.gain
 }
 
+/// The colour a glimpse is painted in (sRGB, largest channel 1), how light
+/// through its opening, and whether the room it stands in lights it. At the
+/// back of a passage, the card is in the colour of this place's stone under
+/// the way on's light (where it leads's), as light as the passage round it
+/// is seen, a little up. A gate standing free shows plain light, in where
+/// it leads's colour; a dream room's, the stone of the portal round it,
+/// a little under it ([`room_stone`]: the room's light falls on both).
+fn card_light(floor: &Floor, lead: &arch::Lead) -> (Vec3, f32, bool) {
+    match room_stone(floor, lead) {
+        Some((stone, _)) => (
+            stone.colour / stone.colour.max_element().max(1e-6),
+            stone_value(&stone) * ROOM_CARD,
+            true,
+        ),
+        None if lead.reach >= arch::REACH_PASSAGE => {
+            let (light, value) = passage_card(lead.here, lead.next, lead.grand);
+            (light, value, false)
+        }
+        None => (glimpse_light(lead.next), GATE_CARD, false),
+    }
+}
+
 /// What the way on's glimpse shows: where it leads's paint, haze and light,
 /// and the line you will look down when you arrive there.
 fn glimpse_scene(run: &Run, lead: &arch::Lead, told: Option<(u64, u32)>) -> glimpse::Scene {
@@ -2247,16 +2312,9 @@ fn glimpse_scene(run: &Run, lead: &arch::Lead, told: Option<(u64, u32)>) -> glim
         (0.32, 1.25, 1.5 + crate::view::EYE_BACK, 0.75)
     };
     let card = (half.max(height * 0.5) + 0.02, height * 0.5);
-    // At the back of a passage, the card is in the colour of this place's
-    // stone under the way on's light (where it leads's), as light as the
-    // passage round it is seen, a little up. A gate standing free shows
-    // plain light, in where it leads's colour.
-    let lit = lead.reach >= arch::REACH_PASSAGE;
-    let (light, value) = if lit {
-        passage_card(lead.here, lead.next, lead.grand)
-    } else {
-        (glimpse_light(lead.next), GATE_CARD)
-    };
+    let passage = lead.reach >= arch::REACH_PASSAGE;
+    let (light, value, room) = card_light(&run.floor, lead);
+    let lit = passage || room;
     glimpse::Scene {
         wall,
         ground,
@@ -2273,6 +2331,12 @@ fn glimpse_scene(run: &Run, lead: &arch::Lead, told: Option<(u64, u32)>) -> glim
         glows,
         value,
         lit,
+        room,
+        px: if passage {
+            glimpse::PX
+        } else {
+            glimpse::GATE_PX
+        },
         // The passage turns, and its light stands, on the side where that
         // place opens out at the line's end (rolled, where it opens both
         // ways or neither).
@@ -2298,6 +2362,12 @@ fn glimpse_scene(run: &Run, lead: &arch::Lead, told: Option<(u64, u32)>) -> glim
 /// standing free, this light.
 const CARD_LIFT: f32 = 1.04;
 const GATE_CARD: f32 = 0.45;
+/// A dream's glimpse is painted this light against the stone of the portal
+/// round it (the same light falls on both): a step and a half under it
+/// (seen, it stands about a step over the frame from its cell, where your
+/// torch falls full on it, and a step or two under from down the room), a
+/// way on into the dark beyond the lit frame, never a panel standing out.
+const ROOM_CARD: f32 = 0.7;
 
 const FLOOR_BRIGHTNESS: f32 = 1.0;
 /// Ceilings are dark lids, not bright ones: the light comes from below.
@@ -4097,6 +4167,8 @@ mod tests {
             side,
             value: GATE_CARD,
             lit: false,
+            room: false,
+            px: glimpse::PX,
         }
     }
 
@@ -4155,6 +4227,8 @@ mod tests {
                         side,
                         value,
                         lit: true,
+                        room: false,
+                        px: glimpse::PX,
                     };
                     let texels: Vec<Vec3> = glimpse::paint(&scene)
                         .data
@@ -4247,6 +4321,103 @@ mod tests {
                 let want = glimpse_light(w);
                 let gap = ((hue(mean) - hue(want) + 540.0) % 360.0 - 180.0).abs();
                 assert!(gap <= 30.0, "{w:?}: {gap} degrees off its colour");
+            }
+        }
+    }
+
+    /// A dream room's way on into a stage takes the room's own light: its
+    /// glimpse wears a lit material with the room's look and no sheen (so
+    /// whatever light falls on the portal round it, from the room's fill,
+    /// its exhibits or your torch, falls on it alike, at every distance),
+    /// painted through its opening a step under the stone of that portal
+    /// (never over it, never two steps under) and in its hue, within 20
+    /// degrees, where it leads's stone only a slight shift: never a slab
+    /// glowing in where it leads's colour. Its texels are a gate's, half a
+    /// passage card's, since you walk right up to it. The sanctum's ring
+    /// burns with where it leads's light instead.
+    #[test]
+    fn a_dreams_card_sits_in_its_rooms_light() {
+        use zrpg_core::dungeon::Whereabouts;
+        let step = 2f32.powf(1.0 / 3.0);
+        let hue = |c: Vec3| {
+            let lab = textures::oklab(c);
+            lab.z.atan2(lab.y).to_degrees()
+        };
+        let sanctum = zrpg_core::dream::sanctum();
+        for id in 0..zrpg_core::dream::count() as u8 {
+            let floor = if id == zrpg_core::dream::SANCTUM {
+                sanctum.clone()
+            } else {
+                zrpg_core::dream::floor(id)
+            };
+            for &theme in Theme::ALL.iter() {
+                let next = Whereabouts {
+                    place: Place::Dungeon,
+                    theme: Some(theme),
+                };
+                let lead = arch::Lead {
+                    here: floor.whereabouts(),
+                    next,
+                    grade: arch::BETWEEN,
+                    grand: false,
+                    reach: arch::REACH_STANDING,
+                };
+                let (light, value, room) = card_light(&floor, &lead);
+                let Some((stone, room_theme)) = room_stone(&floor, &lead) else {
+                    assert_eq!(id, zrpg_core::dream::SANCTUM);
+                    assert!(!room);
+                    continue;
+                };
+                assert!(room, "dream {id}");
+                let m = dreamscape::room_picture(room_theme, Handle::default());
+                assert!(!m.base.unlit && m.base.reflectance == 0.0 && m.base.metallic == 0.0);
+                let (wall, ground, ceiling, fog, haze, glows) = glimpse_paints(next);
+                let scene = glimpse::Scene {
+                    wall,
+                    ground,
+                    ceiling,
+                    fog,
+                    haze,
+                    light,
+                    len: 3,
+                    half: 0.32,
+                    height: 1.25,
+                    eye: 0.75,
+                    back: 1.5 + crate::view::EYE_BACK,
+                    card: (0.32f32.max(0.625) + 0.02, 0.625),
+                    glows,
+                    side: 1.0,
+                    value,
+                    lit: true,
+                    room,
+                    px: glimpse::GATE_PX,
+                };
+                assert_eq!(glimpse::GATE_PX, glimpse::PX * 2);
+                let img = glimpse::paint(&scene);
+                assert_eq!(img.width(), glimpse::GATE_PX);
+                let texels: Vec<Vec3> = img
+                    .data
+                    .unwrap()
+                    .chunks(4)
+                    .map(|p| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) / 255.0)
+                    .collect();
+                let ratio = glimpse::opening_value(&scene, &texels) / stone_value(&stone);
+                assert!(
+                    ratio <= 1.0 && ratio >= 1.0 / (step * step),
+                    "dream {id} into {theme:?}: {ratio:.2} of its portal's stone"
+                );
+                let mut order = texels.clone();
+                order.sort_by(|a, b| a.max_element().total_cmp(&b.max_element()));
+                let top = &order[order.len() * 4 / 5..];
+                let lit = top.iter().copied().sum::<Vec3>() / top.len() as f32;
+                let want = stone.colour.map(textures::srgb_to_linear);
+                let gap = ((hue(lit.map(textures::srgb_to_linear)) - hue(want) + 540.0) % 360.0
+                    - 180.0)
+                    .abs();
+                assert!(
+                    gap <= 20.0,
+                    "dream {id} into {theme:?}: {gap:.0} degrees off its room's stone"
+                );
             }
         }
     }
