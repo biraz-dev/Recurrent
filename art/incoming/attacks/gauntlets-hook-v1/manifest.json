@@ -1,0 +1,57 @@
+{
+  "name": "gauntlets-hook-v1",
+  "design": "Dark iron rune gauntlets, brown leather wraps and charcoal sleeves; chipped stepped shading and crisp cyan glyphs. Right-hand hook with left guarding.",
+  "frames": [
+    {
+      "name": "coil",
+      "source": "coil.png",
+      "ms": 90,
+      "note": "Both fists held apart; right at about 78% across and 74% down, left at 20%,73%."
+    },
+    {
+      "name": "contact",
+      "source": "contact.png",
+      "ms": 60,
+      "note": "Right hook at about 48% across and 61% down, left guard low-left.",
+      "contact": true
+    },
+    {
+      "name": "follow",
+      "source": "follow.png",
+      "ms": 60,
+      "note": "Right fist follows leftward at about 35% across and 65% down; left guard lowers."
+    },
+    {
+      "name": "retract",
+      "source": "retract.png",
+      "ms": 60,
+      "note": "Right retracts through lower centre near 61%,86%; left remains guarding."
+    },
+    {
+      "name": "return",
+      "source": "return.png",
+      "ms": 70,
+      "note": "Right returns near 76%,84%; left near 20%,79%."
+    },
+    {
+      "name": "settle",
+      "source": "settle.png",
+      "ms": 70,
+      "note": "Both fists rest low at the sides; centre remains clear."
+    }
+  ],
+  "attacks": [
+    {
+      "name": "right-hook",
+      "about": "Contact at 90 ms; entire attack 410 ms. Source art for maintainer integration.",
+      "frames": [
+        "coil",
+        "contact",
+        "follow",
+        "retract",
+        "return",
+        "settle"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "tool": "OpenAI ImageGen",
+  "reference_paths": [
+    "crates/zrpg/assets/weapons/mace.png (first 320x240 cell)"
+  ],
+  "generation_prompt": "Original Recurant first-person WAR SCEPTER second attack: a forceful right-to-left BACKHAND SWEEP distinct from an overhead smash. Use the supplied REST reference strictly for size, bare tan right hand and plain charcoal wool sleeve; full screen at rest reference is 320x240, fist width ~43px, scepter head width ~40px, head-to-grip length ~120px. Match SAME onion-shaped symmetric head: aged gilded ribs over deep blue enamel, small gold ball finial, gilt collar, straight dark brown spiral-leather haft, gilt butt cap. Keep weapon length and hand size consistent across every pose, never a giant hand. Push gritty hand-painted pixel style: chipped gilt, coarse clustered enamel shading, visible grain, 4 stepped tones per material, thin warm-black outlines, upper-left lighting, no smooth gradients or realistic metal. Build EXACTLY SIX equal full-screen panels in 3 columns x 2 rows, no border/gutter/text, true transparent background. Each panel is intended as a 4:3 screen overlay; arm enters bottom right or bottom. Row 1: (1) short COIL: fist 84% across 75% down, head 92% across 35% down, upright tilted slightly right. (2) CONTACT: forearm swings across from bottom right, fist 67% across 76% down, head 42% across 67% down, horizontal head-leading leftward blow crossing lower screen centre. (3) FOLLOW: fist 44% across 85% down, head 12% across 77% down, straight haft, weapon swept to left. Row 2: (4) LOWER: hand descends bottom right at 82%,98%, head points down and is BELOW bottom edge, almost empty frame. (5) RETURN: hand below bottom at 86%,105%, head emerges at 74%,80%, upright. (6) SETTLE: exactly match reference rest: fist 84%,89%, head 65%,45%, clear view of centre. NO other objects or hands. No glow or haze whatsoever, no scenery, no cast background shadows, no blur or motion trail. Strict alpha transparency outside silhouettes. Keep GOLD and DEEP BLUE as restrained accents, not glowing.",
+  "edit_prompt": null,
+  "sheet_cell": {
+    "column": 1,
+    "row": 1
+  },
+  "pose_description": "Head rises from lower-right; hand below bottom.",
+  "processing": "Extract equal sheet cell, uniform nearest-neighbour scale (sword 52%, scepter 45%, gauntlets 55%); bottom-align on 320x240 transparent canvas without stretching; binary alpha at 50%, remove isolated alpha islands smaller than 16 pixels. Gauntlet cells exclude the 58px blank bottom margin."
+}

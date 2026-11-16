@@ -1,0 +1,57 @@
+{
+  "name": "scepter-sweep-v1",
+  "design": "Gold-ribbed deep-blue enamel war scepter, leather haft, tan hand, charcoal sleeve; grainy worn gilt. Low cross-body sweep rather than overhead smash.",
+  "frames": [
+    {
+      "name": "coil",
+      "source": "coil.png",
+      "ms": 90,
+      "note": "Fist low-right; upright scepter head above it near 85% across, 38% down."
+    },
+    {
+      "name": "contact",
+      "source": "contact.png",
+      "ms": 60,
+      "note": "Fist about 65% across and 80% down; head around 25% across and 74% down, driving left.",
+      "contact": true
+    },
+    {
+      "name": "follow",
+      "source": "follow.png",
+      "ms": 60,
+      "note": "Fist near 50% across and 85% down; head near 15% across and 80% down."
+    },
+    {
+      "name": "lower",
+      "source": "lower.png",
+      "ms": 60,
+      "note": "Hand at lower edge; weapon lowered out of sight."
+    },
+    {
+      "name": "return",
+      "source": "return.png",
+      "ms": 70,
+      "note": "Head rises from lower-right; hand below bottom."
+    },
+    {
+      "name": "settle",
+      "source": "settle.png",
+      "ms": 70,
+      "note": "Fist near 83% across and 88% down; head near 63% across and 44% down."
+    }
+  ],
+  "attacks": [
+    {
+      "name": "cross-body-sweep",
+      "about": "Contact at 90 ms; entire attack 410 ms. Source art for maintainer integration.",
+      "frames": [
+        "coil",
+        "contact",
+        "follow",
+        "lower",
+        "return",
+        "settle"
+      ]
+    }
+  ]
+}

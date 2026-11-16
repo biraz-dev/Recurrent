@@ -1,0 +1,17 @@
+{
+  "tool": "OpenAI ImageGen",
+  "reference_paths": [
+    "crates/zrpg/assets/weapons/fists_left.png",
+    "crates/zrpg/assets/weapons/fists_right.png",
+    "crates/zrpg/assets/weapons/fists_left_glow.png",
+    "crates/zrpg/assets/weapons/fists_right_glow.png"
+  ],
+  "generation_prompt": "Paint an original six-pose FIRST PERSON RUNE GAUNTLET attack for Recurant, using attached actual game reference for exact armour design and hand scale. A right-hand cross-body HOOK, not a straight jab. Both arms present, left remains guarding low-left, right swings across lower centre. Same dark iron fingerless gauntlets: chunky segmented iron knuckle guard, broad flat iron rune plate on back of hand, tiny visible tan fingers, brown leather wrapped wrist bracers, charcoal wool sleeves; small cyan etched bolt-and-fork glyph on back of each hand. No swords or other weapons. Reference is full 320x240 viewport; keep fist roughly 65px wide at rest, not huge. Push coarse hand-painted pixel style, clustered chipped iron facets and leather grain, discrete stepped four-tone shading, near-black thin outlines, upper-left light, restrained palette, tiny cyan accent only. Rune stays crisp, NO soft halo or bloom. EXACTLY SIX full-screen poses arranged 3 columns by 2 rows, equal cells with no gaps, no panel borders, no text. Each panel intended as a 4:3 viewport, arms enter bottom edges, transparent empty top half. Reading order: 1 COIL: left fist guard at x=.20 y=.77, right fist pulled to x=.84 y=.79 with rune facing viewer. 2 CONTACT: right fist crosses into lower centre x=.49 y=.65, bent elbow outside lower-right; knuckles facing left and slightly toward camera, back-of-hand rune visible obliquely; left fist stays x=.19 y=.80. 3 FOLLOW: right fist x=.34 y=.73 after hooking across, left guard lowered x=.14 y=.88 so hands don't overlap. 4 RETRACT: right fist x=.61 y=.86, left x=.18 y=.82, wrist turns rune plate back toward viewer. 5 RETURN: right fist x=.76 y=.84, left x=.20 y=.79. 6 SETTLE: match attached reference posture and proportions, left fist x=.20 y=.72 and right x=.79 y=.72. Each hand has normal anatomy; no added fingers, no floating glove parts, no armour extending into scenery. Strict transparent alpha outside arm silhouettes. No background or cast shadows, no glow, no photographic shading, no gradients, no blur. Make hook motion immediately legible with consistent small hand size.",
+  "edit_prompt": null,
+  "sheet_cell": {
+    "column": 2,
+    "row": 0
+  },
+  "pose_description": "Right fist follows leftward at about 35% across and 65% down; left guard lowers.",
+  "processing": "Extract equal sheet cell, uniform nearest-neighbour scale (sword 52%, scepter 45%, gauntlets 55%); bottom-align on 320x240 transparent canvas without stretching; binary alpha at 50%, remove isolated alpha islands smaller than 16 pixels. Gauntlet cells exclude the 58px blank bottom margin."
+}

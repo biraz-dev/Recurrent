@@ -1,0 +1,57 @@
+{
+  "name": "sword-cut-v2",
+  "design": "Short steel sword, bare tan hand and charcoal wool sleeve; stepped grainy steel, warm dark edges. Revises sword-cut-v1 with downward contact, hidden windup pommel and drop/rise recovery.",
+  "frames": [
+    {
+      "name": "windup",
+      "source": "windup.png",
+      "ms": 90,
+      "note": "Fist about 83% across and 70% down; blade up, pommel hidden behind hand."
+    },
+    {
+      "name": "contact",
+      "source": "contact.png",
+      "ms": 60,
+      "note": "Fist about 70% across and 65% down; blade points down-left through lower centre.",
+      "contact": true
+    },
+    {
+      "name": "follow",
+      "source": "follow.png",
+      "ms": 60,
+      "note": "Fist about 48% across and 80% down; blade continues down-left out of the bottom."
+    },
+    {
+      "name": "drop",
+      "source": "drop.png",
+      "ms": 60,
+      "note": "Hand clipped at bottom near 65% across; entire blade below bottom edge."
+    },
+    {
+      "name": "rise",
+      "source": "rise.png",
+      "ms": 70,
+      "note": "Blade tip rises near 48% across and 70% down; hand remains below bottom."
+    },
+    {
+      "name": "settle",
+      "source": "settle.png",
+      "ms": 70,
+      "note": "Rest: fist near 83% across and 86% down; tip near 45% across and 27% down."
+    }
+  ],
+  "attacks": [
+    {
+      "name": "diagonal-cut",
+      "about": "Contact at 90 ms; entire attack 410 ms. Source art for maintainer integration.",
+      "frames": [
+        "windup",
+        "contact",
+        "follow",
+        "drop",
+        "rise",
+        "settle"
+      ]
+    }
+  ]
+}
