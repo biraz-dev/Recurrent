@@ -1,0 +1,57 @@
+{
+  "name": "scepter-uppercut-v1",
+  "design": "Scepter uppercut rising from low-left through centre.",
+  "frames": [
+    {
+      "name": "load",
+      "source": "load.png",
+      "ms": 45
+    },
+    {
+      "name": "drive",
+      "source": "drive.png",
+      "ms": 45
+    },
+    {
+      "name": "contact",
+      "source": "contact.png",
+      "ms": 55,
+      "contact": true
+    },
+    {
+      "name": "apex",
+      "source": "apex.png",
+      "ms": 55
+    },
+    {
+      "name": "return",
+      "source": "return.png",
+      "ms": 60
+    },
+    {
+      "name": "near_rest",
+      "source": "near_rest.png",
+      "ms": 70
+    },
+    {
+      "name": "settle",
+      "source": "settle.png",
+      "ms": 70
+    }
+  ],
+  "attacks": [
+    {
+      "name": "scepter-uppercut-v1",
+      "about": "Contact at 90ms; total 400ms.",
+      "frames": [
+        "load",
+        "drive",
+        "contact",
+        "apex",
+        "return",
+        "near_rest",
+        "settle"
+      ]
+    }
+  ]
+}

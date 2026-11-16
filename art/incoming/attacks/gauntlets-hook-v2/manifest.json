@@ -1,0 +1,64 @@
+{
+  "name": "gauntlets-hook-v2",
+  "design": "Flat-shaded iron right hook, left static guard, dark engraved runes, diagonal wraps and orange accents.",
+  "frames": [
+    {
+      "name": "coil",
+      "source": "right/coil.png",
+      "ms": 45,
+      "left_source": "left/coil.png"
+    },
+    {
+      "name": "swing",
+      "source": "right/swing.png",
+      "ms": 45,
+      "left_source": "left/swing.png"
+    },
+    {
+      "name": "contact",
+      "source": "right/contact.png",
+      "ms": 55,
+      "contact": true,
+      "left_source": "left/contact.png"
+    },
+    {
+      "name": "follow",
+      "source": "right/follow.png",
+      "ms": 55,
+      "left_source": "left/follow.png"
+    },
+    {
+      "name": "retract",
+      "source": "right/retract.png",
+      "ms": 60,
+      "left_source": "left/retract.png"
+    },
+    {
+      "name": "return",
+      "source": "right/return.png",
+      "ms": 70,
+      "left_source": "left/return.png"
+    },
+    {
+      "name": "settle",
+      "source": "right/settle.png",
+      "ms": 70,
+      "left_source": "left/settle.png"
+    }
+  ],
+  "attacks": [
+    {
+      "name": "gauntlets-hook-v2",
+      "about": "Contact at 90ms; total 400ms.",
+      "frames": [
+        "coil",
+        "swing",
+        "contact",
+        "follow",
+        "retract",
+        "return",
+        "settle"
+      ]
+    }
+  ]
+}

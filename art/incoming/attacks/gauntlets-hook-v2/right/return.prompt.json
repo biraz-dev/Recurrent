@@ -1,0 +1,8 @@
+{
+  "references": [
+    "crates/zrpg/assets/weapons/fists_right.png cell 0",
+    "crates/zrpg/assets/weapons/fists_left.png cell 0"
+  ],
+  "pose": "return",
+  "method": "Exact rest artwork translated down 4px, clipped by viewport, no scaling or repaint."
+}

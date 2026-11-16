@@ -1,0 +1,7 @@
+{
+  "references": [
+    "crates/zrpg/assets/weapons/mace.png cell 0"
+  ],
+  "pose": "near_rest",
+  "method": "Exact rest artwork translated down 6px, clipped by viewport, no scaling or repaint."
+}

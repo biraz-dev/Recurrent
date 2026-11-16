@@ -1,0 +1,22 @@
+{
+  "references": [
+    "crates/zrpg/assets/weapons/fists_right.png cell 0",
+    "crates/zrpg/assets/weapons/fists_left.png cell 0"
+  ],
+  "pose": "swing",
+  "tool": "OpenAI ImageGen",
+  "prompt": "Recurant RIGHT rune gauntlet hook, six consecutive poses in 3columns x2rows sprite sheet. Use attached actual right-hand game rest art EXACTLY as style and size reference. Flat 3-4 tones per material, chunky angular chipped iron blocks, dark engraved rune only, diagonal rope wraps, tiny orange knuckle accents, dark charcoal forearm. NO cyan, blue, glow, polished metal, soft gradients or round modern glove. Hand width ~65px on a full320x240 screen, same in EVERY cell; do not enlarge fist in contact. Only ONE RIGHT hand per cell, forearm always enters bottom RIGHT, elbow out to right. Genuine horizontal HOOK arc at shoulder-height not downward jab: start at right screen edge, swings left across centre with knuckles pointing LEFT at contact, fist viewed side-on. Cells successive: (1) COIL fist at(282,157), elbow out right, wrist turned sideways; (2) SWING fist(245,140), forearm nearly horizontal extends from lower-right; (3) CONTACT fist(174,130), knuckles face LEFT, thumb underneath, forearm bends back toward lower-right offscreen elbow; (4) FOLLOW fist(140,142), knuckles still left; (5) RETRACT fist(209,159), wrist turns back toward rest; (6) RETURN fist(254,173), close to supplied rest pose. Arm stays connected to bottom right; do not put elbow at left. Same small hand proportions, no growing camera punch. Each cell full4:3 screen, rest of screen empty TRUE TRANSPARENT alpha; no sheet grid, no border, no text. Upper-left light, hard pixel clusters, thin dark outline, subtle grain inside flat tone regions. SIX hands total, no left hand, no scenery, no halos, no lighting effects. Supplied second image is left hand style reference only, don't depict it.",
+  "sheet_cell": [
+    1,
+    0
+  ],
+  "processing": {
+    "uniform_scale": 0.38,
+    "translation": [
+      125,
+      64
+    ],
+    "alpha_cut": 0.5,
+    "remove_alpha_islands_under_px": 16
+  }
+}

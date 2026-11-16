@@ -1,0 +1,5 @@
+{
+  "reference": "crates/zrpg/assets/weapons/fists_left.png cell 0",
+  "pose": "coil",
+  "method": "Exact rest crop held as a static left guard. No generation or glow. 576x240 atlas cell centre-cropped at x=128 to 320x240."
+}

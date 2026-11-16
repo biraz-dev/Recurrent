@@ -1,0 +1,57 @@
+{
+  "name": "sword-cut-v3",
+  "design": "Weighted downward sword cut with lower-left follow-through and visible fist/guard return.",
+  "frames": [
+    {
+      "name": "windup",
+      "source": "windup.png",
+      "ms": 45
+    },
+    {
+      "name": "approach",
+      "source": "approach.png",
+      "ms": 45
+    },
+    {
+      "name": "contact",
+      "source": "contact.png",
+      "ms": 55,
+      "contact": true
+    },
+    {
+      "name": "follow",
+      "source": "follow.png",
+      "ms": 55
+    },
+    {
+      "name": "low",
+      "source": "low.png",
+      "ms": 60
+    },
+    {
+      "name": "rise",
+      "source": "rise.png",
+      "ms": 70
+    },
+    {
+      "name": "settle",
+      "source": "settle.png",
+      "ms": 70
+    }
+  ],
+  "attacks": [
+    {
+      "name": "sword-cut-v3",
+      "about": "Contact at 90ms; total 400ms.",
+      "frames": [
+        "windup",
+        "approach",
+        "contact",
+        "follow",
+        "low",
+        "rise",
+        "settle"
+      ]
+    }
+  ]
+}

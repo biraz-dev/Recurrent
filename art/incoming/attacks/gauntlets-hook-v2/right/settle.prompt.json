@@ -1,0 +1,8 @@
+{
+  "references": [
+    "crates/zrpg/assets/weapons/fists_right.png cell 0",
+    "crates/zrpg/assets/weapons/fists_left.png cell 0"
+  ],
+  "pose": "settle",
+  "method": "Exact RGBA copy of rest reference; no repaint."
+}

@@ -1,0 +1,7 @@
+{
+  "references": [
+    "crates/zrpg/assets/weapons/mace.png cell 0"
+  ],
+  "pose": "settle",
+  "method": "Exact RGBA copy of rest reference; no repaint."
+}

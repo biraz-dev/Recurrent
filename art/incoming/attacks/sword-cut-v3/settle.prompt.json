@@ -1,0 +1,8 @@
+{
+  "references": [
+    "crates/zrpg/assets/sword.png cell 0",
+    "assets/attack-art-v2 sword-cut-v2 contact"
+  ],
+  "pose": "settle",
+  "method": "Exact RGBA copy of rest reference; no repaint."
+}

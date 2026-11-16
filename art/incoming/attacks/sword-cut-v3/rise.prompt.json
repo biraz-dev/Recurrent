@@ -1,0 +1,8 @@
+{
+  "references": [
+    "crates/zrpg/assets/sword.png cell 0",
+    "assets/attack-art-v2 sword-cut-v2 contact"
+  ],
+  "pose": "rise",
+  "method": "Exact rest artwork translated down 10px, clipped by viewport, no scaling or repaint."
+}

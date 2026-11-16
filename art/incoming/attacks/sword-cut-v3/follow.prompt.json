@@ -1,0 +1,22 @@
+{
+  "references": [
+    "crates/zrpg/assets/sword.png cell 0",
+    "assets/attack-art-v2 sword-cut-v2 contact"
+  ],
+  "pose": "follow",
+  "tool": "OpenAI ImageGen",
+  "prompt": "Revise Recurant sword-cut-v2 into a continuous weighted downward cut. Reference 1 is the EXACT game rest frame at 320x240. Reference 2 is v2 contact whose hand is 10% TOO BIG: reduce hand size 10% to match ref1, keep blade guard-to-tip length identical to ref1. Produce SIX equal cells 3 columns x2 rows, transparent sprite sheet, no gaps, borders, text. Each cell full 4:3 viewport. Preserve original short straight steel sword, curved dark guard, tan bare right hand, charcoal wool sleeve. Upper-left light; stepped grainy 4-tone steel, thin dark outline, no gradients, no effects. CONSTANT hand width ~45px and blade length ~145px at320x240. Arm connects bottom-right. Ordered frames (1) WINDUP: fist(270,185), tip(225,47), no pommel visible, hidden behind fist. (2) APPROACH: fist(250,165), tip(150,215), downward-left blade, motion leading to contact. (3) CONTACT: fist(220,175), tip(100,235), sword slicing down/across lower centre. (4) DEEP FOLLOW: fist(165,218), blade carried much further down-left, tip beyond bottom at(55,280). (5) LOW RETURN: fist(225,238), guard(220,220), blade angles down-left below bottom, visible fist at bottom-right, same size. (6) RISE: fist(268,226), guard(260,209), tip(180,100), entire fist and guard visible coming up from bottom right. This frame must sit just 10px below the rest reference, with same blade tilt so next exact rest frame blends naturally. These are successive held poses, not multiple weapons in one cell. Single hand per cell; no extra pommels, hands, scenery, smoke, halos. Transparent alpha outside tight silhouettes. Match reference framing and scale, no enlargement to fill cell.",
+  "sheet_cell": [
+    0,
+    1
+  ],
+  "processing": {
+    "uniform_scale": 0.55,
+    "translation": [
+      -5,
+      0
+    ],
+    "alpha_cut": 0.5,
+    "remove_alpha_islands_under_px": 16
+  }
+}

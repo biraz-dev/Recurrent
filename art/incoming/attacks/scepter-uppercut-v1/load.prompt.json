@@ -1,0 +1,22 @@
+{
+  "references": [
+    "crates/zrpg/assets/weapons/mace.png cell 0"
+  ],
+  "pose": "load",
+  "tool": "OpenAI ImageGen",
+  "prompt": "Recurant WAR SCEPTER UPPERCUT sprite art, absolutely NOT a horizontal side sweep. Reference is game's full 320x240 rest viewport. EXACT same head diameter about40 pixels, straight haft length about110pixels and bare right hand width45pixels in every pose, tan skin, charcoal sleeve. Onion head of gilt ribs over blue enamel, small gold ball finial, spiral dark leather haft, small gilt butt. SIX equal cells in3columns x2rows, each one whole4:3 viewport, transparent alpha, no gutters/borders/text. Same upper-left light, chunky stepped grainy pixel shading, 3-4 tones per material, outline. Constant weapon and hand size. Right arm from bottom-right. Successive frames in reading order (1) LOAD: fist(245,218), head low-left(160,236), haft diagonal from fist left-down; arm coils for an uppercut. (2) DRIVE: fist(230,210), head(155,190), head rising and rotating shaft upward. (3) CONTACT: fist(225,205), head(160,120), head drives UP THROUGH SCREEN CENTRE, shaft steeply diagonal upward-left from fist. (4) APEX: fist(230,185), head(165,85), head continues up. (5) RETURN: fist(245,205), head(185,100), withdrawing toward bottom-right. (6) NEAR REST: fist(269,222), head(210,118), within8pixels below the attached actual rest pose, same angle. Tight continuous path from low-left to screen-centre to rest. No horizontal swing. No weapon enlarging toward camera, no size drift. Empty transparent space around tight silhouette; no smoke, halos, glow, trails, second hand, scenery, gradients or soft shading.",
+  "sheet_cell": [
+    0,
+    0
+  ],
+  "processing": {
+    "uniform_scale": 0.5,
+    "translation": [
+      24,
+      18
+    ],
+    "alpha_cut": 0.5,
+    "remove_alpha_islands_under_px": 16
+  },
+  "background_removal_prompt": "Remove the entire white background and grid lines from this six-frame scepter sheet. Preserve the weapons, hands, sleeves, their exact positions and sizes and the six equal cell layout. Output a TRANSPARENT PNG: all white empty areas must be alpha0, no replacement background, no checkerboard painted in, no shadows, halos or gradients outside the tight outlines of hands/weapons/sleeves. Keep all six poses unchanged. No text. This is background removal for sprites, actual transparency is essential."
+}
