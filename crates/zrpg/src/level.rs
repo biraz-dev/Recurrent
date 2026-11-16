@@ -602,6 +602,10 @@ struct TrimLight {
     light: &'static [[f32; 2]],
 }
 
+/// The share of a trim's light on its end where it stops in the open (cut
+/// along the ring of a doorway's head): it looks along its wall, out of the
+/// light that falls on its faces.
+const TRIM_END_LIGHT: f32 = 0.6;
 /// How far beyond a trim the wall whose light it takes is.
 const TRIM_BESIDE: f32 = 0.1;
 /// The contact lines where a trim meets the floor or the ceiling: this
@@ -676,6 +680,19 @@ enum TrimEnd {
     Extend,
     /// Inside corner: stop short, to meet the other wall's trim in a mitre.
     Shorten,
+}
+
+impl TrimEnd {
+    /// How far from its wall's middle a point of a trim's profile ends
+    /// along the wall (0.5 at the wall's end): mitres move each point by
+    /// its own distance from the wall.
+    fn reach(self, pt: Vec2) -> f32 {
+        match self {
+            TrimEnd::Flush => 0.5,
+            TrimEnd::Extend => 0.5 + pt.x,
+            TrimEnd::Shorten => 0.5 - pt.x,
+        }
+    }
 }
 
 pub struct LevelPlugin;
@@ -2951,6 +2968,10 @@ impl LevelGeometry {
         let integrates = theme.is_some_and(depth::integrates);
         let baked = shade.as_ref().filter(|_| integrates);
         let baked_trims = baked.filter(|_| theme.is_some_and(depth::bakes_trims));
+        // Where the stage runs its cornice on over its doorways' haunches.
+        let over_doors = shade
+            .as_ref()
+            .filter(|_| theme.is_some_and(depth::cornice_over_doorways));
         let form = theme.map_or(PanelForm::Off, depth::panel_form);
         let framed = theme.is_some_and(depth::panel_framed);
         for p in map.positions().filter(|&p| map.is_walkable(p)) {
@@ -3049,6 +3070,30 @@ impl LevelGeometry {
 
             for dir in Facing::ALL {
                 if map.is_walkable(p + dir) {
+                    // Over a doorway built in this cell's wall toward `dir`,
+                    // where the stage runs its cornice over them: the
+                    // cornice on over each haunch, dying into the ring.
+                    if let Some(ring) = over_doors.and_then(|s| s.door_ring(p, dir)) {
+                        match baked_trims {
+                            Some(shade) => {
+                                let bake = shade.wall_bake(p, dir);
+                                let (cuts, _) = bake.cuts();
+                                let lit = trim_lit(&bake, &CORNICE);
+                                geo.add_cornice_over_door(
+                                    map,
+                                    (p, dir),
+                                    ring,
+                                    CORNICE.profile,
+                                    &cuts,
+                                    &lit,
+                                );
+                            }
+                            None => {
+                                let flat = |v: TrimVertex| Vec3::splat(crown_shade(v.y));
+                                geo.add_cornice_over_door(map, (p, dir), ring, &CROWN, &[], &flat);
+                            }
+                        }
+                    }
                     continue;
                 }
                 // Viewed from inside the cell looking towards `dir`.
@@ -3076,11 +3121,18 @@ impl LevelGeometry {
                             .any(|m| m.cell == p + side && (m.dir == dir || m.dir == side.back()))
                     })
                 };
+                // And where the cornice runs on over a doorway's haunches
+                // from this wall, standing square to the doorway's (its
+                // corridor's wall carrying on this one's), it meets that in
+                // a mitre, as at an inside corner.
                 let crown_ends = has_crown(p, dir).then(|| {
                     let mut ends = trim_ends(map, p, dir, has_crown);
                     for (end, side) in ends.iter_mut().zip([dir.left(), dir.right()]) {
                         if *end == TrimEnd::Extend && doorway(side) {
                             *end = TrimEnd::Flush;
+                        }
+                        if over_doors.is_some_and(|s| s.door_ring(p, side).is_some()) {
+                            *end = TrimEnd::Shorten;
                         }
                     }
                     ends
@@ -3095,14 +3147,7 @@ impl LevelGeometry {
                     Some(shade) => {
                         let bake = shade.wall_bake(p, dir);
                         let (cuts, _) = bake.cuts();
-                        let lit = |trim: &'static TrimLight| {
-                            let bake = &bake;
-                            move |v: TrimVertex| {
-                                let light = bake.light(v.u.clamp(0.0, 1.0), trim.beside)
-                                    * bake.stepped(v.mid.clamp(0.0, 1.0), trim.beside);
-                                light * trim.light[v.segment][v.end]
-                            }
-                        };
+                        let lit = |trim: &'static TrimLight| trim_lit(&bake, trim);
                         if let Some(ends) = crown_ends {
                             geo.add_trim(p, dir, CORNICE.profile, ends, &cuts, &lit(&CORNICE));
                         }
@@ -3324,23 +3369,34 @@ impl LevelGeometry {
         cuts: &[f32],
         shade: &dyn Fn(TrimVertex) -> Vec3,
     ) {
+        let span = |pt: Vec2| [-ends[0].reach(pt), ends[1].reach(pt)];
+        self.add_trim_span(p, dir, profile, &span, cuts, shade);
+    }
+
+    /// Extrude a trim `profile` along the wall of cell `p` facing `dir`, as
+    /// [`add_trim`](Self::add_trim) does, from and to where `span` puts each
+    /// of its points along the wall (-0.5 its left end .. 0.5 its right; a
+    /// point whose two ends meet is left out of it).
+    fn add_trim_span(
+        &mut self,
+        p: GridPos,
+        dir: Facing,
+        profile: &[Vec2],
+        span: &dyn Fn(Vec2) -> [f32; 2],
+        cuts: &[f32],
+        shade: &dyn Fn(TrimVertex) -> Vec3,
+    ) {
         let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
         let wall = cell_center(p) + f * 0.5;
-        // Where a profile point ends along the wall (-0.5 left .. 0.5 right).
-        // Mitres move each point by its own distance from the wall.
-        let reach = |pt: Vec2, end: TrimEnd, side: f32| {
-            side * match end {
-                TrimEnd::Flush => 0.5,
-                TrimEnd::Extend => 0.5 + pt.x,
-                TrimEnd::Shorten => 0.5 - pt.x,
-            }
-        };
         let at = |pt: Vec2, s: f32| wall - f * pt.x + Vec3::Y * pt.y + r * s;
         let mut arc = 0.0;
         for (segment, seg) in profile.windows(2).enumerate() {
             let (a, b) = (seg[0], seg[1]);
-            let (al, ar) = (reach(a, ends[0], -1.0), reach(a, ends[1], 1.0));
-            let (bl, br) = (reach(b, ends[0], -1.0), reach(b, ends[1], 1.0));
+            let ([al, ar], [bl, br]) = (span(a), span(b));
+            if ar - al < 1e-5 && br - bl < 1e-5 {
+                arc += (b - a).length();
+                continue;
+            }
             // Texture: U along the wall, V along the profile, 1 unit = 1 tile.
             let len = (b - a).length();
             let (va, vb) = (0.5 - arc, 0.5 - arc - len);
@@ -3368,23 +3424,133 @@ impl LevelGeometry {
                     };
                     shade(v).extend(1.0).to_array()
                 };
-                self.trims.quad_rgba(
-                    [at(a, sa0), at(a, sa1), at(b, sb1), at(b, sb0)],
-                    [
-                        [sa0 + 0.5, va],
-                        [sa1 + 0.5, va],
-                        [sb1 + 0.5, vb],
-                        [sb0 + 0.5, vb],
-                    ],
-                    [
-                        color(sa0, a.y, 0),
-                        color(sa1, a.y, 0),
-                        color(sb1, b.y, 1),
-                        color(sb0, b.y, 1),
-                    ],
-                );
+                let mut corners = [at(a, sa0), at(a, sa1), at(b, sb1), at(b, sb0)];
+                let mut uvs = [
+                    [sa0 + 0.5, va],
+                    [sa1 + 0.5, va],
+                    [sb1 + 0.5, vb],
+                    [sb0 + 0.5, vb],
+                ];
+                let mut colors = [
+                    color(sa0, a.y, 0),
+                    color(sa1, a.y, 0),
+                    color(sb1, b.y, 1),
+                    color(sb0, b.y, 1),
+                ];
+                // A piece narrowed to a point at its first end: begin at its
+                // other, so its facing is taken from two sides that are there.
+                if sa1 - sa0 < 1e-5 {
+                    corners.rotate_left(2);
+                    uvs.rotate_left(2);
+                    colors.rotate_left(2);
+                }
+                self.trims.quad_rgba(corners, uvs, colors);
             }
             arc += len;
+        }
+    }
+
+    /// Close the end of a trim `profile` on the wall of cell `p` facing
+    /// `dir`, cut where `at_s` puts each of its points along the wall (as
+    /// [`add_trim_span`](Self::add_trim_span) reads it), back to the wall:
+    /// its end face, looking along the wall toward `toward` (1 its right, -1
+    /// its left), coloured as the trim is there and `light` of that.
+    #[allow(clippy::too_many_arguments)]
+    fn add_trim_end(
+        &mut self,
+        p: GridPos,
+        dir: Facing,
+        profile: &[Vec2],
+        at_s: &dyn Fn(Vec2) -> f32,
+        toward: f32,
+        light: f32,
+        shade: &dyn Fn(TrimVertex) -> Vec3,
+    ) {
+        let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
+        let wall = cell_center(p) + f * 0.5;
+        let at = |pt: Vec2, s: f32| wall - f * pt.x + Vec3::Y * pt.y + r * s;
+        for (segment, seg) in profile.windows(2).enumerate() {
+            let (a, b) = (seg[0], seg[1]);
+            if a.x.max(b.x) < 1e-5 || (a.y - b.y).abs() < 1e-5 {
+                continue;
+            }
+            let (sa, sb) = (at_s(a), at_s(b));
+            let (a0, b0) = (Vec2::new(0.0, a.y), Vec2::new(0.0, b.y));
+            let color = |s: f32, y: f32, end: usize| {
+                let v = TrimVertex {
+                    u: s + 0.5,
+                    mid: (sa + sb) * 0.5 + 0.5,
+                    y,
+                    segment,
+                    end,
+                };
+                (shade(v) * light).extend(1.0).to_array()
+            };
+            let corners = [at(a0, sa), at(a, sa), at(b, sb), at(b0, sb)];
+            let n = (corners[1] - corners[0]).cross(corners[2] - corners[0]);
+            let order = if n.dot(r * toward) >= 0.0 {
+                [0, 1, 2, 3]
+            } else {
+                [1, 0, 3, 2]
+            };
+            let uvs = [
+                [sa + 0.5, 0.5],
+                [sa + 0.5 + a.x, 0.5],
+                [sb + 0.5 + b.x, 0.4],
+                [sb + 0.5, 0.4],
+            ];
+            let colors = [
+                color(sa, a.y, 0),
+                color(sa, a.y, 0),
+                color(sb, b.y, 1),
+                color(sb, b.y, 1),
+            ];
+            self.trims.quad_rgba(
+                order.map(|k| corners[k]),
+                order.map(|k| uvs[k]),
+                order.map(|k| colors[k]),
+            );
+        }
+    }
+
+    /// Over the doorway built in the wall of `p` toward `dir`
+    /// (`depth::Mouth`), the cornice `profile` run on from the wall either
+    /// side over each haunch of the head, its end cut along the top of the
+    /// ring (`ring`, as `depth::Shade::door_ring` has it) so that each
+    /// course of it dies into the voussoirs, and closed there. It carries on
+    /// the room's cornice where the room's wall runs on beside the doorway,
+    /// and meets the corridor's in a mitre where that wall carries on the
+    /// room's (square to the doorway's); nothing where the floor is open
+    /// past the arris.
+    fn add_cornice_over_door(
+        &mut self,
+        map: &Map,
+        (p, dir): (GridPos, Facing),
+        ring: &[Vec2],
+        profile: &[Vec2],
+        cuts: &[f32],
+        shade: &dyn Fn(TrimVertex) -> Vec3,
+    ) {
+        for (k, side) in [dir.left(), dir.right()].into_iter().enumerate() {
+            let beside = p + side;
+            let start = if !map.is_walkable(beside) {
+                TrimEnd::Shorten
+            } else if !map.is_walkable(beside + dir) {
+                TrimEnd::Flush
+            } else {
+                continue;
+            };
+            let left = k == 0;
+            let cut = |pt: Vec2| ring_reaches(ring, pt.y, left) - 0.5;
+            if left {
+                let span = |pt: Vec2| [-start.reach(pt), cut(pt)];
+                self.add_trim_span(p, dir, profile, &span, cuts, shade);
+            } else {
+                let span = |pt: Vec2| [cut(pt), start.reach(pt)];
+                self.add_trim_span(p, dir, profile, &span, cuts, shade);
+            }
+            let toward = if left { 1.0 } else { -1.0 };
+            self.add_trim_end(p, dir, profile, &cut, toward, TRIM_END_LIGHT, shade);
         }
     }
 
@@ -4145,6 +4311,42 @@ impl LevelGeometry {
             }
         }
     }
+}
+
+/// How a trim baked in the light of the wall it runs along shades a vertex:
+/// its wall's light a hand's breadth beyond it (`TrimLight::beside`), cut as
+/// the wall is, then its own share of that along its profile.
+fn trim_lit<'b>(
+    bake: &'b depth::WallBake<'_, '_>,
+    trim: &'static TrimLight,
+) -> impl Fn(TrimVertex) -> Vec3 + 'b {
+    move |v: TrimVertex| {
+        let light = bake.light(v.u.clamp(0.0, 1.0), trim.beside)
+            * bake.stepped(v.mid.clamp(0.0, 1.0), trim.beside);
+        light * trim.light[v.segment][v.end]
+    }
+}
+
+/// Where the top of a doorway's ring (`ring`, as (u, y) from one jamb to
+/// the other) first reaches the height `y`, from its left jamb (`from_left`)
+/// or its right: the u across the doorway's wall where a course of the
+/// cornice at that height dies into it.
+fn ring_reaches(ring: &[Vec2], y: f32, from_left: bool) -> f32 {
+    let mut pts = ring.to_vec();
+    if !from_left {
+        pts.reverse();
+    }
+    for pair in pts.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if a.y >= y {
+            return a.x;
+        }
+        if b.y >= y {
+            let k = (y - a.y) / (b.y - a.y);
+            return a.x + (b.x - a.x) * k;
+        }
+    }
+    0.5
 }
 
 /// How the trim on the wall of `p` facing `dir` should end on each side
@@ -6693,6 +6895,118 @@ mod tests {
             }
         }
         assert_eq!(seams, SEAMS_KNOWN, "the pictures that meet with a seam");
+    }
+
+    /// Every quad of `b` (as `quad_rgba` lays them, four corners each), as
+    /// its corners.
+    fn quads_of(b: &QuadBuilder) -> impl Iterator<Item = [Vec3; 4]> + '_ {
+        b.positions
+            .chunks(4)
+            .map(|q| [0, 1, 2, 3].map(|k| Vec3::from(q[k])))
+    }
+
+    /// Whether the point (u, y) of a wall plane (`left` its left end on the
+    /// floor, `r` along it, `f` into it) lies behind one of `quads` standing
+    /// on that plane, no further out than a trim (as seen square on).
+    fn covered(quads: &[[Vec3; 4]], (left, r, f): (Vec3, Vec3, Vec3), at: Vec2) -> bool {
+        let flat = |q: Vec3| {
+            let w = q - left;
+            (Vec2::new(w.dot(r), w.y), w.dot(f))
+        };
+        let inside = |a: Vec2, b: Vec2, c: Vec2| {
+            let s = |p: Vec2, q: Vec2| (q - p).perp_dot(at - p);
+            let (x, y, z) = (s(a, b), s(b, c), s(c, a));
+            (x >= -1e-6 && y >= -1e-6 && z >= -1e-6) || (x <= 1e-6 && y <= 1e-6 && z <= 1e-6)
+        };
+        quads.iter().any(|q| {
+            let p = q.map(flat);
+            p.iter().all(|&(_, d)| (-0.1..1e-4).contains(&d))
+                && p.iter().any(|&(_, d)| d < -1e-3)
+                && (inside(p[0].0, p[1].0, p[2].0) || inside(p[0].0, p[2].0, p[3].0))
+        })
+    }
+
+    /// Where a stage runs its cornice over its doorways (the haunted
+    /// halls), over each haunch of every doorway built in a room's wall the
+    /// cornice runs on from the wall beside it and dies into the ring of
+    /// the head: the band it covers on the walls, between its soffit and
+    /// the ceiling, is covered there from the arris to the top of the ring
+    /// (no head face shows in it), and nothing of it stands in front of the
+    /// ring's stone below that.
+    #[test]
+    fn the_cornice_dies_into_a_doorways_ring() {
+        let params = zrpg_core::dungeon::GenParams::default();
+        let (mut doors, mut seen) = (0, 0);
+        for run in 0..12 {
+            for depth in [3, 8, 13, 18, 23, 28] {
+                let floor = Floor::for_depth(run, depth, &params);
+                let theme = floor.stage.expect("a stage").theme;
+                if !depth::cornice_over_doorways(theme) {
+                    continue;
+                }
+                let seed = rig::floor_seed(run, depth);
+                let rig = rig::plan(&floor, seed, theme);
+                let bays = depth::plan(&floor, seed, theme, &rig);
+                let shade = Shade::new(&floor.map, &bays, seed, &rig).unwrap();
+                let geo = LevelGeometry::dress(
+                    &floor.map,
+                    &bays.ways,
+                    seed,
+                    &Dressing::for_theme(theme),
+                    Some(&rig),
+                    Some(&bays),
+                    Some(LinearRgba::WHITE),
+                );
+                let trims: Vec<[Vec3; 4]> = quads_of(&geo.trims).collect();
+                for m in &bays.mouths {
+                    let ring = shade.door_ring(m.cell, m.dir).expect("its ring");
+                    let (f, r) = (grid_dir(m.dir), grid_dir(m.dir.right()));
+                    let plane = (cell_center(m.cell) + f * 0.5 - r * 0.5, r, f);
+                    doors += 1;
+                    for (k, side) in [m.dir.left(), m.dir.right()].into_iter().enumerate() {
+                        let beside = m.cell + side;
+                        if floor.map.is_walkable(beside) && floor.map.is_walkable(beside + m.dir) {
+                            continue;
+                        }
+                        seen += 1;
+                        // Where the corridor's wall carries on the room's,
+                        // its cornice stands in the corner (square to this
+                        // one, so not seen square on here).
+                        let corner = if floor.map.is_walkable(beside) {
+                            0.0
+                        } else {
+                            0.051
+                        };
+                        for y in [0.87, 0.9, 0.93, 0.96, 0.99] {
+                            let reach = ring_reaches(ring, y, k == 0);
+                            let edge = if k == 0 { corner } else { 1.0 - corner };
+                            if (reach - edge) * (0.5 - edge) <= 0.0 {
+                                continue;
+                            }
+                            for t in [0.02, 0.25, 0.5, 0.75, 0.95] {
+                                let u = edge + (reach - edge) * t;
+                                assert!(
+                                    covered(&trims, plane, Vec2::new(u, y)),
+                                    "run {run} depth {depth}: {m:?} bare at ({u}, {y})"
+                                );
+                            }
+                        }
+                    }
+                    // Below the top of the ring, its stone shows.
+                    for i in 0..=40 {
+                        let u = i as f32 / 40.0;
+                        let y = depth::height_at(ring, u) - 0.012;
+                        if y > CORNICE_SOFFIT + 0.005 && y < 0.985 {
+                            assert!(
+                                !covered(&trims, plane, Vec2::new(u, y)),
+                                "run {run} depth {depth}: {m:?} cornice on its ring at ({u}, {y})"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(doors > 20 && seen > 30, "{doors} doorways, {seen} haunches");
     }
 
     /// The arches are kept: none of the place's dressing or decay (vines,

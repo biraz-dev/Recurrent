@@ -406,6 +406,18 @@ pub fn bakes_trims(theme: Theme) -> bool {
     integrates(theme) && theme != Theme::FallenKeep
 }
 
+/// Whether a stage's cornice runs on over the haunches of a doorway built
+/// in its room's wall (`Mouth`), its end cut along the ring of the head so
+/// that it dies into the voussoirs, rather than stopping square at the
+/// arris with the wall run on over the head above the ring. So in the
+/// haunted halls, whose wall is painted with its member course in the band
+/// the cornice covers (lighter, made to sit under it): over a head that
+/// band stood as a lighter panel beside the cornice's square end (a blind
+/// judge's clear loss). Elsewhere the wall's own courses run on there.
+pub(crate) fn cornice_over_doorways(theme: Theme) -> bool {
+    theme == Theme::Haunted
+}
+
 pub fn panel_form(theme: Theme) -> PanelForm {
     match theme {
         _ if !integrates(theme) => PanelForm::Off,
@@ -748,11 +760,8 @@ impl Style {
     /// Whether its doorways are built in the room's wall (`Mouth`): every
     /// stone form's; the keep's timber frames stand as they are.
     fn builds_mouths(&self) -> bool {
-        // Not the timber keep (the bar: its own step, judged alone), and
-        // not yet the haunted halls: their cornice ended square beside the
-        // head and the head stood in its band as a lighter panel (judged a
-        // clear loss); it must die into the ring's extrados first.
-        !matches!(self.form, Form::Timber | Form::Pointed)
+        // Not the timber keep (the bar: its own step, judged alone).
+        self.form != Form::Timber
     }
 }
 
@@ -3473,6 +3482,16 @@ impl<'a> Shade<'a> {
         })
     }
 
+    /// The doorway built in the wall of `p` toward `dir` (`Mouth`), as that
+    /// wall reads it: the top of the ring of its head (its extrados), as (u
+    /// across the face, y up it), from one jamb to the other.
+    pub(crate) fn door_ring(&self, p: GridPos, dir: Facing) -> Option<&[Vec2]> {
+        self.doors
+            .iter()
+            .find(|d| d.cell == p && d.dir == dir)
+            .map(|d| d.head.as_slice())
+    }
+
     /// How the doorways built in the wall plane through `q` (that of a
     /// face toward `dir`) darken it there: 1 where none is near.
     fn door_shade(&self, q: Vec3, dir: Facing) -> f32 {
@@ -4628,7 +4647,7 @@ pub(crate) fn corner_shade(from_corner: f32) -> f32 {
 }
 
 /// How high the underside `pts` (a rib's profile) is, `x` along it.
-fn height_at(pts: &[Vec2], x: f32) -> f32 {
+pub(crate) fn height_at(pts: &[Vec2], x: f32) -> f32 {
     let mut low = WALL_HEIGHT;
     for pair in pts.windows(2) {
         let (p, q) = (pair[0], pair[1]);
