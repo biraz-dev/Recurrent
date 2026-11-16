@@ -7,11 +7,11 @@
 //! last picture of the area left behind holds still meanwhile. So as you
 //! near the way on (when the core makes the next area ahead,
 //! `Game::prepare_next`), every material the next area's level is built in
-//! is drawn once on each shape layout this area's level is built of: tiny,
-//! deep under the floor, never culled, never seen. Their pipelines are made
-//! while you walk up to the arch, and the step through finds them ready.
-//! They go once the next area has come. (Only where pipelines are made off
-//! to one side: see [`PrewarmPlugin`].)
+//! is drawn on each layout of shape the levels use: tiny, deep under the
+//! floor, never culled, never seen. Their pipelines are made while you walk
+//! up to the arch, and the step through finds them ready. The pieces go as
+//! soon as those are made. (Only where pipelines are made off to one side:
+//! see [`PrewarmPlugin`].)
 
 use bevy::camera::visibility::NoFrustumCulling;
 use std::collections::HashSet;
@@ -34,7 +34,12 @@ const TINY: f32 = 1e-4;
 #[derive(Component, Clone)]
 struct Warming {
     floor: (u64, u32),
+    /// Frames it has been about.
+    age: u32,
 }
+
+/// Frames a piece is surely drawn in before its pipelines are all queued.
+const QUEUED: u32 = 4;
 
 pub struct PrewarmPlugin;
 
@@ -107,15 +112,20 @@ fn warm(
     mats: Option<Res<LevelMaterials>>,
     shapes: Option<Res<Shapes>>,
     cams: Query<&GlobalTransform, With<PlayerCamera>>,
-    warming: Query<(Entity, &Warming)>,
+    mut warming: Query<(Entity, &mut Warming)>,
+    arrived: Option<Res<crate::arch::Arrived>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut graded_assets: ResMut<Assets<GradedMaterial>>,
     mut warmed: Local<Option<(u64, u32)>>,
 ) {
     let here = (run.run_seed, run.depth);
-    // Gone through (or a new run): the pieces have done their work.
-    for (e, w) in &warming {
-        if w.floor != here {
+    // Their pipelines made (queued a few frames since, and nothing left
+    // waiting), or gone through, or a new run: the pieces have done their
+    // work, and drawing them (into every shadow, too) costs.
+    let made = arrived.is_none_or(|a| a.drawable);
+    for (e, mut w) in &mut warming {
+        w.age += 1;
+        if w.floor != here || (w.age > QUEUED && made) {
             commands.entity(e).despawn();
         }
     }
@@ -161,7 +171,10 @@ fn warm(
     let mut count = 0;
     for shape in &shapes.0 {
         let piece = (
-            Warming { floor: here },
+            Warming {
+                floor: here,
+                age: 0,
+            },
             Mesh3d(shape.clone()),
             at,
             NoFrustumCulling,
@@ -176,4 +189,33 @@ fn warm(
         }
     }
     debug!("warming floor {}'s drawing: {count} pieces", run.depth + 1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_quad_for_each_layout_and_the_props_kinds_apart() {
+        let layouts: HashSet<Vec<&'static str>> = [(true, true), (false, true), (false, false)]
+            .into_iter()
+            .map(|(t, c)| {
+                let mut names: Vec<_> = quad(t, c).attributes().map(|(a, _)| a.name).collect();
+                names.sort_unstable();
+                names
+            })
+            .collect();
+        assert_eq!(layouts.len(), 3);
+        // The level's own geometry's layout is among them.
+        let mut level: Vec<_> = crate::level::QuadBuilder::default()
+            .into_mesh()
+            .attributes()
+            .map(|(a, _)| a.name)
+            .collect();
+        level.sort_unstable();
+        assert!(layouts.contains(&level), "{level:?}");
+        // Each of the props' materials is a kind of its own.
+        let kinds: HashSet<_> = crate::prop_view::kinds().iter().map(kind).collect();
+        assert_eq!(kinds.len(), 4);
+    }
 }
