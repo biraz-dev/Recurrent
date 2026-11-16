@@ -861,7 +861,7 @@ pub fn motif(theme: Theme) -> Motif {
                 // Many fires: torches down the passages and in the rooms,
                 // each a pool on its wall and the plates below it, with
                 // black rock between.
-                fill: Some(torch(7000.0, 3.3)),
+                fill: Some(torch(9000.0, 3.6)),
                 max_fill: MAX_LIGHTS,
                 fill_corridors_only: false,
             }

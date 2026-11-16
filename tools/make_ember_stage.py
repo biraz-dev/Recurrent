@@ -405,7 +405,7 @@ def ground() -> np.ndarray:
         (46, 40, 50, 42, 38, 40),
         40,
         70,
-        ((2, 0.06), (3, 0.14), (4, 0.2), (5, 0.22), (6, 0.18), (7, 0.12), (8, 0.08)),
+        ((2, 0.08), (3, 0.16), (4, 0.22), (5, 0.24), (6, 0.18), (7, 0.12)),
         bed_wander=2.0,
         end_wander=2.0,
         radius=(1.0, 2.0),
@@ -424,9 +424,9 @@ def ground() -> np.ndarray:
     # Ash packed into the joints, and lying thin over a few plates.
     packed = s.joint & (rock.noise(rng, n, n, 12) > 0.2) & (rng.random((n, n)) < 0.45)
     px[packed] = BASALT[4]
-    drift = np.clip((rock.noise(rng, n, n, 48) - 0.45) * 1.2, 0, 1)
+    drift = np.clip((rock.noise(rng, n, n, 48) - 0.5) * 1.2, 0, 1)
     drift = np.where(s.joint, 0, drift)
-    px = rock.stepped(px, drift, ASH, (0.14, 0.26))
+    px = rock.stepped(px, drift, ASH, (0.1, 0.18))
     return rock.grit(px, rock.grit_field(6211, n, n), amount=0.14, specks=0.012)
 
 
