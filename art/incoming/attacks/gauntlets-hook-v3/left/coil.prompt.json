@@ -1,0 +1,5 @@
+{
+  "pose": "coil",
+  "reference": "crates/zrpg/assets/weapons/fists_left.png cell 0",
+  "method": "Exact rest crop, centred 320x240 from 576x240 cell; no glow."
+}

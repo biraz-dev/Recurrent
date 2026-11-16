@@ -1,0 +1,57 @@
+{
+  "name": "gauntlets-hook-v3-left-guard",
+  "design": "Coiled wrist and bent-elbow lateral hook; sculpted angular iron planes, dark engraving, coarse diagonal bindings and orange knuckle accents.",
+  "frames": [
+    {
+      "name": "coil",
+      "source": "left/coil.png",
+      "ms": 45
+    },
+    {
+      "name": "swing",
+      "source": "left/swing.png",
+      "ms": 45
+    },
+    {
+      "name": "contact",
+      "source": "left/contact.png",
+      "ms": 55,
+      "contact": true
+    },
+    {
+      "name": "follow",
+      "source": "left/follow.png",
+      "ms": 55
+    },
+    {
+      "name": "retract",
+      "source": "left/retract.png",
+      "ms": 60
+    },
+    {
+      "name": "return",
+      "source": "left/return.png",
+      "ms": 70
+    },
+    {
+      "name": "settle",
+      "source": "left/settle.png",
+      "ms": 70
+    }
+  ],
+  "attacks": [
+    {
+      "name": "right-hook",
+      "about": "Contact at90ms; total400ms. Left guard held steady.",
+      "frames": [
+        "coil",
+        "swing",
+        "contact",
+        "follow",
+        "retract",
+        "return",
+        "settle"
+      ]
+    }
+  ]
+}
