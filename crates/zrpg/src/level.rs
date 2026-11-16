@@ -517,16 +517,21 @@ const STYLES: [SkinStyle; 6] = [
         gain: Gains {
             wall: 4.9,
             ground: 4.0,
-            structure: 3.7,
+            // A value under the walls: posts and beams of the same rock,
+            // in its shade, never lit strips standing forward of it.
+            structure: 3.1,
             detail: 4.9,
             inset: 4.4,
             // (It runs no trims; the band they would read is held to
             // the walls' lightness all the same.)
             trim: 4.0,
             // The roof is drawn darker than the walls (soot, and the shade
-            // where one slab tucks over the next): lifted, it reads slab by
-            // slab near a fire and falls away into the dark between.
-            ceiling: 6.4,
+            // where one slab tucks over the next), and held darker still:
+            // the light here rises from below, so the roof is the last
+            // thing it reaches, its ropes showing near a fire and lost in
+            // the dark between (lifted, it read as a lit lid over the
+            // view).
+            ceiling: 5.0,
             stairs: 4.4,
         },
         roughness: [0.9, 0.85, 0.9, 0.85],
@@ -1304,8 +1309,10 @@ fn gap_mask(png: &[u8]) -> Image {
 /// seam's core, drawn a pale yellow, burns past white once tonemapped, its
 /// edges orange and red, the scorched lip a dull red; low enough that the
 /// red of the rock it lights stays short of full, so that rock lit by a
-/// torch as well stays orange and never turns pink.
-const LAVA_GLOW: f32 = 2.5;
+/// torch as well stays orange and never turns pink. (The rock round a seam
+/// is drawn lit, only part red over blue, so it glows a step or two under
+/// the lips: the seam itself can burn this hot.)
+const LAVA_GLOW: f32 = 3.0;
 
 /// The lava drawn into a painting, alone, to glow by (`SkinStyle::lava_glow`):
 /// each texel's own colour (linear) as far as it is hot (`vent_crack`: red
@@ -3508,7 +3515,8 @@ impl LevelGeometry {
                                 shade.panel(into, p, dir, framed);
                             }
                             (true, PanelForm::Flush) => {
-                                shade.flush_panel(&mut geo.walls[face.kind], p, dir);
+                                let steps = theme.is_some_and(|t| depth::detail_cells(t) > 1);
+                                shade.flush_panel(&mut geo.walls[face.kind], p, dir, steps);
                             }
                             // A panel drawn over the wall's painting's
                             // cells steps through them as the wall does.
@@ -6370,39 +6378,56 @@ mod tests {
         // The crypt's ledger is drawn over both cells of its wall's
         // painting, and a face carved with one shows the cell its place
         // along the wall gives it, as a plain face there would: its stones
-        // run on from its neighbours' either way. Elsewhere a panel is one
-        // cell, the same on every face.
+        // run on from its neighbours' either way. Elsewhere (but for the
+        // Ember deep's seams, below) a panel is one cell, the same on
+        // every face.
         for theme in Theme::ALL {
             assert_eq!(
                 depth::detail_cells(theme),
-                if theme == Theme::Crypt { 2 } else { 1 }
+                match theme {
+                    Theme::Crypt => 2,
+                    Theme::EmberDeep => 4,
+                    _ => 1,
+                }
             );
         }
-        let mut faces = 0;
-        for seed in 0..12 {
-            let (rig, geo) = rigged(Theme::Crypt, seed);
-            let floor = room_floor();
-            let bays = depth::plan(&floor, seed, Theme::Crypt, &rig);
-            let shade = Shade::new(&floor.map, &bays, seed, &rig).unwrap();
-            let quads = geo.walls[3]
-                .positions
-                .chunks(4)
-                .zip(geo.walls[3].uvs.chunks(4));
-            for ((ps, uvs), ns) in quads.zip(geo.walls[3].normals.chunks(4)) {
-                let center = ps.iter().map(|p| Vec3::from(*p)).sum::<Vec3>() / 4.0;
-                let (p, dir) = wall_of(center, Vec3::from(ns[0]));
-                let du = shade.face_du(p, dir);
-                for uv in uvs {
-                    assert!(
-                        (du - 1e-4..=du + 1.0 + 1e-4).contains(&uv[0]),
-                        "seed {seed}: {p:?} {dir:?} at U {} (its cell {du})",
-                        uv[0]
-                    );
+        // The Ember deep's seams likewise: four metres of its wall, each
+        // with its own, so the lit ends of two passages seen together (or
+        // two walls of one room) show different seams.
+        for theme in [Theme::Crypt, Theme::EmberDeep] {
+            let mut faces = 0;
+            let mut cells = std::collections::BTreeSet::new();
+            for seed in 0..12 {
+                let (rig, geo) = rigged(theme, seed);
+                let floor = room_floor();
+                let bays = depth::plan(&floor, seed, theme, &rig);
+                let shade = Shade::new(&floor.map, &bays, seed, &rig).unwrap();
+                let quads = geo.walls[3]
+                    .positions
+                    .chunks(4)
+                    .zip(geo.walls[3].uvs.chunks(4));
+                for ((ps, uvs), ns) in quads.zip(geo.walls[3].normals.chunks(4)) {
+                    let center = ps.iter().map(|p| Vec3::from(*p)).sum::<Vec3>() / 4.0;
+                    let (p, dir) = wall_of(center, Vec3::from(ns[0]));
+                    let du = shade.face_du(p, dir);
+                    for uv in uvs {
+                        assert!(
+                            (du - 1e-4..=du + 1.0 + 1e-4).contains(&uv[0]),
+                            "{theme:?} seed {seed}: {p:?} {dir:?} at U {} (its cell {du})",
+                            uv[0]
+                        );
+                    }
+                    cells.insert(du.round() as i32);
+                    faces += 1;
                 }
-                faces += 1;
             }
+            assert!(faces > 0, "{theme:?}: no panel faces");
+            assert_eq!(
+                cells.len(),
+                depth::detail_cells(theme) as usize,
+                "{theme:?}: every cell of its panel picture shows somewhere"
+            );
         }
-        assert!(faces > 0, "no ledger faces");
     }
 
     #[test]

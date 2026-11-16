@@ -169,6 +169,18 @@ const PLAIN_HAUNCH: f32 = 0.06;
 /// all round.
 const LUMP: f32 = 0.1;
 const CAPITAL: f32 = 0.014;
+/// The Ember deep's posts and pilasters are columns of its rock, never
+/// squared timber: stacked drums each up to this much broader or narrower
+/// than the stage's measure (and up to `DRUM_SHY` of it less proud), so
+/// the outline steps in and out up the member, a ledge lit where a drum
+/// stands out over the next; the drums `DRUM` high, give or take a third;
+/// the foot flared `DRUM_FOOT` into the ash it stands in.
+const DRUM_LUMP: f32 = 0.16;
+const DRUM_SHY: f32 = 0.14;
+const DRUM: f32 = 0.17;
+const DRUM_FOOT: f32 = 0.12;
+/// A drum's top is a ledge this high (a texel or two at the game's size).
+const DRUM_LEDGE: f32 = 0.008;
 
 /// Salts for the bays' rolls (the dressing's stop below 60, the rig's
 /// below 90).
@@ -451,7 +463,12 @@ pub fn bakes_trims(theme: Theme) -> bool {
 /// and its stones run on from theirs whichever cell it shows; elsewhere a
 /// panel is one cell, the same on every face.
 pub(crate) fn detail_cells(theme: Theme) -> u32 {
-    if theme == Theme::Crypt { 2 } else { 1 }
+    match theme {
+        Theme::Crypt => 2,
+        // Its seams: four metres of its wall, each with its own.
+        Theme::EmberDeep => 4,
+        _ => 1,
+    }
 }
 
 /// Whether a stage's cornice runs on over the haunches of a doorway built
@@ -807,15 +824,17 @@ impl Style {
     /// The most a pilaster stands out from its wall, and half the most it
     /// spans along it: its capital and its lumps included.
     fn pilaster_reach(&self) -> (f32, f32) {
-        let lump = if self.form == Form::Rough {
-            1.0 + LUMP
-        } else {
-            1.0
+        // (The Ember deep's drums step in and out along the wall, never
+        // further out from it than its measure.)
+        let (out, along) = match self.form {
+            Form::Rough => (1.0 + LUMP, 1.0 + LUMP),
+            Form::Columnar => (1.0, 1.0 + DRUM_LUMP.max(DRUM_FOOT)),
+            _ => (1.0, 1.0),
         };
         let cap = if self.capital { CAPITAL } else { 0.0 };
         (
-            self.proud[0].max(self.proud[1]) * lump + cap,
-            self.half[0].max(self.half[1]) * lump + cap,
+            self.proud[0].max(self.proud[1]) * out + cap,
+            self.half[0].max(self.half[1]) * along + cap,
         )
     }
 
@@ -2451,7 +2470,7 @@ impl Bays {
             add_pilaster(into, p, &style, seed, room);
         }
         for p in &self.posts {
-            add_post(into, p, &style);
+            add_post(into, p, &style, seed);
         }
     }
 }
@@ -2743,6 +2762,54 @@ fn add_block(
     );
 }
 
+/// The rows a member is built in, as (height, its breadth there and its
+/// proudness there, each a share of the stage's measure), with the light
+/// its shaft takes there: squared members in their three lengths (the
+/// foot, the shaft, the head); the Ember deep's ([`Form::Columnar`]) in
+/// drums ([`DRUM`]) of their own breadths, stepping in and out up it, its
+/// foot flared, each roll from `salt` in `cell`.
+fn member_rows(
+    style: &Style,
+    h: f32,
+    seed: u64,
+    cell: GridPos,
+    salt: u64,
+) -> Vec<(f32, f32, f32, f32)> {
+    let base = [0.0, 0.1, h - 0.08, h];
+    // The shaft's light at `y`, along the squared member's three lengths.
+    let shaft = |y: f32| {
+        let i = base.windows(2).position(|w| y <= w[1] + 1e-6).unwrap_or(2);
+        let t = ((y - base[i]) / (base[i + 1] - base[i]).max(1e-6)).clamp(0.0, 1.0);
+        SHAFT[i] + (SHAFT[i + 1] - SHAFT[i]) * t
+    };
+    if style.form != Form::Columnar {
+        return base.iter().map(|&y| (y, 1.0, 1.0, shaft(y))).collect();
+    }
+    let r = |k: u64| roll(seed, cell, salt + k);
+    // The foot spreads along the wall into the ash, never further out
+    // from it (what hangs beside the lane stays clear, `HANG_CLEAR`).
+    let mut rows = vec![(0.0, 1.0 + DRUM_FOOT, 1.0, shaft(0.0))];
+    let head = h - 0.08;
+    let (mut y, mut k) = (0.1, 0);
+    let (mut wide, mut out) = (1.0 + DRUM_FOOT * 0.5, 1.0);
+    while y < head - 1e-4 {
+        rows.push((y, wide, out, shaft(y)));
+        let mut next = y + DRUM * (0.67 + 0.66 * r(3 * k));
+        // No sliver of a drum under the head: the last one runs on to it.
+        if next > head - DRUM * 0.5 {
+            next = head;
+        }
+        rows.push((next - DRUM_LEDGE, wide, out, shaft(next - DRUM_LEDGE)));
+        // The next drum: broader or narrower, never prouder.
+        wide = 1.0 + DRUM_LUMP * (2.0 * r(3 * k + 1) - 1.0);
+        out = 1.0 - DRUM_SHY * r(3 * k + 2);
+        y = next;
+        k += 1;
+    }
+    rows.push((h, wide, out, shaft(h)));
+    rows
+}
+
 fn add_pilaster(into: &mut QuadBuilder, p: &Pilaster, style: &Style, seed: u64, room: Option<f32>) {
     let (f, r) = (grid_dir(p.wall), grid_dir(p.wall.right()));
     // Rough rock is never the same lump twice.
@@ -2762,11 +2829,20 @@ fn add_pilaster(into: &mut QuadBuilder, p: &Pilaster, style: &Style, seed: u64, 
     };
     let at = |along: f32, out: f32, y: f32| p.foot + r * along - f * out + Vec3::Y * y;
     let uv = |along: f32, across: f32| style.surface.uv(along, across);
-    let rows = [0.0, 0.1, h - 0.08, h];
-    for (i, pair) in rows.windows(2).enumerate() {
-        let (y0, y1) = (pair[0], pair[1]);
+    let mut rows = member_rows(style, h, seed, cell, SALT_FORM + 100 + 16 * p.wall as u64);
+    // A doorway's jamb keeps its breadth: it laps the room's wall by `LAP`
+    // all the way up, so no strip of the passage's wall shows beside a
+    // narrower drum and no broader one stands out into the room. Its drums
+    // step in and out from the wall instead.
+    if room.is_some() {
+        for row in &mut rows {
+            row.1 = 1.0;
+        }
+    }
+    for pair in rows.windows(2) {
+        let ((y0, b0, o0, s0), (y1, b1, o1, s1)) = (pair[0], pair[1]);
         let ((p0, w0), (p1, w1)) = (at_height(y0), at_height(y1));
-        let (s0, s1) = (SHAFT[i], SHAFT[i + 1]);
+        let (p0, w0, p1, w1) = (p0 * o0, w0 * b0, p1 * o1, w1 * b1);
         face(
             into,
             [
@@ -2816,16 +2892,16 @@ fn add_pilaster(into: &mut QuadBuilder, p: &Pilaster, style: &Style, seed: u64, 
     }
 }
 
-fn add_post(into: &mut QuadBuilder, post: &Post, style: &Style) {
+fn add_post(into: &mut QuadBuilder, post: &Post, style: &Style, seed: u64) {
     let (f1, f2) = (grid_dir(post.dir), grid_dir(post.dir.right()));
     let c = post.corner();
     let uv = |along: f32, across: f32| style.surface.uv(along, across);
     let size = |y: f32| style.post * (1.0 + (style.post_taper - 1.0) * y / WALL_HEIGHT);
-    let rows = [0.0, 0.1, 0.86, WALL_HEIGHT];
-    for (i, pair) in rows.windows(2).enumerate() {
-        let (y0, y1) = (pair[0], pair[1]);
-        let (q0, q1) = (size(y0), size(y1));
-        let (s0, s1) = (SHAFT[i], SHAFT[i + 1]);
+    let salt = SALT_FORM + 200 + post.dir as u64;
+    for pair in member_rows(style, WALL_HEIGHT, seed, post.cell, salt).windows(2) {
+        let ((y0, b0, o0, s0), (y1, b1, o1, s1)) = (pair[0], pair[1]);
+        // A drum stands square in the corner, as broad as it is proud.
+        let (q0, q1) = (size(y0) * b0 * o0, size(y1) * b1 * o1);
         // Two faces: each stands off one wall and runs out from the other;
         // one is its lit face, the other its dark one.
         for (off, run, k) in [(f1, f2, 1.0), (f2, f1, INNER_FACE)] {
@@ -3219,8 +3295,8 @@ const VENT_HEAT_ABOVE: f32 = 0.1;
 /// its wall and this high over the floor (low: its lava burns hottest at
 /// its foot), and the share of a brazier's pool it lays before it, from
 /// this far out.
-const SEAM_HEAT: f32 = 1.6;
-const SEAM_POOL: f32 = 0.75;
+const SEAM_HEAT: f32 = 2.4;
+const SEAM_POOL: f32 = 1.0;
 const SEAM_OUT: f32 = 0.14;
 const SEAM_UP: f32 = 0.16;
 const SEAM_POOL_OUT: f32 = 0.3;
@@ -4817,9 +4893,14 @@ impl<'a> Shade<'a> {
     /// A carved panel laid over the whole wall of `p` toward `dir`
     /// (`PanelForm::Flush`): baked as its wall, its ends as inside corners
     /// and its foot and head a step darker, where it meets the stone round
-    /// it.
-    pub(crate) fn flush_panel(&self, into: &mut QuadBuilder, p: GridPos, dir: Facing) {
-        self.build_wall(into, &self.bake_of(p, dir, true), 0.0);
+    /// it. A panel drawn over the wall's painting's cells (`steps`,
+    /// [`detail_cells`]) shows the cell its place along the wall gives it,
+    /// as the wall there would: the Ember deep's four seams, each in its
+    /// own metre of the rock, so two lit ends seen together never show the
+    /// same one.
+    pub(crate) fn flush_panel(&self, into: &mut QuadBuilder, p: GridPos, dir: Facing, steps: bool) {
+        let du = if steps { self.face_du(p, dir) } else { 0.0 };
+        self.build_wall(into, &self.bake_of(p, dir, true), du);
     }
 
     /// The face `bake` bakes, its picture `du` cells along its painting.
@@ -5270,9 +5351,57 @@ mod tests {
     }
 
     #[test]
+    fn the_ember_deeps_members_are_drums_of_their_own_breadths() {
+        // Its posts and pilasters are columns of its rock: stacked drums,
+        // each broader or narrower than the next (within `DRUM_LUMP`),
+        // never prouder than the stage's measure, the foot flared into the
+        // ash, so no member is a clean box. Every other place's members
+        // keep their three squared lengths, exactly as before.
+        let ember = style(Theme::EmberDeep);
+        let mut breadths = std::collections::BTreeSet::new();
+        for seed in 0..6 {
+            for x in 0..4 {
+                let rows = member_rows(
+                    &ember,
+                    WALL_HEIGHT,
+                    seed,
+                    GridPos::new(x, 2),
+                    SALT_FORM + 100,
+                );
+                assert!(rows.len() >= 8, "{rows:?}");
+                assert_eq!(rows[0].0, 0.0);
+                assert_eq!(rows.last().unwrap().0, WALL_HEIGHT);
+                assert!(rows.windows(2).all(|w| w[1].0 > w[0].0), "{rows:?}");
+                assert!(
+                    rows[0].1 > 1.0 && rows[0].2 == 1.0,
+                    "a foot flared along the wall"
+                );
+                for &(_, b, o, _) in &rows[1..] {
+                    assert!((1.0 - DRUM_LUMP - 1e-4..=1.0 + DRUM_LUMP.max(DRUM_FOOT)).contains(&b));
+                    assert!((1.0 - DRUM_SHY - 1e-4..=1.0 + 1e-4).contains(&o));
+                    breadths.insert((b * 1000.0) as i32);
+                }
+            }
+        }
+        assert!(breadths.len() > 20, "drums of many breadths: {breadths:?}");
+        let (reach_out, reach_along) = ember.pilaster_reach();
+        assert!((reach_out - ember.proud[0]).abs() < 1e-6, "never prouder");
+        assert!(reach_along >= ember.half[0] * (1.0 + DRUM_LUMP) - 1e-6);
+        for theme in Theme::ALL.into_iter().filter(|&t| t != Theme::EmberDeep) {
+            let s = style(theme);
+            let rows = member_rows(&s, 0.9, 3, GridPos::new(1, 1), SALT_FORM);
+            let ys: Vec<f32> = rows.iter().map(|r| r.0).collect();
+            assert_eq!(ys, vec![0.0, 0.1, 0.9 - 0.08, 0.9], "{theme:?}");
+            for (r, shaft) in rows.iter().zip(SHAFT) {
+                assert_eq!((r.1, r.2, r.3), (1.0, 1.0, shaft), "{theme:?}");
+            }
+        }
+    }
+
+    #[test]
     fn the_ember_deeps_members_are_its_rock_squared() {
-        // The Ember deep's members are its basalt cut square, never teeth:
-        // plumb posts of drums, beams on corbels that step out from the
+        // The Ember deep's members are its basalt, never teeth: plumb
+        // posts of drums (each of its own breadth, above), beams on corbels that step out from the
         // wall in two flat steps, the way on ringed in its basalt; and it
         // cuts no slot into its walls, its lava a seam drawn into a wall's
         // drums and laid flush, so the drums run on into the walls beside.
