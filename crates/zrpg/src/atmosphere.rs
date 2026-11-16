@@ -60,6 +60,10 @@ use crate::{Frame, Run};
 /// cells off, short of the shimmer a whole mip would bring.
 pub const TOMBS_MIP_BIAS: f32 = -0.6;
 
+/// The ruins' drawn surfaces are drawn from a finer mip too, a little
+/// less than the tombs' ([`Look::mip_bias`]).
+pub const RUINS_MIP_BIAS: f32 = -0.5;
+
 /// How much of its light the far end of a tombs passage keeps (every other
 /// place keeps 0.6): the warm haze, not a further dimming, carries the
 /// distance there, so a passage ends on stone in shadow you can read, not
@@ -210,33 +214,38 @@ impl Look {
         mip_bias: 0.0,
     };
 
-    /// Sunlit sandstone: the far court fades into a golden haze that glows
-    /// toward the sun, and shadows are a cooler green, as in the kit's
-    /// reference. No torch in daylight.
+    /// Sunlit sandstone under an open sky: the far court fades into a
+    /// warm, pale haze (the painted sky's horizon, `ruins.rs`) that glows
+    /// toward the sun. Warm against cool: what the sun lights takes a warm
+    /// key, and the shade, filled only by the blue sky, turns violet as it
+    /// darkens instead of going to mud, so the roofed corridor reads as a
+    /// cool dark frame round a sunlit court. The light is laid in steps
+    /// meeting in the dither, as in the dungeons, so a shadow's edge on the
+    /// stone is a few hard bands, not an airbrushed blur. No torch in
+    /// daylight.
     pub const RUINS: Look = Look {
-        sky: Color::srgb(0.8, 0.73, 0.56),
+        sky: Color::srgb(0.84, 0.784, 0.667),
         fog: FogFalloff::ExponentialSquared { density: 0.035 },
         grade: DepthGradeUniform {
             params: Vec4::new(5.0, 22.0, 0.45, 0.9),
-            tint: Vec4::new(1.06, 1.0, 0.86, 1.0),
+            tint: Vec4::new(1.04, 1.0, 0.92, 1.0),
             dream: Vec4::ZERO,
-            surface: Vec4::new(1.0, 0.3, 1.5, 0.0),
-            shade: NO_TINT,
-            key: NO_TINT,
+            surface: Vec4::new(0.9, 0.3, 1.5, 0.0),
+            shade: Vec4::new(0.96, 0.84, 1.14, 0.42),
+            key: Vec4::new(1.08, 1.0, 0.86, 0.35),
             air: Vec4::ZERO,
-            light: Vec4::ZERO,
+            light: Vec4::new(3.0, 0.5, 0.0, 0.0),
             ink: Vec4::ZERO,
             reach: Vec4::ZERO,
             fill: Vec4::ZERO,
         },
-        // Daylight bounced from the sunlit court fills the roofed corridor:
-        // there is no torch here, so the fill carries the shade.
-        ambient_color: Color::srgb(0.66, 0.78, 0.74),
-        ambient_brightness: 60.0,
+        // The blue sky fills the shade, and the warm stone bounces its own
+        // colour into it: the roofed corridor and the walls turned from the
+        // sun go violet-brown, a band darker than the sunlit court.
+        ambient_color: Color::srgb(0.72, 0.68, 0.92),
+        ambient_brightness: 56.0,
         view_distance: 32.0,
-        // The kit's proposed 1.5 m. It also keeps the eye well clear of the
-        // walls' block-course ledges (at 1 m and 2 m), which would otherwise
-        // show as a bright line on the horizon whenever a hit shakes you.
+        // The kit's proposed 1.5 m.
         eye_height: 1.5 * crate::ruins::SCALE,
         torch: crate::lighting::TORCH_COLOR,
         // A dim torch: enough to lift the roofed corridor beside you, not
@@ -254,7 +263,9 @@ impl Look {
         sun_glow_exponent: 6.0,
         actor: ACTOR,
         frames_members: false,
-        mip_bias: 0.0,
+        // Its drawn stone and paving keep their joints a few cells off and
+        // at a slant, as the tombs' do.
+        mip_bias: RUINS_MIP_BIAS,
     };
 
     /// The Mindglass Sanctum: violet dusk indoors. Its crystals give most
@@ -1092,14 +1103,17 @@ mod tests {
     }
 
     #[test]
-    fn only_the_tombs_draw_their_surfaces_from_a_finer_mip() {
-        // The tombs' hand-placed stone keeps its grain a few cells off: its
-        // surfaces are drawn from half a mip finer than their distance asks,
-        // no more (a whole mip would shimmer as you walk). Every other look
-        // is drawn as its distance asks.
-        let tombs = Look::stage(Theme::Tombs).mip_bias;
-        assert!((-0.8..=-0.3).contains(&tombs), "{tombs}");
-        let mut others = vec![Look::DUNGEON, Look::RUINS, Look::SANCTUM, Look::DREAM];
+    fn only_the_tombs_and_the_ruins_draw_their_surfaces_from_a_finer_mip() {
+        // The tombs' and the ruins' hand-placed stone keeps its grain a few
+        // cells off (the ruins' sunlit paving, seen at a slant, would
+        // otherwise smear into streaks): their surfaces are drawn from half
+        // a mip finer than their distance asks, no more (a whole mip would
+        // shimmer as you walk). Every other look is drawn as its distance
+        // asks.
+        for bias in [Look::stage(Theme::Tombs).mip_bias, Look::RUINS.mip_bias] {
+            assert!((-0.8..=-0.3).contains(&bias), "{bias}");
+        }
+        let mut others = vec![Look::DUNGEON, Look::SANCTUM, Look::DREAM];
         others.extend(
             Theme::ALL
                 .into_iter()
@@ -1184,7 +1198,15 @@ mod tests {
             assert!(g.ink.x > 0.0 && g.ink.x < 0.02);
         }
         assert_eq!(crypt.ink, Vec4::ZERO);
-        let mut others = vec![Look::DUNGEON, Look::RUINS, Look::SANCTUM, Look::DREAM];
+        // The ruins step their sunlight too (a shadow's edge in a few hard
+        // bands), but frame nothing and ink nothing: daylight fills them.
+        let ruins = Look::RUINS.grade;
+        assert!((2.0..=4.0).contains(&ruins.light.x), "{}", ruins.light.x);
+        assert!(ruins.light.y > 0.0 && ruins.light.y < 1.0);
+        assert_eq!(ruins.light.w, 0.0);
+        assert_eq!(ruins.ink, Vec4::ZERO);
+        assert_eq!(ruins.tint.w, 1.0);
+        let mut others = vec![Look::DUNGEON, Look::SANCTUM, Look::DREAM];
         others.extend(
             Theme::ALL
                 .into_iter()
