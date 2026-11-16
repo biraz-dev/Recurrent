@@ -86,7 +86,7 @@ const NO_TINT: Vec4 = Vec4::new(1.0, 1.0, 1.0, 0.0);
 
 /// How much of the open sky's light falls on a dream room
 /// (`depth_grade.wgsl`), at the top of its walls.
-pub const DREAM_SKYLIGHT: f32 = 0.3;
+pub const DREAM_SKYLIGHT: f32 = 0.36;
 
 /// How many steps a dream room's haze thickens in (`depth_grade.wgsl`).
 pub const DREAM_HAZE_STEPS: f32 = 6.0;
@@ -286,7 +286,7 @@ impl Look {
             // What stands beside you keeps this much of its light, turned
             // a little toward the room's shade, and comes into the light
             // over the first two cells: dark near, pale far.
-            tint: Vec4::new(0.95, 0.82, 1.18, 0.6),
+            tint: Vec4::new(0.95, 0.82, 1.18, 0.5),
             dream: Vec4::ZERO,
             surface: SURFACE,
             shade: NO_TINT,
@@ -301,12 +301,13 @@ impl Look {
             // doubling their light at the crest.
             reach: Vec4::new(0.4, 2.2, DREAM_HAZE_STEPS, 1.0),
             // The open sky's light on the rooms: the walls' tops take the
-            // most, their feet the least (they stand 2 units high).
-            fill: Vec4::new(0.0, DREAM_SKYLIGHT, 2.0, 0.0),
+            // most, their feet the least (they stand 2.4 units high, to
+            // their coping).
+            fill: Vec4::new(0.0, DREAM_SKYLIGHT, 2.4, 0.0),
         },
         // The sky's light: its horizon's glow, dim.
         ambient_color: Color::srgb(0.80, 0.66, 0.84),
-        ambient_brightness: 16.0,
+        ambient_brightness: 12.0,
         view_distance: crate::dream_sky::RADIUS + 4.0,
         eye_height: 1.5 * crate::ruins::SCALE,
         // The hand torch burns a little cooler and dimmer here: the rooms'

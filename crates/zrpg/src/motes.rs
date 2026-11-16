@@ -92,11 +92,12 @@ impl Air {
             wisps: false,
         };
         match (place, theme) {
-            // Slow violet sparkles hanging in the sanctum's dusk.
+            // A few slow, dim sparkles hanging in the dream's air: never
+            // enough to read as noise on the frame.
             (Place::Dream(_), _) => Air {
-                count: 30,
-                color: [1.1, 0.75, 1.6],
-                opacity: 0.75,
+                count: 10,
+                color: [0.95, 0.85, 1.05],
+                opacity: 0.5,
                 size: 0.016,
                 flow: Vec3::new(0.0, 0.02, 0.0),
                 wander: 0.05,

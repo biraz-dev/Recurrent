@@ -76,7 +76,7 @@ const RING_LIGHT: f32 = 1.5;
 const RING_LIGHT_OUT: f32 = 0.3;
 /// The lights: how far they reach (local pools, not room fill), and how
 /// they breathe.
-const GLOW_RANGE: f32 = 3.0;
+const GLOW_RANGE: f32 = 4.0;
 /// The halo around each light, in game units.
 const GLOW_HALO_RADIUS: f32 = 0.3;
 /// How strongly a dream room's shadows and lit parts take their concept's
@@ -90,7 +90,12 @@ const THRESHOLD_RATE: f32 = 2.5;
 
 #[derive(Resource)]
 pub struct DreamAssets {
+    /// The sanctum as drawn: its meshes, each with its shade map's
+    /// coordinates, and its role materials reading that map.
     sanctum: Vec<(Handle<Mesh>, Handle<GradedMaterial>)>,
+    /// Its four role materials as they are (for what stands in it apart
+    /// from the kit: the way on, the blind arch's wall).
+    sanctum_materials: Vec<Handle<GradedMaterial>>,
     /// Where the sanctum's crystal lights are (game units), their colour
     /// and lumens.
     sanctum_glows: Vec<(Vec3, Color, f32)>,
@@ -99,6 +104,9 @@ pub struct DreamAssets {
     library: Library,
     /// Four per pool theme, in role order.
     theme_materials: Vec<Handle<GradedMaterial>>,
+    /// Per patchwork floor (dream id less one), the same materials reading
+    /// that floor's shade map (`shade_map`).
+    floor_materials: Vec<Vec<Handle<GradedMaterial>>>,
     /// The wall the sanctum's blind arch stands against.
     sanctum_blind: Option<ways::WallFace>,
 }
@@ -167,7 +175,8 @@ fn role_material(
     images: &mut Assets<Image>,
     materials: &mut Assets<GradedMaterial>,
 ) -> Handle<GradedMaterial> {
-    let texture = images.add(textures::kit_image(png, repeat));
+    // Drawn mips: a few cells off, joints and courses still show.
+    let texture = images.add(textures::drawn_kit_image(png, repeat));
     materials.add(look.graded(StandardMaterial {
         base_color: Color::linear_rgb(gain, gain, gain),
         base_color_texture: Some(texture.clone()),
@@ -230,7 +239,7 @@ pub fn load(
         nearest.2 *= RING_LIGHT;
         nearest.0 -= crate::level::grid_dir(sanctum.stairs_dir) * RING_LIGHT_OUT;
     }
-    let theme_materials = (0..THEMES.len())
+    let theme_materials: Vec<Handle<GradedMaterial>> = (0..THEMES.len())
         .flat_map(|t| (0..4).map(move |role| (t, role)))
         .map(|(t, role)| {
             role_material(
@@ -245,22 +254,39 @@ pub fn load(
             )
         })
         .collect();
+    // Each dream's shade map, and its materials reading it.
+    let map = &sanctum.map;
+    let (sw, sh) = (map.width(), map.height());
+    let sanctum_open = |x: i32, z: i32| map.is_walkable(GridPos::new(x, z));
+    let sanctum_shade = images.add(shade_image(sw, sh, sanctum_open));
+    let sanctum_shaded = shaded(&sanctum_mats, &sanctum_shade, &mut materials);
+    let floor_materials = (1..=FLOORS.len() as DreamId)
+        .map(|id| {
+            let (w, h, cells) = cell_table(id);
+            let image = images.add(shade_image(w, h, |x, z| {
+                cells[(z * w + x) as usize] != 255
+            }));
+            shaded(&theme_materials, &image, &mut materials)
+        })
+        .collect();
     commands.insert_resource(DreamAssets {
         sanctum: merged
             .into_iter()
-            .map(MeshData::into_mesh)
-            .zip(sanctum_mats.iter().cloned())
-            .chain(
-                recess
-                    .into_iter()
-                    .map(|(slot, m)| (m.into_mesh(), sanctum_mats[slot].clone())),
-            )
-            .map(|(mesh, mat)| (meshes.add(mesh), mat))
+            .enumerate()
+            .chain(recess)
+            .map(|(slot, m)| {
+                (
+                    meshes.add(shade_mesh(m, sw, sh, sanctum_open)),
+                    sanctum_shaded[slot].clone(),
+                )
+            })
             .collect(),
+        sanctum_materials: sanctum_mats,
         sanctum_glows,
         ring: measure_ring(),
         library: Library::parse(MODULES),
         theme_materials,
+        floor_materials,
         sanctum_blind,
     });
 }
@@ -386,7 +412,7 @@ impl Built {
         stairs: GridPos,
     ) -> (Handle<GradedMaterial>, Handle<GradedMaterial>) {
         let role = |role: usize| match &self.cells {
-            None => assets.sanctum[role].1.clone(),
+            None => assets.sanctum_materials[role].clone(),
             Some(cells) => {
                 let theme = cells
                     .theme_at(crate::level::cell_center(stairs))
@@ -405,7 +431,7 @@ impl Built {
     ) -> Option<(ways::WallFace, Handle<GradedMaterial>)> {
         let face = self.blind?;
         let material = match &self.cells {
-            None => assets.sanctum.get(face.slot)?.1.clone(),
+            None => assets.sanctum_materials.get(face.slot)?.clone(),
             Some(_) => assets.theme_materials.get(face.slot)?.clone(),
         };
         Some((face, material))
@@ -420,6 +446,21 @@ pub fn theme_at(id: DreamId, cell: GridPos) -> usize {
     if id == SANCTUM {
         return 0;
     }
+    let (w, h, cells) = cell_table(id);
+    if cell.x < 0 || cell.y < 0 || cell.x >= w || cell.y >= h {
+        return 0;
+    }
+    match cells[(cell.y * w + cell.x) as usize] {
+        255 => 0,
+        t => t as usize,
+    }
+}
+
+/// Patchwork dream `id`'s table of which pool theme every cell is in (255
+/// for rock), with its width and height, read straight from its floor's
+/// bytes: past its instances (a module, a theme and a placement of 12
+/// floats each) and its lights (7 floats each).
+fn cell_table(id: DreamId) -> (i32, i32, &'static [u8]) {
     let bytes = FLOORS[id as usize - 1];
     let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
     let mut at = 4;
@@ -427,13 +468,142 @@ pub fn theme_at(id: DreamId, cell: GridPos) -> usize {
     at += 4 + u32_at(at) * 7 * 4;
     let (w, h) = (u32_at(at) as i32, u32_at(at + 4) as i32);
     at += 8;
-    if cell.x < 0 || cell.y < 0 || cell.x >= w || cell.y >= h {
-        return 0;
+    (w, h, &bytes[at..at + (w * h) as usize])
+}
+
+/// Texels of a shade map to a cell's side.
+const SHADE_TEXELS: i32 = 4;
+/// How much of the sky a floor sees right at the foot of a wall (which
+/// stands 5.2 m over it), and how far out from the wall (m) it sees all of
+/// it.
+const SHADE_FOOT: f32 = 0.3;
+const SHADE_REACH: f32 = 2.2;
+/// The most a floor reads: a hair under 1, which only a wall reads (its
+/// faces take the sky by their height instead: `depth_grade.wgsl`).
+const SHADE_OPEN: f32 = 0.98;
+
+/// How open to the sky each spot of a dream's floor is, a few texels to a
+/// cell (`SHADE_TEXELS`): little at the foot of a wall, in a corner least,
+/// all of it a couple of metres out, so the walls sit in their own shade on
+/// the floor and a corridor is a darker slot than the room it leaves. The
+/// grade reads it as the materials' occlusion (`depth_grade.wgsl`): it
+/// darkens the sky's light and the ambient light, not the lamps. `open`
+/// says which cells are open; the first texel, in the corner of rock that
+/// borders every dream, is left fully open for everything but floors to
+/// read (`shade_mesh`).
+pub(crate) fn shade_map(width: i32, height: i32, open: impl Fn(i32, i32) -> bool) -> Vec<f32> {
+    let k = SHADE_TEXELS;
+    let (tw, th) = (width * k, height * k);
+    let solid = |x: i32, z: i32| x < 0 || z < 0 || x >= width || z >= height || !open(x, z);
+    let mut out = Vec::with_capacity((tw * th) as usize);
+    for ty in 0..th {
+        for tx in 0..tw {
+            let p = Vec2::new((tx as f32 + 0.5) / k as f32, (ty as f32 + 0.5) / k as f32);
+            let (cx, cz) = (tx / k, ty / k);
+            if solid(cx, cz) {
+                out.push(SHADE_FOOT);
+                continue;
+            }
+            let mut near = f32::MAX;
+            for z in cz - 2..=cz + 2 {
+                for x in cx - 2..=cx + 2 {
+                    if solid(x, z) {
+                        let lo = Vec2::new(x as f32, z as f32);
+                        let d = (lo - p).max(p - lo - Vec2::ONE).max(Vec2::ZERO);
+                        near = near.min(d.length());
+                    }
+                }
+            }
+            // A cell is 2 m.
+            let m = near * 2.0;
+            let t = ((m - 0.1) / (SHADE_REACH - 0.1)).clamp(0.0, 1.0);
+            out.push(SHADE_FOOT + (SHADE_OPEN - SHADE_FOOT) * t * t * (3.0 - 2.0 * t));
+        }
     }
-    match bytes[at + (cell.y * w + cell.x) as usize] {
-        255 => 0,
-        t => t as usize,
-    }
+    assert!(solid(0, 0), "a dream is bordered by rock");
+    out[0] = 1.0;
+    out
+}
+
+/// [`shade_map`] as an image, filtered smoothly (the grade lays its light
+/// in steps).
+fn shade_image(width: i32, height: i32, open: impl Fn(i32, i32) -> bool) -> Image {
+    use bevy::image::{ImageSampler, ImageSamplerDescriptor};
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    let data = shade_map(width, height, open)
+        .into_iter()
+        .flat_map(|v| {
+            let b = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+            [b, b, b, 255]
+        })
+        .collect();
+    let mut image = Image::new(
+        Extent3d {
+            width: (width * SHADE_TEXELS) as u32,
+            height: (height * SHADE_TEXELS) as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8Unorm,
+        bevy::asset::RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor::linear());
+    image
+}
+
+/// Role materials reading a shade map (as their occlusion, by their
+/// meshes' second coordinates: `shade_mesh`).
+fn shaded(
+    base: &[Handle<GradedMaterial>],
+    map: &Handle<Image>,
+    materials: &mut Assets<GradedMaterial>,
+) -> Vec<Handle<GradedMaterial>> {
+    base.iter()
+        .map(|h| {
+            let mut m = materials.get(h).expect("loaded above").clone();
+            m.base.occlusion_texture = Some(map.clone());
+            m.base.occlusion_channel = bevy::mesh::UvChannel::Uv1;
+            materials.add(m)
+        })
+        .collect()
+}
+
+/// A dream's mesh, its second coordinates where it lies in the dream's
+/// shade map (`width` by `height` cells, `open` its cells): what faces up
+/// reads the floor under it, and so does what stands free, well out in an
+/// open cell; a wall, and whatever stands along one, the map's first texel,
+/// which reads 1.
+fn shade_mesh(m: MeshData, width: i32, height: i32, open: impl Fn(i32, i32) -> bool) -> Mesh {
+    let wall = Vec2::new(
+        0.5 / (width * SHADE_TEXELS) as f32,
+        0.5 / (height * SHADE_TEXELS) as f32,
+    );
+    let free = |p: &[f32; 3]| {
+        let (x, z) = (p[0].floor() as i32, p[2].floor() as i32);
+        let (fx, fz) = (p[0] - x as f32, p[2] - z as f32);
+        // Over a quarter of a cell (half a metre) from any side of it
+        // that is rock.
+        let clear = |dx: i32, dz: i32, f: f32| open(x + dx, z + dz) || f > 0.25;
+        open(x, z)
+            && clear(-1, 0, fx)
+            && clear(1, 0, 1.0 - fx)
+            && clear(0, -1, fz)
+            && clear(0, 1, 1.0 - fz)
+    };
+    let uv: Vec<[f32; 2]> = m
+        .positions
+        .iter()
+        .zip(&m.normals)
+        .map(|(p, n)| {
+            if n[1] > 0.6 || free(p) {
+                [p[0] / width as f32, p[2] / height as f32]
+            } else {
+                wall.into()
+            }
+        })
+        .collect();
+    m.into_mesh().with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, uv)
 }
 
 /// The paint of the structure (its way on's portal is built of it) of the
@@ -484,6 +654,7 @@ pub fn build(id: DreamId, assets: &DreamAssets, meshes: &mut Assets<Mesh>) -> Bu
     seen.dedup();
     let names: Vec<&str> = seen.iter().map(|&t| THEMES[t as usize].id).collect();
     info!("dream {id}: a patchwork of {}", names.join(", "));
+    let shaded = &assets.floor_materials[id as usize - 1];
     let parts = merged
         .into_iter()
         .enumerate()
@@ -491,8 +662,14 @@ pub fn build(id: DreamId, assets: &DreamAssets, meshes: &mut Assets<Mesh>) -> Bu
         .chain(recess)
         .map(|(slot, m)| {
             (
-                meshes.add(m.into_mesh()),
-                assets.theme_materials[slot].clone(),
+                meshes.add(shade_mesh(m, width, height, |x, z| {
+                    x >= 0
+                        && z >= 0
+                        && x < width
+                        && z < height
+                        && themes[(z * width + x) as usize] != 255
+                })),
+                shaded[slot].clone(),
             )
         })
         .collect();

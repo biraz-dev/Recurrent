@@ -53,9 +53,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         // What is set back in it takes the sky's own deep colour, what
         // burns brightest the wheel's light: one hue family with the sky.
+        // Its light is the room's one accent, against the sky's hue, and
+        // its core burns white.
         let v = sqrt(dot(c.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)));
-        let lit = mix(sky.zenith.rgb, sky.light.rgb, smoothstep(0.35, 1.0, v));
-        return vec4<f32>(mix(lit, sky.horizon.rgb, 0.15) * mix(1.0, sky.light.w, v), 1.0);
+        let lit = mix(sky.zenith.rgb, sky.light.rgb, smoothstep(0.35, 0.9, v));
+        let hot = mix(lit, vec3<f32>(1.0), smoothstep(0.93, 1.0, v));
+        return vec4<f32>(hot * mix(1.0, sky.light.w, v), 1.0);
     }
     let dir = normalize(in.world_position.xyz - view.world_position.xyz);
     let el = asin(clamp(dir.y, -1.0, 1.0));
@@ -68,21 +71,44 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     t = t * (1.0 - 0.85 * near);
     let e = t * sky.params.y;
     let f = fract(e);
-    // Flat bands; a third of each, where it meets the next, dithered.
-    let up = smoothstep(0.66, 1.0, f);
+    // Flat bands; a sliver of each, where it meets the next, dithered.
+    let up = smoothstep(0.82, 1.0, f);
     let level = floor(e) + step(bayer4(in.position.xy), up);
     var c = mix(sky.horizon.rgb, sky.zenith.rgb, clamp(level / sky.params.y, 0.0, 1.0));
+    // The wheel is the sky's light: round it the sky takes its accent in
+    // three flat rings, brighter inward, and long thin rays run out from
+    // it, a pixel wide, thinning out (by the dither) toward their ends.
+    let w = sky.wheel.xyz;
+    let theta = acos(clamp(dot(dir, w), -1.0, 1.0));
+    let ring = clamp(1.0 - theta / 0.62, 0.0, 1.0) * 3.0;
+    let ring_up = smoothstep(0.8, 1.0, fract(ring));
+    let rings = floor(ring) + step(bayer4(in.position.xy + vec2<f32>(2.0, 1.0)), ring_up);
+    c = mix(c, sky.light.rgb * sky.light.w, rings * 0.16);
+    let side = normalize(cross(w, vec3<f32>(0.0, 1.0, 0.0)));
+    let upward = cross(side, w);
+    let phi = atan2(dot(dir, upward), dot(dir, side));
+    let px = max(length(fwidth(dir)), 1e-5);
+    let rays = 18.0;
+    let k = floor(phi / 6.2831853 * rays + 0.5);
+    let ray_at = (k + (hash(vec2<f32>(k, 3.0)) - 0.5) * 0.3) * 6.2831853 / rays;
+    let off = abs(theta * sin(phi - ray_at));
+    let reach = 0.42 + 0.55 * hash(vec2<f32>(k, 9.0));
+    let along = clamp((theta - 0.3) / max(reach - 0.3, 1e-3), 0.0, 1.0);
+    if (off < 0.55 * px && theta > 0.3 && theta < reach && bayer4(in.position.xy) > along) {
+        c = mix(c, sky.light.rgb, 0.55 * (1.0 - along * 0.5));
+    }
     // Stars: a speck in some cells of the sky, about two pixels across,
     // fixed to the sky and thicker higher up; one in eight bright.
     let az = atan2(dir.x, dir.z);
     let at = vec2<f32>(az, el) / 0.0085;
     let cell = floor(at);
     let h = hash(cell);
-    let thick = sky.params.z * smoothstep(0.04, 0.45, t);
-    // A speck is the middle of its cell, about a pixel.
+    // Only in the deep sky, overhead, never in the glow.
+    let thick = sky.params.z * smoothstep(0.5, 0.95, t) * (1.0 - smoothstep(0.0, 0.25, rings));
+    // A speck is the middle of its cell, about a pixel; one in four bright.
     let mid = all(abs(fract(at) - vec2<f32>(0.5)) < vec2<f32>(0.27));
     if (h < thick && mid) {
-        let bright = select(0.55, 1.0, hash(cell + vec2<f32>(7.0, 3.0)) < 0.125);
+        let bright = select(0.45, 0.9, hash(cell + vec2<f32>(7.0, 3.0)) < 0.25);
         c = mix(c, sky.light.rgb, bright);
     }
     return vec4<f32>(c, 1.0);

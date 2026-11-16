@@ -286,12 +286,21 @@ fn fragment(
         out.color = vec4<f32>(out.color.rgb + pbr_input.material.base_color.rgb * baked, out.color.a);
 #endif
         // Under an open sky (`fill.y`), its light falls on the room: the
-        // floor takes it evenly, a wall more toward its top, its foot
-        // little, so the walls sit into the floor in their own shade.
+        // floor takes it as much as the walls round it leave open (the
+        // dream's shade map, `dreamscape::shade_map`, read as the
+        // material's occlusion), a wall more toward its top, its foot
+        // little, so the walls sit into the floor in their own shade; what
+        // stands free in the open (its sides read the map too, under 1)
+        // takes some on every side; the underside of a course almost none.
+        // A wall reads exactly 1 (no occlusion: the map's first texel).
         if (grade.fill.y > 0.0) {
             let up_facing = clamp(in.world_normal.y, 0.0, 1.0);
+            let down_facing = clamp(-in.world_normal.y, 0.0, 1.0);
             let high = clamp(in.world_position.y / max(grade.fill.z, 1e-3), 0.0, 1.0);
-            let sky_falls = mix(high * high, 0.4, up_facing);
+            let open = pbr_input.diffuse_occlusion.x;
+            let free = select(0.45 * smoothstep(0.5, 0.95, open), 0.0, open > 0.995);
+            let side = max(high * high, free);
+            let sky_falls = mix(side, 0.4 * open * open, up_facing) * (1.0 - 0.9 * down_facing);
             out.color = vec4<f32>(
                 out.color.rgb + pbr_input.material.base_color.rgb * fog.base_color.rgb * grade.fill.y * sky_falls,
                 out.color.a,
@@ -305,7 +314,8 @@ fn fragment(
             let up_facing = smoothstep(0.5, 0.9, in.world_normal.y);
             let along = dot(in.world_position.xz, vec2<f32>(0.6, 0.8));
             let crest = pow(0.5 + 0.5 * sin(along * 1.1 - globals.time * 0.7), 6.0);
-            out.color = vec4<f32>(out.color.rgb * (1.0 + grade.reach.w * crest * up_facing), out.color.a);
+            let open = pbr_input.diffuse_occlusion.x;
+            out.color = vec4<f32>(out.color.rgb * (1.0 + grade.reach.w * crest * up_facing * open), out.color.a);
         }
         // How lit this pixel is, against its own paint: albedo and baked
         // shading cancel out, so dark paint is never taken for shadow.

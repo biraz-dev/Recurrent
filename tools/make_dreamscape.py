@@ -88,6 +88,9 @@ LAYOUTS = {
         floor="floor_inset_2m",
         ceiling="ceiling_coffer_2m",
         open_sky=True,
+        # ...but the corridor you arrive in keeps its coffered ceiling: a
+        # dark built frame round the view of the hall and the sky beyond.
+        roofed=[(7, 11), (7, 12), (7, 13), (7, 14)],
         wall="masonry_inset_panel",
         door="masonry_doorway_pointed",
         portal="crystal_pointed_arch",
@@ -297,9 +300,13 @@ def build(theme):
 
     # --- Meshes, instances and lights for the renderer ------------------
     # The sanctum stands open to the dream's sky (`dream_sky.rs`): its
-    # ceilings are laid for the checks above but not drawn.
+    # ceilings are laid for the checks above but not drawn, but over the
+    # cells it keeps roofed.
     if spec.get("open_sky"):
-        instances = [i for i in instances if i["role"] != "ceiling"]
+        roofed = {(2 * x + 1, 2 * z + 1) for x, z in spec.get("roofed", [])}
+        instances = [
+            i for i in instances if i["role"] != "ceiling" or (i["pos"][0], i["pos"][2]) in roofed
+        ]
     module_ids = sorted({i["module"] for i in instances})
     out = bytearray(b"ZRL1")
     out += struct.pack("<I", len(module_ids))

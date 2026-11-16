@@ -46,7 +46,7 @@ const WHEEL_AT: f32 = 28.0;
 /// How high its middle stands over the horizon, and how wide it is seen
 /// (its square of texels), in degrees: about a texel to a pixel of the
 /// picture, which is 4 to the degree.
-const WHEEL_UP: f32 = 18.0;
+const WHEEL_UP: f32 = 21.0;
 const WHEEL_DEGREES: f32 = WHEEL_SIDE / 4.0;
 /// How far from the north it leans toward the way on, at most (degrees).
 const WHEEL_LEAN: f32 = 12.0;
@@ -56,7 +56,7 @@ const BANDS_TOP: f32 = 34.0;
 const BANDS: f32 = 6.0;
 /// How thick the stars are (the share of the sky's cells that hold one,
 /// high up).
-const STARS: f32 = 0.012;
+const STARS: f32 = 0.02;
 /// The wheel breathes: how deep, how slow (seconds a breath).
 const BREATH: f32 = 0.12;
 const BREATH_SECS: f32 = 7.5;

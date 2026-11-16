@@ -124,6 +124,20 @@ STRETCH_LIMIT = 4.0
 # the ceiling's slab, closed over and under (`backing_prims`): whatever gap
 # a module leaves shows more wall, never the clear colour behind the world.
 BACKING_GAP = 0.02
+# Under the open sky the backing is built up past the kit's walls into one
+# wall of the room's own surface (`backing_prims`): a cornice stands out
+# over the kit's walls, in front of every one of them (`WALL_FRONT_LIMIT`)
+# and just over the tallest, so whatever ragged top a module has stands
+# under it in its shade; over the cornice the wall rises, set back, to a
+# coping that meets the sky in one straight, lit line. (m: how far the
+# cornice stands into the room from the wall line, its underside and top;
+# the wall's top; how far the coping stands out from the wall, how tall.)
+CORNICE_OUT = 0.45
+CORNICE_LOW = 3.9
+CORNICE_HIGH = 4.25
+WALL_TOP = 4.8
+COPING_OUT = 0.12
+COPING_TALL = 0.22
 # Where the eye is in a dream (m; atmosphere.rs), and the rays `check_sealed`
 # sends out from it: this many around, at each of these pitches (degrees;
 # the view is 60 degrees tall).
@@ -158,21 +172,23 @@ POOL = [
 ]
 # Each theme's sky (`dream_sky.rs`), as it shows (sRGB): overhead, at the
 # horizon (the rooms' haze: distance glows), and the light of the wheel in
-# it. A wash of saturated colour falling to a pale glow, each room its own.
+# it. A wash of saturated colour falling to a pale glow, each room its own;
+# the wheel's light is the room's one accent, across the wheel of hues from
+# its sky (gold against teal, violet or blue; a cool aqua against red).
 # The rooms' surfaces are graded into it (`make_dream_surfaces.py`).
 SKIES = {
-    "mindglass-sanctum": ([0.20, 0.09, 0.34], [0.80, 0.66, 0.84], [1.0, 0.94, 1.0]),
-    "tatami-house": ([0.46, 0.17, 0.24], [0.94, 0.80, 0.68], [1.0, 0.95, 0.84]),
-    "sunflower-sanctuary": ([0.13, 0.20, 0.52], [0.96, 0.86, 0.58], [1.0, 0.96, 0.78]),
-    "lost-toy-world": ([0.62, 0.10, 0.22], [0.98, 0.72, 0.66], [1.0, 0.93, 0.86]),
-    "clockwork": ([0.07, 0.08, 0.24], [0.76, 0.64, 0.48], [1.0, 0.90, 0.70]),
-    "enchanted-forest": ([0.05, 0.22, 0.24], [0.74, 0.86, 0.70], [0.96, 1.0, 0.88]),
-    "embroidered-world": ([0.10, 0.11, 0.44], [0.80, 0.82, 0.94], [0.94, 0.96, 1.0]),
-    "aquatic-living-laboratory": ([0.04, 0.24, 0.30], [0.72, 0.92, 0.88], [1.0, 0.92, 0.70]),
-    "alabaster-temple": ([0.62, 0.40, 0.26], [0.97, 0.92, 0.84], [1.0, 0.97, 0.92]),
-    "golden-plains": ([0.66, 0.15, 0.10], [1.0, 0.80, 0.62], [1.0, 0.95, 0.86]),
-    "tavern-inn": ([0.30, 0.10, 0.24], [0.94, 0.70, 0.44], [1.0, 0.92, 0.76]),
-    "crypt-catacombs": ([0.10, 0.10, 0.16], [0.76, 0.74, 0.74], [0.96, 0.96, 1.0]),
+    "mindglass-sanctum": ([0.20, 0.09, 0.34], [0.80, 0.66, 0.84], [1.0, 0.76, 0.36]),
+    "tatami-house": ([0.46, 0.17, 0.24], [0.94, 0.80, 0.68], [0.60, 0.95, 0.82]),
+    "sunflower-sanctuary": ([0.13, 0.20, 0.52], [0.96, 0.86, 0.58], [1.0, 0.80, 0.30]),
+    "lost-toy-world": ([0.62, 0.10, 0.22], [0.98, 0.72, 0.66], [0.52, 0.92, 1.0]),
+    "clockwork": ([0.07, 0.08, 0.24], [0.76, 0.64, 0.48], [1.0, 0.68, 0.30]),
+    "enchanted-forest": ([0.05, 0.22, 0.24], [0.74, 0.86, 0.70], [1.0, 0.84, 0.46]),
+    "embroidered-world": ([0.10, 0.11, 0.44], [0.80, 0.82, 0.94], [1.0, 0.80, 0.40]),
+    "aquatic-living-laboratory": ([0.04, 0.24, 0.30], [0.72, 0.92, 0.88], [1.0, 0.74, 0.30]),
+    "alabaster-temple": ([0.62, 0.40, 0.26], [0.97, 0.92, 0.84], [0.52, 0.88, 0.96]),
+    "golden-plains": ([0.66, 0.15, 0.10], [1.0, 0.80, 0.62], [0.58, 0.88, 1.0]),
+    "tavern-inn": ([0.30, 0.10, 0.24], [0.94, 0.70, 0.44], [0.66, 0.88, 1.0]),
+    "crypt-catacombs": ([0.10, 0.10, 0.16], [0.76, 0.74, 0.74], [1.0, 0.84, 0.52]),
 }
 # The toy world's own arch is a small prop with no passable opening; its
 # showcase uses the timber gate, and so does this.
@@ -537,23 +553,75 @@ def wall_line(x, z, dx, dz):
     return (2 * x + 1 + dx, 0, 2 * z + 1 + dz)
 
 
-def backing_prims(depth, end_left, end_right, cap_left, cap_right, step_left, step_right):
+def course_quads(w0, w1, y0, y1, u0, u1, caps):
+    """A course standing out from a wall, in its wall's space (as
+    `backing_prims`): its face at `w0` (toward the room), back to `w1`,
+    from `y0` to `y1`, along from `u0` to `u1`; its face, its underside,
+    its top, and an end at each side `caps` says (left, right)."""
+    quads = [
+        ([(u1, y0, w0), (u0, y0, w0), (u0, y1, w0), (u1, y1, w0)], (0, 0, -1)),
+        ([(u0, y0, w0), (u1, y0, w0), (u1, y0, w1), (u0, y0, w1)], (0, -1, 0)),
+        ([(u1, y1, w0), (u0, y1, w0), (u0, y1, w1), (u1, y1, w1)], (0, 1, 0)),
+    ]
+    if caps[0]:
+        quads.append(([(u0, y0, w0), (u0, y0, w1), (u0, y1, w1), (u0, y1, w0)], (-1, 0, 0)))
+    if caps[1]:
+        quads.append(([(u1, y0, w1), (u1, y0, w0), (u1, y1, w0), (u1, y1, w1)], (1, 0, 0)))
+    return quads
+
+
+def course_end(end, depth, ns, out, back):
+    """How far a course standing `out` in front of the wall line and back
+    to `back` runs on past its piece's end (`end`, as `backing_prims`
+    takes it): flush along a straight wall; round a corner, the north or
+    south wall's course covers the corner and the east or west wall's
+    stops at it, so none overlap."""
+    if end == 0:
+        return 0.0
+    if end > 0:  # a room's inside corner: the wall beside turns toward it
+        return depth if ns else -out
+    return out if ns else -back  # the wall turns in, beside an opening
+
+
+def backing_prims(depth, end_left, end_right, cap_left, cap_right, step_left, step_right, ns=0.0):
     """A backing piece, in its wall's space (x along it, -1 to 1; y up; z
     away from the room, the wall line at 0): the backing at `depth`, from
-    the floor to the ceiling's slab, run on (or cut short) at each end
-    by `end_*`; the strips over and under, from the wall line back to it,
-    run on by `cap_*`; and at an end where the backing next to it stands
-    shallower (at depth `step_*`), the step between them. Every face turns
-    toward the room. The strip under takes the room's ground; the rest, its
-    wall."""
-    h = CEILING_SLAB
+    the floor up, run on (or cut short) at each end by `end_*`; the strip
+    under, from the wall line back to it, run on by `cap_*`; and at an end
+    where the backing next to it stands shallower (at depth `step_*`), the
+    step between them. Every face turns toward the room. The strip under
+    takes the room's ground; the rest, its wall.
+
+    Under a ceiling (`OPEN_SKY` off) the backing stops at the ceiling's
+    slab with a strip over to the wall line; open to the sky it rises to
+    `WALL_TOP`, with a cornice over the kit's walls and a coping on top
+    (`course_quads`), their corners as `course_end` says (`ns`: whether
+    the wall runs east to west, as a north or south wall does)."""
+    h = WALL_TOP if OPEN_SKY else CEILING_SLAB
     x0, x1 = -1 - end_left, 1 + end_right
     c0, c1 = -1 - cap_left, 1 + cap_right
     # Corners counter-clockwise as seen from the room, and the normal.
-    wall = [
-        ([(x1, 0, depth), (x0, 0, depth), (x0, h, depth), (x1, h, depth)], (0, 0, -1)),
-        ([(c0, h, 0), (c1, h, 0), (c1, h, depth), (c0, h, depth)], (0, -1, 0)),
-    ]
+    wall = [([(x1, 0, depth), (x0, 0, depth), (x0, h, depth), (x1, h, depth)], (0, 0, -1))]
+    if OPEN_SKY:
+        caps = (end_left != 0, end_right != 0)
+        k0 = -1 - course_end(end_left, depth, ns, CORNICE_OUT, depth)
+        k1 = 1 + course_end(end_right, depth, ns, CORNICE_OUT, depth)
+        wall += course_quads(-CORNICE_OUT, depth, CORNICE_LOW, CORNICE_HIGH, k0, k1, caps)
+        # The coping's ends: as the backing's, but the east or west wall's
+        # stops short of the north or south wall's coping.
+        q = COPING_OUT
+
+        def coping_end(end):
+            if end > 0:
+                return end if ns else end - q
+            if end < 0:
+                return end + q if ns else end
+            return 0.0
+
+        u0, u1 = -1 - coping_end(end_left), 1 + coping_end(end_right)
+        wall += course_quads(depth - q, depth, h - COPING_TALL, h, u0, u1, caps)
+    else:
+        wall.append(([(c0, h, 0), (c1, h, 0), (c1, h, depth), (c0, h, depth)], (0, -1, 0)))
     if step_left is not None:
         wall.append(([(-1, 0, depth), (-1, 0, step_left), (-1, h, step_left), (-1, h, depth)], (1, 0, 0)))
     if step_right is not None:
@@ -636,7 +704,7 @@ def backing_pieces(open_cells, cell_theme):
                     ends.append(depth)
                     caps.append(0.0 if dx else depth)
                     steps.append(None)
-            pieces.append(((x, z), (dx, dz), theme, (depth, *ends, *caps, *steps)))
+            pieces.append(((x, z), (dx, dz), theme, (depth, *ends, *caps, *steps, float(dz != 0))))
     return pieces
 
 
@@ -648,7 +716,7 @@ def check_backing(number, pieces, open_cells):
     eps = 1e-6
     count = {}
     segments, strips = [], []
-    for (x, z), (dx, dz), _, (depth, e0, e1, c0, c1, s0, s1) in pieces:
+    for (x, z), (dx, dz), _, (depth, e0, e1, c0, c1, s0, s1, _ns) in pieces:
         ox, _, oz = wall_line(x, z, dx, dz)
         rx, rz = WALL_RIGHT[(dx, dz)]
 
@@ -841,13 +909,12 @@ class Theme:
         self.wall_backed = wb["max"][1] < CEILING_UNDERSIDE
         self.wall_overhangs = wb["min"][0] < -1.0 - 1e-6 or wb["max"][0] > 1.0 + 1e-6
         assert catalog[self.portal]["collision"]["clear_openings"], (theme_id, self.portal)
-        detail = mean_colour(self.textures["detail"])
         lin = lambda c: [srgb_to_linear(x) for x in c]  # noqa: E731
         # (The haze and the drain are the sky's: `SKIES`.)
-        # Exhibit light: the detail colour, brightened and saturated.
-        d = lin(detail)
-        top = max(d) or 1.0
-        self.glow = [0.35 + 0.65 * (x / top) ** 1.5 for x in d]
+        # A room's one lamp burns its accent, the wheel's light in its sky
+        # (`SKIES`), so the lamp and the wheel are one light.
+        accent = lin(SKIES[theme_id][2])
+        self.glow = [x / (max(accent) or 1.0) for x in accent]
 
 
 def make_floor(rng, themes, number):
@@ -1110,8 +1177,9 @@ def build_floor(number, themes, lib, catalog, rng):
             off = apply(r_, [centre_x, 0, centre_z])
             pos = (2 * x + 1 - off[0] * s, -b["min"][1] * s, 2 * z + 1 - off[2] * s)
             place(module_id, pos, yaw, t, scale=s, role="prop")
-            if lit < 2 and b["size"][1] * s > 1.0:
-                glows.append(((2 * x + 1, min(2.6, b["size"][1] * s + 0.4), 2 * z + 1), t.glow, 4200.0))
+            # One lamp to a room: the dream is the pause between places.
+            if lit < 1 and b["size"][1] * s > 1.0:
+                glows.append(((2 * x + 1, min(2.6, b["size"][1] * s + 0.4), 2 * z + 1), t.glow, 7000.0))
                 lit += 1
 
     tris = sum(
