@@ -65,6 +65,9 @@ const FALLEN_MESH: usize = MESHES;
 const MOSSY_MESH: usize = 4;
 /// Share of walls and columns that are damp and mossy.
 const MOSSY_SHARE: f32 = 0.55;
+/// The first corridor's two walls, which its roof keeps in shade, are
+/// always damp: runs along Z (2) on the kit's x = 4 and x = 8 lines.
+const DAMP_LINES: [u64; 2] = [2 << 32 | 40, 2 << 32 | 80];
 
 /// Share of wall faces with a fern at their foot, and with vines down them.
 const FERN_SHARE: f32 = 0.6;
@@ -1092,8 +1095,10 @@ fn parse(bytes: &[u8]) -> Parsed {
             // parapets, the plinths and the columns would be green from end
             // to end (or over their tops) under the moss's metre.
             let mossy = placed.module == WALL_MODULE
-                && run(placed)
-                    .is_some_and(|key| (mix64(key ^ 0x6d05) % 1000) as f32 / 1000.0 < MOSSY_SHARE);
+                && run(placed).is_some_and(|key| {
+                    DAMP_LINES.contains(&key)
+                        || (mix64(key ^ 0x6d05) % 1000) as f32 / 1000.0 < MOSSY_SHARE
+                });
             match SLOT_MESH[slot] {
                 0 if mossy => MOSSY_MESH,
                 mesh => mesh,
@@ -1341,6 +1346,17 @@ mod tests {
         let meshes = parse(LEVEL).meshes;
         let mossy = positions(&meshes[MOSSY_MESH]);
         assert!(!mossy.is_empty(), "some wall is mossy");
+        // Both of the roofed corridor's walls are, the length of it.
+        for x in [2.0, 4.0] {
+            for z in [12.5, 14.5, 16.5] {
+                assert!(
+                    mossy
+                        .iter()
+                        .any(|p| (p.x - x).abs() < 0.11 && (p.z - z).abs() <= 0.51),
+                    "no moss at {x} {z}"
+                );
+            }
+        }
         for p in &mossy {
             let edge = |c: f32| (c - c.round()).abs() <= 0.1 + 1e-4;
             assert!(edge(p.x) || edge(p.z), "{p}: moss off a wall's line");

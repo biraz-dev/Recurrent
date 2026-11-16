@@ -136,10 +136,10 @@ def sand_low(h: int, w: int, seed: int, rows: int) -> np.ndarray:
 # (honeycomb); some worn to a pale hollow; some eroded, their corners
 # gone and cracked through. (kind, share, how `tombs.ashlar` draws it.)
 WEATHERING = (
-    ("sound", 0.46, dict(pits=0, chip=0.3, crack=0.12, strata=0.9)),
-    ("pitted", 0.2, dict(pits=12, chip=0.25, crack=0.1, strata=0.4)),
-    ("worn", 0.14, dict(worn=0.7, pits=2, chip=0.3, crack=0.1, strata=0.6)),
-    ("eroded", 0.2, dict(pits=4, chip=1.0, crack=0.45, strata=0.8)),
+    ("sound", 0.46, dict(pits=0, chip=0.15, crack=0.12, strata=0.9)),
+    ("pitted", 0.2, dict(pits=12, chip=0.15, crack=0.1, strata=0.4)),
+    ("worn", 0.14, dict(worn=0.7, pits=2, chip=0.15, crack=0.1, strata=0.6)),
+    ("eroded", 0.2, dict(pits=4, chip=0.7, crack=0.45, strata=0.8)),
 )
 # Every mark on the wall is drawn this many texels thick: a lit arris two
 # texels deep, pits and chips in pairs of texels, so a block still reads
