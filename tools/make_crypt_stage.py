@@ -37,8 +37,10 @@ crates/zrpg/assets/stages/crypt-catacombs/:
                                whose first course (the rows under V 0.5,
                                `MEMBER_BAND`) is what a member up to a
                                fifth of a metre wide shows
-    detail.png     128 x 128   a cell of the wall with a ledger stone set
-                               into its middle three courses (`LEDGER`):
+    detail.png     256 x 128   the wall's two cells, a ledger stone set
+                               into each one's middle three courses
+                               (`LEDGER`, in each cell), the wall's own
+                               stones and perpends kept round it:
                                a worn slab of the same stone, a raised
                                border whose inner edge is shaded, a plain
                                cross cut in its head and lines of an
@@ -831,118 +833,139 @@ def incise(s: Sheet, cut: np.ndarray, field: np.ndarray, deep: int) -> None:
 
 
 def ledger(wall_s: Sheet) -> np.ndarray:
-    """A cell of wall with a ledger stone set into it (`detail.png`): the
-    wall's own first metre, so its courses run on from the faces either
-    side, its middle three courses relaid about one slab of the same stone
-    that fills them, joint for joint (`LEDGER`). The slab, its arrises and
-    joints the wall's: a raised border round a field sunk a little into
-    it, the border's inner edge in shade along the top and left, where it
-    overhangs the light, and catching it along the bottom and right; a
-    plain cross cut in the field's head, and under it lines of an
-    inscription worn past reading, fainter where feet and hands have worn
-    the middle smooth. No emblem: age and wear say what it is. Every texel
-    one of the wall's tones."""
-    s = Sheet(PX, PX, 6607)
-    s.t[:] = wall_s.t[:, :PX]
-    s.joint[:] = wall_s.joint[:, :PX]
-    s.gv[:] = wall_s.gv[:, :PX]
-    s.gh[:] = wall_s.gh[:, :PX]
+    """The wall's painting, both its cells, with a ledger stone set into
+    each (`detail.png`): the wall's own two metres, so its courses and its
+    stones run on from the faces either side whichever cell of the painting
+    a face shows (a ledger face steps through it as the wall's faces do),
+    each cell's middle three courses cut about one slab of the same stone
+    that fills them, joint for joint (`LEDGER`). The courses keep the
+    wall's own stones and perpends: only where a stone crosses the slab's
+    edge is it cut there, its new end shaded as a stone's end is. The slab,
+    its arrises and joints the wall's: a raised border round a field sunk a
+    little into it, the border's inner edge in shade along the top and
+    left, where it overhangs the light, and catching it along the bottom
+    and right; a plain cross cut in the field's head, and under it lines of
+    an inscription worn past reading, fainter where feet and hands have
+    worn the middle smooth. No emblem: age and wear say what it is. Every
+    texel one of the wall's tones."""
+    W = 2 * PX
+    s = Sheet(W, PX, 6607)
+    s.t[:] = wall_s.t
+    s.joint[:] = wall_s.joint
+    s.gv[:] = wall_s.gv
+    s.gh[:] = wall_s.gh
     rng = s.rng
-    x0, y0, x1, y1 = LEDGER
+    lx0, y0, lx1, y1 = LEDGER
     assert y0 == COURSES[0] - 1 and y1 == sum(COURSES[:4]) - 1, "the slab fills the middle courses"
-    # The middle three courses relaid: a stone either side of the slab in
-    # each, the course ending in a joint at the cell's edges.
-    tones = [v for v, _ in WALL_VALUES]
-    shares = np.array([p for _, p in WALL_VALUES])
-    shares = shares / shares.sum()
-    y = y0 + 1
-    for h in COURSES[1:4]:
-        for a, b in ((0, x0), (x1, PX - 1)):
-            stone(s, a + 1, y, b - a, h, int(rng.choice(tones, p=shares)), foot=0.75, grit=WALL_GRIT)
-        for yy in range(y, y + h):
-            s.cut(0, yy, CROSS if yy == y + h - 1 else JOINT)
-        y += h
-    # The slab: one stone, flatter than the wall's, chipped and cracked.
-    base = LEDGER_TONE
-    stone(s, x0 + 1, y0 + 1, x1 - x0, y1 - y0, base, planes=0.55, crack=0.6, chip=0.8, pits=3)
-    # Its face (inside its arrises), and the field inside the border.
-    fx0, fy0, fx1, fy1 = x0 + 1, y0 + 1, x1 - 2, y1 - 2
-    b = LEDGER_BORDER
-    X0, Y0, X1, Y1 = fx0 + b, fy0 + b, fx1 - b, fy1 - b
-    face = s.t.copy()
-    # The field is sunk: a tone under the border, and its own wear.
-    for yy in range(Y0, Y1 + 1):
+    for cell in range(2):
+        x0, x1 = lx0 + cell * PX, lx1 + cell * PX
+        # The wall's stones that cross the slab's edges, cut there: the
+        # piece outside keeps its stone, its new end in a stone's shade (the
+        # one to the left) or catching the light (the one to the right). A
+        # perpend that falls a few texels outside the slab would leave a
+        # sliver of stone beside it, which no mason lays: the stone beyond
+        # that perpend runs on up to the slab instead.
+        for yy in range(y0 + 1, y1):
+            if s.joint[yy, x0 - 8 : x1 + 8].all():
+                continue  # a bed joint, which runs on past the slab
+            for edge, way in ((x0, -1), (x1, 1)):
+                for k in range(1, 5):
+                    if s.is_joint(edge + way * k, yy):
+                        beyond = edge + way * (k + 1)
+                        for j in range(1, k + 1):
+                            xx = (edge + way * j) % s.w
+                            s.t[yy, xx] = s.get(beyond, yy)
+                            s.gv[yy, xx] = s.gv[yy, beyond % s.w]
+                            s.gh[yy, xx] = s.gh[yy, beyond % s.w]
+                            s.joint[yy, xx] = False
+                        break
+            if not s.is_joint(x0 - 1, yy) and not s.is_joint(x0 - 2, yy):
+                s.put(x0 - 1, yy, s.get(x0 - 1, yy) - 1)
+            if not s.is_joint(x1 + 1, yy) and not s.is_joint(x1 + 2, yy):
+                s.put(x1 + 1, yy, s.get(x1 + 1, yy) + 1)
+            s.cut(x0, yy)
+        # The slab: one stone, flatter than the wall's, chipped and cracked.
+        base = LEDGER_TONE
+        stone(s, x0 + 1, y0 + 1, x1 - x0, y1 - y0, base, planes=0.55, crack=0.6, chip=0.8, pits=3)
+        # Its face (inside its arrises), and the field inside the border.
+        fx0, fy0, fx1, fy1 = x0 + 1, y0 + 1, x1 - 2, y1 - 2
+        b = LEDGER_BORDER
+        X0, Y0, X1, Y1 = fx0 + b, fy0 + b, fx1 - b, fy1 - b
+        face = s.t.copy()
+        # The field is sunk: a tone under the border, and its own wear.
+        for yy in range(Y0, Y1 + 1):
+            for xx in range(X0, X1 + 1):
+                s.put(xx, yy, face[yy, xx] - 1)
+        field = s.t.copy()
+        # The border's inner edge: shaded where it overhangs the light (its
+        # top and left), its shadow falling on the field below them in
+        # runs; lit along its bottom and right, where it faces the light.
+        shadow = smooth(rng, X1 - X0 + 1, Y1 - Y0 + 1, 6) > -0.2
         for xx in range(X0, X1 + 1):
-            s.put(xx, yy, face[yy, xx] - 1)
-    field = s.t.copy()
-    # The border's inner edge: shaded where it overhangs the light (its
-    # top and left), its shadow falling on the field below them in runs;
-    # lit along its bottom and right, where it faces the light.
-    shadow = smooth(rng, X1 - X0 + 1, Y1 - Y0 + 1, 6) > -0.2
-    for xx in range(X0, X1 + 1):
-        s.put(xx, Y0, base - 3)
-        if shadow[1, xx - X0]:
-            s.put(xx, Y0 + 1, min(field[Y0 + 1, xx], base - 2))
-        s.put(xx, Y1, base + 1)
-    for yy in range(Y0, Y1 + 1):
-        s.put(X0, yy, base - 3)
-        if shadow[yy - Y0, 1]:
-            s.put(X0 + 1, yy, min(field[yy, X0 + 1], base - 2))
-        if yy > Y0:
-            s.put(X1, yy, base)
-    s.put(X1, Y1, base)
-    # The border's inner edge is a cut line: crisp, no grain on it.
-    edge = np.zeros((PX, PX), dtype=bool)
-    edge[Y0 : Y0 + 2, X0 : X1 + 1] = True
-    edge[Y0 : Y1 + 1, X0 : X0 + 2] = True
-    edge[Y1, X0 : X1 + 1] = True
-    edge[Y0 : Y1 + 1, X1] = True
-    s.plain(edge)
-    field = s.t.copy()
-    cut = np.zeros((PX, PX), dtype=bool)
-    # A plain cross in the head of the field.
-    cx = (X0 + X1) // 2
-    top = Y0 + 6
-    cut[top : top + 22, cx - 1 : cx + 1] = True
-    cut[top + 6 : top + 8, cx - 7 : cx + 7] = True
-    incise(s, cut, field, 3)
-    # Lines of an inscription under it: words of short strokes, worn away
-    # toward the field's middle, some strokes only a shallow scratch left.
-    cut[:] = False
-    faint = np.zeros((PX, PX), dtype=bool)
-    mid_x, mid_y = (X0 + X1) / 2, (Y0 + Y1) / 2
-    lines = (0.62, 0.86, 0.74, 0.8, 0.5)
-    first = top + 26
-    for i, share in enumerate(lines):
-        ly = first + 6 * i
-        if ly + 2 > Y1 - 3:
-            break
-        width = int((X1 - X0 - 6) * share)
-        x = cx - width // 2
-        end = x + width
-        letters = 0
-        while x < end:
-            wide = int(rng.choice([1, 2, 2, 2, 3]))
-            tall = 3 if rng.random() < 0.2 else 2
-            # Worn: the nearer the middle of the field, the likelier a
-            # stroke is gone, or only a scratch.
-            near = 1.0 - min(1.0, math.hypot((x - mid_x) / (X1 - X0), (ly - mid_y) / (Y1 - Y0)) * 2.2)
-            r = rng.random()
-            if r > 0.3 + 0.45 * near:
-                rows = slice(ly - (tall - 2), ly + 2)
-                if r < 0.42 + 0.45 * near:
-                    faint[rows, x : x + wide] = True
-                else:
-                    cut[rows, x : x + wide] = True
-            x += wide + 1
-            letters += 1
-            if letters >= int(rng.integers(3, 7)):
-                x += 2
-                letters = 0
-    incise(s, cut, field, 2)
-    for yy, xx in zip(*np.nonzero(faint)):
-        s.put(xx, yy, field[yy, xx] - 1)
-    s.plain(faint)
+            s.put(xx, Y0, base - 3)
+            if shadow[1, xx - X0]:
+                s.put(xx, Y0 + 1, min(field[Y0 + 1, xx], base - 2))
+            s.put(xx, Y1, base + 1)
+        for yy in range(Y0, Y1 + 1):
+            s.put(X0, yy, base - 3)
+            if shadow[yy - Y0, 1]:
+                s.put(X0 + 1, yy, min(field[yy, X0 + 1], base - 2))
+            if yy > Y0:
+                s.put(X1, yy, base)
+        s.put(X1, Y1, base)
+        # The border's inner edge is a cut line: crisp, no grain on it.
+        edge = np.zeros((PX, W), dtype=bool)
+        edge[Y0 : Y0 + 2, X0 : X1 + 1] = True
+        edge[Y0 : Y1 + 1, X0 : X0 + 2] = True
+        edge[Y1, X0 : X1 + 1] = True
+        edge[Y0 : Y1 + 1, X1] = True
+        s.plain(edge)
+        field = s.t.copy()
+        cut = np.zeros((PX, W), dtype=bool)
+        # A plain cross in the head of the field.
+        cx = (X0 + X1) // 2
+        top = Y0 + 6
+        cut[top : top + 22, cx - 1 : cx + 1] = True
+        cut[top + 6 : top + 8, cx - 7 : cx + 7] = True
+        incise(s, cut, field, 3)
+        # Lines of an inscription under it: words of short strokes, worn
+        # away toward the field's middle, some strokes only a shallow
+        # scratch left.
+        cut[:] = False
+        faint = np.zeros((PX, W), dtype=bool)
+        mid_x, mid_y = (X0 + X1) / 2, (Y0 + Y1) / 2
+        lines = (0.62, 0.86, 0.74, 0.8, 0.5)
+        first = top + 26
+        for i, share in enumerate(lines):
+            ly = first + 6 * i
+            if ly + 2 > Y1 - 3:
+                break
+            width = int((X1 - X0 - 6) * share)
+            x = cx - width // 2
+            end = x + width
+            letters = 0
+            while x < end:
+                wide = int(rng.choice([1, 2, 2, 2, 3]))
+                tall = 3 if rng.random() < 0.2 else 2
+                # Worn: the nearer the middle of the field, the likelier a
+                # stroke is gone, or only a scratch.
+                near = 1.0 - min(1.0, math.hypot((x - mid_x) / (X1 - X0), (ly - mid_y) / (Y1 - Y0)) * 2.2)
+                r = rng.random()
+                if r > 0.3 + 0.45 * near:
+                    rows = slice(ly - (tall - 2), ly + 2)
+                    if r < 0.42 + 0.45 * near:
+                        faint[rows, x : x + wide] = True
+                    else:
+                        cut[rows, x : x + wide] = True
+                x += wide + 1
+                letters += 1
+                if letters >= int(rng.integers(3, 7)):
+                    x += 2
+                    letters = 0
+        incise(s, cut, field, 2)
+        for yy, xx in zip(*np.nonzero(faint)):
+            s.put(xx, yy, field[yy, xx] - 1)
+        s.plain(faint)
     # Every texel one of the wall's own colours (`level.rs` checks it): where
     # the slab's grain makes one the wall has nowhere, that texel drops its
     # grain's value, and then if need be its hue.
