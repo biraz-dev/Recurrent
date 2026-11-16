@@ -15,7 +15,8 @@
 //! courses run on from module to module and round every corner, with no
 //! groove where one module meets the next, and the same stones never stand
 //! side by side. The carved lintels, capitals and the statue take the same
-//! stone. The kit's rubble and water are laid into the ruin's colours.
+//! stone. The kit's rubble is laid into the ruin's colours; the pools are
+//! drawn for it, painted in world space as the paving is.
 //!
 //! Dressing: some runs of wall are mossy along their length (moss in the
 //! joints and over the lowest courses, `tools/make_ruins_moss.py`); ferns
@@ -44,64 +45,22 @@ pub use crate::kit_level::SCALE;
 const LEVEL: &[u8] = include_bytes!("../assets/ruins/level.bin");
 const SANDSTONE: &[u8] = include_bytes!("../assets/ruins/sandstone.png");
 const FLOOR: &[u8] = include_bytes!("../assets/ruins/floor.png");
-const RUBBLE: &[u8] = include_bytes!("../assets/ruins/rubble.png");
 const WATER: &[u8] = include_bytes!("../assets/ruins/water.png");
 const MOSSY: &[u8] = include_bytes!("../assets/ruins/mossy.png");
 const FERN: &[u8] = include_bytes!("../assets/ruins/fern.png");
 const VINES: &[u8] = include_bytes!("../assets/ruins/vines.png");
+const GRASS: &[u8] = include_bytes!("../assets/ruins/grass.png");
 const SKY: &[u8] = include_bytes!("../assets/ruins/sky.png");
-
-/// The ruin's sandstone, dark to light, as `tools/make_ruins_stone.py`
-/// draws it (`SANDSTONE` there), from its joints to its sun-bleached
-/// cream, in the middle of which the kit's fallen blocks are laid.
-const STONE_RAMP: [[u8; 3]; 7] = [
-    [56, 41, 49],
-    [78, 59, 61],
-    [102, 79, 73],
-    [126, 100, 86],
-    [150, 122, 100],
-    [171, 143, 114],
-    [190, 163, 129],
-];
-/// The pools, dark to light: a deep green-teal low in saturation, so the
-/// water sits in the stone's light instead of shining out of it like a
-/// sticker; its ripples' crests a pale grey-green.
-const WATER_RAMP: [[u8; 3]; 6] = [
-    [22, 40, 44],
-    [32, 58, 60],
-    [46, 78, 76],
-    [66, 100, 92],
-    [98, 128, 114],
-    [146, 166, 148],
-];
-
-/// How a material's picture is made: drawn for the ruin (its stone, its
-/// paving), or a kit picture laid into one of the ruin's ramps, its luma
-/// from `lo` to `hi` spread over the ramp ([`in_ramp`]).
-#[derive(Clone, Copy)]
-enum Paint {
-    Drawn,
-    Into(&'static [[u8; 3]], f32, f32),
-}
-
-/// A painted colour (sRGB, 0 to 1) laid into `ramp` by its luma, from
-/// `lo` (the ramp's first tone) to `hi` (its last), stepping from tone to
-/// tone as a palette does: in linear light, as `kit_image_mapped` wants.
-fn in_ramp(c: Vec3, ramp: &[[u8; 3]], lo: f32, hi: f32) -> Vec3 {
-    let luma = c.dot(Vec3::new(0.299, 0.587, 0.114));
-    let t = ((luma - lo) / (hi - lo)).clamp(0.0, 1.0);
-    let i = ((t * ramp.len() as f32) as usize).min(ramp.len() - 1);
-    let [r, g, b] = ramp[i];
-    let lin = Color::srgb_u8(r, g, b).to_linear();
-    Vec3::new(lin.red, lin.green, lin.blue)
-}
 
 /// Material slots in `level.bin`, as written by `tools/make_ruins.py`.
 const SLOTS: usize = 5;
 /// Which merged mesh each slot joins. M_Carved (2) shares the sandstone.
 const SLOT_MESH: [usize; SLOTS] = [0, 1, 0, 2, 3];
 const MESHES: usize = 5;
+const SANDSTONE_MESH: usize = 0;
 const WATER_MESH: usize = 3;
+/// What falls into this mesh is dropped: the fallen roof.
+const FALLEN_MESH: usize = MESHES;
 /// Masonry of a mossy instance joins this mesh instead of the sandstone.
 const MOSSY_MESH: usize = 4;
 /// Share of walls and columns that are damp and mossy.
@@ -113,18 +72,35 @@ const VINES_SHARE: f32 = 0.55;
 /// Fern cluster size (it is wider than tall), and how much larger it may
 /// grow.
 const FERN_SIZE: Vec2 = Vec2::new(0.5, 0.36);
-const FERN_GROWTH: f32 = 1.2;
+const FERN_GROWTH: f32 = 1.4;
 /// A fern is two cards crossed in front of its wall, each turned this far
 /// (radians) from it, rooted as near the wall as keeps both wings of the
 /// largest whole, in front of its face; and nudged along the wall by up to
 /// half this, clear of a wall at either side.
 const FERN_TURN: f32 = 0.5;
-const FERN_SLIDE: f32 = 0.2;
+const FERN_SLIDE: f32 = 0.55;
 /// A fern or vine that will not fit even in the middle of its wall (a
 /// pilaster's capital beside a vine's top, a block at a fern's foot) is
 /// tried this much narrower there before it is left out: a vine shows the
 /// middle of its picture, a fern is smaller.
 const NARROWER: f32 = 0.7;
+/// The rows of cells the first corridor's roof covers, and the height of
+/// its top; where it has fallen in, this many vines hang over the edge of
+/// the slab beyond the gap.
+const ROOF_ROWS: std::ops::RangeInclusive<i32> = 12..=17;
+const ROOF_TOP: f32 = 4.2 * SCALE;
+const ROOF_VINES: usize = 2;
+/// Tufts of grass and weeds (`tools/make_ruins_grass.py`): four in a
+/// strip, each square. Up to this many stand along the foot of each wall
+/// you walk beside, this tall (and up to `GRASS_GROWTH` taller), as near
+/// the wall as their spread lets them; and in this share of the dry cells,
+/// one grows from a joint of the paving near a corner of the cell, clear
+/// of where you stand.
+const GRASS_TUFTS: usize = 4;
+const GRASS_AT_WALL: usize = 3;
+const GRASS_SIZE: f32 = 0.16;
+const GRASS_GROWTH: f32 = 0.9;
+const GRASS_IN_PAVING: f32 = 0.35;
 /// Vine card size; it hangs from the top of the stone behind it, a 4 m
 /// wall or a lower one.
 const VINES_SIZE: Vec2 = Vec2::new(0.62, 0.95);
@@ -136,6 +112,25 @@ const VINE_FOOT: f32 = 0.2;
 /// module spans 0.2 m either side); cards sit just off their face.
 const WALL_FACE: f32 = 0.5 - 0.4 * SCALE / 2.0 - 0.012;
 const WALL_TOP: f32 = 4.0 * SCALE;
+
+/// Shade where the stone meets the ground: along the foot of every wall,
+/// this far out across the paving, the ground darkens in a few bands
+/// meeting in the ordered dither (black laid over it at these strengths,
+/// from the wall out), so a wall stands in the ground instead of on it.
+const FOOT_SHADE_WIDTH: f32 = 0.24;
+const FOOT_SHADE: [f32; 5] = [0.62, 0.46, 0.3, 0.14, 0.0];
+/// The strip's picture repeats this far along the wall, so the dither runs
+/// on from cell to cell; its texels are about a canvas pixel at arm's
+/// length.
+const FOOT_SHADE_REPEAT: f32 = 0.25;
+const FOOT_SHADE_PX: (u32, u32) = (32, 32);
+/// Under each fern, a pool of the same shade, its fronds' width across and
+/// this deep, out from the wall.
+const FERN_POOL_DEPTH: f32 = 0.34;
+const FERN_POOL_PX: u32 = 32;
+/// Shade lies this far over the ground, and is drawn before the other
+/// blended things (the mist lies over it).
+const SHADE_LIFT: f32 = 0.009;
 
 /// The water's slow drift, in texture repeats per second.
 const WATER_DRIFT: Vec2 = Vec2::new(0.018, 0.011);
@@ -187,6 +182,8 @@ pub struct RuinsAssets {
     meshes: Vec<(Handle<Mesh>, Handle<GradedMaterial>)>,
     fill: (Handle<Mesh>, Handle<GradedMaterial>),
     foliage: Vec<(Handle<Mesh>, Handle<GradedMaterial>)>,
+    /// The shade at the foot of the walls and under the ferns.
+    shade: Vec<(Handle<Mesh>, Handle<StandardMaterial>)>,
     sky: (Handle<Mesh>, Handle<StandardMaterial>),
     water: Handle<GradedMaterial>,
     /// The sandstone and the paving, for the way on's gate and its slab.
@@ -224,16 +221,10 @@ pub fn load(
     mut plain: ResMut<Assets<StandardMaterial>>,
 ) {
     let look = Look::RUINS;
-    let mut material = |png: &[u8], roughness: f32, paint: Paint| {
+    let mut material = |png: &[u8], roughness: f32| {
         // Tiles repeat. The stone drawn texel by texel keeps its joints in
-        // its mips, so a wall a few cells off still shows its courses; the
-        // kit's rubble and water are laid into the ruin's own colours.
-        let image = match paint {
-            Paint::Drawn => textures::drawn_kit_image(png, true),
-            Paint::Into(ramp, lo, hi) => {
-                textures::kit_image_mapped(png, true, |c| in_ramp(c, ramp, lo, hi))
-            }
-        };
+        // its mips, so a wall a few cells off still shows its courses.
+        let image = textures::drawn_kit_image(png, true);
         materials.add(look.graded(StandardMaterial {
             base_color_texture: Some(images.add(image)),
             perceptual_roughness: roughness,
@@ -243,12 +234,13 @@ pub fn load(
         }))
     };
     let mats = [
-        material(SANDSTONE, 0.92, Paint::Drawn),
-        material(FLOOR, 0.9, Paint::Drawn),
-        material(RUBBLE, 0.95, Paint::Into(&STONE_RAMP, 0.42, 0.7)),
-        // Opaque, as the kit suggests; a little sheen catches the sun.
-        material(WATER, 0.35, Paint::Into(&WATER_RAMP, 0.24, 0.58)),
-        material(MOSSY, 0.95, Paint::Drawn),
+        material(SANDSTONE, 0.92),
+        material(FLOOR, 0.9),
+        material(SANDSTONE, 0.95),
+        // The rubble is fallen blocks of the walls' own stone. The water is
+        // opaque, as the kit suggests; a little sheen catches the sun.
+        material(WATER, 0.35),
+        material(MOSSY, 0.95),
     ];
     let water = mats[WATER_MESH].clone();
     let (sandstone, paving) = (mats[0].clone(), mats[1].clone());
@@ -263,12 +255,38 @@ pub fn load(
             ..default()
         }))
     };
-    let (fern_mat, vines_mat) = (cutout(FERN), cutout(VINES));
+    let (fern_mat, vines_mat, grass_mat) = (cutout(FERN), cutout(VINES), cutout(GRASS));
     let Parsed {
         meshes: merged,
         wall_faces,
     } = parse(LEVEL);
-    let (ferns, vines) = foliage(&wall_faces, &stone(&merged), &tops(&merged));
+    let Dressing {
+        ferns,
+        vines,
+        grass,
+        roof_vines,
+        roots,
+    } = foliage(&wall_faces, &stone(&merged), &tops(&merged));
+    let mut shade_material = |image: Image| {
+        plain.add(StandardMaterial {
+            base_color: Color::BLACK,
+            base_color_texture: Some(images.add(image)),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            depth_bias: crate::contact::POOLS_FIRST,
+            ..default()
+        })
+    };
+    let shade = vec![
+        (
+            meshes.add(foot_shade(&wall_faces)),
+            shade_material(foot_shade_image()),
+        ),
+        (
+            meshes.add(fern_pools(&roots)),
+            shade_material(fern_pool_image()),
+        ),
+    ];
     let mut sky_image = textures::embedded(SKY);
     sky_image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
@@ -294,8 +312,11 @@ pub fn load(
         fill: (meshes.add(fill), mats[1].clone()),
         foliage: vec![
             (meshes.add(ferns), fern_mat),
-            (meshes.add(vines), vines_mat),
+            (meshes.add(vines), vines_mat.clone()),
+            (meshes.add(grass), grass_mat),
+            (meshes.add(roof_vines), vines_mat.clone()),
         ],
+        shade,
         sky: (meshes.add(sky_dome()), sky),
         water,
         sandstone,
@@ -322,6 +343,13 @@ pub fn spawn(parent: &mut ChildSpawnerCommands, assets: &RuinsAssets) {
         MeshMaterial3d(material.clone()),
         NotShadowCaster,
     ));
+    for (mesh, material) in &assets.shade {
+        parent.spawn((
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(material.clone()),
+            NotShadowCaster,
+        ));
+    }
     // Foliage casts its leafy shadows (alpha-masked, not solid cards).
     for (mesh, material) in &assets.foliage {
         parent.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
@@ -449,9 +477,31 @@ fn sky_dome() -> Mesh {
 /// A vine hangs from the top of the stone behind it, found among the
 /// `tops` ([`stone_top`]): walls are not all 4 m, and one hung from a
 /// fixed height stood up into the sky over a lower one.
-fn foliage(faces: &[(GridPos, Facing)], stone: &[[Vec3; 3]], tops: &[[Vec3; 3]]) -> (Mesh, Mesh) {
+fn foliage(faces: &[(GridPos, Facing)], stone: &[[Vec3; 3]], tops: &[[Vec3; 3]]) -> Dressing {
     let mut ferns = Cards::default();
     let mut vines = Cards::default();
+    let mut grass = Cards::default();
+    let mut roof_vines = Cards::default();
+    let mut roots = Vec::new();
+    // A tuft of grass rooted at `at` (on the ground), `size` tall, of the
+    // strip's `kind`, its two cards crossed about `along`: kept only if
+    // both stand clear of the stone near `cell`.
+    let mut tuft = |near: &[[Vec3; 3]], cell, at: Vec3, along: Vec3, size: f32, kind: f32| {
+        let kind = (kind * GRASS_TUFTS as f32) as usize % GRASS_TUFTS;
+        let (u0, u1) = (
+            kind as f32 / GRASS_TUFTS as f32,
+            (kind + 1) as f32 / GRASS_TUFTS as f32,
+        );
+        let toward = Vec3::Y.cross(along);
+        let cards = [-1.0, 1.0].map(|k| {
+            let across = along * FERN_TURN.cos() + toward * k * FERN_TURN.sin();
+            corners(at, across, Vec2::splat(size), false)
+        });
+        if cards.iter().all(|c| clear_of(near, cell, c)) {
+            grass.card_of(&cards[0], u0, u1);
+            grass.card_of(&cards[1], u1, u0);
+        }
+    };
     for &(cell, dir) in faces {
         let roll = |salt: u64| face_roll(cell, dir, salt);
         let toward = grid_dir(dir);
@@ -487,11 +537,36 @@ fn foliage(faces: &[(GridPos, Facing)], stone: &[[Vec3; 3]], tops: &[[Vec3; 3]])
                 .into_iter()
                 .find(|cards| cards.iter().all(|c| clear_of(&near, cell, c)))
             {
-                cards.iter().for_each(|c| ferns.card(c, 1.0));
+                // Every other fern turned over, so no two read alike.
+                let (u0, u1) = if roll(7) < 0.5 {
+                    (0.0, 1.0)
+                } else {
+                    (1.0, 0.0)
+                };
+                cards.iter().for_each(|c| ferns.card_of(c, u0, u1));
+                let [a, b] = cards.map(|c| c[0].distance(c[1]));
+                let root = (cards[0][0] + cards[0][1] + cards[1][0] + cards[1][1]) / 4.0;
+                roots.push(Root {
+                    at: root,
+                    along,
+                    toward,
+                    width: a.max(b),
+                });
+            }
+        }
+        // Grass and weeds along the wall's foot.
+        if matches!(ground(cell), Ground::Dry | Ground::Bridge) {
+            for j in 0..GRASS_AT_WALL as u64 {
+                if roll(10 + j) < 0.55 {
+                    let size = GRASS_SIZE * (1.0 + GRASS_GROWTH * roll(20 + j));
+                    let slide = (roll(30 + j) - 0.5) * 0.9;
+                    let at = floor + toward * (WALL_FACE - size * 0.32 - 0.01) + along * slide;
+                    tuft(&near, cell, at, along, size, roll(40 + j));
+                }
             }
         }
         if roll(4) < VINES_SHARE {
-            let length = 0.75 + 0.5 * roll(6);
+            let length = 0.45 + 1.05 * roll(6);
             let vine = |(slide, width): (f32, f32)| {
                 let size = VINES_SIZE * Vec2::new(width, length);
                 let at = cell_center(cell) + toward * WALL_FACE + along * slide;
@@ -506,7 +581,7 @@ fn foliage(faces: &[(GridPos, Facing)], stone: &[[Vec3; 3]], tops: &[[Vec3; 3]])
                 let card = corners(at + Vec3::Y * top, along, size, true);
                 (top - size.y > surface(cell) + VINE_FOOT).then_some((card, width))
             };
-            let tries = [((roll(5) - 0.5) * 0.45, 1.0), (0.0, 1.0), (0.0, NARROWER)];
+            let tries = [((roll(5) - 0.5) * 0.7, 1.0), (0.0, 1.0), (0.0, NARROWER)];
             if let Some((card, width)) = tries
                 .into_iter()
                 .filter_map(vine)
@@ -516,7 +591,218 @@ fn foliage(faces: &[(GridPos, Facing)], stone: &[[Vec3; 3]], tops: &[[Vec3; 3]])
             }
         }
     }
-    (ferns.into_mesh(), vines.into_mesh())
+    // Vines spill over the broken edge of the roof into the sunlit gap:
+    // from the face of the slab still standing on the gap's far side, a
+    // few strands of differing length across the corridor.
+    for &(x, z) in &FALLEN_ROOF {
+        let (cell, beyond) = (GridPos::new(x, z), GridPos::new(x, z - 1));
+        let roofed = !FALLEN_ROOF.contains(&(beyond.x, beyond.y));
+        if !roofed || !(ROOF_ROWS.contains(&beyond.y)) {
+            continue;
+        }
+        for k in 0..ROOF_VINES {
+            let roll = |salt: u64| face_roll(cell, Facing::North, 200 + salt + 8 * k as u64);
+            let length = 0.35 + 0.75 * roll(0);
+            let slide = (k as f32 + 0.25 + 0.5 * roll(1)) / ROOF_VINES as f32 - 0.5;
+            let top = cell_center(cell).with_y(ROOF_TOP)
+                + Vec3::NEG_Z * (0.5 - 0.012)
+                + Vec3::X * slide * 0.9;
+            let width = 0.6 + 0.4 * roll(2);
+            let card = corners(top, Vec3::X, VINES_SIZE * Vec2::new(width, length), true);
+            roof_vines.card(&card, width);
+        }
+    }
+    // A tuft in the paving's joints, near a corner of some dry cells.
+    let ruin = zrpg_core::ruins::floor();
+    for y in 0..ruin.map.height() {
+        for x in 0..ruin.map.width() {
+            let cell = GridPos::new(x, y);
+            if ground(cell) != Ground::Dry || !ruin.map.is_walkable(cell) {
+                continue;
+            }
+            let roll = |salt: u64| face_roll(cell, Facing::North, 100 + salt);
+            if roll(0) >= GRASS_IN_PAVING {
+                continue;
+            }
+            let floor = cell_center(cell) + Vec3::Y * surface(cell);
+            let corner = Vec3::new(
+                if roll(1) < 0.5 { -0.38 } else { 0.38 },
+                0.0,
+                if roll(2) < 0.5 { -0.38 } else { 0.38 },
+            );
+            let near: Vec<[Vec3; 3]> = stone
+                .iter()
+                .filter(|t| t.iter().any(|p| p.xz().distance(floor.xz()) < 1.5))
+                .copied()
+                .collect();
+            let size = GRASS_SIZE * (0.7 + 0.6 * roll(3));
+            let along = if roll(4) < 0.5 { Vec3::X } else { Vec3::Z };
+            tuft(&near, cell, floor + corner, along, size, roll(5));
+        }
+    }
+    Dressing {
+        ferns: ferns.into_mesh(),
+        vines: vines.into_mesh(),
+        grass: grass.into_mesh(),
+        roof_vines: roof_vines.into_mesh(),
+        roots,
+    }
+}
+
+/// The ruin's foliage: its ferns and vines, and where each fern is rooted.
+struct Dressing {
+    ferns: Mesh,
+    vines: Mesh,
+    grass: Mesh,
+    /// Vines over the broken edge of the corridor's roof.
+    roof_vines: Mesh,
+    roots: Vec<Root>,
+}
+
+/// Where a fern grows: the middle of its foot, the way along its wall and
+/// the way to it, and how wide its fronds spread.
+struct Root {
+    at: Vec3,
+    along: Vec3,
+    toward: Vec3,
+    width: f32,
+}
+
+/// One step of the 4 x 4 ordered dither, 0 to 1.
+fn dither(x: u32, y: u32) -> f32 {
+    const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+    (BAYER[(y % 4) as usize][(x % 4) as usize] as f32 + 0.5) / 16.0
+}
+
+/// The shade's bands `d` of the way out (0 at the stone, 1 where it is
+/// gone), each meeting the next in the ordered dither at texel (x, y).
+fn shade_band(d: f32, x: u32, y: u32) -> f32 {
+    let steps = (FOOT_SHADE.len() - 1) as f32;
+    let at = d.clamp(0.0, 1.0) * steps + dither(x, y) - 0.5;
+    FOOT_SHADE[(at.round().max(0.0) as usize).min(FOOT_SHADE.len() - 1)]
+}
+
+/// A picture of black, its alpha the shade from `f(x, y)`, sampled
+/// texel for texel.
+fn shade_image(w: u32, h: u32, repeat: bool, f: impl Fn(u32, u32) -> f32) -> Image {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    let mut data = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            data.extend_from_slice(&[0, 0, 0, (f(x, y) * 255.0).round() as u8]);
+        }
+    }
+    let mut image = Image::new(
+        Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    let address = if repeat {
+        ImageAddressMode::Repeat
+    } else {
+        ImageAddressMode::ClampToEdge
+    };
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: address,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        mag_filter: ImageFilterMode::Nearest,
+        min_filter: ImageFilterMode::Nearest,
+        ..default()
+    });
+    image
+}
+
+/// The strip at a wall's foot: its rows from the wall (row 0) out.
+fn foot_shade_image() -> Image {
+    let (w, h) = FOOT_SHADE_PX;
+    shade_image(w, h, true, |x, y| {
+        shade_band((y as f32 + 0.5) / h as f32, x, y)
+    })
+}
+
+/// The pool under a fern: deepest at the foot of its middle, against the
+/// wall, falling away out and to either side.
+fn fern_pool_image() -> Image {
+    let n = FERN_POOL_PX;
+    shade_image(n, n, false, |x, y| {
+        let u = (x as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+        let v = (y as f32 + 0.5) / n as f32;
+        shade_band(Vec2::new(u, v).length(), x, y)
+    })
+}
+
+/// Flat quads lying just over the ground, built into one mesh: each its
+/// four corners (as [`corners`] orders them) and their texture
+/// coordinates.
+fn ground_quads(quads: impl Iterator<Item = ([Vec3; 4], [[f32; 2]; 4])>) -> Mesh {
+    let mut d = MeshData::default();
+    for (ps, uvs) in quads {
+        let base = d.positions.len() as u32;
+        for (p, uv) in ps.iter().zip(uvs) {
+            d.positions.push((*p + Vec3::Y * SHADE_LIFT).to_array());
+            d.normals.push([0.0, 1.0, 0.0]);
+            d.uvs.push(uv);
+        }
+        // Wound to face up, whichever way the corners run.
+        let n = (ps[1] - ps[0]).cross(ps[2] - ps[0]);
+        let tri = if n.y >= 0.0 {
+            [0, 1, 2, 0, 2, 3]
+        } else {
+            [0, 2, 1, 0, 3, 2]
+        };
+        d.indices.extend(tri.map(|i| base + i));
+    }
+    d.into_mesh()
+}
+
+/// The shade along the foot of every wall you can walk beside, on dry
+/// ground: a strip from the wall's face out across its cell's width, its
+/// texture running on along the wall.
+fn foot_shade(faces: &[(GridPos, Facing)]) -> Mesh {
+    ground_quads(
+        faces
+            .iter()
+            .filter(|(cell, _)| matches!(ground(*cell), Ground::Dry | Ground::Bridge))
+            .map(|&(cell, dir)| {
+                let toward = grid_dir(dir);
+                let along = grid_dir(dir.right());
+                let foot = cell_center(cell) + Vec3::Y * surface(cell) + toward * WALL_FACE;
+                let out = -toward * FOOT_SHADE_WIDTH;
+                let (a, b) = (foot - along * 0.5, foot + along * 0.5);
+                // U by where the strip lies along its line, so the dither runs on.
+                let u = |p: Vec3| (p.x * along.x.abs() + p.z * along.z.abs()) / FOOT_SHADE_REPEAT;
+                (
+                    [a, b, b + out, a + out],
+                    [[u(a), 0.0], [u(b), 0.0], [u(b), 1.0], [u(a), 1.0]],
+                )
+            }),
+    )
+}
+
+/// A pool of shade under every fern, against its wall.
+fn fern_pools(roots: &[Root]) -> Mesh {
+    ground_quads(roots.iter().map(|r| {
+        let half = r.along * r.width * 0.55;
+        // From just behind the fern's foot out past it.
+        let back = r.at + r.toward * 0.08;
+        let out = -r.toward * FERN_POOL_DEPTH;
+        (
+            [
+                back - half,
+                back + half,
+                back + half + out,
+                back - half + out,
+            ],
+            [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        )
+    }))
 }
 
 /// A stable number in 0..1 for the wall face of `cell` toward `dir`, one
@@ -631,10 +917,15 @@ impl Cards {
     /// A card with these [`corners`], showing `width` of its picture
     /// across it, from the middle.
     fn card(&mut self, corners: &[Vec3; 4], width: f32) {
+        self.card_of(corners, 0.5 - width * 0.5, 0.5 + width * 0.5);
+    }
+
+    /// A card with these [`corners`], showing its picture from `u0` at its
+    /// left to `u1` at its right (`u1` below `u0`: turned over).
+    fn card_of(&mut self, corners: &[Vec3; 4], u0: f32, u1: f32) {
         let normal = (corners[1] - corners[0]).cross(Vec3::Y).normalize();
         let d = &mut self.data;
         let base = d.positions.len() as u32;
-        let (u0, u1) = (0.5 - width * 0.5, 0.5 + width * 0.5);
         for (&p, uv) in corners
             .iter()
             .zip([[u0, 1.0], [u1, 1.0], [u1, 0.0], [u0, 0.0]])
@@ -657,10 +948,19 @@ impl Cards {
 const SANDSTONE_SLOT: usize = 0;
 const FLOOR_SLOT: usize = 1;
 const CARVED_SLOT: usize = 2;
+const RUBBLE_SLOT: usize = 3;
+const WATER_SLOT: usize = 4;
 /// The modules that stand in runs, as `level.bin` numbers them (the kit's
 /// module names, sorted): the parapet and the wall.
+const FLOOR_MODULE: usize = 3;
 const RAIL_MODULE: usize = 4;
 const WALL_MODULE: usize = 9;
+/// Where the corridor's roof has fallen in: the sun comes down through
+/// the gaps in shafts and lays a pool on the floor and the east wall,
+/// a lit middle between the roofed dark you arrive in and the roofed
+/// dark before the court; and a narrower gap over the west half further
+/// on, a second, smaller pool.
+const FALLEN_ROOF: [(i32, i32); 3] = [(2, 14), (3, 14), (2, 12)];
 /// The walls' painting covers four cells along a wall and its full 4 m
 /// height; the paving's, two cells square (`tools/make_ruins_stone.py`).
 const WALL_PAINTING: Vec2 = Vec2::new(4.0, 2.0);
@@ -684,20 +984,31 @@ fn run(placed: &kit_level::Placed) -> Option<u64> {
     Some(axis << 32 | (line * 10.0).round() as i64 as u32 as u64)
 }
 
+/// How far along its line the painting of the walls standing on a line
+/// starts: `axis` 1 for a line running along X (at `line`, its Z), 2 for
+/// one running along Z (at its X), in the kit's metres.
+fn line_offset(axis: u64, line: f32) -> f32 {
+    let key = axis << 32 | (line * 10.0).round() as i64 as u32 as u64;
+    (mix64(key ^ 0x51a7) % 64) as f32 / 16.0
+}
+
 /// How the ruin's pieces are baked: its sandstone (walls, parapets,
-/// columns, carved lintels and capitals, the statue) and its paving
-/// painted in world space, so the courses run on from module to module and
-/// round the corners and no two cells show the same stones; walls and
-/// paving flush, so no groove marks where one module meets the next (the
-/// painting draws the joints). Each run of wall starts its painting at
-/// its own place along it. The rubble and the water keep the kit's own.
+/// columns, carved lintels and capitals, the statue, the corridor's roof)
+/// and its paving painted in world space, so the courses run on from
+/// module to module and round the corners and no two cells show the same
+/// stones; walls and paving flush, so no groove marks where one module
+/// meets the next (the painting draws the joints). The walls standing on
+/// a line start their painting at the line's own place along it, and so
+/// does every pilaster on that line: its face carries the wall's own
+/// joints, block for block, with no seam where it stands proud. The
+/// rubble keeps the kit's own.
 ///
 /// The tops of walls and parapets show their courses across them, as
 /// coping stones, not along them like planks.
 fn masonry(slot: usize, placed: &kit_level::Placed) -> kit_level::Bake {
-    let key = run(placed);
-    let offset = key.map_or(0.0, |key| (mix64(key ^ 0x51a7) % 64) as f32 / 16.0);
-    let along_x = key.is_some_and(|key| key >> 32 == 1);
+    let t = placed.translation;
+    let offset = Vec2::new(line_offset(1, t.z), line_offset(2, t.x));
+    let along_x = run(placed).is_some_and(|key| key >> 32 == 1);
     match slot {
         SANDSTONE_SLOT | CARVED_SLOT => kit_level::Bake {
             flush: slot == SANDSTONE_SLOT,
@@ -705,14 +1016,50 @@ fn masonry(slot: usize, placed: &kit_level::Placed) -> kit_level::Bake {
             u_offset: offset,
             turn_tops: along_x,
         },
+        // The corridor's roof is great slabs of the walls' sandstone laid
+        // across it, their joints running from wall to wall.
+        FLOOR_SLOT if roof(placed) => kit_level::Bake {
+            flush: true,
+            world_uv: Some(WALL_PAINTING),
+            u_offset: offset,
+            turn_tops: false,
+        },
         FLOOR_SLOT => kit_level::Bake {
             flush: true,
             world_uv: Some(PAVING_PAINTING),
-            u_offset: 0.0,
+            u_offset: Vec2::ZERO,
+            turn_tops: false,
+        },
+        // Fallen blocks of the walls' own stone, their courses and arrises
+        // broken across them.
+        RUBBLE_SLOT => kit_level::Bake {
+            flush: false,
+            world_uv: Some(WALL_PAINTING),
+            u_offset: offset,
+            turn_tops: false,
+        },
+        // The pools are one sheet of water from wall to wall, its ripples
+        // running on over the modules' edges.
+        WATER_SLOT => kit_level::Bake {
+            flush: false,
+            world_uv: Some(PAVING_PAINTING),
+            u_offset: Vec2::ZERO,
             turn_tops: false,
         },
         _ => kit_level::Bake::default(),
     }
+}
+
+/// Whether a placed piece is one of the slabs roofing the first corridor
+/// (the kit's floor module, laid 4 m up).
+fn roof(placed: &kit_level::Placed) -> bool {
+    placed.module == FLOOR_MODULE && placed.translation.y > 3.0
+}
+
+/// The cell a placed piece stands in (game cells).
+fn cell_of(placed: &kit_level::Placed) -> GridPos {
+    let t = placed.translation * SCALE;
+    GridPos::new(t.x.floor() as i32, t.z.floor() as i32)
 }
 
 /// What `level.bin` holds, ready to use.
@@ -729,10 +1076,18 @@ struct Parsed {
 /// laid flush ([`masonry`]); some runs of wall, picked by a hash of their
 /// line, are mossy along their whole length.
 fn parse(bytes: &[u8]) -> Parsed {
-    let (meshes, mut r) = kit_level::parse_placed(
+    let (mut meshes, mut r) = kit_level::parse_placed(
         bytes,
-        MESHES,
+        MESHES + 1,
         |slot, _, placed| {
+            if roof(placed) {
+                let at = cell_of(placed);
+                return if FALLEN_ROOF.contains(&(at.x, at.y)) {
+                    FALLEN_MESH
+                } else {
+                    SANDSTONE_MESH
+                };
+            }
             // Only walls take moss, a whole run at a time: the low
             // parapets, the plinths and the columns would be green from end
             // to end (or over their tops) under the moss's metre.
@@ -754,6 +1109,7 @@ fn parse(bytes: &[u8]) -> Parsed {
         })
         .collect();
     assert!(r.is_done(), "ruins level.bin has trailing data");
+    meshes.truncate(MESHES);
     Parsed {
         meshes: meshes.into_iter().map(MeshData::into_mesh).collect(),
         wall_faces,
@@ -779,8 +1135,9 @@ mod tests {
     fn ruins_land_on_the_game_grid() {
         let meshes = parse(LEVEL).meshes;
         let triangles: usize = meshes.iter().map(|m| m.indices().unwrap().len() / 3).sum();
-        // 39,336 in the kit's full layout, less the floor slab the stairs replace.
-        assert_eq!(triangles, 39_160);
+        // 39,336 in the kit's full layout, less the floor slab the stairs
+        // replace and the three roof slabs (176 triangles each) fallen in.
+        assert_eq!(triangles, 39_160 - 3 * 176);
         let all: Vec<Vec3> = meshes.iter().flat_map(positions).collect();
         let (min, max) = all.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| {
             (lo.min(*p), hi.max(*p))
@@ -819,7 +1176,7 @@ mod tests {
     fn foliage_stands_in_front_of_the_stone() {
         let Parsed { meshes, wall_faces } = parse(LEVEL);
         let stone = stone(&meshes);
-        let (ferns, vines) = foliage(&wall_faces, &stone, &tops(&meshes));
+        let Dressing { ferns, vines, .. } = foliage(&wall_faces, &stone, &tops(&meshes));
         let cards = |mesh: &Mesh| -> Vec<[Vec3; 4]> {
             positions(mesh)
                 .chunks_exact(4)
@@ -987,6 +1344,146 @@ mod tests {
         for p in &mossy {
             let edge = |c: f32| (c - c.round()).abs() <= 0.1 + 1e-4;
             assert!(edge(p.x) || edge(p.z), "{p}: moss off a wall's line");
+        }
+    }
+
+    /// The corridor's roof is open to the sky over its fallen slabs and
+    /// whole over the rest: nothing roofs a fallen cell (no face lies
+    /// across its middle at the roof's height), the cells either side
+    /// keep theirs, and the fallen ones are corridor cells you walk.
+    #[test]
+    fn the_roof_has_fallen_in_over_the_corridor() {
+        let meshes = parse(LEVEL).meshes;
+        let flat = triangles(&meshes, |n| n.y.abs() >= 0.7);
+        let roofed = |cell: GridPos| {
+            let at = cell_center(cell);
+            flat.iter()
+                .any(|t| crosses(at.with_y(1.9), at.with_y(2.2), t))
+        };
+        let floor = zrpg_core::ruins::floor();
+        for (x, y) in FALLEN_ROOF {
+            let cell = GridPos::new(x, y);
+            assert!(floor.map.is_walkable(cell), "{cell:?}");
+            assert!(!roofed(cell), "{cell:?} is still roofed");
+        }
+        for cell in [
+            GridPos::new(2, 13),
+            GridPos::new(3, 15),
+            GridPos::new(2, 17),
+        ] {
+            assert!(roofed(cell), "{cell:?} lost its roof");
+        }
+        // Vines hang over the broken edge into the gap, from the roof's top
+        // down into the light, over the corridor and above your head.
+        let dressing = foliage(&parse(LEVEL).wall_faces, &stone(&meshes), &tops(&meshes));
+        let hanging = positions(&dressing.roof_vines);
+        assert!(!hanging.is_empty());
+        for p in &hanging {
+            let cell = GridPos::new(p.x.floor() as i32, p.z.floor() as i32);
+            assert!(FALLEN_ROOF.contains(&(cell.x, cell.y)), "{p}");
+            assert!(
+                p.y <= ROOF_TOP + 1e-4 && p.y > crate::atmosphere::Look::RUINS.eye_height,
+                "{p}"
+            );
+        }
+        // The sun comes in through the gap: it travels down and east, so
+        // its light falls on the corridor's floor and east wall.
+        const { assert!(SUN_TRAVEL.y < 0.0 && SUN_TRAVEL.x > 0.0) };
+    }
+
+    /// A pilaster carries the joints of the wall it stands on: it takes
+    /// the same offset along that wall's line as the wall does, so its
+    /// face shows the wall's blocks, course for course, with no seam.
+    #[test]
+    fn pilasters_take_their_walls_coursing() {
+        let at = |module, turned: bool, translation| {
+            let linear = if turned {
+                Mat3::from_rotation_y(std::f32::consts::FRAC_PI_2)
+            } else {
+                Mat3::IDENTITY
+            };
+            masonry(
+                SANDSTONE_SLOT,
+                &kit_level::Placed {
+                    module,
+                    linear,
+                    translation,
+                },
+            )
+        };
+        // The corridor's east wall runs along Z on the kit's x = 8 line;
+        // a pilaster stands on it at z = 28.
+        let wall = at(WALL_MODULE, true, Vec3::new(8.0, 0.0, 29.0));
+        let pilaster = at(1, false, Vec3::new(8.0, 0.0, 28.0));
+        assert_eq!(wall.u_offset.y, pilaster.u_offset.y);
+        // Walls on other lines start their paintings elsewhere.
+        let other = at(WALL_MODULE, true, Vec3::new(4.0, 0.0, 29.0));
+        assert_ne!(wall.u_offset.y, other.u_offset.y);
+        // A pilaster's face and the wall behind it, at one height and one
+        // place along the line, read the same texel of the painting.
+        let size = WALL_PAINTING;
+        let p = Vec3::new(4.0, 0.7, 14.3);
+        let n = Vec3::NEG_X;
+        let face = kit_level::world_uv(p - Vec3::X * 0.12, n, size, pilaster.u_offset, false);
+        let behind = kit_level::world_uv(p, n, size, wall.u_offset, false);
+        assert_eq!(face, behind);
+    }
+
+    /// The foot of every wall on dry ground is in shade (one strip each),
+    /// and every fern has a pool of it; the shade's bands fall from the
+    /// darkest at the stone to none at the strip's outer edge.
+    #[test]
+    fn walls_and_ferns_stand_in_their_shade() {
+        let Parsed { meshes, wall_faces } = parse(LEVEL);
+        let dry = wall_faces
+            .iter()
+            .filter(|(c, _)| matches!(ground(*c), Ground::Dry | Ground::Bridge))
+            .count();
+        assert_eq!(positions(&foot_shade(&wall_faces)).len(), dry * 4);
+        let dressing = foliage(&wall_faces, &stone(&meshes), &tops(&meshes));
+        assert_eq!(
+            positions(&fern_pools(&dressing.roots)).len(),
+            positions(&dressing.ferns).len() / 2
+        );
+        assert!(!dressing.roots.is_empty());
+        assert_eq!(shade_band(0.0, 0, 0), FOOT_SHADE[0]);
+        assert_eq!(shade_band(1.0, 0, 0), 0.0);
+        for x in 0..4 {
+            for y in 0..4 {
+                let near = shade_band(0.2, x, y);
+                let far = shade_band(0.8, x, y);
+                assert!(near > far, "{near} {far}");
+            }
+        }
+    }
+
+    /// Grass grows along the walls and in the paving, every tuft clear of
+    /// the stone, and no fern or tuft stands in the middle of a cell
+    /// (where you stand).
+    #[test]
+    fn grass_grows_clear_of_the_stone_and_of_you() {
+        let Parsed { meshes, wall_faces } = parse(LEVEL);
+        let stone = stone(&meshes);
+        let dressing = foliage(&wall_faces, &stone, &tops(&meshes));
+        let cards: Vec<[Vec3; 4]> = positions(&dressing.grass)
+            .chunks_exact(4)
+            .map(|c| [c[0], c[1], c[2], c[3]])
+            .collect();
+        assert!(cards.len() > 60, "{} grass cards", cards.len());
+        for card in cards.iter().chain(
+            positions(&dressing.ferns)
+                .chunks_exact(4)
+                .map(|c| [c[0], c[1], c[2], c[3]])
+                .collect::<Vec<_>>()
+                .iter(),
+        ) {
+            let middle = card.iter().sum::<Vec3>() / 4.0;
+            let cell = GridPos::new(middle.x.floor() as i32, middle.z.floor() as i32);
+            assert!(clear_of(&stone, cell, card), "{card:?} in the stone");
+            assert!(
+                middle.xz().distance(cell_center(cell).xz()) > 0.2,
+                "{card:?} where you stand"
+            );
         }
     }
 

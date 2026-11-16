@@ -9,7 +9,7 @@ Reads the extracted kit (run tools/extract_asset_kits.py first):
 and writes:
 
     crates/zrpg/assets/ruins/level.bin   module meshes + instance transforms
-    crates/zrpg/assets/ruins/*.png       the runtime 256 px basecolor maps
+    crates/zrpg/assets/ruins/fern.png, vines.png   the foliage cutouts
     crates/zrpg_core/src/ruins.map       walkable cells + forbidden edges
 
 The kit's integration guide asks for the modules + layout route *or* the
@@ -35,15 +35,10 @@ MAP_OUT = ROOT / "crates/zrpg_core/src/ruins.map"
 
 # Material slots, in the order the game binds them (see ruins.rs).
 MATERIALS = ["M_Sandstone", "M_Floor", "M_Carved", "M_Rubble", "M_Water"]
-# The guide's basecolor candidates the game still takes from the kit (it
-# lays them into the ruin's own colours at load, ruins.rs). The sandstone,
-# the paving and the mossy walls are drawn for the ruin instead
-# (tools/make_ruins_stone.py, tools/make_ruins_moss.py), painted in world
-# space, so this leaves them alone.
-TEXTURES = {
-    "rubble.png": "rubble_stone_basecolor.png",
-    "water.png": "water_basecolor.png",
-}
+# The game takes only the kit's foliage cutouts. The sandstone, the paving,
+# the rubble (fallen blocks of the same stone), the water and the mossy
+# walls are drawn for the ruin instead (tools/make_ruins_stone.py,
+# tools/make_ruins_moss.py), painted in world space.
 FOLIAGE = {
     "fern.png": "fern_cluster_rgba.png",
     "vines.png": "hanging_vines_rgba.png",
@@ -270,8 +265,6 @@ def main():
 
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "level.bin").write_bytes(out)
-    for name, source in TEXTURES.items():
-        shutil.copyfile(KIT / "art/runtime/256/materials" / source, OUT / name)
     for name, source in FOLIAGE.items():
         shutil.copyfile(KIT / "art/runtime/256/foliage" / source, OUT / name)
 

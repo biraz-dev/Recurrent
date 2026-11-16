@@ -147,8 +147,11 @@ pub struct Bake {
     /// round corners, and the same stones never stand side by side.
     pub world_uv: Option<Vec2>,
     /// Added to U on an upright face, so parallel runs of wall do not
-    /// show the same stones at the same place.
-    pub u_offset: f32,
+    /// show the same stones at the same place: `x` on a face whose U runs
+    /// along world X (it faces north or south), `y` on one whose U runs
+    /// along Z. A wall and a pilaster standing on one line take the same
+    /// offset, so the pilaster's face carries the wall's own joints.
+    pub u_offset: Vec2,
     /// On a face turned up, the painting is turned a quarter, its rows
     /// running along Z: the top of a wall that runs along X shows its
     /// courses' joints across it, as coping stones laid over the wall,
@@ -175,7 +178,7 @@ fn flushed(p: Vec3) -> Vec3 {
 
 /// The world-space texture coordinates of a vertex at `p` (game units)
 /// with normal `n`, for a painting `size` across ([`Bake::world_uv`]).
-pub fn world_uv(p: Vec3, n: Vec3, size: Vec2, u_offset: f32, turn_tops: bool) -> [f32; 2] {
+pub fn world_uv(p: Vec3, n: Vec3, size: Vec2, u_offset: Vec2, turn_tops: bool) -> [f32; 2] {
     if n.y.abs() >= 0.7 {
         return if turn_tops {
             [p.z / size.x, p.x / size.x]
@@ -186,11 +189,11 @@ pub fn world_uv(p: Vec3, n: Vec3, size: Vec2, u_offset: f32, turn_tops: bool) ->
     // As you face the wall, its right is the normal turned a quarter
     // clockwise seen from above.
     let u = if n.x.abs() > n.z.abs() {
-        -p.z * n.x.signum()
+        -p.z * n.x.signum() + u_offset.y
     } else {
-        p.x * n.z.signum()
+        p.x * n.z.signum() + u_offset.x
     };
-    [(u + u_offset) / size.x, 1.0 - p.y / size.y]
+    [u / size.x, 1.0 - p.y / size.y]
 }
 
 impl Module {
@@ -350,24 +353,34 @@ mod tests {
         for n in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
             let right = Vec3::Y.cross(n);
             let at = Vec3::new(3.0, 0.0, 5.0);
-            let [u0, v0] = world_uv(at, n, size, 0.0, false);
-            let [u1, _] = world_uv(at + right * 0.4, n, size, 0.0, false);
+            let [u0, v0] = world_uv(at, n, size, Vec2::ZERO, false);
+            let [u1, _] = world_uv(at + right * 0.4, n, size, Vec2::ZERO, false);
             assert!((u1 - u0 - 0.1).abs() < 1e-5, "{n}: {u0} -> {u1}");
             assert_eq!(v0, 1.0, "{n}: the foot is the last row");
-            let [_, v] = world_uv(at + Vec3::Y * 2.0, n, size, 0.0, false);
+            let [_, v] = world_uv(at + Vec3::Y * 2.0, n, size, Vec2::ZERO, false);
             assert!(v.abs() < 1e-6, "{n}: the top is the first row");
         }
         assert_eq!(
-            world_uv(Vec3::new(1.0, 0.0, 3.0), Vec3::Y, size, 0.7, false),
+            world_uv(
+                Vec3::new(1.0, 0.0, 3.0),
+                Vec3::Y,
+                size,
+                Vec2::splat(0.7),
+                false
+            ),
             [0.25, 0.75]
         );
         assert_eq!(
-            world_uv(Vec3::new(1.0, 0.0, 3.0), Vec3::Y, size, 0.0, true),
+            world_uv(Vec3::new(1.0, 0.0, 3.0), Vec3::Y, size, Vec2::ZERO, true),
             [0.75, 0.25]
         );
-        // An offset moves the painting along the wall.
-        let [u, _] = world_uv(Vec3::ZERO, Vec3::Z, size, 1.0, false);
+        // An offset moves the painting along the wall: its own for walls
+        // that run along X and for walls that run along Z.
+        let offset = Vec2::new(1.0, 2.0);
+        let [u, _] = world_uv(Vec3::ZERO, Vec3::Z, size, offset, false);
         assert_eq!(u, 0.25);
+        let [u, _] = world_uv(Vec3::ZERO, Vec3::X, size, offset, false);
+        assert_eq!(u, 0.5);
     }
 
     /// The kits' chamfers (0.014 to 0.02 m) square off onto the grid; the
