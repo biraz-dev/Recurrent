@@ -1074,16 +1074,14 @@ fn style(theme: Theme) -> Style {
             lancet_spill: 0.0,
             grime: (0.5, [0.62, 0.56, 0.55]),
             damp: 0.0,
-            // The flow's roof overhead is baked darker than the walls'
-            // tops (the light comes from below): its slabs read near a
-            // fire and fall away into the dark between, never a lit grid.
-            ceiling: 0.62,
-            // Four metres of each before they repeat: no plate or slab is
-            // seen twice in a view.
+            // Its honeycomb overhead is baked nearly as light as the walls'
+            // tops: the columns' ends read cell by cell over the view, a
+            // built ceiling, never a black band.
+            ceiling: 0.85,
             paintings: Paintings {
                 wall: 4,
-                ground: 4,
-                ceiling: 4,
+                ground: 2,
+                ceiling: 2,
                 by_place: false,
                 steps: 2,
             },
@@ -6082,12 +6080,11 @@ mod tests {
                     steps: 2,
                 },
                 // Four metres of the Ember deep's columns, so its vein of
-                // lava comes round no oftener, and of its plates and its
-                // roof, so no plate or slab is seen twice in a view.
+                // lava comes round no oftener.
                 Theme::EmberDeep => Paintings {
                     wall: 4,
-                    ground: 4,
-                    ceiling: 4,
+                    ground: 2,
+                    ceiling: 2,
                     by_place: false,
                     steps: 2,
                 },

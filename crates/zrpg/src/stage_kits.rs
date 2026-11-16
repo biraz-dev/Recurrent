@@ -239,7 +239,7 @@ mod tests {
         for (what, png, step) in [
             ("ground", kit.textures[1], 1),
             ("ceiling", ceiling, 1),
-            ("structure", kit.textures[2], 2),
+            ("structure", kit.textures[2], 1),
         ] {
             let g = grain_by(png, step);
             assert!(g >= 0.6, "{what}: {g:.3}");
