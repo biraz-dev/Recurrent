@@ -348,7 +348,7 @@ impl Look {
             ..Look::DREAM.grade
         },
         ambient_color: Color::srgb(0.72, 0.62, 0.98),
-        ambient_brightness: 40.0,
+        ambient_brightness: 48.0,
         hand_torch: HandTorch {
             lumens: 4500.0,
             range: 3.2,

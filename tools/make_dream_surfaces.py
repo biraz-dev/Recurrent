@@ -77,7 +77,14 @@ KEEP = {"lost-toy-world": 0.8}
 LIGHTER = {"lost-toy-world": 0.14}
 # The forest's members are mossy stone whose moss, drawn large on a way
 # on's frame, read as a loud mottle: they are laid in fewer, closer steps.
-OWN_RANGES = {("enchanted-forest", "structure"): (0.26, 0.48, 4, 0.18)}
+# The toy world's wood (its planks and the arches round its doorways) is
+# laid lighter and in a narrower range than other rooms' members, as its
+# kit paints it: warm, light wood that stands off from the dark between
+# its planks, never one dim wash with it.
+OWN_RANGES = {
+    ("enchanted-forest", "structure"): (0.26, 0.48, 4, 0.18),
+    ("lost-toy-world", "structure"): (0.36, 0.62, 6, 0.18),
+}
 
 # Each role's values: the darkest and lightest it is painted (OKLab L),
 # how many steps between, and how much of the kit's own hue it keeps.

@@ -177,11 +177,20 @@ fn role_material(
     gain: f32,
     roughness: f32,
     glow: f32,
+    drawn: bool,
     images: &mut Assets<Image>,
     materials: &mut Assets<GradedMaterial>,
 ) -> Handle<GradedMaterial> {
-    // Drawn mips: a few cells off, joints and courses still show.
-    let texture = images.add(textures::drawn_kit_image(png, repeat));
+    // Drawn mips for the rooms' drawn stone: a few cells off, joints and
+    // courses still show. The sanctum's marble is painted, light lines on
+    // dark (its gold trim, the lattice in its floor): its mips are the
+    // plain mean, or a few cells off those lines would go and the marble
+    // fall toward black.
+    let texture = images.add(if drawn {
+        textures::drawn_kit_image(png, repeat)
+    } else {
+        textures::kit_image(png, repeat)
+    });
     materials.add(look.graded(StandardMaterial {
         base_color: Color::linear_rgb(gain, gain, gain),
         base_color_texture: Some(texture.clone()),
@@ -223,6 +232,7 @@ pub fn load(
                 SANCTUM_GAIN[role],
                 SANCTUM_ROUGHNESS[role],
                 SANCTUM_GLOW[role],
+                false,
                 &mut images,
                 &mut materials,
             )
@@ -254,6 +264,7 @@ pub fn load(
                 1.0,
                 ROUGHNESS[role],
                 GLOW[role],
+                true,
                 &mut images,
                 &mut materials,
             )
@@ -490,9 +501,9 @@ const SHADE_REACH: f32 = 2.2;
 /// faces take the sky by their height instead: `depth_grade.wgsl`).
 const SHADE_OPEN: f32 = 0.98;
 /// The sanctum's corridor and hall are roofed, lit by their fill and the
-/// hand torch more than by a sky: their floors sit in half the shade, so
-/// the pattern of the corridor's floor reads down its length.
-const SANCTUM_SHADE: f32 = 0.5;
+/// hand torch more than by a sky: their floors sit in a third of the
+/// shade, so the pattern of the corridor's floor reads down its length.
+const SANCTUM_SHADE: f32 = 0.3;
 
 /// How open to the sky each spot of a dream's floor is, a few texels to a
 /// cell (`SHADE_TEXELS`): little at the foot of a wall, in a corner least,
