@@ -470,10 +470,10 @@ impl Look {
             Theme::Catacombs => Air {
                 sky: [0.07, 0.072, 0.08],
                 density: 0.16,
-                ambient: [0.62, 0.69, 0.88],
+                ambient: [0.58, 0.66, 0.94],
                 brightness: 80.0,
                 torch: CATACOMBS_TORCH,
-                shade: [0.86, 0.95, 1.18, 0.55],
+                shade: [0.78, 0.9, 1.32, 0.6],
                 key: [1.15, 1.0, 0.78, 0.4],
                 drain: [0.95, 0.97, 1.02],
                 drained: DRAINED,

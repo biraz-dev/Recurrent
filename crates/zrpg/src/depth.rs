@@ -708,7 +708,7 @@ pub(crate) fn coursing(theme: Option<Theme>) -> Coursing {
         // coursed rubble, ten rough courses whose beds a shelf's sill and
         // head are cut on. No trims to meet (`has_trims`).
         Some(Theme::Catacombs) => Coursing::Courses {
-            rows: &[9, 23, 34, 49, 62, 75, 85, 100, 111],
+            rows: &[9, 23, 34, 49, 62, 75, 86, 100, 111],
             lift: 0,
         },
         Some(Theme::EmberDeep) | None => Coursing::Rubble,
@@ -846,8 +846,10 @@ fn style(theme: Theme) -> Style {
             form: Form::Rough,
             surface: Surface::Dressed,
             thick: [0.2, 0.15],
-            proud: [0.1, 0.05],
-            half: [0.12, 0.08],
+            // Squared blocks stood upright, their faces plumb: a post that
+            // tapers stair-steps down the frame's edge at the game's size.
+            proud: [0.09, 0.09],
+            half: [0.11, 0.11],
             capital: false,
             post: 0.11,
             post_taper: 1.0,
