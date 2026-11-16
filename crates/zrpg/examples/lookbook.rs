@@ -659,6 +659,14 @@ fn views(seed: u64) -> Vec<View> {
             }
         }
     }
+    // A corridor's mouth on a room, a doorway built in the room's wall,
+    // seen face on from the room a cell back (`mouth`), where the stage
+    // builds them.
+    for (name, _, floor) in &stages {
+        if let Some(view) = facing_a_mouth(name, seed, out.len(), floor) {
+            out.push(view);
+        }
+    }
     // Where each view's arch leads: the floor after the view's own, in the
     // lookbook's run (each view is shown as floor 1000 and more).
     for view in &mut out {
@@ -1023,6 +1031,27 @@ fn facing_a_recess(name: &str, seed: u64, view: usize, floor: &Floor) -> Option<
             let at = (0..back).fold(r.cell, |p, _| p + r.dir.back());
             (map.is_walkable(at) && map.in_sight(at, r.cell) && map.get(at) != Tile::StairsDown)
                 .then(|| View::new(format!("{name}-recess"), floor.clone(), at, r.dir))
+        })
+    })
+}
+
+/// Facing a corridor's mouth on a room of `floor`'s bays (as the game will
+/// plan them when the floor is shown as view `view`): the first whose
+/// corridor can be seen into from a cell back in the room, or from the cell
+/// before it.
+fn facing_a_mouth(name: &str, seed: u64, view: usize, floor: &Floor) -> Option<View> {
+    let theme = floor.stage?.theme;
+    let dressed = rig::floor_seed(seed, depth_of(view));
+    let plan = rig::plan(floor, dressed, theme);
+    let bays = zrpg::depth::plan(floor, dressed, theme, &plan);
+    let map = &floor.map;
+    [1, 0].into_iter().find_map(|back| {
+        bays.mouths.iter().find_map(|m| {
+            let at = (0..back).fold(m.cell, |p, _| p + m.dir.back());
+            (map.is_walkable(at)
+                && map.in_sight(at, m.cell + m.dir)
+                && map.get(at) != Tile::StairsDown)
+                .then(|| View::new(format!("{name}-mouth"), floor.clone(), at, m.dir))
         })
     })
 }
