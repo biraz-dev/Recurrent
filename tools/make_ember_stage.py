@@ -491,7 +491,12 @@ def vent() -> np.ndarray:
     heat = np.zeros((n, n))
     # The pool: molten in the middle, its rim ragged.
     rim = 20 + rock.noise(rng, n, n, 10) * 6
-    heat = np.maximum(heat, np.clip((rim - d) / 8, 0, 1))
+    # Most of it burns orange; only its heart, and a vein or two through
+    # the melt, burns to the yellow core (a few of its texels).
+    melt = np.clip((rim - d) / 8, 0, 1) * 0.62
+    veins = (np.abs(rock.noise(rng, n, n, 7)) < 0.07) & (d < rim - 4)
+    heart = np.clip((7 + rock.noise(rng, n, n, 4) * 2 - d) / 3, 0, 1)
+    heat = np.maximum(heat, np.maximum(melt, np.maximum(heart, np.where(veins, 0.95, 0))))
     # Cracks out from the pool: the crust's own joints near it burn, the
     # further out the fewer and the cooler.
     reach = 56 + rock.noise(rng, n, n, 24) * 10
