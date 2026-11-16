@@ -30,7 +30,6 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import make_crypt_stage as mason  # noqa: E402
 import make_stage_kits as kits  # noqa: E402
-import make_tombs_stage as tombs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "crates/zrpg/assets/ruins/sandstone.png"
@@ -53,7 +52,12 @@ def mossy(px: np.ndarray) -> np.ndarray:
     luma = px.astype(float) @ [0.299, 0.587, 0.114]
     joint = luma < JOINT_LUMA
     up = (h - 1 - np.arange(h))[:, None] * np.ones((1, w))
-    d = np.tile(tombs.BAYER, (h // 4 + 1, w // 4 + 1))[:h, :w]
+    # Where moss gives way to stone it does so in ragged clumps, never
+    # through the ordered dither's screen.
+    v = mason.smooth(rng, w, h, 3) + 0.6 * mason.smooth(rng, w, h, 2) + 0.25 * rng.normal(0, 1, (h, w))
+    d = np.empty(h * w)
+    d[np.argsort(v, axis=None)] = (np.arange(h * w) + 0.5) / (h * w)
+    d = d.reshape(h, w)
     patch = mason.smooth(rng, w, h, 14) * 0.6 + mason.smooth(rng, w, h, 4) * 0.4
     # On the faces of the lowest courses.
     face = np.clip(1 - up / FACE_REACH, 0, 1) * 1.3 + patch * 0.6 - 0.2

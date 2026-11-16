@@ -131,6 +131,56 @@ def sand_low(h: int, w: int, seed: int, rows: int) -> np.ndarray:
     return np.clip(rise * 0.9 + drift * rise, 0, 1)
 
 
+def clumps(h: int, w: int, seed: int) -> np.ndarray:
+    """A threshold, 0 to 1 per texel, that gathers in clumps of two to four
+    texels: where a tone gives way to the next it does so in ragged little
+    clusters, as a painter dabs it, never in the ordered dither's regular
+    screen (which, at a texel to a pixel, reads as a checkerboard laid over
+    the stone)."""
+    rng = np.random.default_rng(seed)
+    v = mason.smooth(rng, w, h, 3) + 0.6 * mason.smooth(rng, w, h, 2) + 0.25 * rng.normal(0, 1, (h, w))
+    out = np.empty(h * w)
+    out[np.argsort(v, axis=None)] = (np.arange(h * w) + 0.5) / (h * w)
+    return out.reshape(h, w)
+
+
+def sanded(px: np.ndarray, cover: np.ndarray, strengths, seed: int) -> np.ndarray:
+    """Sand over `px` where `cover` (0 to 1) says, in two fixed strengths,
+    stepped through `clumps`: under a third of cover none, then the first
+    strength, past two thirds the second."""
+    h, w = cover.shape
+    d = clumps(h, w, seed)
+    step = np.where(cover * 3 > 1 + d, 1, 0) + np.where(cover * 3 > 2 + d, 1, 0)
+    a = np.choose(step, (0.0, strengths[0], strengths[1]))[..., None]
+    out = px.astype(float) * (1 - a) + SAND * a
+    return np.clip(np.round(out), 0, 255).astype(np.uint8)
+
+
+def ruin_grit(px: np.ndarray, seed: int, amount: float) -> np.ndarray:
+    """The grain on the ruin's stone: mottling in clusters of two to four
+    texels, each a whole step lighter or darker (up to two either way, a
+    step `amount` / 2 of the texel's value) and a shade warmer or cooler
+    with it, and a few pits and pale grains a texel or two across. Placed
+    pixels in little groups, not a texel-by-texel hiss, which at the
+    game's scale reads as a screen of noise over the stone."""
+    rng = np.random.default_rng(seed)
+    h, w = px.shape[:2]
+    v = mason.smooth(rng, w, h, 2) * 0.8 + mason.smooth(rng, w, h, 4) * 0.5 + rng.normal(0, 0.12, (h, w))
+    v = v / (v.std() + 1e-9)
+    level = np.clip(np.round(v * 1.05), -2, 2)
+    out = px.astype(float) * (1.0 + amount * 0.5 * level)[..., None]
+    out[..., 0] *= 1.0 + 0.015 * level
+    out[..., 2] *= 1.0 - 0.02 * level
+    luma = px.astype(float) @ [0.3, 0.59, 0.11]
+    r = rng.random((h, w))
+    pits = (r < 0.006) & (luma > 40)
+    pits |= np.roll(pits, 1, 1) & (rng.random((h, w)) < 0.5) & (luma > 40)
+    grains = (r > 0.995) & (luma > 60)
+    out[pits] *= 0.66
+    out[grains] = out[grains] * 1.14 + 4
+    return np.clip(np.round(out), 0, 255).astype(np.uint8)
+
+
 # Each block's weathering, as a mason sees a ruin's face: most sound,
 # with a crisp arris and a chip or two; some pitted all over by the wind
 # (honeycomb); some worn to a pale hollow; some eroded, their corners
@@ -198,7 +248,7 @@ def stains(s: mason.Sheet, seed: int, joint: np.ndarray) -> None:
     rng = np.random.default_rng(seed)
     big = mason.smooth(rng, s.w, s.h, 40) * 0.75 + mason.smooth(rng, s.w, s.h, 12) * 0.25
     pale = mason.smooth(rng, s.w, s.h, 32)
-    d = bayer(s.h, s.w)
+    d = clumps(s.h, s.w, seed + 1)
     dark = (big > 0.42 + 0.12 * d) & ~joint
     light = (pale > 0.5 + 0.12 * d) & ~joint & ~dark
     s.t = np.where(dark, np.maximum(s.t - 1, 2), s.t)
@@ -210,7 +260,7 @@ def foot_shade(px: np.ndarray) -> np.ndarray:
     `FOOT_ROWS[0]` rows at `FOOT_SHADE[0]`, the rows over them to
     `FOOT_ROWS[1]` at `FOOT_SHADE[1]`, the two meeting in the dither."""
     h, w = px.shape[:2]
-    d = bayer(h, w)
+    d = clumps(h, w, 9131)
     up = (h - 1 - np.arange(h))[:, None] + d * 3 - 1.5
     k = np.where(up < FOOT_ROWS[0], FOOT_SHADE[0], np.where(up < FOOT_ROWS[1], FOOT_SHADE[1], 1.0))
     return np.clip(np.round(px.astype(float) * k[..., None]), 0, 255).astype(np.uint8)
@@ -235,8 +285,8 @@ def wall() -> tuple[np.ndarray, np.ndarray]:
     mason.damp(s, 30, 90)
     px = coloured(s, beds)
     sand = np.where(s.joint, 0.0, sand_low(h, w, 9109, 44))
-    px = tombs.dusted(px, sand, (0.2, 0.38))
-    px = tombs.grit(px, tombs.grit_field(9113, h, w), amount=WALL_GRIT, specks=0.0)
+    px = sanded(px, sand, (0.2, 0.38), 9133)
+    px = ruin_grit(px, 9113, WALL_GRIT)
     return foot_shade(px), s.joint
 
 
@@ -296,7 +346,7 @@ def ground() -> np.ndarray:
             base = int(rng.choice(FLAG_TONES))
             tombs.ashlar(s, cx * unit, cy * unit, w * unit, h * unit, base, worn=1.0, strata=0.6, pits=int(rng.choice([0, 0, 2, 8])), chip=0.7, crack=0.35, t=FLOOR_T)
     px = SANDSTONE[np.clip(s.t, 0, len(SANDSTONE) - 1)]
-    px = tombs.grit(px, tombs.grit_field(9211, n, n), amount=GROUND_GRIT, specks=0.0)
+    px = ruin_grit(px, 9211, GROUND_GRIT)
     # Sand lodged in the joints, in long runs.
     lodged = s.joint & (mason.smooth(rng, n, n, 7) > -0.1) & (rng.random((n, n)) < 0.7)
     px[lodged] = np.clip(SAND * 0.7 + rng.normal(0, 7, (int(lodged.sum()), 1)), 0, 255).astype(np.uint8)
@@ -320,7 +370,7 @@ def ground() -> np.ndarray:
     px[green] = GRASS[3 - tone[green]]
     drift = np.clip((mason.smooth(rng, n, n, 48) - 0.3) * 1.6 + mason.smooth(rng, n, n, 6) * 0.25, 0, 1)
     drift = np.where(green, 0.0, drift)
-    px = tombs.dusted(px, drift, (0.14, 0.28))
+    px = sanded(px, drift, (0.14, 0.28), 9233)
     return np.roll(px, (unit // 2, unit // 2), (0, 1))
 
 
@@ -361,15 +411,17 @@ def water() -> np.ndarray:
     t = np.where(deep > 0.35 + 0.25 * d, 1, np.where(deep > -0.2 + 0.25 * d, 2, 3))
     # Ripples: rows of short strokes, denser where a breath of air crosses.
     air = mason.smooth(rng, n, n, 40)
-    for _ in range(520):
+    trough = np.zeros((n, n), dtype=bool)
+    for _ in range(760):
         x, y = int(rng.integers(0, n)), int(rng.integers(0, n))
-        if air[y, x] < -0.15 and rng.random() < 0.8:
+        if air[y, x] < -0.15 and rng.random() < 0.7:
             continue
-        run = int(rng.integers(2, 6))
+        run = int(rng.integers(2, 9))
         for i in range(run):
             xx = (x + i) % n
             edge = i == 0 or i == run - 1
             t[(y - 1) % n, xx] = min(t[(y - 1) % n, xx], 1 if not edge else 2)
+            trough[(y - 1) % n, xx] = True
             crest = 4 if edge else (5 if air[y, x] > 0.3 else 4)
             if rng.random() < 0.85:
                 t[y, xx] = max(t[y, xx], crest)
@@ -380,6 +432,12 @@ def water() -> np.ndarray:
         for i in range(run):
             t[y, (x + i) % n] = 7 if 0 < i < run - 1 or run == 1 else 6
     px = WATER[t]
+    # How much of the reflection under it each texel hides: the deep
+    # patches more, the shallows less, a trough's dark stroke and a crest's
+    # pale one nearly all of it; pads, leaves and glints all of it.
+    alpha = np.choose(np.clip(t, 0, 7), [0.9, 0.7, 0.6, 0.52, 0.82, 0.8, 1.0, 1.0])
+    alpha = np.where(trough & (t <= 2), 0.88, alpha)
+    opaque = np.zeros((n, n), dtype=bool)
     # Lily pads: discs of three greens, darker on the side away from the
     # light, a notch cut to their heart, a dark ring of water under them.
     pads = []
@@ -398,6 +456,7 @@ def water() -> np.ndarray:
                 yy, xx = y % n, x % n
                 if dist <= r:
                     ang = (np.arctan2(dy, dx) - notch + np.pi) % (2 * np.pi) - np.pi
+                    opaque[yy, xx] = True
                     if abs(ang) < 0.28 and dist > r * 0.15:
                         px[yy, xx] = WATER[0]
                         continue
@@ -406,6 +465,7 @@ def water() -> np.ndarray:
                     px[yy, xx] = PADS[k]
                 elif dist <= r + 1.3 and dy > -r * 0.3:
                     px[yy, xx] = WATER[0]
+                    opaque[yy, xx] = True
     # Leaves fallen from the vines: little ochre ovals, lit on one edge.
     for _ in range(9):
         cx, cy = int(rng.integers(0, n)), int(rng.integers(0, n))
@@ -413,8 +473,11 @@ def water() -> np.ndarray:
         for i in range(long):
             for j in range(2):
                 px[(cy + j) % n, (cx + i) % n] = LEAF[2 if j == 0 and 0 < i < long - 1 else 1]
+                opaque[(cy + j) % n, (cx + i) % n] = True
         px[(cy + 2) % n, (cx + 1) % n] = WATER[0]
-    return px
+        opaque[(cy + 2) % n, (cx + 1) % n] = True
+    a = np.where(opaque, 1.0, alpha)
+    return np.dstack([px, np.round(a * 255).astype(np.uint8)])
 
 
 # The sky ------------------------------------------------------------------
@@ -447,7 +510,7 @@ SKY_BANDS = [
 ]
 # Cumulus, lit from the upper left: its brightest edge, its lit face, its
 # mid tone, its shade and its deep shade under it.
-CLOUD = np.array([(246, 242, 232), (230, 228, 226), (204, 206, 218), (170, 178, 202), (142, 152, 184)], dtype=float)
+CLOUD = np.array([(250, 240, 220), (234, 228, 220), (206, 206, 216), (172, 176, 200), (146, 152, 184)], dtype=float)
 # The far hills (lit face, shaded face) and the nearer wooded ridge
 # (crowns lit, crowns shaded, the dark under them).
 FAR_HILLS = np.array([(170, 176, 186), (148, 156, 174)], dtype=float)
@@ -465,17 +528,20 @@ def elevation(row: np.ndarray) -> np.ndarray:
 
 
 def sky_base() -> np.ndarray:
-    """The bands of the open sky, each meeting the next in a few rows of
-    the ordered dither."""
+    """The open sky, deepening upward through the colours of `SKY_BANDS`
+    in one even sweep: a step of a single level every few rows, so no band
+    and no seam of dither shows across it (seen through a gap between two
+    walls, banded skies read as stripes)."""
     h, w = SKY_H, SKY_W
-    # Within the lowest 2.5 degrees of a band it dithers into the next, so
-    # the sky deepens upward in fine steps, never in bands.
-    e = elevation(np.arange(h))[:, None] - 2.5 * bayer(h, w)
-    out = np.zeros((h, w, 3))
-    out[:] = HAZE
-    for start, colour in reversed(SKY_BANDS):
-        out[e >= start] = colour
-    return out
+    e = elevation(np.arange(h))
+    starts = np.array([0.0] + [b[0] for b in reversed(SKY_BANDS)])
+    colours = np.array([HAZE] + [b[1] for b in reversed(SKY_BANDS)], dtype=float)
+    col = np.stack([np.interp(e, starts, colours[:, c]) for c in range(3)], axis=-1)
+    return np.repeat(col[:, None, :], w, axis=1)
+
+
+def mask_was(mask: np.ndarray, y: int, x: int) -> bool:
+    return bool(mask[y, x])
 
 
 def puff(mask: np.ndarray, tone: np.ndarray, cx: float, cy: float, r: float, base: float, w: int) -> None:
@@ -483,17 +549,27 @@ def puff(mask: np.ndarray, tone: np.ndarray, cx: float, cy: float, r: float, bas
     cut flat at the cloud's `base`, drawn over what is there: lit along its
     upper left, its face light, shaded toward its lower right and darker
     still near the base."""
-    y0, y1 = int(cy - r) - 1, int(min(cy + r, base)) + 1
-    x0, x1 = int(cx - r * 1.3) - 1, int(cx + r * 1.3) + 2
+    y0, y1 = int(cy - r * 1.15) - 1, int(min(cy + r, base)) + 4
+    x0, x1 = int(cx - r * 1.5) - 1, int(cx + r * 1.5) + 2
+    # Its outline is lumpy, not a ruled circle: small bulges round it.
+    k = (5, 9, 14)
+    phase = [((cx * 7.1 + cy * 3.3 + i * 1.7) % 6.283) for i in range(3)]
     for y in range(max(y0, 0), min(y1, SKY_H)):
         for x in range(x0, x1):
             dx, dy = (x - cx) / 1.3, y - cy
-            if dx * dx + dy * dy > r * r or y > base:
+            ang = np.arctan2(dy, dx)
+            lump = 1.0 + 0.07 * np.sin(k[0] * ang + phase[0]) + 0.05 * np.sin(k[1] * ang + phase[1]) + 0.035 * np.sin(k[2] * ang + phase[2])
+            # The base is level but not ruled: it wavers a row or two.
+            ragged = base + round(1.2 * np.sin(x * 0.23 + cx) + 0.8 * np.sin(x * 0.61 + cy))
+            if dx * dx + dy * dy > (r * lump) ** 2 or y > ragged:
                 continue
             xx = x % w
-            # Toward the light (upper left) the face is lit.
-            lean = (-dx * 0.55 - dy * 0.85) / r
-            rim = np.sqrt(dx * dx + dy * dy) / r
+            # Toward the light (upper left) the face is lit; where one tone
+            # gives way to the next the line wanders a texel or two, as a
+            # brush leaves it.
+            jitter = (((x * 73 + y * 151) ^ (x * y + 17)) % 97) / 97.0 - 0.5
+            lean = (-dx * 0.55 - dy * 0.85) / r + 0.14 * jitter + 0.06 * np.sin(x * 0.9 + y * 0.4)
+            rim = np.sqrt(dx * dx + dy * dy) / (r * lump)
             depth = (y - (base - r * 0.6)) / (r * 0.6)
             if lean > 0.35 and rim > 0.72:
                 t = 0
@@ -503,12 +579,15 @@ def puff(mask: np.ndarray, tone: np.ndarray, cx: float, cy: float, r: float, bas
                 t = 2
             else:
                 t = 3
-            if depth > 0.45:
+            if depth > 0.5:
                 t = max(t, 3)
-            if depth > 0.85:
+            if depth > 0.8:
                 t = 4
+            # The lowest rows thin to the sky: shade, then air.
+            if y >= ragged - 1:
+                t = 5
             mask[y, xx] = True
-            tone[y, xx] = t
+            tone[y, xx] = max(tone[y, xx], t) if mask_was(mask, y, xx) and t >= 4 else t
 
 
 def cloud(mask, tone, rng, cx: float, base: float, width: float, height: float, w: int) -> None:
@@ -516,22 +595,24 @@ def cloud(mask, tone, rng, cx: float, base: float, width: float, height: float, 
     `base`: a row of puffs along the base, smaller ones on them, the
     biggest near the middle, drawn back to front."""
     puffs = []
-    n = max(3, int(width / (height * 0.7)))
+    n = max(4, int(width / (height * 0.45)))
     for i in range(n):
         f = (i + 0.5) / n
         x = cx + (f - 0.5) * width
-        r = height * (0.38 + 0.4 * np.sin(np.pi * f) * rng.uniform(0.75, 1.1))
+        r = height * (0.28 + 0.36 * np.sin(np.pi * f) * rng.uniform(0.6, 1.15))
         puffs.append((x, base - r * 0.55, r))
-    for _ in range(max(1, n - 1)):
-        f = rng.uniform(0.2, 0.8)
+    for _ in range(max(2, n)):
+        f = rng.uniform(0.15, 0.85)
         x = cx + (f - 0.5) * width
         r = height * rng.uniform(0.3, 0.5) * np.sin(np.pi * f)
         top = base - height * 0.55 - r * 0.3
         puffs.append((x, top, r))
     # Back to front: higher puffs first, so the lower ones' lit edges
-    # cross them.
+    # cross them. Each puff's own base sags or lifts a little, so the
+    # cloud's underside is ragged, never one ruled line.
     for x, y, r in sorted(puffs, key=lambda p: p[1]):
-        puff(mask, tone, x, y, r, base, w)
+        sag = rng.uniform(-0.12, 0.05) * height
+        puff(mask, tone, x, y + sag, r, base + sag, w)
 
 
 def ridge_line(rng, w: int, heights: tuple[float, float], waves) -> tuple[np.ndarray, np.ndarray]:
@@ -589,17 +670,23 @@ def sky() -> np.ndarray:
     mask = np.zeros((h, w), dtype=bool)
     tone = np.zeros((h, w), dtype=np.int64)
     specs = []
-    for _ in range(5):
-        specs.append((rng.uniform(0, w), rng.uniform(26, 40), rng.uniform(80, 140), rng.uniform(40, 60)))
-    for _ in range(7):
-        specs.append((rng.uniform(0, w), rng.uniform(13, 25), rng.uniform(50, 96), rng.uniform(22, 34)))
-    for _ in range(9):
-        specs.append((rng.uniform(0, w), rng.uniform(6.5, 12), rng.uniform(22, 52), rng.uniform(6, 11)))
+    # Towering heaps high up, as tall as they are wide; a scatter of
+    # smaller heaps lower; low little puffs half lost in the haze.
+    for _ in range(4):
+        specs.append((rng.uniform(0, w), rng.uniform(28, 42), rng.uniform(56, 96), rng.uniform(44, 62)))
+    for _ in range(8):
+        specs.append((rng.uniform(0, w), rng.uniform(14, 26), rng.uniform(30, 60), rng.uniform(20, 30)))
+    for _ in range(10):
+        specs.append((rng.uniform(0, w), rng.uniform(6.5, 12), rng.uniform(16, 36), rng.uniform(7, 12)))
     # Far ones first.
     for cx, deg, width, height in sorted(specs, key=lambda c: c[1]):
         base = (TOP_DEGREES - deg) * PER_DEGREE
         cloud(mask, tone, rng, cx, base, width, height, w)
-    clouds = CLOUD[tone]
+    clouds = CLOUD[np.minimum(tone, 4)]
+    # Undersides take the sky behind them: the deep shade half sky, the
+    # last rows mostly sky, so a cloud's foot melts into the blue.
+    under = np.where(tone == 4, 0.4, np.where(tone == 5, 0.7, 0.0))
+    clouds = clouds * (1 - under[..., None]) + out * under[..., None]
     # Low clouds take the haze: a step toward it for every few degrees
     # nearer the horizon.
     fade = np.clip((14 - e) / 12, 0, 0.6)
@@ -630,8 +717,9 @@ def main() -> None:
     out = {"sandstone": wall_px, "floor": ground(), "water": water(), "sky": stored(sky_px)}
     for name, pixels in out.items():
         kits.save_png(Image.fromarray(pixels), OUT / f"{name}.png")
-        lum = kits.luminance(pixels.astype(float))
-        print(f"{name:10s} {pixels.shape[1]} x {pixels.shape[0]}  luminance {lum:.3f}  noise {kits.noise(pixels.astype(float)):.3f}  colours {len(np.unique(pixels.reshape(-1, 3), axis=0))}")
+        rgb = pixels[..., :3]
+        lum = kits.luminance(rgb.astype(float))
+        print(f"{name:10s} {pixels.shape[1]} x {pixels.shape[0]}  luminance {lum:.3f}  noise {kits.noise(rgb.astype(float)):.3f}  colours {len(np.unique(rgb.reshape(-1, 3), axis=0))}")
         if a.preview:
             a.preview.mkdir(parents=True, exist_ok=True)
             if name == "sky":

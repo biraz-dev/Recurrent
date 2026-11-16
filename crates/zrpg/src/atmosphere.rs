@@ -239,7 +239,12 @@ impl Look {
             shade: Vec4::new(1.07, 0.95, 0.8, 0.4),
             key: Vec4::new(1.08, 1.0, 0.86, 0.35),
             air: Vec4::ZERO,
-            light: Vec4::new(3.0, 0.5, 0.25, 0.0),
+            // Its steps meet in the thinnest seam of the dither: sunlit or
+            // shaded stone, and the soft edge of a shadow across it, are
+            // flat bands of light over the painted grain, never a screen
+            // of alternating pixels (which, at a pixel to a texel, reads
+            // as a checkerboard over the stone).
+            light: Vec4::new(3.0, 0.04, 0.25, 0.0),
             ink: Vec4::ZERO,
             reach: Vec4::new(0.3, 1.6, 0.0, 0.0),
             fill: Vec4::ZERO,

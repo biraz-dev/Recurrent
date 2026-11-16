@@ -26,8 +26,8 @@
 //! clouds and far hills melting into the warm haze at the horizon.
 
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
-use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
-use bevy::mesh::VertexAttributeValues;
+use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver};
+use bevy::mesh::{Indices, VertexAttributeValues};
 use bevy::prelude::*;
 use zrpg_core::rng::mix64;
 use zrpg_core::ruins::{Ground, ground};
@@ -112,8 +112,10 @@ const REED_SIZE: f32 = 0.3;
 const VINES_SIZE: Vec2 = Vec2::new(0.62, 0.95);
 /// Where a vine looks for that top: this far into the stone behind it...
 const VINE_PROBE: f32 = 0.06;
-/// ...and how far above the ground its foot must stay.
+/// ...and how far above the ground its foot must stay; a vine over a
+/// lower wall is cut shorter to keep it there, down to this.
 const VINE_FOOT: f32 = 0.2;
+const VINE_SHORTEST: f32 = 0.2;
 /// The kit's walls are 0.4 m thick, centred on the cell edge (its 2 m wall
 /// module spans 0.2 m either side); cards sit just off their face.
 const WALL_FACE: f32 = 0.5 - 0.4 * SCALE / 2.0 - 0.012;
@@ -137,6 +139,20 @@ const FERN_POOL_PX: u32 = 32;
 /// Shade lies this far over the ground, and is drawn before the other
 /// blended things (the mist lies over it).
 const SHADE_LIFT: f32 = 0.009;
+
+/// The pools' still surface, in game units (the kit lays its water 0.3 m
+/// down). Below it the ruin stands again upside down, and the sky with it
+/// ([`mirrored`]): seen through the water, the walls round a pool and the
+/// sky over them lie in it, as in still water.
+pub(crate) const WATER_LEVEL: f32 = -0.3 * SCALE;
+
+/// The reflected sky's size against the dome's.
+const REFLECTED_SKY: f32 = 0.9;
+/// What the pools reflect is darkened and cooled toward the water's green
+/// (sRGB, over each surface's paint), the sky (linear, over its painting)
+/// a little less.
+const REFLECTION: Color = Color::srgb(0.6, 0.7, 0.7);
+const REFLECTED_SKY_TINT: Vec3 = Vec3::new(0.42, 0.52, 0.54);
 
 /// The water's slow drift, in texture repeats per second.
 const WATER_DRIFT: Vec2 = Vec2::new(0.018, 0.011);
@@ -191,6 +207,10 @@ pub struct RuinsAssets {
     /// The shade at the foot of the walls and under the ferns.
     shade: Vec<(Handle<Mesh>, Handle<StandardMaterial>)>,
     sky: (Handle<Mesh>, Handle<StandardMaterial>),
+    /// The ruin and its sky as the pools show them, upside down below
+    /// their surface.
+    reflected: Vec<(Handle<Mesh>, Handle<GradedMaterial>)>,
+    reflected_sky: (Handle<Mesh>, Handle<StandardMaterial>),
     water: Handle<GradedMaterial>,
     /// The sandstone and the paving, for the way on's gate and its slab.
     sandstone: Handle<GradedMaterial>,
@@ -207,9 +227,12 @@ impl RuinsAssets {
     }
 }
 
-/// Marks the sky dome, which travels with the camera.
+/// Marks the sky dome, which travels with the camera; or, `below`, the
+/// sky the pools show, which travels with the camera's reflection.
 #[derive(Component)]
-pub struct SkyDome;
+pub struct SkyDome {
+    below: bool,
+}
 
 /// The ruins' own systems, beyond what the level runs for every place.
 /// None yet.
@@ -243,11 +266,16 @@ pub fn load(
         material(SANDSTONE, 0.92),
         material(FLOOR, 0.9),
         material(SANDSTONE, 0.95),
-        // The rubble is fallen blocks of the walls' own stone. The water is
-        // opaque, as the kit suggests; a little sheen catches the sun.
+        // The rubble is fallen blocks of the walls' own stone.
         material(WATER, 0.35),
         material(MOSSY, 0.95),
     ];
+    // The water is laid over its reflection: deep and dark where the
+    // painting is, clear between its ripples; a little sheen catches the
+    // sun.
+    if let Some(mut water) = materials.get_mut(&mats[WATER_MESH]) {
+        water.base.alpha_mode = AlphaMode::Blend;
+    }
     let water = mats[WATER_MESH].clone();
     let (sandstone, paving) = (mats[0].clone(), mats[1].clone());
     // Mips that keep the leaves' coverage: no sparkle at a slant or far off.
@@ -292,6 +320,10 @@ pub fn load(
             meshes.add(fern_pools(&roots)),
             shade_material(fern_pool_image()),
         ),
+        (
+            meshes.add(wet_rims(&wall_faces)),
+            shade_material(wet_rim_image()),
+        ),
     ];
     let mut sky_image = textures::embedded(SKY);
     sky_image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
@@ -309,12 +341,43 @@ pub fn load(
         cull_mode: None,
         ..default()
     });
-    let (w, d) = (18.0, 20.0);
-    let fill = Plane3d::new(Vec3::Y, Vec2::new(w / 2.0, d / 2.0))
-        .mesh()
-        .build()
-        .translated_by(Vec3::new(w / 2.0, FILL_DEPTH, d / 2.0));
+    let fill = fill(&water_cells(&merged[WATER_MESH]));
+    // What the pools reflect, in the water's own colour: each material
+    // again, darkened and cooled toward the water's green.
+    let mut in_water = |mat: &Handle<GradedMaterial>| {
+        let mut m = materials.get(mat).cloned().expect("ruins material");
+        m.base.base_color = REFLECTION;
+        materials.add(m)
+    };
+    let mut reflected: Vec<(Handle<Mesh>, Handle<GradedMaterial>)> = merged
+        .iter()
+        .zip(&mats)
+        .enumerate()
+        .filter(|(i, _)| *i != WATER_MESH)
+        .map(|(_, (mesh, mat))| (meshes.add(mirrored(mesh)), in_water(mat)))
+        .collect();
+    reflected.extend([
+        (meshes.add(mirrored(&ferns)), in_water(&fern_mat)),
+        (meshes.add(mirrored(&vines)), in_water(&vines_mat)),
+        (meshes.add(mirrored(&grass)), in_water(&grass_mat)),
+        (meshes.add(mirrored(&roof_vines)), in_water(&vines_mat)),
+    ]);
+    let sky_painting = plain.get(&sky).and_then(|m| m.base_color_texture.clone());
+    let reflected_sky_material = plain.add(StandardMaterial {
+        base_color: Color::linear_rgb(
+            SKY_GAIN * REFLECTED_SKY_TINT.x,
+            SKY_GAIN * REFLECTED_SKY_TINT.y,
+            SKY_GAIN * REFLECTED_SKY_TINT.z,
+        ),
+        base_color_texture: sky_painting,
+        unlit: true,
+        fog_enabled: false,
+        cull_mode: None,
+        ..default()
+    });
     commands.insert_resource(RuinsAssets {
+        reflected,
+        reflected_sky: (meshes.add(reflected_sky()), reflected_sky_material),
         fill: (meshes.add(fill), mats[1].clone()),
         foliage: vec![
             (meshes.add(ferns), fern_mat),
@@ -362,10 +425,29 @@ pub fn spawn(parent: &mut ChildSpawnerCommands, assets: &RuinsAssets) {
     }
     let (mesh, material) = &assets.sky;
     parent.spawn((
-        SkyDome,
+        SkyDome { below: false },
         Mesh3d(mesh.clone()),
         MeshMaterial3d(material.clone()),
         NotShadowCaster,
+        Transform::default(),
+    ));
+    // The reflection: lit as what it reflects is (its normals are that
+    // stone's), but under the paving, so it takes no shadow (all of it
+    // would lie in the ground's) and casts none.
+    for (mesh, material) in &assets.reflected {
+        parent.spawn((
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(material.clone()),
+            NotShadowCaster,
+            NotShadowReceiver,
+        ));
+    }
+    parent.spawn((
+        SkyDome { below: true },
+        Mesh3d(assets.reflected_sky.0.clone()),
+        MeshMaterial3d(assets.reflected_sky.1.clone()),
+        NotShadowCaster,
+        NotShadowReceiver,
         Transform::default(),
     ));
     parent.spawn((
@@ -438,14 +520,118 @@ pub fn animate_water(
 /// true horizon.
 pub fn follow_sky(
     cams: Query<&Transform, (With<PlayerCamera>, Without<SkyDome>)>,
-    mut domes: Query<&mut Transform, With<SkyDome>>,
+    mut domes: Query<(&mut Transform, &SkyDome)>,
 ) {
     let Ok(cam) = cams.single() else {
         return;
     };
-    for mut t in &mut domes {
-        t.translation = cam.translation;
+    for (mut t, dome) in &mut domes {
+        t.translation = if dome.below {
+            cam.translation
+                .with_y(2.0 * WATER_LEVEL - cam.translation.y)
+        } else {
+            cam.translation
+        };
     }
+}
+
+/// `mesh` (in the level's space) turned upside down about the pools'
+/// surface ([`WATER_LEVEL`]), its faces still outward. Its normals stay
+/// those of what it reflects, so each surface is lit in the water as it is
+/// lit above it.
+fn mirrored(mesh: &Mesh) -> Mesh {
+    let mut out = mesh.clone();
+    if let Some(VertexAttributeValues::Float32x3(ps)) = out.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+    {
+        for p in ps.iter_mut() {
+            p[1] = 2.0 * WATER_LEVEL - p[1];
+        }
+    }
+    let flip = |n: usize| (0..n).map(|i| i - i % 3 + [0, 2, 1][i % 3]);
+    let indices = match out.indices() {
+        Some(Indices::U32(ix)) => Some(Indices::U32(flip(ix.len()).map(|i| ix[i]).collect())),
+        Some(Indices::U16(ix)) => Some(Indices::U16(flip(ix.len()).map(|i| ix[i]).collect())),
+        None => None,
+    };
+    if let Some(indices) = indices {
+        out.insert_indices(indices);
+    }
+    out
+}
+
+/// The sky the pools show: the dome's upper half, upside down (centred
+/// on the camera's reflection, [`follow_sky`]) and a little smaller, so
+/// it lies wholly inside the dome itself (whose rows below the horizon
+/// would hide it). It stops at the horizon, so nothing of it rises over
+/// the water.
+fn reflected_sky() -> Mesh {
+    let mut mesh = sky_dome();
+    let mut above: Vec<bool> = Vec::new();
+    if let Some(VertexAttributeValues::Float32x3(ps)) = mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+    {
+        for p in ps.iter_mut() {
+            above.push(p[1] > -1e-3);
+            *p = [
+                p[0] * REFLECTED_SKY,
+                -p[1] * REFLECTED_SKY,
+                p[2] * REFLECTED_SKY,
+            ];
+        }
+    }
+    // Only the triangles of the upper half.
+    let kept: Vec<u32> = mesh
+        .indices()
+        .map(|ix| {
+            let ix: Vec<usize> = ix.iter().collect();
+            ix.chunks_exact(3)
+                .filter(|t| t.iter().all(|&i| above[i]))
+                .flatten()
+                .map(|&i| i as u32)
+                .collect()
+        })
+        .unwrap_or_default();
+    mesh.insert_indices(Indices::U32(kept));
+    mesh
+}
+
+/// The cells a pool's water lies in (the centres of its triangles).
+fn water_cells(water: &Mesh) -> std::collections::HashSet<GridPos> {
+    let Some(VertexAttributeValues::Float32x3(ps)) = water.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        return Default::default();
+    };
+    let Some(indices) = water.indices() else {
+        return Default::default();
+    };
+    let ix: Vec<usize> = indices.iter().collect();
+    ix.chunks_exact(3)
+        .map(|t| {
+            let c = t.iter().map(|&i| Vec3::from_array(ps[i])).sum::<Vec3>() / 3.0;
+            GridPos::new(c.x.floor() as i32, c.z.floor() as i32)
+        })
+        .collect()
+}
+
+/// The fill under the paving ([`FILL_DEPTH`]), in every cell but those of
+/// the pools, where the reflection shows instead.
+fn fill(water: &std::collections::HashSet<GridPos>) -> Mesh {
+    let mut data = MeshData::default();
+    for z in 0..20 {
+        for x in 0..18 {
+            if water.contains(&GridPos::new(x, z)) {
+                continue;
+            }
+            let (x, z) = (x as f32, z as f32);
+            let base = data.positions.len() as u32;
+            for (dx, dz) in [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)] {
+                data.positions.push([x + dx, FILL_DEPTH, z + dz]);
+                data.normals.push([0.0, 1.0, 0.0]);
+                data.uvs.push([(x + dx) / 2.0, (z + dz) / 2.0]);
+            }
+            data.indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
+        }
+    }
+    data.into_mesh()
 }
 
 /// A sphere wearing the painted sky: its width twice round, its rows by
@@ -596,8 +782,10 @@ fn foliage(faces: &[(GridPos, Facing)], stone: &[[Vec3; 3]], tops: &[[Vec3; 3]])
                 for p in [at - half, at, at + half] {
                     top = top.min(stone_top(&near_tops, p + behind, surface(cell))?);
                 }
+                // Over a wall broken low, a shorter strand.
+                let size = size.with_y(size.y.min(top - surface(cell) - VINE_FOOT - 0.01));
                 let card = corners(at + Vec3::Y * top, along, size, true);
-                (top - size.y > surface(cell) + VINE_FOOT).then_some((card, width))
+                (size.y > VINE_SHORTEST).then_some((card, width))
             };
             let tries = [((roll(5) - 0.5) * 0.7, 1.0), (0.0, 1.0), (0.0, NARROWER)];
             if let Some((card, width)) = tries
@@ -686,14 +874,19 @@ struct Root {
     width: f32,
 }
 
-/// One step of the 4 x 4 ordered dither, 0 to 1.
+/// The threshold, 0 to 1, where two bands of shade meet at texel (x, y).
 fn dither(x: u32, y: u32) -> f32 {
-    const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
-    (BAYER[(y % 4) as usize][(x % 4) as usize] as f32 + 0.5) / 16.0
+    // In clumps of two texels square, each its own threshold, and a texel
+    // of each nudged: ragged where one band meets the next, as the
+    // ruin's stone is painted, never the ordered dither's screen.
+    let clump = mix64(u64::from(x / 2) << 32 | u64::from(y / 2)) % 16;
+    let nudge = mix64(u64::from(x) << 32 | u64::from(y) ^ 0x5a17) % 4;
+    ((clump as f32 + nudge as f32 * 0.5 - 0.75).clamp(0.0, 15.0) + 0.5) / 16.0
 }
 
 /// The shade's bands `d` of the way out (0 at the stone, 1 where it is
-/// gone), each meeting the next in the ordered dither at texel (x, y).
+/// gone), each meeting the next in ragged clumps ([`dither`]) at texel
+/// (x, y).
 fn shade_band(d: f32, x: u32, y: u32) -> f32 {
     let steps = (FOOT_SHADE.len() - 1) as f32;
     let at = d.clamp(0.0, 1.0) * steps + dither(x, y) - 0.5;
@@ -802,6 +995,50 @@ fn foot_shade(faces: &[(GridPos, Facing)]) -> Mesh {
                 )
             }),
     )
+}
+
+/// Where a pool meets its walls the stone is dark with the wet a hand's
+/// breadth over the water, in the shade's bands: a strip on each wall
+/// face beside the water, this tall, from just under the surface.
+const WET_RIM: f32 = 0.08;
+
+/// The wet strip's picture: darkest at the water (row 0), gone at its top.
+fn wet_rim_image() -> Image {
+    let (w, h) = FOOT_SHADE_PX;
+    shade_image(w, h, true, |x, y| {
+        shade_band((y as f32 + 0.5) / h as f32, x, y)
+    })
+}
+
+/// The wet strips, on every wall face over a pool, facing both ways (the
+/// shade takes no light, so either face does).
+fn wet_rims(faces: &[(GridPos, Facing)]) -> Mesh {
+    let mut d = MeshData::default();
+    for &(cell, dir) in faces
+        .iter()
+        .filter(|(cell, _)| ground(*cell) == Ground::Water)
+    {
+        let toward = grid_dir(dir);
+        let along = grid_dir(dir.right());
+        let face = cell_center(cell).with_y(WATER_LEVEL - 0.01)
+            + toward * (0.5 - 0.4 * SCALE / 2.0 - 0.004);
+        let (a, b) = (face - along * 0.5, face + along * 0.5);
+        let up = Vec3::Y * (WET_RIM + 0.01);
+        let u = |p: Vec3| (p.x * along.x.abs() + p.z * along.z.abs()) / FOOT_SHADE_REPEAT;
+        let base = d.positions.len() as u32;
+        for (p, uv) in
+            [a, b, b + up, a + up]
+                .iter()
+                .zip([[u(a), 0.0], [u(b), 0.0], [u(b), 1.0], [u(a), 1.0]])
+        {
+            d.positions.push(p.to_array());
+            d.normals.push((-toward).to_array());
+            d.uvs.push(uv);
+        }
+        d.indices
+            .extend([0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2].map(|i| base + i));
+    }
+    d.into_mesh()
 }
 
 /// A pool of shade under every fern, against its wall.
@@ -1068,6 +1305,174 @@ fn masonry(slot: usize, placed: &kit_level::Placed) -> kit_level::Bake {
     }
 }
 
+/// Whether a placed piece is the bed of a pool (the kit's floor module,
+/// laid 0.6 m down).
+fn pool_bed(placed: &kit_level::Placed) -> bool {
+    placed.module == FLOOR_MODULE && placed.translation.y < -0.3
+}
+
+/// Where the roof fell, it took the upper courses of the corridor's walls
+/// with it: the walls under the gap (the kit's x = 4 and x = 8 lines, at
+/// these Z) stand broken, stepped down course by course toward the middle
+/// of the gap, the sky over them. How many courses at most: deep under the
+/// full gap, less under the narrower one.
+const BREACHES: [((f32, f32), usize); 3] = [((4.0, 29.0), 4), ((8.0, 29.0), 5), ((4.0, 25.0), 2)];
+/// Share of the court's walls (those standing on its paving, clear of
+/// the corridor) whose top courses have fallen, a course to three.
+const BROKEN_SHARE: f32 = 0.4;
+/// The tops of the painting's courses above the ground, in the kit's
+/// metres (`tools/make_ruins_stone.py`: `COURSES`, 256 rows to 4 m, the
+/// first at the top): a wall broken back to `k` courses stands
+/// `COURSE_TOPS[k]` tall, its break on a bed joint (or within a few
+/// millimetres of one, off the kit's 0.1 m grid by none or by more than a
+/// chamfer, as every flush-laid piece is).
+const COURSE_TOPS: [f32; 9] = [0.0, 0.531, 1.1, 1.625, 2.125, 2.6, 3.125, 3.6, 4.0];
+
+/// How many courses at most a wall has lost from its top, if any: the
+/// corridor's walls under the fallen roof, and some of the court's (a
+/// hash of where each stands).
+fn ruined(placed: &kit_level::Placed) -> Option<usize> {
+    if placed.module != WALL_MODULE {
+        return None;
+    }
+    let t = placed.translation;
+    if let Some(&(_, depth)) = BREACHES
+        .iter()
+        .find(|((x, z), _)| (t.x - x).abs() < 0.01 && (t.z - z).abs() < 0.01)
+    {
+        return Some(depth);
+    }
+    // The court: walls standing on the paving, north of the corridor.
+    let key = ((t.x * 10.0).round() as i64 as u64) << 20 ^ (t.z * 10.0).round() as i64 as u64;
+    let roll = (mix64(key ^ 0xb40c) % 1000) as f32 / 1000.0;
+    (t.y.abs() < 0.01 && t.z < 23.5 && roll < BROKEN_SHARE).then_some(1 + (mix64(key) % 3) as usize)
+}
+
+/// A wall broken down from its top: columns of the wall's own masonry
+/// along it, each a few courses lower or higher than the last, at most
+/// `depth` courses down and deepest toward its middle, every face painted
+/// in world space as the whole walls beside it are. Ends meet whole
+/// neighbours at full height only where the break is deep (where the
+/// corridor's roof still rests on the walls beyond it).
+fn broken_wall(placed: &kit_level::Placed, depth: usize, out: &mut MeshData) {
+    let bake = masonry(SANDSTONE_SLOT, placed);
+    let size = bake.world_uv.unwrap_or(WALL_PAINTING);
+    let t = placed.translation;
+    let seed =
+        mix64(((t.x * 10.0).round() as i64 as u64) << 24 ^ (t.z * 10.0).round() as i64 as u64);
+    let mut columns: Vec<(f32, f32, usize)> = Vec::new();
+    let mut x = -1.0;
+    let mut k = 0u64;
+    while x < 1.0 - 1e-3 {
+        let roll = |salt: u64| (mix64(seed ^ (k * 31 + salt)) % 1000) as f32 / 1000.0;
+        // On the kit's 0.1 m grid, as every flush-laid piece is.
+        let width = ((0.12 + 0.2 * roll(1)) * 10.0).round() / 10.0;
+        let width = width.min(1.0 - x);
+        let width = if 1.0 - (x + width) < 0.1 {
+            1.0 - x
+        } else {
+            width
+        };
+        let middle = (x + width * 0.5 + 1.0) * 0.5;
+        // Deepest toward the middle (and not at its centre: the fall
+        // leans to one side), ragged by a course either way.
+        let lean = 0.35 + 0.3 * (mix64(seed ^ 0x77) % 1000) as f32 / 1000.0;
+        let bowl = if middle < lean {
+            middle / lean
+        } else {
+            (1.0 - middle) / (1.0 - lean)
+        };
+        let lost = (depth as f32 * bowl.powf(0.8) + (roll(2) - 0.5) * 1.3)
+            .round()
+            .clamp(0.0, depth as f32);
+        columns.push((x, x + width, 8 - lost as usize));
+        x += width;
+        k += 1;
+    }
+    if depth >= 3 {
+        // The ends hold up the roof beyond.
+        if let Some(first) = columns.first_mut() {
+            first.2 = 8;
+        }
+        if let Some(last) = columns.last_mut() {
+            last.2 = 8;
+        }
+    }
+    let normal_matrix = placed.linear.inverse().transpose();
+    let mut quad = |corners: [Vec3; 4], n: Vec3| {
+        let world = corners.map(|p| (placed.linear * p + t) * SCALE);
+        let normal = (normal_matrix * n).normalize();
+        let base = out.positions.len() as u32;
+        for p in world {
+            out.positions.push(p.to_array());
+            out.normals.push(normal.to_array());
+            out.uvs.push(kit_level::world_uv(
+                p,
+                normal,
+                size,
+                bake.u_offset,
+                bake.turn_tops,
+            ));
+        }
+        let facing = (world[1] - world[0]).cross(world[2] - world[0]).dot(normal) > 0.0;
+        let tris = if facing {
+            [0, 1, 2, 0, 2, 3]
+        } else {
+            [0, 2, 1, 0, 3, 2]
+        };
+        out.indices.extend(tris.map(|i| base + i));
+    };
+    let half = 0.2;
+    for (i, &(x0, x1, kept)) in columns.iter().enumerate() {
+        let h = COURSE_TOPS[kept];
+        if h <= 0.0 {
+            continue;
+        }
+        for z in [-half, half] {
+            quad(
+                [
+                    Vec3::new(x0, 0.0, z),
+                    Vec3::new(x1, 0.0, z),
+                    Vec3::new(x1, h, z),
+                    Vec3::new(x0, h, z),
+                ],
+                Vec3::Z * z.signum(),
+            );
+        }
+        quad(
+            [
+                Vec3::new(x0, h, -half),
+                Vec3::new(x1, h, -half),
+                Vec3::new(x1, h, half),
+                Vec3::new(x0, h, half),
+            ],
+            Vec3::Y,
+        );
+        // The ends of a column that stand above their neighbours (and the
+        // wall's own ends, whole).
+        let below = |j: Option<usize>| {
+            j.and_then(|j| columns.get(j))
+                .map_or(0.0, |c| COURSE_TOPS[c.2])
+        };
+        for (x, n, lower) in [
+            (x0, -1.0, below(i.checked_sub(1))),
+            (x1, 1.0, below(Some(i + 1))),
+        ] {
+            if lower < h {
+                quad(
+                    [
+                        Vec3::new(x, lower, -half),
+                        Vec3::new(x, lower, half),
+                        Vec3::new(x, h, half),
+                        Vec3::new(x, h, -half),
+                    ],
+                    Vec3::X * n,
+                );
+            }
+        }
+    }
+}
+
 /// Whether a placed piece is one of the slabs roofing the first corridor
 /// (the kit's floor module, laid 4 m up).
 fn roof(placed: &kit_level::Placed) -> bool {
@@ -1094,10 +1499,17 @@ struct Parsed {
 /// laid flush ([`masonry`]); some runs of wall, picked by a hash of their
 /// line, are mossy along their whole length.
 fn parse(bytes: &[u8]) -> Parsed {
+    // The walls whose upper courses have fallen, and the mesh each joins.
+    let fallen: std::cell::RefCell<Vec<(kit_level::Placed, usize)>> = Default::default();
     let (mut meshes, mut r) = kit_level::parse_placed(
         bytes,
         MESHES + 1,
         |slot, _, placed| {
+            // The pools' beds are not drawn: still water shows the sky and
+            // the walls round it, not the stone under it.
+            if pool_bed(placed) {
+                return FALLEN_MESH;
+            }
             if roof(placed) {
                 let at = cell_of(placed);
                 return if FALLEN_ROOF.contains(&(at.x, at.y)) {
@@ -1114,13 +1526,23 @@ fn parse(bytes: &[u8]) -> Parsed {
                     DAMP_LINES.contains(&key)
                         || (mix64(key ^ 0x6d05) % 1000) as f32 / 1000.0 < MOSSY_SHARE
                 });
-            match SLOT_MESH[slot] {
+            let mesh = match SLOT_MESH[slot] {
                 0 if mossy => MOSSY_MESH,
                 mesh => mesh,
+            };
+            if ruined(placed).is_some() && slot == SANDSTONE_SLOT {
+                fallen.borrow_mut().push((*placed, mesh));
+                return FALLEN_MESH;
             }
+            mesh
         },
         masonry,
     );
+    for (placed, mesh) in fallen.into_inner() {
+        if let Some(depth) = ruined(&placed) {
+            broken_wall(&placed, depth, &mut meshes[mesh]);
+        }
+    }
     let wall_faces = (0..r.u32())
         .map(|_| {
             let x = r.u32() as i32;
@@ -1156,8 +1578,27 @@ mod tests {
         let meshes = parse(LEVEL).meshes;
         let triangles: usize = meshes.iter().map(|m| m.indices().unwrap().len() / 3).sum();
         // 39,336 in the kit's full layout, less the floor slab the stairs
-        // replace and the three roof slabs (176 triangles each) fallen in.
-        assert_eq!(triangles, 39_160 - 3 * 176);
+        // replace, the three roof slabs fallen in and the pools' beds (176
+        // triangles each); the broken walls, rebuilt course by course,
+        // take a few hundred fewer than the whole ones did.
+        let beds = std::cell::Cell::new(0);
+        kit_level::parse_placed(
+            LEVEL,
+            1,
+            |slot, _, placed| {
+                if slot == FLOOR_SLOT && pool_bed(placed) {
+                    beds.set(beds.get() + 1);
+                }
+                0
+            },
+            |_, _| kit_level::Bake::default(),
+        );
+        assert!(beds.get() >= 30, "{} pool beds", beds.get());
+        let whole = 39_160 - (3 + beds.get()) * 176;
+        assert!(
+            triangles < whole && triangles + 2_000 > whole,
+            "{triangles} of {whole}"
+        );
         let all: Vec<Vec3> = meshes.iter().flat_map(positions).collect();
         let (min, max) = all.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| {
             (lo.min(*p), hi.max(*p))
@@ -1166,8 +1607,9 @@ mod tests {
         assert!(min.z >= -0.01 && max.z <= 20.01, "{min} {max}");
         // The corridor's ceiling slabs sit at 4 m and are 0.2 m thick.
         assert!((max.y - 4.2 * SCALE).abs() < 0.01, "{max}");
-        // The pool bed is the lowest walking surface; slabs are 0.2 m thick.
-        assert!((min.y - (-0.8 * SCALE)).abs() < 0.01, "{min}");
+        // The pool's walls stand on its bed, 0.6 m down; the bed itself is
+        // not drawn (the pool shows its reflection, [`mirrored`]).
+        assert!((min.y - (-0.6 * SCALE)).abs() < 0.01, "{min}");
     }
 
     /// Dressing only goes where the kit put walls, beside cells you walk.
@@ -1523,5 +1965,101 @@ mod tests {
         assert_eq!(surface(GridPos::new(2, 17)), 0.0);
         assert_eq!(surface(GridPos::new(10, 11)), -0.15);
         assert_eq!(surface(GridPos::new(8, 12)), -0.3);
+    }
+
+    /// Where the roof fell it took the upper courses of the corridor's
+    /// walls with it: over the middle of the gap each wall stands several
+    /// courses lower, the sky over it, while its ends still carry the roof
+    /// beyond; and some of the court's walls have lost a course or more
+    /// from their tops, each break on a course line.
+    #[test]
+    fn walls_stand_broken_under_the_fallen_roof() {
+        let meshes = parse(LEVEL).meshes;
+        let tops = tops(&meshes);
+        // The highest stone over a point on a wall's line.
+        let height = |x: f32, z: f32| stone_top(&tops, Vec3::new(x, 0.0, z), 0.0).unwrap_or(0.0);
+        for line in [2.0, 4.0] {
+            let lowest = (0..20)
+                .map(|k| height(line, 14.0 + (k as f32 + 0.5) / 20.0))
+                .fold(f32::MAX, f32::min);
+            assert!(
+                lowest <= COURSE_TOPS[5] * SCALE + 1e-3,
+                "x = {line}: {lowest}"
+            );
+            // Beside the gap the roof still rests on whole walls.
+            for z in [13.5, 15.5] {
+                let h = height(line, z);
+                assert!((h - WALL_TOP).abs() < 0.01, "x = {line}, z = {z}: {h}");
+            }
+        }
+        // In the court, walls broken back to one of the painting's course
+        // lines (the kit lays nothing else at those heights).
+        let up = triangles(&meshes, |n| n.y > 0.7);
+        let court = up
+            .iter()
+            .filter(|t| {
+                t[0].z < 12.0
+                    && COURSE_TOPS[2..8]
+                        .iter()
+                        .any(|c| t.iter().all(|p| (c * SCALE - p.y).abs() < 1e-3))
+            })
+            .count();
+        assert!(court > 0, "no wall of the court is broken");
+    }
+
+    /// The pools reflect the ruin: what stands over the water stands again
+    /// upside down under it, each face still outward and lit as the face
+    /// it reflects (the same normals); the sky they show is the dome's
+    /// upper half turned over, inside the dome; and no fill lies under
+    /// the water to hide it.
+    #[test]
+    fn the_pools_show_the_ruin_upside_down() {
+        let meshes = parse(LEVEL).meshes;
+        let wall = &meshes[SANDSTONE_MESH];
+        let flipped = mirrored(wall);
+        let (a, b) = (positions(wall), positions(&flipped));
+        assert_eq!(a.len(), b.len());
+        for (p, q) in a.iter().zip(&b) {
+            assert!((q.y - (2.0 * WATER_LEVEL - p.y)).abs() < 1e-5);
+            assert_eq!(p.xz(), q.xz());
+        }
+        assert_eq!(normals(wall), normals(&flipped));
+        // Winding turned, so the reflected faces still face out.
+        let ia: Vec<usize> = wall.indices().unwrap().iter().collect();
+        let ib: Vec<usize> = flipped.indices().unwrap().iter().collect();
+        assert_eq!((ia[0], ia[1], ia[2]), (ib[0], ib[2], ib[1]));
+        // The water lies at its level.
+        let water = positions(&meshes[WATER_MESH]);
+        assert!(water.iter().all(|p| (p.y - WATER_LEVEL).abs() < 1e-3));
+        // The sky under the water: below the surface, inside the dome.
+        let sky = reflected_sky();
+        let ps = positions(&sky);
+        let ix: Vec<usize> = sky.indices().unwrap().iter().collect();
+        assert!(!ix.is_empty());
+        for &i in &ix {
+            assert!(
+                ps[i].y <= 1e-4 && ps[i].length() < SKY_RADIUS - 2.0,
+                "{}",
+                ps[i]
+            );
+        }
+        // Nothing fills the pools' cells from beneath.
+        let cells = water_cells(&meshes[WATER_MESH]);
+        assert!(cells.len() >= 30, "{} water cells", cells.len());
+        let fill = fill(&cells);
+        let fp = positions(&fill);
+        for quad in fp.chunks_exact(4) {
+            let c = quad.iter().sum::<Vec3>() / 4.0;
+            let cell = GridPos::new(c.x.floor() as i32, c.z.floor() as i32);
+            assert!(!cells.contains(&cell), "{cell:?}");
+        }
+        // The pool's bed is gone from the drawn stone.
+        let flat = triangles(&meshes, |n| n.y > 0.7);
+        let bed = cell_center(GridPos::new(8, 12));
+        assert!(
+            !flat
+                .iter()
+                .any(|t| crosses(bed.with_y(WATER_LEVEL - 0.01), bed.with_y(-1.0), t))
+        );
     }
 }
