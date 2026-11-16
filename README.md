@@ -327,9 +327,12 @@ world dissolves into the next: the last picture of the old area holds over
 the new one and dithers away pixel by pixel, leaning a little toward the
 next place's colour on the way, briskly within a place and a touch slower
 into a new one (from the press to the new area clear in about 0.8 s). The
-next area is made as you near the arch, so the step through is quick, and
+next area is made as you near the arch (and, where the renderer allows,
+its drawing readied out of sight), so the step through is quick, and
 nothing in it stirs until it is wholly in view, nor notices you for a
-second after unless you strike first. You arrive in a niche, at least four
+second after unless you strike first; a swing, shot or spell pressed while
+it comes into view does nothing. A resumed run's creatures likewise wait
+until it has come into view. You arrive in a niche, at least four
 steps from anything living, the arch you came through sealed at your back,
 the old place's light lingering on it a moment. Coming into a new place (a
 stage's first area, or a dream) its name rises as the old picture
