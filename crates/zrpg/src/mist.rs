@@ -97,8 +97,8 @@ impl Air {
             // pale band, a skirting of fog where the stones should meet
             // the flags.
             Theme::Catacombs => Some(Air {
-                color: [0.55, 0.56, 0.58],
-                opacity: 0.24,
+                color: [0.5, 0.46, 0.42],
+                opacity: 0.2,
                 heights: [0.03, 0.075],
                 drift: Vec2::new(0.008, 0.005),
                 near: (1.4, 3.2),

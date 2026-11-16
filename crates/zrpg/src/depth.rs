@@ -567,6 +567,10 @@ struct Style {
     /// module stamped down the view; one frame through the wall's depth
     /// is a doorway built in it, with the coursed wall either side.
     through_frame: bool,
+    /// Its lanterns hang from two iron bars laid crossways over their
+    /// coffer's mouth, side to side (`LANTERN_BARS`), so a lantern seen
+    /// from down a tunnel reads hung, never a lit box afloat in a hole.
+    lantern_bars: bool,
 }
 
 /// How a stage lays its wall, ground and ceiling paintings: how many cells
@@ -705,10 +709,10 @@ pub(crate) fn coursing(theme: Option<Theme>) -> Coursing {
             lift: 0,
         },
         // tools/make_catacombs_stage.py's wall, as it prints its bed rows:
-        // coursed rubble, ten rough courses whose beds a shelf's sill and
-        // head are cut on. No trims to meet (`has_trims`).
+        // coursed rubble, ten rough courses of every depth whose beds a
+        // shelf's sill and head are cut on. No trims to meet (`has_trims`).
         Some(Theme::Catacombs) => Coursing::Courses {
-            rows: &[9, 23, 34, 49, 62, 75, 85, 100, 111],
+            rows: &[8, 24, 33, 46, 62, 73, 87, 97, 114],
             lift: 0,
         },
         Some(Theme::EmberDeep) | None => Coursing::Rubble,
@@ -835,13 +839,16 @@ fn style(theme: Theme) -> Style {
             lantern_pool: 0.0,
             rib_every: 2,
             through_frame: false,
+            lantern_bars: false,
         },
         // Rubble-lined rock: rough ribs on lumps of it, rough burial
         // shelves (a stub of candle left in some, a small lit place in the
         // dark). No wet patches on its flags: their sheen was a pale blue
-        // board laid on the dull floor. Its own walls, flags and rock overhead, two
-        // cells each before they repeat; its torches bake their light into
-        // the rock round them, so a flame lights its wall in rings.
+        // board laid on the dull floor. Its own flags and rock overhead,
+        // two cells each before they repeat, its walls four; its torches
+        // bake their light into the rock round them, so a flame lights its
+        // wall in rings; its lanterns hang on iron bars across their
+        // coffers, which their flames light warm.
         Theme::Catacombs => Style {
             form: Form::Rough,
             surface: Surface::Dressed,
@@ -862,7 +869,7 @@ fn style(theme: Theme) -> Style {
             damp: 0.0,
             ceiling: 0.9,
             paintings: Paintings {
-                wall: 2,
+                wall: WALL_CELLS_CATACOMBS,
                 ground: 2,
                 ceiling: 2,
                 by_place: false,
@@ -873,7 +880,7 @@ fn style(theme: Theme) -> Style {
             rib_soffit: RIB_UNDER,
             niche_candles: false,
             grate_spill: 0.0,
-            fires: 1.2,
+            fires: 2.0,
             // Each lantern lays a pool on the flags under it, the cell it
             // hangs over brightest, in the steps of the place's light: the
             // one clear bright mass in a view of dark rock.
@@ -881,6 +888,7 @@ fn style(theme: Theme) -> Style {
             lantern_pool: 1.0,
             rib_every: 2,
             through_frame: false,
+            lantern_bars: true,
         },
         // Sandstone: heavy lintels on battered piers, offering niches,
         // half of them lit from within; sand-dark low on the walls. Its
@@ -944,6 +952,7 @@ fn style(theme: Theme) -> Style {
             lantern_pool: 0.0,
             rib_every: 3,
             through_frame: true,
+            lantern_bars: false,
         },
         // Basalt: teeth across the ceiling on short columns, fissures with
         // embers in them; ash low on the walls.
@@ -979,6 +988,7 @@ fn style(theme: Theme) -> Style {
             lantern_pool: 0.0,
             rib_every: 2,
             through_frame: false,
+            lantern_bars: false,
         },
         // Silver-blue ashlar: pointed ribs on tall pilasters, built of the
         // walls' own stone in drums and voussoirs, barred grates with the
@@ -1023,6 +1033,7 @@ fn style(theme: Theme) -> Style {
             lantern_pool: 0.0,
             rib_every: 2,
             through_frame: false,
+            lantern_bars: false,
         },
         // Slate and oak: joists on posts with knee braces, barred cells.
         Theme::FallenKeep => Style {
@@ -1056,6 +1067,7 @@ fn style(theme: Theme) -> Style {
             lantern_pool: 0.0,
             rib_every: 2,
             through_frame: false,
+            lantern_bars: false,
         },
     }
 }
@@ -2256,6 +2268,28 @@ fn face_rgb(
     );
 }
 
+/// A quad that faces `toward`, a colour and a baked flame light (alpha
+/// above 1, `Shade::flame_light`) at each corner.
+fn face_rgba(
+    into: &mut QuadBuilder,
+    corners: [Vec3; 4],
+    uvs: [[f32; 2]; 4],
+    colors: [[f32; 4]; 4],
+    toward: Vec3,
+) {
+    let n = (corners[1] - corners[0]).cross(corners[2] - corners[0]);
+    let i = if n.dot(toward) >= 0.0 {
+        [0, 1, 2, 3]
+    } else {
+        [1, 0, 3, 2]
+    };
+    into.quad_rgba(
+        i.map(|k| corners[k]),
+        i.map(|k| uvs[k]),
+        i.map(|k| colors[k]),
+    );
+}
+
 /// How the bays' own faces are baked: a rib's underside (darker than the
 /// open ceiling behind it), the lower edge of its faces (a light line: it
 /// catches what light there is) and where they meet the ceiling; a
@@ -2856,6 +2890,9 @@ const WALL_UP: [(f32, f32); 6] = [
 /// hook, and the lid's underside, right over the flame.
 const COFFER_GLOW: f32 = 1.6;
 const COFFER_REACH: (f32, f32) = (0.1, 0.75);
+/// Where the coffer is lit by the flame's baked light instead
+/// (`Style::lantern_bars`), this share of that tint is kept.
+const COFFER_TINT_BAKED: f32 = 0.25;
 /// A candle ring's flames burn about this high, up in the mouth of its
 /// coffer, in its first band of light (`RING_BANDS`).
 const RING_FLAMES: f32 = 1.05;
@@ -2892,6 +2929,11 @@ const CAGE_POST: f32 = 0.022;
 const CAGE_HOOK: f32 = 0.016;
 const CAGE_SHADE: [f32; 2] = [0.45, 0.3];
 const CAGE_UNDER_LID: Vec3 = Vec3::new(1.7, 1.25, 0.7);
+/// The bars a lantern hangs from where a place hangs its lanterns so
+/// (`Style::lantern_bars`): this wide and this deep, under the lid's top;
+/// their undersides lit by the flame under them, this much over the cage.
+const LANTERN_BARS: [f32; 2] = [0.035, 0.04];
+const LANTERN_BAR_UNDER: Vec3 = Vec3::new(1.5, 1.15, 0.8);
 /// A wall right in an inside corner, behind a pilaster, and at an outside
 /// corner (an edge that catches the light); how far each reaches.
 const IN_CORNER: f32 = 0.52;
@@ -2945,7 +2987,11 @@ const SHRINE_POOL: f32 = 0.8;
 /// A brazier's pool on the flags (`Style::pool`): this much light at its
 /// heart, half of it this far off, and none past `POOL_REACH` (in cells).
 const TOMBS_POOL: f32 = 3.0;
-const CATACOMBS_POOL: f32 = 2.4;
+/// How many cells the catacombs' wall runs before its painting repeats
+/// (tools/make_catacombs_stage.py's `WALL_CELLS`): four, so a long
+/// tunnel never shows the same stone twice in a view.
+const WALL_CELLS_CATACOMBS: i32 = 4;
+const CATACOMBS_POOL: f32 = 3.0;
 /// How much of a torch's light a lantern that pools (`Style::lantern_pool`)
 /// bakes into the rock round it.
 const LANTERN_BAKE: f32 = 2.0;
@@ -4283,7 +4329,17 @@ impl<'a> Shade<'a> {
         // A lantern that pools its light on the flags burns hotter in its
         // coffer too, and further across it.
         let pooled = self.style.lantern_pool;
-        let glow = Glow::Warm.spill() * COFFER_GLOW * (1.0 + 1.5 * pooled);
+        // Where its lanterns hang on bars (`Style::lantern_bars`), the
+        // flame lights its coffer as the place's torches light their rock
+        // (the baked flame light, in the flames' colour and the place's
+        // steps), and only a little through the stone's own tint: a tint
+        // on rock that keeps a quarter of its colour showed as a grey
+        // patch round the lantern, not a warm one.
+        let baked = self.style.lantern_bars;
+        let glow = Glow::Warm.spill()
+            * COFFER_GLOW
+            * (1.0 + 1.5 * pooled)
+            * if baked { COFFER_TINT_BAKED } else { 1.0 };
         let reach = COFFER_REACH.1 * (1.0 + 0.4 * pooled);
         // The colour of the stone at `q`, on a face that looks toward `n`.
         let color = |q: Vec3, n: Vec3| {
@@ -4291,8 +4347,10 @@ impl<'a> Shade<'a> {
             let near = 1.0 - smoothstep(COFFER_REACH.0, reach, to.length());
             let facing = (to.normalize_or_zero().dot(n)).max(0.0);
             let warm = glow * near * (0.35 + 0.65 * facing);
-            (self.drift(q, 1) * self.style.ceiling * self.sooted(q) * (Vec3::ONE + warm))
-                .min(Vec3::splat(BAKE_MOST))
+            let c = (self.drift(q, 1) * self.style.ceiling * self.sooted(q) * (Vec3::ONE + warm))
+                .min(Vec3::splat(BAKE_MOST));
+            let flame = if baked { self.flame_light(q, n) } else { 0.0 };
+            [c.x, c.y, c.z, 1.0 + flame]
         };
         // The cuts of the cell that fall on the coffer, about its middle.
         let cuts: Vec<f32> = CELL_CUTS
@@ -4308,7 +4366,7 @@ impl<'a> Shade<'a> {
                 let (v0, v1) = (other[0], other[1]);
                 let corners = [at(a, v0), at(b, v0), at(b, v1), at(a, v1)];
                 let uvs = corners.map(|q| [q.x - c.x + 0.5, 0.5 - (q.z - c.z)]);
-                face_rgb(
+                face_rgba(
                     into,
                     corners,
                     uvs,
@@ -4329,7 +4387,7 @@ impl<'a> Shade<'a> {
                         [b + 0.5, y1 - lip],
                         [a + 0.5, y1 - lip],
                     ];
-                    face_rgb(into, corners, uvs, corners.map(|q| color(q, -out)), -out);
+                    face_rgba(into, corners, uvs, corners.map(|q| color(q, -out)), -out);
                 }
             }
         }
@@ -4369,6 +4427,39 @@ impl<'a> Shade<'a> {
         }
         sides(c, wide, [lid - CAGE_LID, lid], cage);
         sides(c, CAGE_HOOK, [lid, roof], hook);
+        if self.style.lantern_bars {
+            // Two iron bars crossways over the coffer's mouth, side to
+            // side, their ends let into the rock: the lantern hangs where
+            // they cross, its lid on them. Lit from below by its flame,
+            // their undersides a shade over their sides.
+            let [thin, deep] = LANTERN_BARS;
+            let y0 = lid - CAGE_LID - deep;
+            for along in [Vec3::X, Vec3::Z] {
+                let across = Vec3::Y.cross(along);
+                let at = |s: f32, t: f32, y: f32| c + along * s + across * t + Vec3::Y * y;
+                let (a, b) = (-half, half);
+                for side in [-1.0, 1.0] {
+                    let t = side * thin * 0.5;
+                    let corners = [at(a, t, y0), at(b, t, y0), at(b, t, lid), at(a, t, lid)];
+                    let uvs = corners.map(|q| [0.5 + (q - c).dot(along), 0.6 - (q.y - lip)]);
+                    face_rgb(into, corners, uvs, [tint * cage; 4], across * side);
+                }
+                let corners = [
+                    at(a, -thin * 0.5, y0),
+                    at(b, -thin * 0.5, y0),
+                    at(b, thin * 0.5, y0),
+                    at(a, thin * 0.5, y0),
+                ];
+                let uvs = corners.map(|q| [0.5 + (q - c).dot(along), 0.5 + (q - c).dot(across)]);
+                face_rgb(
+                    into,
+                    corners,
+                    uvs,
+                    [(tint * cage * LANTERN_BAR_UNDER).min(Vec3::splat(BAKE_MOST)); 4],
+                    Vec3::NEG_Y,
+                );
+            }
+        }
         // The lid's underside, lit from right below.
         let under =
             |sx: f32, sz: f32| c + Vec3::new(sx * wide * 0.5, lid - CAGE_LID, sz * wide * 0.5);
@@ -5645,9 +5736,10 @@ mod tests {
         // its place on the floor: a floor's UVs are its place (its material
         // shows a cell's worth of the painting per unit), and a step shows
         // as much of it as a cell of floor does. The crypt's, the tombs'
-        // and the catacombs' paintings are two cells each, stepped through
-        // from cell to cell, their steps showing all of their flags'
-        // painting; every other stage's are a cell's.
+        // and the catacombs' paintings are two cells each (the catacombs'
+        // wall four), stepped through from cell to cell, their steps
+        // showing all of their flags' painting; every other stage's are a
+        // cell's.
         for theme in Theme::ALL {
             let p = paintings(theme);
             let want = match theme {
@@ -5656,7 +5748,14 @@ mod tests {
                     by_place: true,
                     ..Paintings::CELL
                 },
-                Theme::Crypt | Theme::Tombs | Theme::Catacombs => Paintings {
+                Theme::Catacombs => Paintings {
+                    wall: WALL_CELLS_CATACOMBS,
+                    ground: 2,
+                    ceiling: 2,
+                    by_place: false,
+                    steps: 2,
+                },
+                Theme::Crypt | Theme::Tombs => Paintings {
                     wall: 2,
                     ground: 2,
                     ceiling: 2,
@@ -6350,6 +6449,50 @@ mod tests {
             }
         }
         assert!(seen > 0);
+    }
+
+    #[test]
+    fn the_catacombs_lanterns_hang_on_bars_in_a_coffer_their_flame_lights() {
+        // A catacombs lantern hangs where two iron bars cross its coffer's
+        // mouth, side to side, so it never reads as a lit box afloat in a
+        // hole; its coffer is lit by the flame's baked light (alpha over
+        // 1), warm in the flames' colour, not by a tint the rock's quarter
+        // of colour turns grey. No other place's lantern hangs so, nor
+        // bakes its coffer.
+        let mut seen = [0, 0];
+        for case in cases() {
+            let map = &case.floor.map;
+            let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
+            let bars = case.theme == Theme::Catacombs;
+            assert_eq!(style(case.theme).lantern_bars, bars);
+            for f in case.rig.iter().filter(|f| f.kind == Kind::CeilingLantern) {
+                let mut q = QuadBuilder::default();
+                shade.coffer(&mut q, f.cell, Kind::CeilingLantern);
+                let c = cell_center(f.cell);
+                let half = rig::at::LANTERN_COFFER * 0.5;
+                let (lip, lid) = (WALL_HEIGHT, rig::at::LANTERN_LID - CAGE_LID);
+                // What reaches the coffer's sides from its middle, under
+                // the lantern's lid: the bars, and nothing else.
+                let spans = q.positions.iter().any(|p| {
+                    let p = Vec3::from(*p) - c;
+                    p.y > lip + 1e-3
+                        && p.y < lid - 1e-3
+                        && (p.x.abs() - half).abs() < 1e-3
+                        && p.z.abs() < LANTERN_BARS[0]
+                });
+                let baked = q.colors.iter().any(|c| c[3] > 1.05);
+                assert_eq!(spans, bars, "{}: bars", case.name());
+                assert_eq!(baked, bars, "{}: baked", case.name());
+                // Every bar stays up in the coffer, over the ceiling.
+                assert!(
+                    q.positions.iter().all(|p| p[1] >= lip - 1e-4),
+                    "{}",
+                    case.name()
+                );
+                seen[usize::from(bars)] += 1;
+            }
+        }
+        assert!(seen[0] > 0 && seen[1] > 0, "{seen:?}");
     }
 
     #[test]

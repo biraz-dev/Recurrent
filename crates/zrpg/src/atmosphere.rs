@@ -392,7 +392,7 @@ impl Look {
         }
         const SMOOTH: (f32, f32) = (0.0, 0.0);
         // The catacombs' torch flame, sRGB: a warm, deep amber, so the
-        // rock it lights turns warm against the slate of its shade.
+        // rock it lights turns warm against the umber dark of its shade.
         const CATACOMBS_TORCH: [f32; 3] = [1.0, 0.74, 0.45];
         const HOODED: ((f32, f32), (f32, f32)) = (HOOD, HOOD_SPILL);
         const NO_FRAME: Frame = Frame {
@@ -461,23 +461,27 @@ impl Look {
                 baked: None,
                 actor: ACTOR,
             },
-            // Dull rock under warm lanterns and torches: a dim fill that
-            // turns slate in the rock's shade, so the unlit rubble still
-            // shows stone by stone, cool against the warm pools; a haze of
-            // pale bone-grey a little lighter than the dark, so the far end
-            // of a tunnel stands off from the ribs before it, never green:
-            // the green is the fungus's and the shrine crystal's alone.
+            // Dull rock under warm lanterns and torches, all of it in the
+            // flames' one hue family (the owner's favourite keep corridor):
+            // a dim fill that turns umber in the rock's shade, so the unlit
+            // rubble still shows stone by stone (a slate fill read as a
+            // cold purple cast splitting the rock from its warm pools); a
+            // haze near black, cooled a touch, so a tunnel's far end falls
+            // into dark rather than a pale veil over the stone, and never
+            // green: the green is the fungus's and the shrine crystal's.
             Theme::Catacombs => Air {
-                sky: [0.07, 0.072, 0.08],
-                density: 0.16,
-                ambient: [0.62, 0.69, 0.88],
-                brightness: 80.0,
+                sky: [0.03, 0.031, 0.037],
+                density: 0.15,
+                ambient: [0.8, 0.73, 0.66],
+                brightness: 62.0,
                 torch: CATACOMBS_TORCH,
-                shade: [0.86, 0.95, 1.18, 0.55],
+                shade: [1.16, 0.94, 0.74, 0.45],
                 key: [1.15, 1.0, 0.78, 0.4],
-                drain: [0.95, 0.97, 1.02],
+                drain: [0.98, 0.95, 0.92],
                 drained: DRAINED,
-                hand: HAND,
+                // Your own light reaches the flags at your feet: the near floor
+                // reads flag by flag, never a murky band under the view.
+                hand: (5500.0, 4.0),
                 hood: HOODED,
                 // Its light is laid in steps, three to a halving, dithered
                 // where two meet: a lantern's pool on the flags is rings
@@ -485,13 +489,13 @@ impl Look {
                 steps: (3.0, 0.5),
                 // What stands right beside you (a rib you pass, a doorway's
                 // jambs, the rock at your shoulder) keeps part of its light,
-                // turned toward the slate of the shade: a dark frame of
+                // turned toward the umber of the shade: a dark frame of
                 // rock round the lit middle of the view. Its members are the
                 // same rock as its walls, framed as they are.
                 frame: Frame {
-                    keep: 0.72,
+                    keep: 0.45,
                     hue: 0.55,
-                    most: 0.18,
+                    most: 0.14,
                     reach: (0.4, 1.3),
                     members: false,
                 },
@@ -1222,6 +1226,25 @@ mod tests {
                 assert_eq!(Look::stage(theme).hand_torch.spill, other.spill);
             }
         }
+    }
+
+    #[test]
+    fn the_catacombs_rock_keeps_one_warm_family_in_its_shade() {
+        // The catacombs' fill and the shade it turns to are of the flames'
+        // own family (red over green over blue): a slate fill read as a
+        // cold purple cast splitting the rock from its warm pools. Its
+        // haze is near black, darker than the fill's dark, so a tunnel's
+        // far end falls into dark rather than a pale veil.
+        let look = Look::stage(Theme::Catacombs);
+        let fill = look.ambient_color.to_srgba();
+        assert!(
+            fill.red >= fill.green && fill.green >= fill.blue,
+            "{fill:?}"
+        );
+        let shade = look.grade.shade;
+        assert!(shade.x >= shade.y && shade.y >= shade.z, "{shade:?}");
+        let fog = look.fog_color().to_srgba();
+        assert!(fog.red.max(fog.green).max(fog.blue) < 0.06, "{fog:?}");
     }
 
     #[test]
