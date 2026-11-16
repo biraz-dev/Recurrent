@@ -950,7 +950,7 @@ fn style(theme: Theme) -> Style {
             // A grave of the wall's middle row (`TIERS` in
             // make_catacombs_stage.py), cut deep: wherever one is cut, it
             // is that row's grave opened, never half over a painted one.
-            recess_size: [0.3, 0.3, 0.5, 0.24],
+            recess_size: [0.33, 0.3, 0.5, 0.24],
             shrine: None,
             glow: (0.65, Glow::Candle),
             warm: 0.0,
