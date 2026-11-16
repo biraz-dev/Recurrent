@@ -670,10 +670,13 @@ def sky() -> np.ndarray:
     mask = np.zeros((h, w), dtype=bool)
     tone = np.zeros((h, w), dtype=np.int64)
     specs = []
-    # Towering heaps high up, as tall as they are wide; a scatter of
-    # smaller heaps lower; low little puffs half lost in the haze.
+    # Towering heaps high up, as tall as they are wide, their bases above
+    # the walls' tops as you look along the court (a cloud cut off by a
+    # wall's top showed only its flat foot, a stripe); a scatter of
+    # smaller heaps lower, whole between the walls; low little puffs half
+    # lost in the haze.
     for _ in range(4):
-        specs.append((rng.uniform(0, w), rng.uniform(28, 42), rng.uniform(56, 96), rng.uniform(44, 62)))
+        specs.append((rng.uniform(0, w), rng.uniform(42, 50), rng.uniform(56, 96), rng.uniform(44, 62)))
     for _ in range(8):
         specs.append((rng.uniform(0, w), rng.uniform(14, 26), rng.uniform(30, 60), rng.uniform(20, 30)))
     for _ in range(10):
