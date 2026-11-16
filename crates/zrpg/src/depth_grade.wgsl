@@ -33,7 +33,7 @@
 #else
 #import bevy_pbr::{
     forward_io::{VertexOutput, FragmentOutput},
-    mesh_view_bindings::fog,
+    mesh_view_bindings::{fog, globals},
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
     pbr_types::{STANDARD_MATERIAL_FLAGS_UNLIT_BIT, STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT},
 }
@@ -81,10 +81,15 @@ struct DepthGrade {
     // its own: in the haunted halls the walls of the cell you stand in and
     // half the next are its dark near plane. z: the haze laid in this many
     // steps (0: Bevy's own smooth haze), on surfaces that leave Bevy's off.
-    // w: spare.
+    // w: how much a slow wave of light rolling across the floors lifts
+    // them at its crest (0: none, as everywhere but the dreams).
     reach: vec4<f32>,
     // A prop drawn as a card: x how much of the light on its card's own
     // face it keeps where its rounded sides turn from that light (0: none).
+    // y: how much light an open sky (the haze's colour) lets fall on a
+    // room open to it (0: none, as everywhere but the dreams); z: how high
+    // its walls stand, so their tops take the most and their feet the
+    // least. w: spare.
     fill: vec4<f32>,
 }
 
@@ -280,6 +285,28 @@ fn fragment(
         let baked = max(in.color.a - 1.0, 0.0) * grade.ink.yzw;
         out.color = vec4<f32>(out.color.rgb + pbr_input.material.base_color.rgb * baked, out.color.a);
 #endif
+        // Under an open sky (`fill.y`), its light falls on the room: the
+        // floor takes it evenly, a wall more toward its top, its foot
+        // little, so the walls sit into the floor in their own shade.
+        if (grade.fill.y > 0.0) {
+            let up_facing = clamp(in.world_normal.y, 0.0, 1.0);
+            let high = clamp(in.world_position.y / max(grade.fill.z, 1e-3), 0.0, 1.0);
+            let sky_falls = mix(high * high, 0.4, up_facing);
+            out.color = vec4<f32>(
+                out.color.rgb + pbr_input.material.base_color.rgb * fog.base_color.rgb * grade.fill.y * sky_falls,
+                out.color.a,
+            );
+        }
+        // In the dreams, slow waves of light roll across the floors
+        // (`reach.w`): long crests a few cells apart, some seconds a wave,
+        // lifting what faces up as they pass; the steps below lay them in
+        // bands like any light.
+        if (grade.reach.w > 0.0) {
+            let up_facing = smoothstep(0.5, 0.9, in.world_normal.y);
+            let along = dot(in.world_position.xz, vec2<f32>(0.6, 0.8));
+            let crest = pow(0.5 + 0.5 * sin(along * 1.1 - globals.time * 0.7), 6.0);
+            out.color = vec4<f32>(out.color.rgb * (1.0 + grade.reach.w * crest * up_facing), out.color.a);
+        }
         // How lit this pixel is, against its own paint: albedo and baked
         // shading cancel out, so dark paint is never taken for shadow.
         let paint = max(dot(pbr_input.material.base_color.rgb, weights), 1e-3);

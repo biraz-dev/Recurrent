@@ -51,7 +51,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (c.a < 0.5) {
             discard;
         }
-        return vec4<f32>(c.rgb * sky.light.rgb * sky.light.w, 1.0);
+        // What is set back in it takes the sky's own deep colour, what
+        // burns brightest the wheel's light: one hue family with the sky.
+        let v = sqrt(dot(c.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)));
+        let lit = mix(sky.zenith.rgb, sky.light.rgb, smoothstep(0.35, 1.0, v));
+        return vec4<f32>(mix(lit, sky.horizon.rgb, 0.15) * mix(1.0, sky.light.w, v), 1.0);
     }
     let dir = normalize(in.world_position.xyz - view.world_position.xyz);
     let el = asin(clamp(dir.y, -1.0, 1.0));

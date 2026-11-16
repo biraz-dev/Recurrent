@@ -1,5 +1,6 @@
 //! What lies over the dream rooms: they stand open to a sky of impossible
-//! colour (`make_patchwork.py` leaves their ceilings out).
+//! colour (`make_patchwork.py` and `make_dreamscape.py` leave their
+//! ceilings out).
 //!
 //! The sky is a dome that goes where you go, so it is always as far off:
 //! deep and saturated overhead, falling in flat bands, met in the 4 x 4
@@ -296,21 +297,22 @@ fn keep_sky(
     mut shown: Local<Option<Sky>>,
 ) {
     let floor_key = (run.run_seed, run.depth);
-    let dreaming = matches!(run.floor.place, Place::Dream(id) if id != SANCTUM);
+    let dreaming = matches!(run.floor.place, Place::Dream(_));
     for (entity, root, _, _) in &roots {
         if !dreaming || root.0 != floor_key {
             commands.entity(entity).despawn();
         }
     }
-    let (Some(assets), Some(cells)) = (assets, cells.filter(|_| dreaming)) else {
+    let Some(assets) = assets.filter(|_| dreaming) else {
         *shown = None;
         return;
     };
     let Ok(eye) = cams.single() else {
         return;
     };
+    // The room you are in (the sanctum is one room, theme 0).
     let theme = cells
-        .theme_at(eye.translation)
+        .and_then(|c| c.theme_at(eye.translation))
         .unwrap_or_else(|| crate::dreamscape::start_theme(dream_id(&run)));
     let want = sky(theme);
     let now = match *shown {
@@ -395,17 +397,31 @@ mod tests {
     fn every_room_has_a_sky_that_glows_at_the_horizon() {
         let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
         let mut seen = Vec::new();
-        for t in 0..THEMES.len() {
+        for (t, theme) in THEMES.iter().enumerate() {
             let s = sky(t);
             assert!(
                 luma(s.horizon) > luma(s.zenith) + 0.3,
                 "{}: its horizon does not glow",
-                THEMES[t].id
+                theme.id
             );
-            assert!(luma(s.horizon) > 0.55, "{}: a dark haze", THEMES[t].id);
-            assert!(!seen.contains(&s.zenith), "{}: another's sky", THEMES[t].id);
+            assert!(luma(s.horizon) > 0.55, "{}: a dark haze", theme.id);
+            assert!(!seen.contains(&s.zenith), "{}: another's sky", theme.id);
             seen.push(s.zenith);
+            // Its rooms' haze is its horizon: far off, a wall dissolves
+            // into the sky behind it.
+            let haze = crate::dreamscape::theme_look(t).sky.to_srgba();
+            let h = [haze.red, haze.green, haze.blue];
+            assert!(
+                (0..3).all(|k| (h[k] - s.horizon[k]).abs() < 1e-3),
+                "{}: its haze is not its horizon",
+                theme.id
+            );
         }
+        // The sanctum is the first of the pool, under its sky.
+        let sanctum = crate::atmosphere::Look::SANCTUM.sky.to_srgba();
+        let h = sky(0).horizon;
+        assert_eq!(THEMES[0].id, "mindglass-sanctum");
+        assert!((sanctum.red - h[0]).abs() < 1e-3 && (sanctum.blue - h[2]).abs() < 1e-3);
     }
 
     /// The wheel hangs in the north, where you face on arriving, never

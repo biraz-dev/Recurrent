@@ -836,22 +836,23 @@ mod tests {
         }
     }
 
-    /// The sanctum lands on the game grid: the 15 x 16 cell layout, its
-    /// coffered ceiling up at 4.26 m (halved), its floor slabs' tops at 0,
-    /// and its lights in the cells where the crystals stand.
+    /// The sanctum lands on the game grid: the 15 x 16 cell layout, open
+    /// to the sky (its coffered ceiling, up at 4.26 m, is left out; its
+    /// walls stand over 3 m), its floor slabs' tops at 0, and its lights in
+    /// the cells where the crystals stand.
     #[test]
     fn the_sanctum_lands_on_the_game_grid() {
         let (meshes, mut r) = kit_level::parse(LEVEL, 4, |slot, _| slot);
         let all: Vec<[f32; 3]> = meshes.iter().flat_map(|m| m.positions.clone()).collect();
         let triangles: usize = meshes.iter().map(|m| m.indices.len() / 3).sum();
-        assert!((13_000..15_000).contains(&triangles), "{triangles}");
+        assert!((8_000..10_000).contains(&triangles), "{triangles}");
         let (lo, hi) = all.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| {
             let p = Vec3::from_array(*p);
             (lo.min(p), hi.max(p))
         });
         assert!(lo.x >= 0.9 && hi.x <= 14.1, "{lo} {hi}");
         assert!(lo.z >= 0.9 && hi.z <= 15.1, "{lo} {hi}");
-        assert!((hi.y - 4.26 * SCALE).abs() < 0.01, "{hi}");
+        assert!(hi.y > 3.0 * SCALE && hi.y < 4.2 * SCALE, "{hi}");
         // Floor slabs are 0.2 m thick, top at 0.
         assert!((lo.y - (-0.2 * SCALE)).abs() < 0.01, "{lo}");
         let floor = zrpg_core::dream::sanctum();

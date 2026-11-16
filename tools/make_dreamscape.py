@@ -87,6 +87,7 @@ LAYOUTS = {
         ],
         floor="floor_inset_2m",
         ceiling="ceiling_coffer_2m",
+        open_sky=True,
         wall="masonry_inset_panel",
         door="masonry_doorway_pointed",
         portal="crystal_pointed_arch",
@@ -295,6 +296,10 @@ def build(theme):
     map_out.write_text("\n".join(lines) + "\n")
 
     # --- Meshes, instances and lights for the renderer ------------------
+    # The sanctum stands open to the dream's sky (`dream_sky.rs`): its
+    # ceilings are laid for the checks above but not drawn.
+    if spec.get("open_sky"):
+        instances = [i for i in instances if i["role"] != "ceiling"]
     module_ids = sorted({i["module"] for i in instances})
     out = bytearray(b"ZRL1")
     out += struct.pack("<I", len(module_ids))
