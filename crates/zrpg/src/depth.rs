@@ -126,6 +126,23 @@ pub(crate) const LAP: f32 = 0.01;
 /// How deep the ring of a doorway's head is, up from its underside: below
 /// it the frame's own stone, above it the room's wall.
 pub(crate) const RING: f32 = 0.07;
+
+/// Where the top of a doorway's ring is (`Mouth`), over a point of its
+/// underside `y` high: `RING` above it; but in the tombs, whose frames rise
+/// to the courses, up to the bed above that wherever it falls below the
+/// cornice, so the carved course beside a jamb butts the frame's stone
+/// whole. (Over a ring `RING` deep, a sliver of that course showed on the
+/// head in the frame's shade, cut by the ring: a dark notch at the end of
+/// the frieze.)
+pub(crate) fn ring_top(theme: Option<Theme>, y: f32) -> f32 {
+    let top = (y + RING).min(WALL_HEIGHT);
+    if theme == Some(Theme::Tombs)
+        && let Some(bed) = coursing(theme).bed_above(top)
+    {
+        return bed;
+    }
+    top
+}
 /// A plain beam down a tombs corridor (`Form::Lintel`, every other rib):
 /// where its posts carry it, and how far out from the wall its short
 /// haunch rises to the lane's clearance.
@@ -655,6 +672,19 @@ impl Coursing {
             .chain([level::SKIRTING_TOP, level::CORNICE_SOFFIT])
             .min_by(|a, b| (a - h).abs().total_cmp(&(b - h).abs()))
             .unwrap_or(h)
+    }
+
+    /// The lowest bed at or above `h` that shows (the cornice's soffit the
+    /// highest): None above them all, and on rubble.
+    pub(crate) fn bed_above(self, h: f32) -> Option<f32> {
+        if self == Coursing::Rubble {
+            return None;
+        }
+        self.beds()
+            .into_iter()
+            .chain([level::CORNICE_SOFFIT])
+            .filter(|&b| b >= h - 1e-4)
+            .min_by(f32::total_cmp)
     }
 
     /// How far up the wall its pictures are lifted, in texture coordinates
@@ -2235,10 +2265,20 @@ impl Bays {
                 .iter()
                 .find(|m| m.rib == i)
                 .map(|m| (cell_center(m.cell) - rib.from).dot(rib.normal()).signum());
-            add_rib(into, rib, &style, seed, room);
+            add_rib(into, rib, &style, seed, room, self.theme);
         }
         for p in &self.pilasters {
-            add_pilaster(into, p, &style, seed);
+            // A jamb of a doorway built in its room's wall: which way, along
+            // its wall, the room lies.
+            let r = grid_dir(p.wall.right());
+            let room = self.mouths.iter().find_map(|m| {
+                let rib = &self.ribs[m.rib];
+                let feet = [rib.from, rib.from + grid_dir(rib.across)];
+                feet.iter()
+                    .any(|&f| (f - p.foot).with_y(0.0).length() < 1e-4)
+                    .then(|| (cell_center(m.cell) - p.foot).dot(r).signum())
+            });
+            add_pilaster(into, p, &style, seed, room);
         }
         for p in &self.posts {
             add_post(into, p, &style);
@@ -2307,7 +2347,14 @@ const INNER_FACE: f32 = 0.55;
 /// face on that side stands `LAP` past the room wall's face, and is only
 /// the ring of its head (`RING` deep, with its top back to the wall); over
 /// the ring the room's wall runs on (`Shade::door_head`).
-fn add_rib(into: &mut QuadBuilder, rib: &Rib, style: &Style, seed: u64, room: Option<f32>) {
+fn add_rib(
+    into: &mut QuadBuilder,
+    rib: &Rib,
+    style: &Style,
+    seed: u64,
+    room: Option<f32>,
+    theme: Option<Theme>,
+) {
     let pts = rib.profile(style, seed);
     let (a, n) = (grid_dir(rib.across), rib.normal());
     let t = rib.thick(style) * 0.5;
@@ -2346,7 +2393,7 @@ fn add_rib(into: &mut QuadBuilder, rib: &Rib, style: &Style, seed: u64, room: Op
                 // The ring of the doorway's head. (Its top, a `LAP` deep
                 // back to the room wall's face, looks up and toward the
                 // corridor's wall: never seen from the floor, so not built.)
-                let top = |y: f32| (y + RING).min(h);
+                let top = |y: f32| ring_top(theme, y);
                 let (pt, qt) = (top(p.y), top(q.y));
                 let band = RIB_EDGE * 0.8;
                 face(
@@ -2526,7 +2573,7 @@ fn add_block(
     );
 }
 
-fn add_pilaster(into: &mut QuadBuilder, p: &Pilaster, style: &Style, seed: u64) {
+fn add_pilaster(into: &mut QuadBuilder, p: &Pilaster, style: &Style, seed: u64, room: Option<f32>) {
     let (f, r) = (grid_dir(p.wall), grid_dir(p.wall.right()));
     // Rough rock is never the same lump twice.
     let cell = GridPos::new(p.foot.x.floor() as i32, p.foot.z.floor() as i32);
@@ -2578,13 +2625,21 @@ fn add_pilaster(into: &mut QuadBuilder, p: &Pilaster, style: &Style, seed: u64) 
         }
     }
     if style.capital {
+        // A doorway's jamb (`room`: the way along its wall the room lies)
+        // keeps its capital flush with its face toward the room, in line
+        // with the ring over it: lapping further, its dark underside and
+        // end stood out over the room's wall as a notch beside the jamb.
         let (proud, half) = at_height(h);
+        let (mid, half) = match room {
+            Some(s) => (p.foot - r * s * CAPITAL * 0.5, half + CAPITAL * 0.5),
+            None => (p.foot, half + CAPITAL),
+        };
         add_block(
             into,
             style.surface,
-            p.foot,
+            mid,
             (f, r),
-            (half + CAPITAL, proud + CAPITAL),
+            (half, proud + CAPITAL),
             [h - 0.045, h],
             [0.9, 0.5, 0.25],
         );
@@ -3055,16 +3110,24 @@ struct Door {
     left: Vec3,
     r: Vec3,
     head: Vec<Vec2>,
+    /// How far it darkens the wall beside its jambs: `DOOR_RING_REACH`,
+    /// but in the catacombs (another job's place, kept as it was), as far
+    /// as a pilaster does (`END_REACH`).
+    jamb_reach: f32,
 }
 
-/// How far a doorway's frame darkens the wall round it: as a pilaster does
-/// beside its jambs (`END_REACH`), and only along a hand's breadth over the
-/// ring of its head, which stands no more than `LAP` proud.
+/// How far a doorway's frame darkens the wall round it, beside its jambs
+/// and over the ring of its head alike: a hand's breadth, since it stands
+/// no more than `LAP` proud of the wall (a pilaster's reach, `END_REACH`,
+/// beside the jambs darkened the end of whatever band the wall carries
+/// there, a tombs frieze, and where it gave way to the ring's narrower
+/// shade the corner read as a dark notch).
 const DOOR_RING_REACH: f32 = 0.04;
 
 impl Door {
     /// How the wall at (`u`, `y`) in its plane is darkened by the frame:
-    /// beside its jambs as behind a pilaster, over its ring less far.
+    /// as one outline, its jambs and the ring of its head, the same reach
+    /// all round.
     fn shade(&self, u: f32, y: f32) -> f32 {
         let at = Vec2::new(u, y);
         let to_segment = |a: Vec2, b: Vec2| {
@@ -3082,7 +3145,7 @@ impl Door {
             .fold(f32::MAX, f32::min);
         let k =
             |d: f32, reach: f32| 1.0 + (BEHIND_PILASTER - 1.0) * (1.0 - smoothstep(0.0, reach, d));
-        k(jambs, END_REACH).min(k(ring, DOOR_RING_REACH))
+        k(jambs, self.jamb_reach).min(k(ring, DOOR_RING_REACH))
     }
 }
 
@@ -3333,6 +3396,29 @@ impl WallBake<'_, '_> {
             ]);
             up.extend([foot - LANCET_REACH * 0.5, foot, head]);
         }
+        // Beside a doorway built in this wall (`Door`), enough cuts for the
+        // shade of its jamb to keep its shape: across it, and up where it
+        // gives way over the top of the ring (else the few cuts of a plain
+        // wall leave that corner a dark, jagged wedge). Not in the
+        // catacombs, whose place is another job's.
+        if shade.bays.theme != Some(Theme::Catacombs) {
+            for d in shade.doors.iter().filter(|d| d.dir == self.dir) {
+                if (d.left - left).dot(f).abs() > 1e-3 {
+                    continue;
+                }
+                let u0 = (d.left - left).dot(r);
+                let (edge, top) = if (u0 - 1.0).abs() < 1e-3 {
+                    (1.0 + d.head[0].x, d.head[0].y)
+                } else if (u0 + 1.0).abs() < 1e-3 {
+                    (d.head[d.head.len() - 1].x - 1.0, d.head[d.head.len() - 1].y)
+                } else {
+                    continue;
+                };
+                let inward = if edge > 0.5 { -1.0 } else { 1.0 };
+                across.push(edge + inward * DOOR_RING_REACH);
+                up.extend([top, top + DOOR_RING_REACH]);
+            }
+        }
         // Cuts too close together merge; a hole's own edges, and the edges
         // of the steps a glow lights or a flush panel's bands, are kept
         // exactly, so the hole is the size of what is set in and each piece
@@ -3513,7 +3599,7 @@ impl<'a> Shade<'a> {
                     .iter()
                     .map(|p| {
                         let u = (rib.from + a * p.x - left).dot(r);
-                        Vec2::new(u, (p.y + RING).min(WALL_HEIGHT))
+                        Vec2::new(u, ring_top(bays.theme, p.y))
                     })
                     .collect();
                 head.sort_by(|p, q| p.x.total_cmp(&q.x));
@@ -3523,6 +3609,11 @@ impl<'a> Shade<'a> {
                     left,
                     r,
                     head,
+                    jamb_reach: if bays.theme == Some(Theme::Catacombs) {
+                        END_REACH
+                    } else {
+                        DOOR_RING_REACH
+                    },
                 }
             })
             .collect();
@@ -6767,6 +6858,11 @@ mod tests {
         // (between the head's face and the back of its ring, above the
         // ring), so the skirting returns into the pilaster's face and the
         // cornice dies against the frame rather than running through it.
+        //
+        // Nothing of the frame stands further into the room than `LAP`
+        // (its capitals flush with its jambs' faces, with the ring), and in
+        // the tombs the top of the ring, wherever it is below the cornice,
+        // lies on a bed: the frieze beside a jamb butts the frame whole.
         let (mut mouths, mut heads, mut jambed) = (0, 0, 0);
         for case in cases().step_by(3) {
             let style = case.style();
@@ -6776,6 +6872,55 @@ mod tests {
             }
             let map = &case.floor.map;
             let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
+            for m in &case.bays.mouths {
+                let (f, r) = (grid_dir(m.dir), grid_dir(m.dir.right()));
+                let left = cell_center(m.cell) + f * 0.5 - r * 0.5;
+                // Its own frame: its rib and the two pilasters under it.
+                let mut built = QuadBuilder::default();
+                let rib = case.bays.ribs[m.rib];
+                if case.theme != Theme::Catacombs {
+                    let side = (cell_center(m.cell) - rib.from).dot(rib.normal()).signum();
+                    add_rib(
+                        &mut built,
+                        &rib,
+                        &style,
+                        case.seed,
+                        Some(side),
+                        Some(case.theme),
+                    );
+                    for foot in [rib.from, rib.from + grid_dir(rib.across)] {
+                        let p = case
+                            .bays
+                            .pilasters
+                            .iter()
+                            .find(|p| (p.foot - foot).with_y(0.0).length() < 1e-4)
+                            .unwrap();
+                        let room = (cell_center(m.cell) - p.foot)
+                            .dot(grid_dir(p.wall.right()))
+                            .signum();
+                        add_pilaster(&mut built, p, &style, case.seed, Some(room));
+                    }
+                }
+                for q in &built.positions {
+                    let w = Vec3::from(*q) - left;
+                    let (u, d) = (w.dot(r), w.dot(f));
+                    if (0.001..0.999).contains(&u) && (-0.2..0.0).contains(&d) {
+                        assert!(d >= -LAP - 1e-4, "{}: {m:?} {u} {d}", case.name());
+                    }
+                }
+                if case.theme == Theme::Tombs {
+                    let beds = coursing(Some(case.theme)).beds();
+                    for p in shade.door_ring(m.cell, m.dir).unwrap() {
+                        if p.y < level::CORNICE_SOFFIT - 1e-3 {
+                            assert!(
+                                beds.iter().any(|b| (b - p.y).abs() < 1e-4),
+                                "{}: {m:?} ring at {p}",
+                                case.name()
+                            );
+                        }
+                    }
+                }
+            }
             let half = style.half[0].max(style.half[1]);
             let trims = if case.bays.mouths.is_empty() {
                 Vec::new()
