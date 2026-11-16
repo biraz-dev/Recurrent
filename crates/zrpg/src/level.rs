@@ -1810,6 +1810,8 @@ fn rebuild_level(
                     Mesh3d(meshes.add(geo.card.into_mesh())),
                     MeshMaterial3d(card),
                     bevy::light::NotShadowCaster,
+                    // It breathes with the light from beyond.
+                    lighting::ThresholdCard,
                 ));
             }
             if let (Some(from), Some((at, ahead))) = (came_from, geo.afterglow) {
