@@ -1,6 +1,6 @@
 # Attack animation assets: a brief for outside artists and image tools
 
-This document is for anyone (a person or an image-generation assistant) making
+Start with `docs/COLLABORATOR_CONTEXT.md` for the project as a whole. This document is for anyone (a person or an image-generation assistant) making
 new art for attack animations in this game. It says what the game draws, at
 what size, in what style, and where to put new files so they can be wired in
 later.
