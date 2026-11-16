@@ -748,7 +748,11 @@ impl Style {
     /// Whether its doorways are built in the room's wall (`Mouth`): every
     /// stone form's; the keep's timber frames stand as they are.
     fn builds_mouths(&self) -> bool {
-        self.form != Form::Timber
+        // Not the timber keep (the bar: its own step, judged alone), and
+        // not yet the haunted halls: their cornice ended square beside the
+        // head and the head stood in its band as a lighter panel (judged a
+        // clear loss); it must die into the ring's extrados first.
+        !matches!(self.form, Form::Timber | Form::Pointed)
     }
 }
 
