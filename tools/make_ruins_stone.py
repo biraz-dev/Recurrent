@@ -107,6 +107,8 @@ SAND = np.array((196, 178, 142), dtype=float)
 GRASS = np.array([(40, 52, 30), (62, 78, 38), (90, 104, 48), (124, 132, 66)], dtype=np.uint8)
 WALL_GRIT = 0.1
 GROUND_GRIT = 0.1
+# The flags' marks are drawn two texels thick, as the walls' are.
+FLOOR_T = 2
 
 
 def coloured(s: mason.Sheet, beds: mason.Sheet) -> np.ndarray:
@@ -129,6 +131,91 @@ def sand_low(h: int, w: int, seed: int, rows: int) -> np.ndarray:
     return np.clip(rise * 0.9 + drift * rise, 0, 1)
 
 
+# Each block's weathering, as a mason sees a ruin's face: most sound,
+# with a crisp arris and a chip or two; some pitted all over by the wind
+# (honeycomb); some worn to a pale hollow; some eroded, their corners
+# gone and cracked through. (kind, share, how `tombs.ashlar` draws it.)
+WEATHERING = (
+    ("sound", 0.46, dict(pits=0, chip=0.3, crack=0.12, strata=0.9)),
+    ("pitted", 0.2, dict(pits=12, chip=0.25, crack=0.1, strata=0.4)),
+    ("worn", 0.14, dict(worn=0.7, pits=2, chip=0.3, crack=0.1, strata=0.6)),
+    ("eroded", 0.2, dict(pits=4, chip=1.0, crack=0.45, strata=0.8)),
+)
+# Every mark on the wall is drawn this many texels thick: a lit arris two
+# texels deep, pits and chips in pairs of texels, so a block still reads
+# as cut stone a few cells off, not as a speckled tile.
+WALL_T = 2
+# The shade at a wall's foot, painted into its last rows (the ground is
+# always the painting's last row): darkest at the ground, in two bands
+# meeting in the ordered dither.
+FOOT_ROWS = (6, 14)
+FOOT_SHADE = (0.6, 0.8)
+
+
+def ruin_courses(s: mason.Sheet, heights, lo: int, hi: int, values, t: int) -> np.ndarray:
+    """Lay the sheet in courses from its top, as `tombs.lay_courses`
+    does, each block weathered its own way (`WEATHERING`); returns which
+    kind each texel's block is (an index into `WEATHERING`)."""
+    assert sum(heights) == s.h, (sum(heights), s.h)
+    tones = [v for v, _ in values]
+    shares = np.array([p for _, p in values])
+    shares = shares / shares.sum()
+    kinds = np.array([k for _, k, _ in WEATHERING])
+    kinds = kinds / kinds.sum()
+    which = np.zeros((s.h, s.w), dtype=np.int64)
+    laid: list[list[int]] = []
+    for i in range(len(heights)):
+        avoid = list(laid[-1]) if laid else []
+        if i == len(heights) - 1 and len(heights) > 1:
+            avoid += laid[0]
+        laid.append(mason.lay(s.rng, s.w, lo, hi, avoid, 6 * t))
+    y = 0
+    for h, ends in zip(heights, laid):
+        ends = sorted(ends)
+        last = None
+        for i, e in enumerate(ends):
+            nxt = ends[(i + 1) % len(ends)]
+            w = (nxt - e - 1) % s.w + 1
+            for _ in range(3):
+                base = int(s.rng.choice(tones, p=shares))
+                if base != last:
+                    break
+            last = base
+            kind = int(s.rng.choice(len(WEATHERING), p=kinds))
+            for yy in range(y, y + h):
+                for xx in range(e + 1, e + 1 + w):
+                    which[yy % s.h, xx % s.w] = kind
+            tombs.ashlar(s, e + 1, y, w, h, base, t=t, **WEATHERING[kind][2])
+        y += h
+    return which
+
+
+def stains(s: mason.Sheet, seed: int, joint: np.ndarray) -> None:
+    """Old weathering laid over many blocks at once, a tone at a time:
+    broad patches a tone darker where water has run and stood, a few a
+    tone paler where the sun has bleached the face, stepped, never
+    blended."""
+    rng = np.random.default_rng(seed)
+    big = mason.smooth(rng, s.w, s.h, 40) * 0.75 + mason.smooth(rng, s.w, s.h, 12) * 0.25
+    pale = mason.smooth(rng, s.w, s.h, 32)
+    d = bayer(s.h, s.w)
+    dark = (big > 0.42 + 0.12 * d) & ~joint
+    light = (pale > 0.5 + 0.12 * d) & ~joint & ~dark
+    s.t = np.where(dark, np.maximum(s.t - 1, 2), s.t)
+    s.t = np.where(light, np.minimum(s.t + 1, len(SANDSTONE) - 1), s.t)
+
+
+def foot_shade(px: np.ndarray) -> np.ndarray:
+    """The wall's foot in shade, where it meets the ground: its last
+    `FOOT_ROWS[0]` rows at `FOOT_SHADE[0]`, the rows over them to
+    `FOOT_ROWS[1]` at `FOOT_SHADE[1]`, the two meeting in the dither."""
+    h, w = px.shape[:2]
+    d = bayer(h, w)
+    up = (h - 1 - np.arange(h))[:, None] + d * 3 - 1.5
+    k = np.where(up < FOOT_ROWS[0], FOOT_SHADE[0], np.where(up < FOOT_ROWS[1], FOOT_SHADE[1], 1.0))
+    return np.clip(np.round(px.astype(float) * k[..., None]), 0, 255).astype(np.uint8)
+
+
 def wall() -> tuple[np.ndarray, np.ndarray]:
     """Coursed ashlar, four cells long and the ruin's full height, and which
     texels are its joints."""
@@ -136,26 +223,21 @@ def wall() -> tuple[np.ndarray, np.ndarray]:
     s = mason.Sheet(w, h, 9103)
     beds = mason.Sheet(w, h, 1)
     beds.t[:] = 0
-    keep = tombs.BEDS
-    tombs.BEDS = BEDS
-    try:
-        tombs.lay_courses(s, COURSES, 40, 112, WALL_VALUES)
-    finally:
-        tombs.BEDS = keep
-    # lay_courses recorded no beds (none asked for); pick them per block by
-    # the block's own value field, re-laid: a block in seven grey, one in
-    # seven rosy, the same values.
+    ruin_courses(s, COURSES, 40, 112, WALL_VALUES, WALL_T)
+    # Pick a bed for each block by its own number: a block in seven grey,
+    # one in seven rosy, the same values.
     rng = np.random.default_rng(9107)
     labels = _blocks(s.joint)
     choice = rng.choice(3, size=labels.max() + 1, p=[0.72, 0.14, 0.14])
     beds.t = np.where(labels >= 0, choice[np.maximum(labels, 0)], 0)
+    stains(s, 9111, s.joint)
     # Weathering stains running down from the joints, a tone darker.
-    mason.damp(s, 22, 70)
+    mason.damp(s, 30, 90)
     px = coloured(s, beds)
     sand = np.where(s.joint, 0.0, sand_low(h, w, 9109, 44))
     px = tombs.dusted(px, sand, (0.2, 0.38))
-    px = tombs.grit(px, tombs.grit_field(9113, h, w), amount=WALL_GRIT)
-    return px, s.joint
+    px = tombs.grit(px, tombs.grit_field(9113, h, w), amount=WALL_GRIT, specks=0.0)
+    return foot_shade(px), s.joint
 
 
 def _blocks(joint: np.ndarray) -> np.ndarray:
@@ -212,9 +294,9 @@ def ground() -> np.ndarray:
                         break
             taken[np.ix_(ys, xs)] = True
             base = int(rng.choice(FLAG_TONES))
-            tombs.ashlar(s, cx * unit, cy * unit, w * unit, h * unit, base, worn=1.0, strata=0.6, pits=6, chip=0.6, crack=0.35)
+            tombs.ashlar(s, cx * unit, cy * unit, w * unit, h * unit, base, worn=1.0, strata=0.6, pits=int(rng.choice([0, 0, 2, 8])), chip=0.7, crack=0.35, t=FLOOR_T)
     px = SANDSTONE[np.clip(s.t, 0, len(SANDSTONE) - 1)]
-    px = tombs.grit(px, tombs.grit_field(9211, n, n), amount=GROUND_GRIT)
+    px = tombs.grit(px, tombs.grit_field(9211, n, n), amount=GROUND_GRIT, specks=0.0)
     # Sand lodged in the joints, in long runs.
     lodged = s.joint & (mason.smooth(rng, n, n, 7) > -0.1) & (rng.random((n, n)) < 0.7)
     px[lodged] = np.clip(SAND * 0.7 + rng.normal(0, 7, (int(lodged.sum()), 1)), 0, 255).astype(np.uint8)
@@ -242,6 +324,93 @@ def ground() -> np.ndarray:
     return np.roll(px, (unit // 2, unit // 2), (0, 1))
 
 
+# The pools ------------------------------------------------------------------
+
+# Still water in shade, dark to light: a deep green-teal low in saturation,
+# the stone's own darks under it, and the sky's pale caught in its ripples.
+WATER = np.array(
+    [
+        (14, 26, 30),
+        (19, 34, 39),
+        (24, 42, 47),
+        (31, 52, 56),
+        (44, 70, 72),
+        (70, 100, 100),
+        (118, 146, 142),
+        (176, 192, 184),
+    ],
+    dtype=np.uint8,
+)
+# Leaves and lily pads afloat: dark to light.
+PADS = np.array([(34, 52, 26), (52, 74, 32), (78, 98, 42), (112, 124, 58)], dtype=np.uint8)
+LEAF = np.array([(70, 54, 30), (104, 80, 42), (132, 104, 56)], dtype=np.uint8)
+# Two cells square, painted over the pools in world space.
+WATER_PX = 2 * PX
+
+
+def water() -> np.ndarray:
+    """Still water two cells square, tiling: broad patches of deeper and
+    shallower green, stepped through the dither; ripples drawn as short
+    level strokes, a dark trough over a pale crest that catches the sky,
+    gathered in loose bands and never in a net; and, few and far between,
+    a lily pad or a fallen leaf afloat."""
+    n = WATER_PX
+    rng = np.random.default_rng(9401)
+    d = bayer(n, n)
+    deep = mason.smooth(rng, n, n, 48) * 0.7 + mason.smooth(rng, n, n, 16) * 0.3
+    t = np.where(deep > 0.35 + 0.25 * d, 1, np.where(deep > -0.2 + 0.25 * d, 2, 3))
+    # Ripples: rows of short strokes, denser where a breath of air crosses.
+    air = mason.smooth(rng, n, n, 40)
+    for _ in range(520):
+        x, y = int(rng.integers(0, n)), int(rng.integers(0, n))
+        if air[y, x] < -0.15 and rng.random() < 0.8:
+            continue
+        run = int(rng.integers(2, 6))
+        for i in range(run):
+            xx = (x + i) % n
+            edge = i == 0 or i == run - 1
+            t[(y - 1) % n, xx] = min(t[(y - 1) % n, xx], 1 if not edge else 2)
+            crest = 4 if edge else (5 if air[y, x] > 0.3 else 4)
+            if rng.random() < 0.85:
+                t[y, xx] = max(t[y, xx], crest)
+    # A glint or two where the sky's light lies on the crests.
+    for _ in range(30):
+        x, y = int(rng.integers(0, n)), int(rng.integers(0, n))
+        run = int(rng.integers(1, 4))
+        for i in range(run):
+            t[y, (x + i) % n] = 7 if 0 < i < run - 1 or run == 1 else 6
+    px = WATER[t]
+    # Lily pads: discs of three greens, darker on the side away from the
+    # light, a notch cut to their heart, a dark ring of water under them.
+    for _ in range(5):
+        cx, cy, r = rng.uniform(0, n), rng.uniform(0, n), rng.uniform(4.5, 8.5)
+        notch = rng.uniform(0, 2 * np.pi)
+        for y in range(int(cy - r - 2), int(cy + r + 3)):
+            for x in range(int(cx - r * 1.3 - 2), int(cx + r * 1.3 + 3)):
+                dx, dy = (x - cx) / 1.3, y - cy
+                dist = np.hypot(dx, dy)
+                yy, xx = y % n, x % n
+                if dist <= r:
+                    ang = (np.arctan2(dy, dx) - notch + np.pi) % (2 * np.pi) - np.pi
+                    if abs(ang) < 0.28 and dist > r * 0.15:
+                        px[yy, xx] = WATER[0]
+                        continue
+                    lean = (-dx * 0.5 - dy * 0.85) / r
+                    k = 3 if dist > r - 1.2 and lean > 0.2 else (2 if lean > -0.3 else (1 if dist < r - 1.2 else 0))
+                    px[yy, xx] = PADS[k]
+                elif dist <= r + 1.3 and dy > -r * 0.3:
+                    px[yy, xx] = WATER[0]
+    # Leaves fallen from the vines: little ochre ovals, lit on one edge.
+    for _ in range(14):
+        cx, cy = int(rng.integers(0, n)), int(rng.integers(0, n))
+        long = int(rng.integers(3, 5))
+        for i in range(long):
+            for j in range(2):
+                px[(cy + j) % n, (cx + i) % n] = LEAF[2 if j == 0 and 0 < i < long - 1 else 1]
+        px[(cy + 2) % n, (cx + 1) % n] = WATER[0]
+    return px
+
+
 # The sky ------------------------------------------------------------------
 
 SKY_W, SKY_H = 768, 320
@@ -255,12 +424,19 @@ HAZE = np.array((214, 200, 170), dtype=float)
 # (degrees) at which each begins.
 SKY_BANDS = [
     (70, (70, 112, 172)),
+    (60, (76, 119, 178)),
     (52, (82, 126, 184)),
+    (45, (90, 134, 189)),
     (38, (98, 142, 194)),
+    (32, (108, 151, 198)),
     (27, (118, 160, 202)),
+    (22, (130, 168, 205)),
     (18, (142, 176, 208)),
+    (14, (155, 183, 208)),
     (11, (168, 190, 208)),
+    (8.5, (179, 194, 202)),
     (6, (190, 198, 196)),
+    (4, (198, 200, 189)),
     (2.5, (206, 201, 182)),
 ]
 # Cumulus, lit from the upper left: its brightest edge, its lit face, its
@@ -286,8 +462,9 @@ def sky_base() -> np.ndarray:
     """The bands of the open sky, each meeting the next in a few rows of
     the ordered dither."""
     h, w = SKY_H, SKY_W
-    # Within the lowest 1.2 degrees of a band it dithers into the next.
-    e = elevation(np.arange(h))[:, None] - 1.2 * bayer(h, w)
+    # Within the lowest 2.5 degrees of a band it dithers into the next, so
+    # the sky deepens upward in fine steps, never in bands.
+    e = elevation(np.arange(h))[:, None] - 2.5 * bayer(h, w)
     out = np.zeros((h, w, 3))
     out[:] = HAZE
     for start, colour in reversed(SKY_BANDS):
@@ -407,9 +584,9 @@ def sky() -> np.ndarray:
     tone = np.zeros((h, w), dtype=np.int64)
     specs = []
     for _ in range(5):
-        specs.append((rng.uniform(0, w), rng.uniform(26, 40), rng.uniform(70, 130), rng.uniform(28, 44)))
+        specs.append((rng.uniform(0, w), rng.uniform(26, 40), rng.uniform(80, 140), rng.uniform(40, 60)))
     for _ in range(7):
-        specs.append((rng.uniform(0, w), rng.uniform(13, 25), rng.uniform(44, 90), rng.uniform(14, 24)))
+        specs.append((rng.uniform(0, w), rng.uniform(13, 25), rng.uniform(50, 96), rng.uniform(22, 34)))
     for _ in range(9):
         specs.append((rng.uniform(0, w), rng.uniform(6.5, 12), rng.uniform(22, 52), rng.uniform(6, 11)))
     # Far ones first.
@@ -444,7 +621,7 @@ def main() -> None:
     a = p.parse_args()
     wall_px, _ = wall()
     sky_px = sky()
-    out = {"sandstone": wall_px, "floor": ground(), "sky": stored(sky_px)}
+    out = {"sandstone": wall_px, "floor": ground(), "water": water(), "sky": stored(sky_px)}
     for name, pixels in out.items():
         kits.save_png(Image.fromarray(pixels), OUT / f"{name}.png")
         lum = kits.luminance(pixels.astype(float))
