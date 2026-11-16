@@ -968,4 +968,50 @@ mod tests {
         }
         assert!(checked > 10_000, "only {checked} panel triangles checked");
     }
+
+    /// Every dream room's surface keeps the grain the owner asked for: no
+    /// block a flat fill. Inside its texels the median |Laplacian| over
+    /// the local mean (7 x 7) is 0.06 or more, on every role of every
+    /// theme (`make_dream_surfaces.py` lays a texel grain before its value
+    /// steps).
+    #[test]
+    fn dream_surfaces_keep_their_grain() {
+        for theme in &THEMES {
+            for (role, png) in theme.textures.iter().enumerate() {
+                let image = textures::embedded(png);
+                let (w, h) = (image.width() as i32, image.height() as i32);
+                let data = image.data.as_ref().unwrap();
+                let luma: Vec<f32> = data
+                    .chunks_exact(4)
+                    .map(|p| 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32)
+                    .collect();
+                let at = |x: i32, y: i32| luma[(y.rem_euclid(h) * w + x.rem_euclid(w)) as usize];
+                let mut grain: Vec<f32> = Vec::with_capacity((w * h) as usize);
+                for y in 0..h {
+                    for x in 0..w {
+                        let lap = (4.0 * at(x, y)
+                            - at(x - 1, y)
+                            - at(x + 1, y)
+                            - at(x, y - 1)
+                            - at(x, y + 1))
+                        .abs();
+                        let mut mean = 0.0;
+                        for dy in -3..=3 {
+                            for dx in -3..=3 {
+                                mean += at(x + dx, y + dy);
+                            }
+                        }
+                        grain.push(lap / (mean / 49.0).max(1.0));
+                    }
+                }
+                grain.sort_by(f32::total_cmp);
+                let median = grain[grain.len() / 2];
+                assert!(
+                    median >= 0.06,
+                    "{} role {role}: grain {median:.3}",
+                    theme.id
+                );
+            }
+        }
+    }
 }

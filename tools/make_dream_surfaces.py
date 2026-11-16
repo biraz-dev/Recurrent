@@ -17,7 +17,9 @@ fine-grained noise, which reads as mush at 320 x 240): each role has its own
 range, the walls darker than the haze so they stand against it, the members
 darker still, the floor a little lighter, the detail panels lightest. The
 kit's own texel grain survives the steps as speckle between neighbouring
-tones, so the surfaces keep the grain the owner asked for.
+tones, and a seeded texel grain of up to half a step is laid on before
+them, so no block is a flat fill (every surface measures 0.06 or more in
+its blocks: median |Laplacian| over the local mean).
 
 The kit's 256 px variants are used (128 px to the metre, as every place is
 drawn): the wall and the ground repeat every 2 m.
@@ -31,6 +33,7 @@ from __future__ import annotations
 
 import json
 import sys
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -47,6 +50,9 @@ RANGES = {
     "structure": (0.22, 0.56, 6, 0.18),
     "detail": (0.34, 0.80, 7, 0.40),
 }
+# How much texel grain is laid on before the steps (in steps, peak to
+# peak).
+GRAIN = 0.9
 # How saturated the ramp is, against the sky's own colours.
 CHROMA = 0.8
 BAYER = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) / 16.0
@@ -92,8 +98,9 @@ def from_oklab(lab):
     return linear_to_srgb(lms @ m1.T)
 
 
-def grade(rgb, sky, role):
-    """`rgb` (H x W x 3, sRGB 0..1) regraded into `sky`'s ramp."""
+def grade(rgb, sky, role, rng):
+    """`rgb` (H x W x 3, sRGB 0..1) regraded into `sky`'s ramp, its grain
+    drawn from `rng`."""
     lo, hi, steps, keep = RANGES[role]
     lab = to_oklab(rgb)
     light = lab[..., 0]
@@ -104,11 +111,14 @@ def grade(rgb, sky, role):
     # In steps: each texel takes the step below or above by the ordered
     # dither, only where it lies right between two.
     h, w = t.shape
-    e = t * (steps - 1)
+    # A painter's last pass: texel grain of up to half a step either way,
+    # so no block is a flat fill of one tone (the kit's smoothest paint,
+    # the alabaster, came out of the steps flat).
+    e = t * (steps - 1) + (rng.random((h, w)) - 0.5) * GRAIN
     f = e - np.floor(e)
     up = np.clip((f - 0.35) / 0.3, 0, 1)
     thresh = BAYER[np.arange(h)[:, None] % 4, np.arange(w)[None, :] % 4]
-    t = (np.floor(e) + (thresh < up)) / (steps - 1)
+    t = np.clip((np.floor(e) + (thresh < up)) / (steps - 1), 0, 1)
     L = lo + (hi - lo) * t
     # The ramp's hue: the zenith's in the shadows, the horizon's in the
     # lights.
@@ -128,7 +138,8 @@ def main():
         for role in ROLES:
             src = KIT / b[role]["low_memory_basecolor"].replace("_128.png", "_256.png")
             rgb = np.asarray(Image.open(src).convert("RGB"), dtype=np.float64) / 255
-            out = (grade(rgb, SKIES[theme], role) * 255).round().astype(np.uint8)
+            rng = np.random.default_rng(zlib.crc32(f"{theme}/{role}".encode()))
+            out = (grade(rgb, SKIES[theme], role, rng) * 255).round().astype(np.uint8)
             Image.fromarray(out, "RGB").save(d / f"{role}.png", optimize=True)
     print(f"{len(POOL)} themes' surfaces graded into their skies")
 
