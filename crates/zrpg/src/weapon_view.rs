@@ -21,9 +21,9 @@
 //! painting's edge ([`PAD`]), so a frame moved in or up still has its arm
 //! reaching the canvas's edge.
 //!
-//! The sword has four attacks (the kit's forehand, a rising backhand, an
-//! overhead chop and a thrust), the gilded scepter two (a smash and a
-//! sweep). Each swing plays the next of a sequence seeded by the run, never
+//! The sword has five attacks (the kit's forehand, a rising backhand, an
+//! overhead chop, a thrust and a diagonal cut), the gilded scepter three (a
+//! smash, a sweep and a low cross-body sweep). Each swing plays the next of a sequence seeded by the run, never
 //! the same one twice running. The psionic blade swings the sword's cuts in
 //! violet light, with the sword or the scepter in hand.
 //!
@@ -229,7 +229,9 @@ const FOREHAND: [(usize, f32); 11] = [
 
 /// The sword's other cuts, on `weapons/sword_moves.png`, with the timings
 /// `tools/weapon_view.json` gives them: frames 1-3 the backhand, 4-6 the
-/// chop, 7-8 the thrust, and 9-13 the kit's own draw-back and recovery.
+/// chop, 7-8 the thrust, 9-13 the kit's own draw-back and recovery, and
+/// 14-18 the diagonal cut (cells 1-5 of
+/// `art/generated/sword-cut-v2/sword-cut-v2-poses.png`).
 /// A rising backhand, low left to high right, then down to rest.
 const BACKHAND: [(usize, f32); 5] = [(1, 0.09), (2, 0.04), (3, 0.06), (9, 0.07), (13, 0.07)];
 /// An overhead chop down the centre, then the kit's low recovery.
@@ -245,10 +247,26 @@ const CHOP: [(usize, f32); 8] = [
 ];
 /// A thrust into the centre and back.
 const THRUST: [(usize, f32); 4] = [(7, 0.09), (8, 0.06), (7, 0.08), (13, 0.06)];
+/// A diagonal cut, high right down through the lower centre to the low
+/// left; the wrist rolls the blade down out of the view, the hand still at
+/// the bottom edge, so the sword is never wholly gone; it rises point first,
+/// and the kit's own return, raise and settle bring it to rest in the kit's
+/// painting (the return between the rise and the raise, as the chop has it,
+/// so the blade climbs in steps, not in one jump).
+const CUT: [(usize, f32); 8] = [
+    (14, 0.09), // wind-up, the blade upright at the right, no pommel
+    (15, 0.06), // contact, down and left through the lower centre
+    (16, 0.05), // follow-through, the point out of the bottom at the left
+    (17, 0.04), // dropped: the blade below the view, the hand at the bottom
+    (18, 0.05), // rising point first, the hand below the view
+    (11, 0.05), // the kit's return, rising at the right
+    (12, 0.05), // the kit's raise
+    (13, 0.05), // the kit's settle
+];
 
 /// The sword: the kit's twelve overlays in a 4 x 3 sheet (from
 /// `art/kits/first-person-sword-v02`, copied by `tools/make_sword.py`),
-/// frame 0 held at rest, and three more cuts; each sheet also in violet
+/// frame 0 held at rest, and four more cuts; each sheet also in violet
 /// light for the psionic blade (made by `tools/make_spell_art.py`).
 pub const SWORD: Weapon = Weapon {
     name: "sword",
@@ -262,7 +280,7 @@ pub const SWORD: Weapon = Weapon {
         Sheet {
             png: include_bytes!("../assets/weapons/sword_moves.png"),
             psionic: Some(include_bytes!("../assets/weapons/sword_moves_psionic.png")),
-            grid: (4, 4),
+            grid: (4, 5),
         },
     ],
     idle: 0,
@@ -294,16 +312,24 @@ pub const SWORD: Weapon = Weapon {
             timeline: &THRUST,
             contact: 1,
         },
+        Attack {
+            name: "cut",
+            sheet: 1,
+            timeline: &CUT,
+            contact: 1,
+        },
     ],
     cooldown: tuning::ATTACK_COOLDOWN,
     hands: false,
 };
 
-/// The scepter's two blows, on `weapons/mace.png`: frames 1-3 the smash,
-/// 4-6 the sweep, 7 empty (below the view), and 8-10 the rest pose coming
-/// back up. The manifest's timings, with the follow-through and the
+/// The scepter's three blows, on `weapons/mace.png`: frames 1-3 the smash,
+/// 4-6 the sweep, 7 empty (below the view), 8-10 the rest pose coming back
+/// up, and 11-15 the cross-body sweep (cells 1-5 of
+/// `art/generated/scepter-sweep-v1/scepter-sweep-v1-poses.png`). The
+/// manifest's timings, with the smash's and the sweep's follow-through and
 /// recovery held a little longer: it is heavy, and its next swing comes
-/// later anyway.
+/// later anyway (the cross holds as long in the manifest itself).
 /// Overhead: up, down through the lower centre, out at the bottom, back up
 /// at the right.
 const SMASH: [(usize, f32); 7] = [
@@ -326,8 +352,20 @@ const SWEEP: [(usize, f32); 7] = [
     (9, 0.07),
     (10, 0.06),
 ];
+/// Low across the body: right to left through the lower centre, out at the
+/// left, lowered with the hand still at the bottom edge, back up out of the
+/// bottom and through the rest pose's own rise and settle.
+const CROSS: [(usize, f32); 7] = [
+    (11, 0.09), // coiled at the right, the head upright
+    (12, 0.05), // contact, the head leading through the lower centre
+    (13, 0.07), // follow-through, the head low at the left
+    (14, 0.06), // lowered: the head below the view, the hand at the bottom
+    (15, 0.06), // the head rising out of the bottom
+    (9, 0.06),  // the rest pose's rise
+    (10, 0.05), // the rest pose's settle
+];
 
-/// The gilded scepter: eleven overlays in a 4 x 3 sheet, painted in the
+/// The gilded scepter: sixteen overlays in a 4 x 4 sheet, painted in the
 /// sword's hand and sleeve (`tools/make_weapon_view.py`).
 pub const SCEPTER: Weapon = Weapon {
     name: "scepter",
@@ -335,7 +373,7 @@ pub const SCEPTER: Weapon = Weapon {
     sheets: &[Sheet {
         png: include_bytes!("../assets/weapons/mace.png"),
         psionic: None,
-        grid: (4, 3),
+        grid: (4, 4),
     }],
     idle: 0,
     // Its bright head wholly below the view's centre (finial and all), and
@@ -352,6 +390,12 @@ pub const SCEPTER: Weapon = Weapon {
             name: "sweep",
             sheet: 0,
             timeline: &SWEEP,
+            contact: 1,
+        },
+        Attack {
+            name: "cross",
+            sheet: 0,
+            timeline: &CROSS,
             contact: 1,
         },
     ],
@@ -2500,6 +2544,87 @@ mod tests {
     }
 
     #[test]
+    fn the_new_cuts_keep_the_manifests_rules() {
+        // tools/weapon_view.json: contact shows 80 to 110 ms in, and every
+        // attack is over by 450 ms: each of the sword's, and the scepter's
+        // cross (its smash and sweep hold a little longer, by design).
+        let cross = SCEPTER
+            .attacks
+            .iter()
+            .find(|a| a.name == "cross")
+            .expect("the scepter's cross-body sweep");
+        for attack in SWORD.attacks.iter().chain([cross]) {
+            let (contact, total) = (attack.contact_at(), attack.duration());
+            assert!(
+                (0.08 - 1e-6..=0.11 + 1e-6).contains(&contact),
+                "{}: contact at {contact}",
+                attack.name
+            );
+            assert!(total <= 0.45 + 1e-6, "{}: over at {total}", attack.name);
+        }
+        let cut = SWORD
+            .attacks
+            .iter()
+            .find(|a| a.name == "cut")
+            .expect("the diagonal cut");
+        // The poses of each set, in order, then the weapon's own way back
+        // to rest (the kit's raise and settle; the rest pose's rise and
+        // settle), contact on the set's second pose.
+        let frames = |a: &Attack| a.timeline.iter().map(|f| f.0).collect::<Vec<_>>();
+        assert_eq!(frames(cut), [14, 15, 16, 17, 18, 11, 12, 13]);
+        assert_eq!(frames(cross), [11, 12, 13, 14, 15, 9, 10]);
+        for (attack, contact, total) in [(cut, 0.09, 0.44), (cross, 0.09, 0.44)] {
+            assert_eq!(attack.timeline[attack.contact].0, attack.timeline[1].0);
+            assert!(
+                (attack.contact_at() - contact).abs() < 1e-6,
+                "{}",
+                attack.name
+            );
+            assert!((attack.duration() - total).abs() < 1e-6, "{}", attack.name);
+        }
+        // Every frame an attack plays is a cell of its sheet as the atlas
+        // lays it out, in steel (and in violet, if made), and painted, but
+        // for the empty frame below the view (the kit's lowered reset, the
+        // scepter's lowered): the new sets never show a blank frame, their
+        // lowest poses (the sword dropped, the scepter lowered) keep the
+        // hand at the bottom edge.
+        for (weapon, empty) in [(&SWORD, [7, 10]), (&SCEPTER, [7, 7])] {
+            for attack in weapon.attacks {
+                let sheet = weapon.sheets[attack.sheet];
+                let lowered = empty[attack.sheet];
+                for png in [Some(sheet.png), sheet.psionic].into_iter().flatten() {
+                    let image = textures::embedded(png);
+                    assert_eq!(
+                        (image.width(), image.height()),
+                        (sheet.grid.0 * FRAME.x, sheet.grid.1 * FRAME.y),
+                        "{} {}: the sheet is not its grid",
+                        weapon.name,
+                        attack.name
+                    );
+                    let data = image.data.as_ref().expect("pixels");
+                    let width = image.width() as usize;
+                    for &(frame, _) in attack.timeline {
+                        let (x0, y0) = (
+                            (frame as u32 % sheet.grid.0 * FRAME.x) as usize,
+                            (frame as u32 / sheet.grid.0 * FRAME.y) as usize,
+                        );
+                        let solid = (y0..y0 + FRAME.y as usize)
+                            .flat_map(|y| (x0..x0 + FRAME.x as usize).map(move |x| y * width + x))
+                            .filter(|&i| data[i * 4 + 3] >= SOLID)
+                            .count();
+                        let what = format!("{} {} frame {frame}", weapon.name, attack.name);
+                        if frame == lowered {
+                            assert!(solid < 50, "{what}: {solid} px");
+                        } else {
+                            assert!(solid > 500, "{what}: {solid} px");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_quicker_next_swing_quickens_the_recovery() {
         let forehand = &SWORD.attacks[0];
         // As painted when there is time.
@@ -2540,9 +2665,11 @@ mod tests {
         }
         // Each run has its own sequence.
         assert_ne!(sequence(0, 1)[..20], sequence(0, 2)[..20]);
-        // The scepter's two take turns.
+        // The scepter's three come in a seeded order too: not simply in
+        // turn, and each run its own.
         let s = sequence(1, 7);
-        assert!(s.windows(2).all(|w| w[0] + w[1] == 1));
+        assert!(s.windows(3).any(|w| w[0] == w[2]), "{s:?}");
+        assert_ne!(s[..20], sequence(1, 8)[..20]);
     }
 
     #[test]

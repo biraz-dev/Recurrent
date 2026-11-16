@@ -1,5 +1,5 @@
 {
- "about": "First-person weapon overlays, made by tools/make_weapon_view.py from paintings in art/generated/ (each with its prompt, references and model in the JSON beside it). Frames are listed in atlas order; frame 0 is the weapon at rest. ms and contact are proposals for the game's tables, which are in crates/zrpg/src/weapon_view.rs (SWORD, SCEPTER, BOW: a (frame, seconds) timeline per attack, on its own sheet, with its contact step). The sword's backhand, chop and thrust and the bow's shot play these timings as they are; the scepter holds its follow-through and recovery a little longer (it is heavy, and its next swing comes 0.75 s after the last).",
+ "about": "First-person weapon overlays, made by tools/make_weapon_view.py from paintings in art/generated/ (each with its prompt, references and model in the JSON beside it). Frames are listed in atlas order; frame 0 is the weapon at rest. ms and contact are proposals for the game's tables, which are in crates/zrpg/src/weapon_view.rs (SWORD, SCEPTER, BOW: a (frame, seconds) timeline per attack, on its own sheet, with its contact step). A pose set an outside agent delivered already reduced to 320 x 240 (sword_cut, scepter_cross) is registered and reduced in an entry of its own, on its own palette, and the sheet that plays it copies its cells, so adding it leaves the sheet's other frames exactly as they were. The sword's backhand, chop, thrust and cut, the scepter's cross and the bow's shot play these timings as they are; the scepter's smash and sweep hold their follow-through and recovery a little longer (it is heavy, and its next swing comes 0.75 s after the last).",
  "screen": [320, 240],
  "columns": 4,
  "alpha_cut": 0.5,
@@ -27,8 +27,47 @@
  },
  "weapons": [
   {
+   "name": "sword_cut",
+   "atlas": "art/generated/sword-cut-v2/sword-cut-v2-poses.png",
+   "about": "The sword's diagonal cut, v2 (art/generated/sword-cut-v2/, from an outside agent: six poses already reduced to 320 x 240 as pixel art, so registered here with nudges only, then given their own palette with the kit's hand and sleeve). sword_moves copies cells 1-5 of this atlas (frames 14-18 there); its idle and its last two frames are the kit's own, here for the previews only. Registration (in 320 x 240 screen pixels, measured on the largest patch of skin and on the steel): drawn at scale 1, the swing's hand patch is 49-51 px across (the kit's 46-53 in its swing, 50.6 at rest) and 1180-1240 px in area (the kit's 1085 at rest, 1188 at contact; the sword's other cuts 935-1219); the blade is 6.7-7.4 px broad (the kit's 7.4); and the painted settle's fist-to-point reach is 168 px to the kit rest's 166.5, so the blade's length matches. The whole set is nudged [15, 12]: right, so the contact's sleeve (cut off 14 px short of the frame's right edge where the outside agent sliced its sheet) runs off the edge; down, halfway to where the painted settle would meet the kit's rest (its fist 23 px higher), keeping the contact's point on the screen. Two poses differ: the drop is not lowered ([15, 0]), so its 30 rows of hand stay in view and the sword is never gone for a frame; the rise is set 20 px further right ([35, 12]), its blade coming up from where the kit's raise has its hand (the prompt asked for the hand at 83% across, the painting has the blade's root at 65-76%).",
+   "frames": [
+    {"name": "idle", "source": "crates/zrpg/assets/sword.png", "cell": 0, "note": "the kit's rest pose (copied, for the previews)"},
+    {"name": "cut_windup", "source": "art/generated/sword-cut-v2/sword-cut-v2-windup.png", "nudge": [15, 12], "ms": 90, "note": "drawn back high at the right, the blade upright, the pommel hidden in the fist"},
+    {"name": "cut_contact", "source": "art/generated/sword-cut-v2/sword-cut-v2-contact.png", "nudge": [15, 12], "ms": 60, "contact": true, "note": "the blade cutting down and left through the lower centre, the point near the bottom edge"},
+    {"name": "cut_follow", "source": "art/generated/sword-cut-v2/sword-cut-v2-follow.png", "nudge": [15, 12], "ms": 60, "note": "carried on down to the left, the fist low of centre, the point out of the bottom"},
+    {"name": "cut_drop", "source": "art/generated/sword-cut-v2/sword-cut-v2-drop.png", "nudge": [15, 0], "ms": 50, "note": "the wrist rolled down: the blade below the view, the back of the hand and the sleeve still at the bottom edge (not lowered with the rest of the set, so the hand stays in view)"},
+    {"name": "cut_rise", "source": "art/generated/sword-cut-v2/sword-cut-v2-rise.png", "nudge": [35, 12], "ms": 60, "note": "the blade rising point first out of the bottom, the hand below the view; set right of the others, its blade coming up where the kit's raise has its hand"},
+    {"name": "kit_raise", "source": "crates/zrpg/assets/sword.png", "cell": 9, "ms": 50, "note": "the kit's raise (copied, for the previews)"},
+    {"name": "kit_settle", "source": "crates/zrpg/assets/sword.png", "cell": 10, "ms": 50, "note": "the kit's settle (copied, for the previews)"}
+   ],
+   "attacks": [
+    {"name": "cut", "about": "the set's own poses, for its previews; sword_moves plays the cut with the kit's return between the rise and the raise", "frames": ["cut_windup", "cut_contact", "cut_follow", "cut_drop", "cut_rise", "kit_raise", "kit_settle"]}
+   ]
+  },
+  {
+   "name": "scepter_cross",
+   "atlas": "art/generated/scepter-sweep-v1/scepter-sweep-v1-poses.png",
+   "about": "The scepter's low cross-body sweep (art/generated/scepter-sweep-v1/, from an outside agent: six poses already reduced to 320 x 240 as pixel art), registered and given its own palette with the kit's hand and sleeve; mace copies cells 1-5 of this atlas (frames 11-15 there); its idle and its last two frames are the scepter's own, here for the previews only. Registration (in 320 x 240 screen pixels): as painted, the scepter is small for its hand (the head's enamel 30 x 44 at rest to the live rest pose's 36 x 50, the hand 42.7 px across to 47.7), so the set is drawn at scale 1.15: the settle's enamel is then 35 x 51 and its hand 48.4, the swing's hand 43-49 px across (the live sweep's 43-46, the rest pose's 47.7). Nudged [10, 15], which puts the painted settle's hand where the rest pose has it; the lowered pose is not lowered further ([10, 0]), so its hand stays in view and the scepter is never gone for a frame; the return is set lower and further left ([-15, 45]) so its head rises between the lowered hand and the rest pose's own rise.",
+   "frames": [
+    {"name": "idle", "source": "crates/zrpg/assets/weapons/mace.png", "cell": 0, "note": "the scepter's rest pose (copied, for the previews)"},
+    {"name": "cross_coil", "source": "art/generated/scepter-sweep-v1/scepter-sweep-v1-coil.png", "scale": 1.15, "nudge": [10, 15], "ms": 90, "note": "coiled at the right, the head upright above the fist"},
+    {"name": "cross_contact", "source": "art/generated/scepter-sweep-v1/scepter-sweep-v1-contact.png", "scale": 1.15, "nudge": [10, 15], "ms": 50, "contact": true, "note": "swung low across the body, right to left, the head leading through the lower centre"},
+    {"name": "cross_follow", "source": "art/generated/scepter-sweep-v1/scepter-sweep-v1-follow.png", "scale": 1.15, "nudge": [10, 15], "ms": 70, "note": "carried on to the left, the haft level, the head low at the left"},
+    {"name": "cross_lower", "source": "art/generated/scepter-sweep-v1/scepter-sweep-v1-lower.png", "scale": 1.15, "nudge": [10, 0], "ms": 60, "note": "lowered: the head below the view, the hand and sleeve at the bottom right edge (not lowered with the rest of the set, so the hand stays in view)"},
+    {"name": "cross_return", "source": "art/generated/scepter-sweep-v1/scepter-sweep-v1-return.png", "scale": 1.15, "nudge": [-15, 45], "ms": 60, "note": "the head rising out of the bottom, upright, the hand below the view; set lower and to the left of the others, so the head comes up between the lowered hand and the rest pose's rise"},
+    {"name": "rise", "source": "crates/zrpg/assets/weapons/mace.png", "cell": 9, "ms": 60, "note": "the rest pose's rise (copied, for the previews)"},
+    {"name": "settle", "source": "crates/zrpg/assets/weapons/mace.png", "cell": 10, "ms": 50, "note": "the rest pose's settle (copied, for the previews)"}
+   ],
+   "attacks": [
+    {"name": "cross", "about": "as mace plays it", "frames": ["cross_coil", "cross_contact", "cross_follow", "cross_lower", "cross_return", "rise", "settle"]}
+   ]
+  },
+  {
    "name": "mace",
    "atlas": "crates/zrpg/assets/weapons/mace.png",
+   "not_used": {
+    "art/generated/scepter-sweep-v1/scepter-sweep-v1-settle.png": "the rest pose's own rise and settle (frames 9, 10) end the sweep instead, so it comes to rest in the rest pose's painting: at the set's registration this settle's hand is where the rest pose has it, but the head sits about 10 px further right and 12 px higher (the haft more upright); played as the last frame it would pop into the rest pose"
+   },
    "design": {
     "chosen": "a: a cage of gilded ribs over deep blue enamel, onion-shaped, with a small gold ball finial; gilt collar with gold on blue; dark leather-wrapped haft; gilt butt cap",
     "why": "At 320 x 240 it reads best of the three: the onion and finial give the only silhouette that says scepter rather than blade or ball, the gold ribs catch the upper-left light as the brightest values on the weapon, and the deep blue between them is its one accent and holds value contrast against both the gold and a dark wall. (b), six scalloped steel flanges with a ball and spike, shrinks to a leaf-shaped blade that reads as a spearhead and shares the sword's steel greys; (c), the woven iron ball with gilt flutes, holds its shape but its weave falls to a mid-grey grid close in value to stone walls.",
@@ -48,11 +87,17 @@
     {"name": "lowered", "source": null, "ms": 50, "note": "empty: the mace below the view, between the follow-through at the left or bottom and its return at the right, as the sword kit's lowered reset"},
     {"name": "return_low", "source": "art/generated/mace-idle-a/mace-idle-a-20261114-030408-1.png", "nudge": [8, 126], "ms": 60, "note": "derived: the rest pose lowered, the head just showing at the bottom right as it comes back up"},
     {"name": "rise", "source": "art/generated/mace-idle-a/mace-idle-a-20261114-030408-1.png", "nudge": [8, 58], "ms": 60, "note": "derived: the rest pose, lower"},
-    {"name": "settle", "source": "art/generated/mace-idle-a/mace-idle-a-20261114-030408-1.png", "nudge": [8, 22], "ms": 50, "note": "derived: the rest pose, a little low"}
+    {"name": "settle", "source": "art/generated/mace-idle-a/mace-idle-a-20261114-030408-1.png", "nudge": [8, 22], "ms": 50, "note": "derived: the rest pose, a little low"},
+    {"name": "cross_coil", "source": "art/generated/scepter-sweep-v1/scepter-sweep-v1-poses.png", "cell": 1, "ms": 90, "note": "coiled at the right, the head upright above the fist"},
+    {"name": "cross_contact", "source": "art/generated/scepter-sweep-v1/scepter-sweep-v1-poses.png", "cell": 2, "ms": 50, "contact": true, "note": "swung low across the body, right to left, the head leading through the lower centre"},
+    {"name": "cross_follow", "source": "art/generated/scepter-sweep-v1/scepter-sweep-v1-poses.png", "cell": 3, "ms": 70, "note": "carried on to the left, the haft level, the head low at the left"},
+    {"name": "cross_lower", "source": "art/generated/scepter-sweep-v1/scepter-sweep-v1-poses.png", "cell": 4, "ms": 60, "note": "lowered: the head below the view, the hand and sleeve at the bottom right edge (not lowered with the rest of the set, so the hand stays in view)"},
+    {"name": "cross_return", "source": "art/generated/scepter-sweep-v1/scepter-sweep-v1-poses.png", "cell": 5, "ms": 60, "note": "the head rising out of the bottom, upright, the hand below the view; set lower and to the left of the others, so the head comes up between the lowered hand and the rest pose's rise"}
    ],
    "attacks": [
     {"name": "smash", "about": "overhead smash: up, down through the lower centre, out at the bottom, below the view, back up at the right", "frames": ["raise", "smash_contact", "smash_follow", "lowered", "return_low", "rise", "settle"]},
-    {"name": "sweep", "about": "side sweep, right to left at mid height, out at the left, below the view, then back up at the right", "frames": ["sweep_windup", "sweep_contact", "sweep_follow", "lowered", "return_low", "rise", "settle"]}
+    {"name": "sweep", "about": "side sweep, right to left at mid height, out at the left, below the view, then back up at the right", "frames": ["sweep_windup", "sweep_contact", "sweep_follow", "lowered", "return_low", "rise", "settle"]},
+    {"name": "cross", "about": "a low cross-body sweep, right to left through the lower centre, the head lowered out of the view (the hand still showing), up again out of the bottom and through the rest pose's own rise and settle", "frames": ["cross_coil", "cross_contact", "cross_follow", "cross_lower", "cross_return", "rise", "settle"]}
    ]
   },
   {
@@ -60,6 +105,7 @@
    "atlas": "crates/zrpg/assets/weapons/sword_moves.png",
    "about": "More cuts for the sword in crates/zrpg/assets/sword.png (unchanged), to vary its one broad swing. The kit's own rest, draw-back and recovery frames are copied in exactly (the same pixels as sword.png, soft edges and all) so each attack plays from this one sheet.",
    "not_used": {
+    "art/generated/sword-cut-v2/sword-cut-v2-settle.png": "the kit's own raise and settle (frames 12, 13) end the cut instead, so it comes to rest in the kit's painting: at the set's registration this settle's fist sits 6 px right of and 14 px above the kit's rest, the blade about 5 degrees more upright, the hand patch 18% larger in area (51.7 px across to 50.6) and the blade 22% broader (9.1 px to 7.4); played as the last frame it would pop into the rest pose",
     "art/generated/sword-chop-b/sword-chop-b-20261114-031050-1.png": "replaced by sword-chop-b-2: the fist rose as the blow landed, the blade hung straight down below it at full length (no grip bends that far: a dagger plunge, not a chop), the sleeve was about twice as long as the kit's longest, and the pommel was a flat dome",
     "art/generated/sword-chop-c/sword-chop-c-20261114-031051-1.png": "replaced by sword-chop-c-2: its pommel was a brown, ridged knob of leather or wood, not the kit's steel ball, so the sword would change pommel in mid-swing",
     "art/generated/sword-thrust-a/sword-thrust-a-20261114-031240-1.png": "replaced by sword-thrust-a-2: the fist sat where it rests, so the thrust had no real draw-back"
@@ -78,12 +124,18 @@
     {"name": "kit_lowered", "source": "crates/zrpg/assets/sword.png", "cell": 7, "ms": 50, "note": "the kit's lowered reset, below the view"},
     {"name": "kit_return_low", "source": "crates/zrpg/assets/sword.png", "cell": 8, "ms": 60, "note": "the kit's return, rising at the right"},
     {"name": "kit_raise", "source": "crates/zrpg/assets/sword.png", "cell": 9, "ms": 50},
-    {"name": "kit_settle", "source": "crates/zrpg/assets/sword.png", "cell": 10, "ms": 60}
+    {"name": "kit_settle", "source": "crates/zrpg/assets/sword.png", "cell": 10, "ms": 60},
+    {"name": "cut_windup", "source": "art/generated/sword-cut-v2/sword-cut-v2-poses.png", "cell": 1, "ms": 90, "note": "drawn back high at the right, the blade upright, the pommel hidden in the fist"},
+    {"name": "cut_contact", "source": "art/generated/sword-cut-v2/sword-cut-v2-poses.png", "cell": 2, "ms": 60, "contact": true, "note": "the blade cutting down and left through the lower centre, the point near the bottom edge"},
+    {"name": "cut_follow", "source": "art/generated/sword-cut-v2/sword-cut-v2-poses.png", "cell": 3, "ms": 60, "note": "carried on down to the left, the fist low of centre, the point out of the bottom"},
+    {"name": "cut_drop", "source": "art/generated/sword-cut-v2/sword-cut-v2-poses.png", "cell": 4, "ms": 50, "note": "the wrist rolled down: the blade below the view, the back of the hand and the sleeve still at the bottom edge (not lowered with the rest of the set, so the hand stays in view)"},
+    {"name": "cut_rise", "source": "art/generated/sword-cut-v2/sword-cut-v2-poses.png", "cell": 5, "ms": 60, "note": "the blade rising point first out of the bottom, the hand below the view; set right of the others, its blade coming up where the kit's raise has its hand"}
    ],
    "attacks": [
     {"name": "backhand", "about": "rising backhand, low left to high right, then down to rest", "frames": ["backhand_windup", "backhand_contact", "backhand_follow", {"frame": "kit_draw_back", "ms": 70}, {"frame": "kit_settle", "ms": 70}]},
     {"name": "chop", "about": "overhead chop down the centre, then the kit's low recovery", "frames": [{"frame": "kit_draw_back", "ms": 40}, "chop_raised", "chop_contact", "chop_low", "kit_lowered", "kit_return_low", "kit_raise", {"frame": "kit_settle", "ms": 40}]},
-    {"name": "thrust", "about": "thrust into the centre and back", "frames": ["thrust_back", "thrust_out", {"frame": "thrust_back", "ms": 80}, "kit_settle"]}
+    {"name": "thrust", "about": "thrust into the centre and back", "frames": ["thrust_back", "thrust_out", {"frame": "thrust_back", "ms": 80}, "kit_settle"]},
+    {"name": "cut", "about": "a diagonal cut, high right down through the lower centre to the low left; the wrist rolls the blade down out of the view (the hand still showing), it rises point first, and the kit's own return, raise and settle bring it to rest (the return between the rise and the raise, so the blade climbs in steps)", "frames": ["cut_windup", "cut_contact", {"frame": "cut_follow", "ms": 50}, {"frame": "cut_drop", "ms": 40}, "cut_rise", {"frame": "kit_return_low", "ms": 50}, {"frame": "kit_raise", "ms": 50}, {"frame": "kit_settle", "ms": 50}]}
    ]
   },
   {

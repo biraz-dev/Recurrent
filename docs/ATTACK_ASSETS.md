@@ -43,7 +43,7 @@ them):
 - `crates/zrpg/assets/sword.png` and `crates/zrpg/assets/weapons/sword_moves.png`:
   the sword at rest and its cuts.
 - `crates/zrpg/assets/weapons/mace.png`: the war scepter (idle, overhead smash,
-  side sweep, lowered and recovery frames).
+  side sweep, low cross-body sweep, lowered and recovery frames).
 - `crates/zrpg/assets/weapons/bow.png`: the bow's draw and release.
 - `crates/zrpg/assets/weapons/fists_*.png`: the rune gauntlets (hands, rune glow,
   lightning, sparks).

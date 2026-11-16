@@ -1,0 +1,128 @@
+{
+ "tool": "an outside image agent (not tools/paint.py)",
+ "source": {
+  "branch": "assets/attack-art-v2",
+  "commit": "800d1de",
+  "commit_full": "800d1dedbd23fb8ac0cffd5dc868e65d422ccfa1",
+  "path": "art/incoming/attacks/scepter-sweep-v1/",
+  "about": "the six pose PNGs copied unchanged from the branch (renamed <set>-<pose>.png); each was already reduced there to a 320 x 240 screen, so tools/make_weapon_view.py registers them with crop/scale/nudge only"
+ },
+ "model": "as the branch's .prompt.json files record it: OpenAI ImageGen",
+ "design": "Gold-ribbed deep-blue enamel war scepter, leather haft, tan hand, charcoal sleeve; grainy worn gilt. Low cross-body sweep rather than overhead smash.",
+ "references": [
+  "crates/zrpg/assets/weapons/mace.png (first 320x240 cell)"
+ ],
+ "prompt": "Original Recurant first-person WAR SCEPTER second attack: a forceful right-to-left BACKHAND SWEEP distinct from an overhead smash. Use the supplied REST reference strictly for size, bare tan right hand and plain charcoal wool sleeve; full screen at rest reference is 320x240, fist width ~43px, scepter head width ~40px, head-to-grip length ~120px. Match SAME onion-shaped symmetric head: aged gilded ribs over deep blue enamel, small gold ball finial, gilt collar, straight dark brown spiral-leather haft, gilt butt cap. Keep weapon length and hand size consistent across every pose, never a giant hand. Push gritty hand-painted pixel style: chipped gilt, coarse clustered enamel shading, visible grain, 4 stepped tones per material, thin warm-black outlines, upper-left lighting, no smooth gradients or realistic metal. Build EXACTLY SIX equal full-screen panels in 3 columns x 2 rows, no border/gutter/text, true transparent background. Each panel is intended as a 4:3 screen overlay; arm enters bottom right or bottom. Row 1: (1) short COIL: fist 84% across 75% down, head 92% across 35% down, upright tilted slightly right. (2) CONTACT: forearm swings across from bottom right, fist 67% across 76% down, head 42% across 67% down, horizontal head-leading leftward blow crossing lower screen centre. (3) FOLLOW: fist 44% across 85% down, head 12% across 77% down, straight haft, weapon swept to left. Row 2: (4) LOWER: hand descends bottom right at 82%,98%, head points down and is BELOW bottom edge, almost empty frame. (5) RETURN: hand below bottom at 86%,105%, head emerges at 74%,80%, upright. (6) SETTLE: exactly match reference rest: fist 84%,89%, head 65%,45%, clear view of centre. NO other objects or hands. No glow or haze whatsoever, no scenery, no cast background shadows, no blur or motion trail. Strict alpha transparency outside silhouettes. Keep GOLD and DEEP BLUE as restrained accents, not glowing.",
+ "edit_prompt": null,
+ "processing": "Extract equal sheet cell, uniform nearest-neighbour scale (sword 52%, scepter 45%, gauntlets 55%); bottom-align on 320x240 transparent canvas without stretching; binary alpha at 50%, remove isolated alpha islands smaller than 16 pixels. Gauntlet cells exclude the 58px blank bottom margin.",
+ "proposed_attack": {
+  "name": "cross-body-sweep",
+  "about": "Contact at 90 ms; entire attack 410 ms. Source art for maintainer integration.",
+  "frames": [
+   "coil",
+   "contact",
+   "follow",
+   "lower",
+   "return",
+   "settle"
+  ]
+ },
+ "outputs": [
+  {
+   "file": "art/generated/scepter-sweep-v1/scepter-sweep-v1-coil.png",
+   "pose": "coil",
+   "sha256": "b4107a7b8c5e3b3e77c9f7175a207989ceca9f204773ca0640603ff87568665c",
+   "size": [
+    320,
+    240
+   ],
+   "sheet_cell": {
+    "column": 0,
+    "row": 0
+   },
+   "pose_description": "Fist low-right; upright scepter head above it near 85% across, 38% down.",
+   "proposed_ms": 90,
+   "contact": false
+  },
+  {
+   "file": "art/generated/scepter-sweep-v1/scepter-sweep-v1-contact.png",
+   "pose": "contact",
+   "sha256": "079676bb2bd41c18375323b0e4a6c924671e90d47343eb52870be0974e4a6f51",
+   "size": [
+    320,
+    240
+   ],
+   "sheet_cell": {
+    "column": 1,
+    "row": 0
+   },
+   "pose_description": "Fist about 65% across and 80% down; head around 25% across and 74% down, driving left.",
+   "proposed_ms": 60,
+   "contact": true
+  },
+  {
+   "file": "art/generated/scepter-sweep-v1/scepter-sweep-v1-follow.png",
+   "pose": "follow",
+   "sha256": "551ee79955684d69cbd9a5ae85f369c9867c763cfbbb4004093a7967d67f752d",
+   "size": [
+    320,
+    240
+   ],
+   "sheet_cell": {
+    "column": 2,
+    "row": 0
+   },
+   "pose_description": "Fist near 50% across and 85% down; head near 15% across and 80% down.",
+   "proposed_ms": 60,
+   "contact": false
+  },
+  {
+   "file": "art/generated/scepter-sweep-v1/scepter-sweep-v1-lower.png",
+   "pose": "lower",
+   "sha256": "ce4348a9080b369c4dcd0a64146e1014c4416ae5d7795d68d9e704476cfd9fb9",
+   "size": [
+    320,
+    240
+   ],
+   "sheet_cell": {
+    "column": 0,
+    "row": 1
+   },
+   "pose_description": "Hand at lower edge; weapon lowered out of sight.",
+   "proposed_ms": 60,
+   "contact": false
+  },
+  {
+   "file": "art/generated/scepter-sweep-v1/scepter-sweep-v1-return.png",
+   "pose": "return",
+   "sha256": "7c03213883b04223a50bc649e6b6f0fbd68dbec4321ab0cbca803cf1d2b33a16",
+   "size": [
+    320,
+    240
+   ],
+   "sheet_cell": {
+    "column": 1,
+    "row": 1
+   },
+   "pose_description": "Head rises from lower-right; hand below bottom.",
+   "proposed_ms": 70,
+   "contact": false
+  },
+  {
+   "file": "art/generated/scepter-sweep-v1/scepter-sweep-v1-settle.png",
+   "pose": "settle",
+   "sha256": "0f79b948c5df6a7849d8921ac6215d9d30d5efc2b83a1ee82984c06c5b678da6",
+   "size": [
+    320,
+    240
+   ],
+   "sheet_cell": {
+    "column": 2,
+    "row": 1
+   },
+   "pose_description": "Fist near 83% across and 88% down; head near 63% across and 44% down.",
+   "proposed_ms": 70,
+   "contact": false
+  }
+ ]
+}
