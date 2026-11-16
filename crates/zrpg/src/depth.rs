@@ -581,6 +581,99 @@ impl Paintings {
     };
 }
 
+/// How a stage's wall is laid: rubble, with no bed joints, or in courses
+/// whose bed joints are these rows of its wall picture (128 rows a metre,
+/// counted from its top), the picture lifted `lift` rows up the wall so its
+/// top bed meets the cornice's soffit ([`level::CORNICE_SOFFIT`]). One
+/// coursing a place: its walls, their variants and every picture drawn on
+/// its courses (the crypt's ledger) share it, and whatever is cut into the
+/// wall or stands against it can read its beds here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Coursing {
+    Rubble,
+    Courses { rows: &'static [u8], lift: i8 },
+}
+
+/// A wall picture's rows to a metre of wall.
+const COURSE_ROWS: f32 = 128.0;
+
+impl Coursing {
+    /// How high on the wall the bed joint in `row` lies: the foot of the
+    /// joint, where an opening's edge or a datum meets it.
+    fn bed(row: u8, lift: i8) -> f32 {
+        1.0 - (f32::from(row) + 1.0 - f32::from(lift)) / COURSE_ROWS
+    }
+
+    /// The beds that show between the skirting and the cornice (within a
+    /// row of either), ascending.
+    pub(crate) fn beds(self) -> Vec<f32> {
+        let Coursing::Courses { rows, lift } = self else {
+            return Vec::new();
+        };
+        let slack = 1.0 / COURSE_ROWS;
+        let mut beds: Vec<f32> = rows
+            .iter()
+            .map(|&r| Self::bed(r, lift))
+            .filter(|&y| (level::SKIRTING_TOP - slack..=level::CORNICE_SOFFIT + slack).contains(&y))
+            .collect();
+        beds.sort_by(f32::total_cmp);
+        beds
+    }
+
+    /// The bed nearest `h`, or the datum (the skirting's top, the cornice's
+    /// soffit) where that is nearer; `h` itself on rubble. (For openings
+    /// cut on the courses: a recess's sill and head, an arch's springing.)
+    #[allow(dead_code, reason = "the openings cut on the courses read it next")]
+    pub(crate) fn snap(self, h: f32) -> f32 {
+        if self == Coursing::Rubble {
+            return h;
+        }
+        self.beds()
+            .into_iter()
+            .chain([level::SKIRTING_TOP, level::CORNICE_SOFFIT])
+            .min_by(|a, b| (a - h).abs().total_cmp(&(b - h).abs()))
+            .unwrap_or(h)
+    }
+
+    /// How far up the wall its pictures are lifted, in texture coordinates
+    /// (a metre of wall is one).
+    pub(crate) fn v_lift(self) -> f32 {
+        match self {
+            Coursing::Rubble => 0.0,
+            Coursing::Courses { lift, .. } => f32::from(lift) / COURSE_ROWS,
+        }
+    }
+}
+
+/// How a stage's wall is laid ([`Coursing`]); the original dungeon's walls
+/// (no stage) are not coursed to the datums.
+pub(crate) fn coursing(theme: Option<Theme>) -> Coursing {
+    match theme {
+        // tools/make_crypt_stage.py's `COURSES` (26, 25, 26, 25, 26).
+        Some(Theme::Crypt) => Coursing::Courses {
+            rows: &[25, 50, 76, 101, 127],
+            lift: 0,
+        },
+        // tools/make_haunted_stage.py's `COURSES`: painted to the datums.
+        Some(Theme::Haunted) => Coursing::Courses {
+            rows: &[17, 37, 57, 77, 97, 116],
+            lift: 0,
+        },
+        // tools/make_tombs_stage.py's `COURSES`: painted to the datums.
+        Some(Theme::Tombs) => Coursing::Courses {
+            rows: &[17, 39, 59, 78, 98, 117, 127],
+            lift: 0,
+        },
+        // The keep's slate, as it is: the bar, never brought to the datums
+        // without the owner's eye on it.
+        Some(Theme::FallenKeep) => Coursing::Courses {
+            rows: &[3, 43, 63, 83, 106],
+            lift: 0,
+        },
+        Some(Theme::Catacombs | Theme::EmberDeep) | None => Coursing::Rubble,
+    }
+}
+
 impl Style {
     /// The most a pilaster stands out from its wall, and half the most it
     /// spans along it: its capital and its lumps included.
@@ -6046,5 +6139,192 @@ mod tests {
         }
         assert!(steps > 20, "{steps} glowing recesses lit in steps");
         assert!(smooth > 5, "{smooth} glowing recesses lit smoothly");
+    }
+
+    /// A picture's mean luma, row by row (rows from its top).
+    fn row_means(png: &[u8]) -> Vec<f32> {
+        let image = crate::textures::embedded(png);
+        let (w, h) = (image.width() as usize, image.height() as usize);
+        let data = image.data.expect("decoded image has data");
+        (0..h)
+            .map(|y| {
+                (0..w)
+                    .map(|x| {
+                        let p = &data[(y * w + x) * 4..];
+                        0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32
+                    })
+                    .sum::<f32>()
+                    / w as f32
+            })
+            .collect()
+    }
+
+    /// The rows of a picture as dark as a bed joint: a row no lighter than
+    /// its neighbours and at most 0.7 of the median row.
+    fn joint_rows(rows: &[f32]) -> Vec<usize> {
+        let mut sorted = rows.to_vec();
+        sorted.sort_by(f32::total_cmp);
+        let median = sorted[rows.len() / 2];
+        (0..rows.len())
+            .filter(|&r| {
+                rows[r] <= 0.7 * median
+                    && (r == 0 || rows[r] <= rows[r - 1])
+                    && (r + 1 == rows.len() || rows[r] <= rows[r + 1])
+            })
+            .collect()
+    }
+
+    /// The pictures each place lays on its wall's courses: its wall, its
+    /// second wall, and the crypt's ledger (a cell of its wall with a slab
+    /// set into three courses). The haunted halls' damask is a hanging, the
+    /// tombs' panel a carving: neither is coursed stone.
+    fn coursed_pictures(theme: Theme) -> Vec<(&'static str, &'static [u8])> {
+        let kit = &crate::stage_kits::KITS[theme as usize];
+        let mut out = vec![("wall", kit.textures[0])];
+        match theme {
+            Theme::Haunted => out.push(("wall2", crate::stage_kits::HAUNTED_WALL2)),
+            Theme::Crypt => out.push(("ledger", kit.textures[3])),
+            _ => {}
+        }
+        out
+    }
+
+    #[test]
+    fn coursing_matches_the_painted_walls() {
+        // A coursed place's table is what its pictures are painted with:
+        // every row it lists is a bed joint in each of them, and between the
+        // skirting and the cornice (as lifted, a row either side) no other
+        // row is. A rubble place's wall has no row as dark as a joint at all.
+        for theme in Theme::ALL {
+            for (what, png) in coursed_pictures(theme) {
+                let means = row_means(png);
+                let joints = joint_rows(&means);
+                match coursing(Some(theme)) {
+                    Coursing::Rubble => {
+                        assert!(joints.is_empty(), "{theme:?} {what}: joints at {joints:?}")
+                    }
+                    Coursing::Courses { rows, lift } => {
+                        for &r in rows {
+                            assert!(
+                                joints.contains(&usize::from(r)),
+                                "{theme:?} {what}: no bed at row {r} ({joints:?})"
+                            );
+                        }
+                        let shown = |r: usize| {
+                            let y = 1.0 - (r as f32 + 0.5 - f32::from(lift)) / COURSE_ROWS;
+                            let slack = 1.0 / COURSE_ROWS;
+                            (level::SKIRTING_TOP - slack..=level::CORNICE_SOFFIT + slack)
+                                .contains(&y)
+                        };
+                        for &j in joints.iter().filter(|&&j| shown(j)) {
+                            assert!(
+                                rows.iter().any(|&r| usize::from(r).abs_diff(j) <= 1),
+                                "{theme:?} {what}: a bed at row {j} the table lacks"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The places whose courses do not yet meet the datums, and why: a
+    /// ratchet (the test fails if one of these comes right, so it leaves
+    /// the list, or if another place goes wrong).
+    const OFF_THE_DATUMS: &[(Theme, &str)] = &[
+        (Theme::Crypt, "its painting is not lifted yet"),
+        (
+            Theme::FallenKeep,
+            "the bar: its slate stays as the owner's favourite frame has it",
+        ),
+    ];
+
+    #[test]
+    fn the_cornice_and_skirting_sit_on_beds() {
+        // The trims are the datums...
+        assert_eq!(level::CROWN[0].y, level::CORNICE_SOFFIT);
+        // ...and in a coursed place the top bed that shows is the cornice's
+        // soffit, within a row, and between the skirting and the lowest bed
+        // there is either no stone (within a row) or most of a course: no
+        // sliver.
+        let row = 1.0 / COURSE_ROWS + 1e-5;
+        let mut off: Vec<Theme> = Vec::new();
+        for theme in Theme::ALL {
+            let c = coursing(Some(theme));
+            let Coursing::Courses { rows, .. } = c else {
+                continue;
+            };
+            let beds = c.beds();
+            let mut courses: Vec<f32> = rows
+                .windows(2)
+                .map(|w| f32::from(w[1] - w[0]) / COURSE_ROWS)
+                .collect();
+            courses.sort_by(f32::total_cmp);
+            let course = courses[courses.len() / 2];
+            let (low, top) = (beds[0], beds[beds.len() - 1]);
+            let gap = low - level::SKIRTING_TOP;
+            let meets = (top - level::CORNICE_SOFFIT).abs() <= row
+                && (gap.abs() <= row || gap >= 0.6 * course);
+            if !meets {
+                off.push(theme);
+            }
+        }
+        let known: Vec<Theme> = OFF_THE_DATUMS.iter().map(|(t, _)| *t).collect();
+        assert_eq!(off, known, "the places off the datums");
+    }
+
+    #[test]
+    fn a_bed_snaps_to_its_nearest_and_rubble_to_nothing() {
+        let haunted = coursing(Some(Theme::Haunted));
+        let beds = haunted.beds();
+        assert_eq!(beds.len(), 6, "{beds:?}");
+        assert!((haunted.snap(0.40) - beds[2]).abs() < 1e-6, "{beds:?}");
+        assert_eq!(haunted.snap(0.9), level::CORNICE_SOFFIT);
+        assert_eq!(coursing(Some(Theme::Catacombs)).snap(0.4321), 0.4321);
+        assert_eq!(coursing(None), Coursing::Rubble);
+        assert_eq!(coursing(Some(Theme::EmberDeep)).v_lift(), 0.0);
+    }
+
+    #[test]
+    fn courses_run_on_across_cell_edges() {
+        // Every vertex of a stage's baked wall maps its height straight to
+        // its picture (V = 1 - y: a course is level all round a room, its
+        // corners included), and across the face its picture runs on from
+        // where the face lies along its painting; along a flush stretch the
+        // next face to the right goes on from the next cell of the painting.
+        let mut pairs = 0;
+        for case in cases().step_by(9) {
+            let map = &case.floor.map;
+            let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
+            let n = case.style().paintings.wall;
+            for p in map.positions().filter(|&p| map.is_walkable(p)) {
+                for dir in Facing::ALL.into_iter().filter(|&d| !map.is_walkable(p + d)) {
+                    let mut wall = QuadBuilder::default();
+                    shade.wall(&mut wall, p, dir, true);
+                    let bake = shade.wall_bake(p, dir);
+                    let du = shade.face_du(p, dir);
+                    for (q, uv) in wall.positions.iter().zip(&wall.uvs) {
+                        let q = Vec3::from(*q);
+                        let along = (q - bake.left).dot(bake.r);
+                        assert!(
+                            (uv[1] - (1.0 - q.y)).abs() < 1e-4 && (uv[0] - along - du).abs() < 1e-4,
+                            "{}: {p:?} {dir:?} at {q}: {uv:?}",
+                            case.name()
+                        );
+                    }
+                    if wall_ends(map, p, dir)[1] == End::Flush {
+                        let next = shade.face_du(p + dir.right(), dir);
+                        assert_eq!(
+                            next as i32,
+                            (du as i32 + 1).rem_euclid(n),
+                            "{}: {p:?} {dir:?}",
+                            case.name()
+                        );
+                        pairs += 1;
+                    }
+                }
+            }
+        }
+        assert!(pairs > 1000, "{pairs} flush pairs");
     }
 }
