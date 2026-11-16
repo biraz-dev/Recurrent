@@ -560,23 +560,29 @@ impl Look {
             },
             // Black basalt lit from below by its lava: the vents and the
             // seams are the one hot colour, and what they light turns red
-            // and orange; the fill is a cold blue, so the rock the fire
-            // does not reach is dark stone drum by drum, its shade turning
-            // cold as it darkens (warm against cool). The
+            // and orange; the fill is dim and of the smoke's colour, so the
+            // rock the fire does not reach is dark stone piece by piece,
+            // its shade falling to a maroon black (one hue family, as in
+            // the keep's corridor; the one cold note is the rare crystal). The
             // haze is a smoky maroon-black, darker than the unlit rock, so
             // a passage's far end is lost in smoke and a torch there still
             // shows its colour.
             Theme::EmberDeep => Air {
                 sky: [0.055, 0.03, 0.035],
                 density: 0.12,
-                // A cold fill, blue rather than violet (red light over
-                // violet turned the lit basalt rose), strong enough that
-                // the rock no fire reaches still shows drum by drum.
-                ambient: [0.66, 0.74, 0.9],
-                brightness: 110.0,
+                // A dim fill of the smoke's own colour, a little warm of
+                // grey: the rock no fire reaches still shows piece by
+                // piece, but in the place's one hue family, falling toward
+                // a warm black (a cold blue fill turned the unlit basalt
+                // and the members blue-grey, panels of another place).
+                ambient: [0.8, 0.69, 0.66],
+                brightness: 95.0,
                 // Its fires burn an ember orange.
                 torch: [1.0, 0.56, 0.24],
-                shade: [0.86, 0.9, 1.14, 0.5],
+                // The shade falls toward a warm umber black, never a
+                // magenta (a shade with more blue than green turned the
+                // lava-lit rock beside you pink).
+                shade: [1.0, 0.9, 0.82, 0.5],
                 key: [1.2, 0.98, 0.66, 0.4],
                 drain: [1.1, 0.8, 0.8],
                 drained: DRAINED,
@@ -592,11 +598,13 @@ impl Look {
                 steps: (3.0, 0.5),
                 // What stands right beside you (a column you pass, a
                 // doorway's jambs, the rock at your shoulder) keeps part of
-                // its light, turned toward the cold of the shade: a dark
-                // frame of basalt round the lit middle of the view.
+                // its light, turned a little toward the shade: a dark frame
+                // of basalt round the lit middle of the view. Only a little:
+                // the frame's turn greys what it keeps, and a seam of lava
+                // at your shoulder greyed to a salmon pink.
                 frame: Frame {
                     keep: 0.7,
-                    hue: 0.55,
+                    hue: 0.2,
                     most: 0.17,
                     reach: (0.4, 1.3),
                     members: false,

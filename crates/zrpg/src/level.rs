@@ -501,9 +501,10 @@ const STYLES: [SkinStyle; 6] = [
         foliage: Color::srgb(0.95, 0.9, 0.7),
         drawn: Drawn::All,
     },
-    // EmberDeep: black columnar basalt, a crust of basalt plates
-    // underfoot with ash drifted over them, the flow's roof overhead in
-    // long broken slabs, the members its columns laid along them; all drawn
+    // EmberDeep: a lava flow cut through (leaning columns under a hackly,
+    // flow-banded entablature), a crust of basalt plates underfoot with
+    // ash drifted over them, the flow's rough underside overhead, the
+    // members its columns laid along them; all drawn
     // for it (tools/make_ember_stage.py), nearly unsaturated, so the red
     // light carries the place. Its carved panel is a cell of the wall with
     // a seam of lava rising through it, the one hot colour drawn in the
@@ -515,8 +516,8 @@ const STYLES: [SkinStyle; 6] = [
         stairs: Role::Ground,
         gain: Gains {
             wall: 4.9,
-            ground: 4.4,
-            structure: 4.2,
+            ground: 4.0,
+            structure: 3.7,
             detail: 4.9,
             inset: 4.4,
             // (It runs no trims; the band they would read is held to
@@ -1031,7 +1032,19 @@ impl EnvImages {
         look: &Look,
         materials: &mut Assets<GradedMaterial>,
     ) -> Handle<GradedMaterial> {
+        self.tinted(cutout, look, Color::WHITE, materials)
+    }
+
+    /// [`material`](Self::material), its paint multiplied by `tint`.
+    fn tinted(
+        &self,
+        cutout: bool,
+        look: &Look,
+        tint: Color,
+        materials: &mut Assets<GradedMaterial>,
+    ) -> Handle<GradedMaterial> {
         materials.add(look.graded(StandardMaterial {
+            base_color: tint,
             base_color_texture: Some(self.color.clone()),
             normal_map_texture: Some(self.normal.clone()),
             metallic_roughness_texture: Some(self.orm.clone()),
@@ -1167,6 +1180,20 @@ fn classic_skin(
     }
 }
 
+/// What a stage's torch iron is multiplied by ([`EnvImages::tinted`]):
+/// the ember deep's is blackened and warmed by its heat, so it is of its
+/// rock's hue family; every other stage's is as painted.
+fn sconce_tint(theme: Theme) -> Color {
+    match theme {
+        Theme::EmberDeep => SOOTED_IRON,
+        _ => Color::WHITE,
+    }
+}
+
+/// The ember deep's torch iron, blackened by heat: darker than the paint,
+/// and warm of it, so the iron is of the basalt's family.
+const SOOTED_IRON: Color = Color::srgb(0.62, 0.5, 0.44);
+
 /// How hot a lava vent's cracks burn at their cores (linear, per channel,
 /// over the paint): past white in red and green, so after tonemapping the
 /// core shows yellow, most of a crack orange and its edges red...
@@ -1275,8 +1302,10 @@ fn gap_mask(png: &[u8]) -> Image {
 
 /// How brightly the Ember deep's lava glows (`SkinStyle::lava_glow`): its
 /// seam's core, drawn a pale yellow, burns past white once tonemapped, its
-/// edges orange and red, the scorched lip a dull red.
-const LAVA_GLOW: f32 = 3.0;
+/// edges orange and red, the scorched lip a dull red; low enough that the
+/// red of the rock it lights stays short of full, so that rock lit by a
+/// torch as well stays orange and never turns pink.
+const LAVA_GLOW: f32 = 2.5;
 
 /// The lava drawn into a painting, alone, to glow by (`SkinStyle::lava_glow`):
 /// each texel's own colour (linear) as far as it is hot (`vent_crack`: red
@@ -1432,7 +1461,10 @@ fn kit_skin(
     let coursed = |slot: usize| lift * per_cell(slot);
     // The haunted halls' own pictures besides their kit's four.
     let haunted = theme == Theme::Haunted;
-    let sconce = sconce.material(true, &look, materials);
+    // A torch's iron takes the place's own soot: in the ember deep it is
+    // blackened by the heat, a warm near-black like its rock (its bare
+    // grey iron read as a cold panel against the basalt).
+    let sconce = sconce.tinted(true, &look, sconce_tint(theme), materials);
     // The haunted halls' candelabra are wrought iron and wax, lit as the
     // stone round them is.
     let candelabrum = if theme == Theme::Haunted {
@@ -7317,6 +7349,59 @@ mod tests {
         for theme in Theme::ALL {
             let glow = STYLES[theme as usize].lava_glow;
             assert_eq!(glow > 0.0, theme == Theme::EmberDeep, "{theme:?}");
+        }
+    }
+
+    #[test]
+    fn the_ember_deeps_torch_iron_is_of_its_rock() {
+        // The ember deep's torch iron is blackened and warm, of its
+        // basalt's hue family, never the bare grey iron that read as a cold
+        // panel; every other stage's is as painted.
+        let [r, g, b, _] = sconce_tint(Theme::EmberDeep).to_srgba().to_f32_array();
+        assert!(r > g && g > b, "{r} {g} {b}");
+        assert!(r < 0.8, "darker than the paint: {r}");
+        for theme in Theme::ALL.into_iter().filter(|t| *t != Theme::EmberDeep) {
+            assert_eq!(sconce_tint(theme), Color::WHITE, "{theme:?}");
+        }
+    }
+
+    #[test]
+    fn the_ember_deeps_props_burn_only_where_they_glow() {
+        // A prop of the ember deep that does not glow carries no bright
+        // lava of its own (an orange crack at a column's foot that no light
+        // in the place explains read as a sticker): its hot paint is
+        // cooled to crust (tools/make_props.py, "crust"). Its ember beds
+        // and vent, which glow, keep theirs.
+        let sheet = crate::prop_sheets::SHEETS
+            .iter()
+            .find(|s| s.place == "ember")
+            .expect("the ember deep has props");
+        let image = textures::embedded(sheet.png);
+        let w = image.width() as usize;
+        let data = image.data.expect("decoded image has data");
+        for art in sheet.props {
+            let [x, y, aw, ah] = art.rect.map(|v| v as usize);
+            let (mut solid, mut hot) = (0, 0);
+            for row in y..y + ah {
+                for col in x..x + aw {
+                    let p = &data[(row * w + col) * 4..][..4];
+                    if p[3] < 128 {
+                        continue;
+                    }
+                    solid += 1;
+                    let c = Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) / 255.0;
+                    hot += usize::from(vent_crack(c) > 0.6);
+                }
+            }
+            if art.glows {
+                assert!(hot * 100 > solid, "{}: {hot} of {solid} hot", art.name);
+            } else {
+                assert!(
+                    hot * 500 < solid.max(1),
+                    "{}: {hot} of {solid} hot",
+                    art.name
+                );
+            }
         }
     }
 
