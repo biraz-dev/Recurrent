@@ -92,12 +92,16 @@ impl Air {
                 near: (3.0, 5.5),
                 ..mist
             }),
-            // Thin, pale grey, creeping.
+            // Thin, pale grey, creeping, and only a step or two off: at
+            // the wall's foot a thicker sheet ended on the rubble as a
+            // pale band, a skirting of fog where the stones should meet
+            // the flags.
             Theme::Catacombs => Some(Air {
                 color: [0.55, 0.56, 0.58],
-                opacity: 0.42,
-                heights: [0.04, 0.1],
+                opacity: 0.24,
+                heights: [0.03, 0.075],
                 drift: Vec2::new(0.008, 0.005),
+                near: (1.4, 3.2),
                 ..mist
             }),
             // Grey damp over the flags, where the candles reach it: thin

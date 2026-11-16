@@ -814,7 +814,9 @@ pub fn motif(theme: Theme) -> Motif {
             // Torches where the long lines end, bright enough that the
             // wall a tunnel ends on is the lit thing you walk toward.
             focal: torch(9500.0, 3.6),
-            max_focal: MAX_FOCAL,
+            // One more than most: more of its long tunnels end on a lit
+            // wall, not a dark hole.
+            max_focal: MAX_FOCAL + 1,
             accent: accent(Crystal, SHRINE, 1500.0, None),
             // Torches down the tunnels, each a pool on its wall and the
             // flags below it, with dark rock between.

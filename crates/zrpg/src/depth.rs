@@ -827,7 +827,8 @@ fn style(theme: Theme) -> Style {
         },
         // Rubble-lined rock: rough ribs on lumps of it, rough burial
         // shelves (a stub of candle left in some, a small lit place in the
-        // dark), wet floors. Its own walls, flags and rock overhead, two
+        // dark). No wet patches on its flags: their sheen was a pale blue
+        // board laid on the dull floor. Its own walls, flags and rock overhead, two
         // cells each before they repeat; its torches bake their light into
         // the rock round them, so a flame lights its wall in rings.
         Theme::Catacombs => Style {
@@ -847,7 +848,7 @@ fn style(theme: Theme) -> Style {
             warm: 0.0,
             lancet_spill: 0.0,
             grime: (0.5, [0.7, 0.78, 0.86]),
-            damp: 0.16,
+            damp: 0.0,
             ceiling: 0.6,
             paintings: Paintings {
                 wall: 2,
