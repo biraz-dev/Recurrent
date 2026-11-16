@@ -413,7 +413,7 @@ const STYLES: [SkinStyle; 6] = [
     // Catacombs: tunnels of dull rock lined with rubble, big rough flags
     // underfoot and the rock overhead cut flat, all drawn for it
     // (tools/make_catacombs_stage.py) in one low ramp of grey-brown whose
-    // shade turns slate, so the lantern and the torch carry the colour and
+    // shade turns umber, so the lantern and the torch carry the colour and
     // the fungus is the one green. Its carved slab is a cell of the wall
     // with the slab let into it, at the wall's own gain; its members (the
     // arch's ring, a crystal's shelf, a lantern's cage, the trims) are the
@@ -2063,6 +2063,24 @@ type GlimpsePaints = (
     bool,
 );
 
+/// `p` with `keep` of each texel's colour, about its own luminance, in
+/// linear light (as `depth_grade.wgsl` keeps a surface's), its mean colour
+/// taken again.
+fn graded(mut p: glimpse::Paint, keep: f32) -> glimpse::Paint {
+    let luma = Vec3::new(0.2126, 0.7152, 0.0722);
+    for t in &mut p.texels {
+        let lin = Vec3::from(*t).map(textures::srgb_to_linear);
+        let l = Vec3::splat(lin.dot(luma));
+        *t = (l + (lin - l) * keep)
+            .max(Vec3::ZERO)
+            .map(textures::linear_to_srgb)
+            .to_array();
+    }
+    let n = p.texels.len().max(1) as f32;
+    p.colour = p.texels.iter().map(|&c| Vec3::from(c)).sum::<Vec3>() / n * p.gain;
+    p
+}
+
 fn glimpse_paints(next: zrpg_core::dungeon::Whereabouts) -> GlimpsePaints {
     use zrpg_core::dungeon::Whereabouts;
     let paint = |png: &[u8], gain: f32| glimpse::Paint::of(png, gain);
@@ -2074,6 +2092,20 @@ fn glimpse_paints(next: zrpg_core::dungeon::Whereabouts) -> GlimpsePaints {
             let kit = &KITS[theme as usize];
             let look = Look::stage(theme);
             let fog = look.fog_color().to_srgba();
+            // The catacombs' rock is painted with four times its colour,
+            // for the quarter of it their grade keeps
+            // (`make_catacombs_stage.py`'s `SATURATION`): the glimpse, which
+            // paints the pictures as they are, keeps that quarter too, so
+            // the rock beyond an arch is the rock you will walk on, never
+            // an orange tunnel. Every other place's pictures are as shown.
+            let paint = |png: &[u8], gain: f32| {
+                let p = paint(png, gain);
+                if theme == Theme::Catacombs {
+                    graded(p, wall_saturation(theme))
+                } else {
+                    p
+                }
+            };
             (
                 paint(kit.textures[0], wall_gain(theme)),
                 paint(kit.textures[1], ground_gain(theme)),
@@ -4592,12 +4624,9 @@ mod tests {
                 (0.004..=0.04).contains(&chroma),
                 "{what}: chroma {chroma:.3}"
             );
-            // The rock overhead is mostly shade, which turns slate: only
-            // the walls and the flags are held to the warm side.
-            assert!(
-                what == "ceiling" || (20.0..=110.0).contains(&hue),
-                "{what}: hue {hue:.0}"
-            );
+            // All of it on the warm side, the rock overhead too: one hue
+            // family under the flames, never a cold shade.
+            assert!((20.0..=110.0).contains(&hue), "{what}: hue {hue:.0}");
         }
     }
 
@@ -5347,9 +5376,15 @@ mod tests {
             }
             // The structure is a cell's too; dressed stone drawn for a
             // stage's members (the crypt's) is a cell of it at twice the
-            // texels, since a member is often the nearest thing in view.
+            // texels, since a member is often the nearest thing in view;
+            // the catacombs' at their walls' own texels (at twice them
+            // their members stood by the rubble as stone of another kit).
             let dressed = depth::surface_of(theme) == Surface::Dressed;
-            let side = if dressed { 256 } else { 128 };
+            let side = if dressed && theme != Theme::Catacombs {
+                256
+            } else {
+                128
+            };
             assert_eq!(size(kit.textures[2]), (side, side), "{}", kit.id);
             assert_eq!(size(kit.textures[0]), (128 * wall, 128), "{}: wall", kit.id);
             assert_eq!(
