@@ -262,9 +262,10 @@ A run starts in sunlit sandstone ruins: a roofed corridor, an open junction,
 a bridge over a pool (or wade through the pool's southern half), and a statue
 chamber where a gate at the statue's feet leads on. Two smouldering undead
 keep watch. Beyond it, every area is generated, and each brings creatures
-from a growing cast: zombie and skeleton warrior from floor 2, mummy and undead
-from 3, ember skeleton and wraith from 4, skeleton knight, inner demon and
-royal mummy from 5, demon knight from 6. Each kind has its own health, pace
+from a growing cast: zombie and skeleton warrior from the area just past the
+ruins, mummy and undead from the one after, ember skeleton and wraith a step
+deeper, skeleton knight, inner demon and royal mummy deeper still, and the
+demon knight only once you are well on. Each kind has its own health, pace
 and blows.
 
 The ruins, the nine animated creatures and the sword in your hand come from
