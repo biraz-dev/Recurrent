@@ -590,23 +590,15 @@ impl Look {
             // a passage's far end is lost in smoke and a torch there still
             // shows its colour.
             Theme::EmberDeep => Air {
-                // A smoky dark of no hue, a breath of violet in it: the far
-                // end of a passage goes to smoke, cooler than the firelit
-                // rock, so the fire has something to stand against.
-                sky: [0.042, 0.033, 0.044],
+                sky: [0.055, 0.03, 0.035],
                 density: 0.12,
                 // A dim fill of the smoke's own colour, a little warm of
                 // grey: the rock no fire reaches still shows piece by
                 // piece, but in the place's one hue family, falling toward
                 // a warm black (a cold blue fill turned the unlit basalt
                 // and the members blue-grey, panels of another place).
-                //
-                // Near neutral now, and dimmer: the unlit basalt is its own
-                // black-grey, the lit rock orange, so the frame holds two
-                // temperatures in one family (an even warm fill read as one
-                // muddy umber over everything).
-                ambient: [0.76, 0.72, 0.72],
-                brightness: 78.0,
+                ambient: [0.8, 0.69, 0.66],
+                brightness: 95.0,
                 // Its fires burn an ember orange.
                 torch: [1.0, 0.56, 0.24],
                 // The shade falls toward a warm umber black, never a
@@ -614,9 +606,7 @@ impl Look {
                 // lava-lit rock beside you pink).
                 shade: [1.0, 0.9, 0.82, 0.5],
                 key: [1.2, 0.98, 0.66, 0.4],
-                // Distance drains toward the smoke's grey, a little cool:
-                // the far plane recedes in haze, the lit pixels resisting.
-                drain: [0.94, 0.88, 1.0],
+                drain: [1.1, 0.8, 0.8],
                 drained: DRAINED,
                 // A low torch: the walls at your shoulders stay basalt in
                 // the cold fill (a stronger one turned the wall before you
@@ -634,23 +624,16 @@ impl Look {
                 // of basalt round the lit middle of the view. Only a little:
                 // the frame's turn greys what it keeps, and a seam of lava
                 // at your shoulder greyed to a salmon pink.
-                //
-                // Darker and deeper now: the rock and the posts at your
-                // shoulders, whose texels are the largest in view, sink
-                // into shadow instead of standing as lit strips at the
-                // edges of the frame.
-                // It keeps its own hue as it darkens (turned toward the
-                // shade, a seam of lava at your shoulder greyed to pink).
                 frame: Frame {
-                    keep: 0.42,
-                    hue: 0.0,
-                    most: 0.1,
-                    reach: (0.5, 1.5),
+                    keep: 0.7,
+                    hue: 0.2,
+                    most: 0.17,
+                    reach: (0.4, 1.3),
                     members: false,
                 },
                 // Its darks fall toward black: a joint in the fill goes to
                 // ink while the faces either side keep their light.
-                ink: 0.006,
+                ink: 0.004,
                 // The heat its vents and torches bake into the rock round
                 // them burns the lava's orange.
                 baked: Some(Color::srgb(1.0, 0.46, 0.18)),
@@ -786,7 +769,7 @@ impl Look {
             },
             actor: air.actor,
             frames_members: frame.members,
-            mip_bias: if matches!(theme, Theme::Tombs | Theme::EmberDeep) {
+            mip_bias: if theme == Theme::Tombs {
                 TOMBS_MIP_BIAS
             } else {
                 0.0
@@ -1139,26 +1122,21 @@ mod tests {
     }
 
     #[test]
-    fn only_the_tombs_the_ruins_and_the_ember_deep_draw_their_surfaces_from_a_finer_mip() {
+    fn only_the_tombs_and_the_ruins_draw_their_surfaces_from_a_finer_mip() {
         // The tombs' and the ruins' hand-placed stone keeps its grain a few
         // cells off (the ruins' sunlit paving, seen at a slant, would
         // otherwise smear into streaks): their surfaces are drawn from half
         // a mip finer than their distance asks, no more (a whole mip would
-        // shimmer as you walk). So are the Ember deep's plates, seen low and
-        // long down its passages (a blind judge read them as blurred).
-        // Every other look is drawn as its distance asks.
-        for bias in [
-            Look::stage(Theme::Tombs).mip_bias,
-            Look::RUINS.mip_bias,
-            Look::stage(Theme::EmberDeep).mip_bias,
-        ] {
+        // shimmer as you walk). Every other look is drawn as its distance
+        // asks.
+        for bias in [Look::stage(Theme::Tombs).mip_bias, Look::RUINS.mip_bias] {
             assert!((-0.8..=-0.3).contains(&bias), "{bias}");
         }
         let mut others = vec![Look::DUNGEON, Look::SANCTUM, Look::DREAM];
         others.extend(
             Theme::ALL
                 .into_iter()
-                .filter(|&t| !matches!(t, Theme::Tombs | Theme::EmberDeep))
+                .filter(|&t| t != Theme::Tombs)
                 .map(Look::stage),
         );
         others.extend((0..crate::dream_pool::THEMES.len()).map(crate::dreamscape::theme_look));
