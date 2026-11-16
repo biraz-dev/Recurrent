@@ -30,13 +30,16 @@ How a floor dreams:
 1. Rooms from different kits, through ordinary doors: a chain of rooms, each
    from a theme unlike its neighbours, joined by short corridors with each
    room's own portal at its door.
-2. Thresholds: every cell records its theme, so the game can blend haze and
+2. Open to the sky: the rooms have no ceiling; the game draws a dream
+   sky over them (`dream_sky.rs`). The ceilings are still laid for the
+   checks below, where meeting one stands for meeting the sky.
+3. Thresholds: every cell records its theme, so the game can blend haze and
    light as you cross from one to the next.
-3. Strays: now and then one exhibit in a room is from another theme
+4. Strays: now and then one exhibit in a room is from another theme
    entirely, with its own materials.
-4. A room that repeats: on longer floors, a room you passed comes back
+5. A room that repeats: on longer floors, a room you passed comes back
    later, the same, but with one thing changed.
-5. A different dream each run: FLOORS floors are built, all validated; the
+6. A different dream each run: FLOORS floors are built, all validated; the
    game picks among them by the run's seed.
 
 The kit's contract (common/spec/COLLISION_AND_IMPORT.md) is kept as in
@@ -153,10 +156,31 @@ POOL = [
     "tavern-inn",
     "crypt-catacombs",
 ]
+# Each theme's sky (`dream_sky.rs`), as it shows (sRGB): overhead, at the
+# horizon (the rooms' haze: distance glows), and the light of the wheel in
+# it. A wash of saturated colour falling to a pale glow, each room its own.
+# The rooms' surfaces are graded into it (`make_dream_surfaces.py`).
+SKIES = {
+    "mindglass-sanctum": ([0.20, 0.09, 0.34], [0.80, 0.66, 0.84], [1.0, 0.94, 1.0]),
+    "tatami-house": ([0.46, 0.17, 0.24], [0.94, 0.80, 0.68], [1.0, 0.95, 0.84]),
+    "sunflower-sanctuary": ([0.13, 0.20, 0.52], [0.96, 0.86, 0.58], [1.0, 0.96, 0.78]),
+    "lost-toy-world": ([0.62, 0.10, 0.22], [0.98, 0.72, 0.66], [1.0, 0.93, 0.86]),
+    "clockwork": ([0.07, 0.08, 0.24], [0.76, 0.64, 0.48], [1.0, 0.90, 0.70]),
+    "enchanted-forest": ([0.05, 0.22, 0.24], [0.74, 0.86, 0.70], [0.96, 1.0, 0.88]),
+    "embroidered-world": ([0.10, 0.11, 0.44], [0.80, 0.82, 0.94], [0.94, 0.96, 1.0]),
+    "aquatic-living-laboratory": ([0.04, 0.24, 0.30], [0.72, 0.92, 0.88], [1.0, 0.92, 0.70]),
+    "alabaster-temple": ([0.62, 0.40, 0.26], [0.97, 0.92, 0.84], [1.0, 0.97, 0.92]),
+    "golden-plains": ([0.64, 0.18, 0.08], [0.99, 0.84, 0.54], [1.0, 0.96, 0.84]),
+    "tavern-inn": ([0.30, 0.10, 0.24], [0.94, 0.70, 0.44], [1.0, 0.92, 0.76]),
+    "crypt-catacombs": ([0.10, 0.10, 0.16], [0.76, 0.74, 0.74], [0.96, 0.96, 1.0]),
+}
 # The toy world's own arch is a small prop with no passable opening; its
 # showcase uses the timber gate, and so does this.
 PORTAL_SWAP = {"toy_block_arch": "timber_post_beam_gate"}
 CEILING = "ceiling_coffer_2m"
+# Whether the rooms stand open to the sky: their ceilings are laid for the
+# checks but left out of the floors as written.
+OPEN_SKY = True
 BACKER = "masonry_wall_2x4"
 
 # Room templates: rows of cells, '.' walkable, 'p' an exhibit pad (blocked,
@@ -817,15 +841,9 @@ class Theme:
         self.wall_backed = wb["max"][1] < CEILING_UNDERSIDE
         self.wall_overhangs = wb["min"][0] < -1.0 - 1e-6 or wb["max"][0] > 1.0 + 1e-6
         assert catalog[self.portal]["collision"]["clear_openings"], (theme_id, self.portal)
-        wall = mean_colour(self.textures["wall"])
         detail = mean_colour(self.textures["detail"])
         lin = lambda c: [srgb_to_linear(x) for x in c]  # noqa: E731
-        # The haze: the walls' own colour, deep in shadow.
-        self.fog = [min(1.0, x * 0.22 + 0.01) for x in wall]
-        # Distance drains colour toward the walls' hue.
-        w = lin(wall)
-        mid = sum(w) / 3 or 1.0
-        self.tint = [min(1.25, max(0.75, x / mid)) for x in w]
+        # (The haze and the drain are the sky's: `SKIES`.)
         # Exhibit light: the detail colour, brightened and saturated.
         d = lin(detail)
         top = max(d) or 1.0
@@ -1205,8 +1223,12 @@ def build_floor(number, themes, lib, catalog, rng):
     # --- The renderer's floor ---------------------------------------------
     index = {t.id: k for k, t in enumerate(themes)}
     out = bytearray(b"ZRV1")
-    out += struct.pack("<I", len(instances))
-    for inst in instances:
+    # The rooms stand open to the dream's sky (`dream_sky.rs`): the coffered
+    # ceilings close the world for `check_sealed` (a ray that meets one would
+    # meet the sky there) but are not drawn.
+    drawn = [i for i in instances if not (OPEN_SKY and i["role"] == "ceiling")]
+    out += struct.pack("<I", len(drawn))
+    for inst in drawn:
         r_ = rot_y(inst["yaw"])
         s = inst["scale"]
         cols = [r_[row][col] * s for col in range(3) for row in range(3)]
@@ -1263,11 +1285,8 @@ def main():
             except OverBudget as e:
                 print(f"floor {n:02d}: {e.args[0]} triangles, over budget; drawing again")
     size = lib.write(ASSETS / "patchwork/modules.bin")
-    for t in themes:
-        d = ASSETS / f"themes/{t.id}"
-        d.mkdir(parents=True, exist_ok=True)
-        for role in ROLES:
-            shutil.copyfile(t.textures[role], d / f"{role}.png")
+    # The themes' textures, graded into their skies.
+    subprocess.run([sys.executable, str(ROOT / "tools/make_dream_surfaces.py")], check=True)
 
     # Generated Rust: the pool for the renderer, the maps for the core.
     f3 = lambda v: "[" + ", ".join(f"{x:.4f}" for x in v) + "]"  # noqa: E731
@@ -1276,15 +1295,16 @@ def main():
         "//! do not edit.",
         "",
         "/// One theme in the pool: its four role textures (wall, ground,",
-        "/// structure, detail) and the look of its rooms, derived from them.",
+        "/// structure, detail), graded into its sky, and its sky.",
         "pub struct DreamTheme {",
         "    pub id: &'static str,",
         "    pub textures: [&'static [u8]; 4],",
-        "    /// Haze colour (sRGB) and the colour distance drains toward. (Its",
-        "    /// ambient light comes from its concept: palettes.rs; its exhibits'",
-        "    /// light is in each floor.)",
+        "    /// Its sky as it shows (sRGB): overhead, at the horizon (its haze),",
+        "    /// and the light of the wheel in it (`dream_sky.rs`).",
+        "    pub sky: [[f32; 3]; 3],",
+        "    /// Its haze (sRGB): the horizon's glow, for what pictures it from",
+        "    /// elsewhere (a glimpse through the arch into it).",
         "    pub fog: [f32; 3],",
-        "    pub tint: [f32; 3],",
         "}",
         "",
         f"pub const THEMES: [DreamTheme; {len(themes)}] = [",
@@ -1297,8 +1317,8 @@ def main():
             "    DreamTheme {",
             f"        id: {rust_str(t.id)},",
             f"        textures: [{tex}],",
-            f"        fog: {f3(t.fog)},",
-            f"        tint: {f3(t.tint)},",
+            f"        sky: [{', '.join(f3(c) for c in SKIES[t.id])}],",
+            f"        fog: {f3(SKIES[t.id][1])},",
             "    },",
         ]
     src += [

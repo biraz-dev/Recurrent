@@ -33,8 +33,9 @@
 #else
 #import bevy_pbr::{
     forward_io::{VertexOutput, FragmentOutput},
+    mesh_view_bindings::fog,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
-    pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT,
+    pbr_types::{STANDARD_MATERIAL_FLAGS_UNLIT_BIT, STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT},
 }
 #endif
 
@@ -78,7 +79,9 @@ struct DepthGrade {
     // How far the dark frame nearest the eye (`tint.w`) reaches: darkest
     // nearer than x, gone from y on. Each place that frames its view has
     // its own: in the haunted halls the walls of the cell you stand in and
-    // half the next are its dark near plane. z, w: spare.
+    // half the next are its dark near plane. z: the haze laid in this many
+    // steps (0: Bevy's own smooth haze), on surfaces that leave Bevy's off.
+    // w: spare.
     reach: vec4<f32>,
     // A prop drawn as a card: x how much of the light on its card's own
     // face it keeps where its rounded sides turn from that light (0: none).
@@ -348,6 +351,18 @@ fn fragment(
     // Mist lies ahead of you, never around you.
     if (grade.air.y > 0.0) {
         out.color = vec4<f32>(out.color.rgb, out.color.a * smoothstep(grade.air.x, grade.air.y, d));
+    }
+
+    // The haze in steps (`reach.z` of them), on a surface that leaves
+    // Bevy's smooth haze off: the dream rooms'. It thickens between the
+    // view's linear haze start and end in flat bands, a quarter of each
+    // dithered into the next, so far walls fall back plane by plane into
+    // the glow, as a painter lays distance, never an airbrushed ramp.
+    if (grade.reach.z > 0.0 && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT) == 0u) {
+        let haze = clamp((d - fog.be.x) / max(fog.be.y - fog.be.x, 1e-3), 0.0, 1.0) * grade.reach.z;
+        let up = smoothstep(0.75, 1.0, fract(haze));
+        let band = min(floor(haze) + step(bayer4(in.position.xy), up), grade.reach.z);
+        out.color = vec4<f32>(mix(out.color.rgb, fog.base_color.rgb, band / grade.reach.z), out.color.a);
     }
 
     // Fog, alpha handling and in-shader tonemapping, as in the standard shader.

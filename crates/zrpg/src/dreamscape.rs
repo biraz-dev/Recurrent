@@ -113,7 +113,7 @@ pub struct DreamCells {
 }
 
 impl DreamCells {
-    fn theme_at(&self, at: Vec3) -> Option<usize> {
+    pub(crate) fn theme_at(&self, at: Vec3) -> Option<usize> {
         let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
         if x < 0 || z < 0 || x >= self.width || z >= self.height {
             return None;
@@ -123,29 +123,39 @@ impl DreamCells {
     }
 }
 
-/// A pool theme's look: its haze and distance tint, as `make_patchwork.py`
-/// derived them from its textures, and its light as its concept is painted
+/// A pool theme's look: its haze, distance tint and fill from its sky
+/// (`dream_sky`), its split tone as its concept is painted
 /// (`make_palettes.py`).
 pub fn theme_look(theme: usize) -> Look {
     let t = &THEMES[theme];
     let p = &PALETTES[theme];
     debug_assert_eq!(p.id, t.id, "palettes.rs follows the dream pool");
     let mut look = Look::DREAM;
-    look.sky = Color::srgb(t.fog[0], t.fog[1], t.fog[2]);
-    // The room's light, as its concept is painted: the fill's colour, and
-    // which way its shadows and its lit parts lean.
-    look.ambient_color = Color::linear_rgb(p.fill[0], p.fill[1], p.fill[2]);
+    // The haze is the pale glow at the sky's horizon (`dream_sky`): far
+    // off, everything dissolves into the brightest part of the picture.
+    let glow = crate::dream_sky::sky(theme).horizon;
+    look.sky = Color::srgb(glow[0], glow[1], glow[2]);
+    // The room's light: the sky's over it, the horizon's glow (its
+    // surfaces are painted in the sky's hues, `make_dream_surfaces.py`),
+    // and which way its shadows and its lit parts lean, as its concept is
+    // painted.
+    look.ambient_color = look.sky;
     let lean = |ab: [f32; 2], strength: f32| {
         let c = Color::oklab(0.6, 2.5 * ab[0], 2.5 * ab[1]).to_linear();
         Vec4::new(c.red, c.green, c.blue, strength)
     };
     look.set_split(lean(p.shade, DREAM_SHADE), lean(p.key, DREAM_KEY));
-    look.set_tint(Vec3::from_array(t.tint));
+    // Far colours drain toward the haze's own hue.
+    let g = look.sky.to_linear();
+    let luma = g.luminance().max(1e-3);
+    look.set_drain(Vec3::new(g.red, g.green, g.blue) / luma);
     look
 }
 
 /// One role's material: its texture (repeating or clamped) brightened by
-/// `gain`, with its own roughness and a faint glow of its own colours.
+/// `gain`, with its own roughness and a faint glow of its own colours. A
+/// patchwork's (whose look lays its haze in steps) leaves Bevy's smooth
+/// haze off for its own (`depth_grade.wgsl`).
 #[allow(clippy::too_many_arguments)]
 fn role_material(
     png: &[u8],
@@ -166,6 +176,7 @@ fn role_material(
         perceptual_roughness: roughness,
         metallic: 0.0,
         reflectance: 0.3,
+        fog_enabled: !look.steps_haze(),
         ..default()
     }))
 }

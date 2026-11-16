@@ -2,15 +2,16 @@
 //! do not edit.
 
 /// One theme in the pool: its four role textures (wall, ground,
-/// structure, detail) and the look of its rooms, derived from them.
+/// structure, detail), graded into its sky, and its sky.
 pub struct DreamTheme {
     pub id: &'static str,
     pub textures: [&'static [u8]; 4],
-    /// Haze colour (sRGB) and the colour distance drains toward. (Its
-    /// ambient light comes from its concept: palettes.rs; its exhibits'
-    /// light is in each floor.)
+    /// Its sky as it shows (sRGB): overhead, at the horizon (its haze),
+    /// and the light of the wheel in it (`dream_sky.rs`).
+    pub sky: [[f32; 3]; 3],
+    /// Its haze (sRGB): the horizon's glow, for what pictures it from
+    /// elsewhere (a glimpse through the arch into it).
     pub fog: [f32; 3],
-    pub tint: [f32; 3],
 }
 
 pub const THEMES: [DreamTheme; 12] = [
@@ -22,8 +23,12 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/mindglass-sanctum/structure.png"),
             include_bytes!("../assets/dream/themes/mindglass-sanctum/detail.png"),
         ],
-        fog: [0.0517, 0.0455, 0.0566],
-        tint: [1.0082, 0.7512, 1.2406],
+        sky: [
+            [0.2000, 0.0900, 0.3400],
+            [0.8000, 0.6600, 0.8400],
+            [1.0000, 0.9400, 1.0000],
+        ],
+        fog: [0.8000, 0.6600, 0.8400],
     },
     DreamTheme {
         id: "tatami-house",
@@ -33,8 +38,12 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/tatami-house/structure.png"),
             include_bytes!("../assets/dream/themes/tatami-house/detail.png"),
         ],
-        fog: [0.1820, 0.1615, 0.1357],
-        tint: [1.2500, 1.0030, 0.7500],
+        sky: [
+            [0.4600, 0.1700, 0.2400],
+            [0.9400, 0.8000, 0.6800],
+            [1.0000, 0.9500, 0.8400],
+        ],
+        fog: [0.9400, 0.8000, 0.6800],
     },
     DreamTheme {
         id: "sunflower-sanctuary",
@@ -44,8 +53,12 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/sunflower-sanctuary/structure.png"),
             include_bytes!("../assets/dream/themes/sunflower-sanctuary/detail.png"),
         ],
-        fog: [0.2035, 0.1629, 0.0843],
-        tint: [1.2500, 1.0324, 0.7500],
+        sky: [
+            [0.1300, 0.2000, 0.5200],
+            [0.9600, 0.8600, 0.5800],
+            [1.0000, 0.9600, 0.7800],
+        ],
+        fog: [0.9600, 0.8600, 0.5800],
     },
     DreamTheme {
         id: "lost-toy-world",
@@ -55,8 +68,12 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/lost-toy-world/structure.png"),
             include_bytes!("../assets/dream/themes/lost-toy-world/detail.png"),
         ],
-        fog: [0.1192, 0.0882, 0.0727],
-        tint: [1.2500, 0.8185, 0.7500],
+        sky: [
+            [0.6200, 0.1000, 0.2200],
+            [0.9800, 0.7200, 0.6600],
+            [1.0000, 0.9300, 0.8600],
+        ],
+        fog: [0.9800, 0.7200, 0.6600],
     },
     DreamTheme {
         id: "clockwork",
@@ -66,8 +83,12 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/clockwork/structure.png"),
             include_bytes!("../assets/dream/themes/clockwork/detail.png"),
         ],
-        fog: [0.0480, 0.0433, 0.0576],
-        tint: [0.9053, 0.7500, 1.2500],
+        sky: [
+            [0.0700, 0.0800, 0.2400],
+            [0.7600, 0.6400, 0.4800],
+            [1.0000, 0.9000, 0.7000],
+        ],
+        fog: [0.7600, 0.6400, 0.4800],
     },
     DreamTheme {
         id: "enchanted-forest",
@@ -77,8 +98,12 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/enchanted-forest/structure.png"),
             include_bytes!("../assets/dream/themes/enchanted-forest/detail.png"),
         ],
-        fog: [0.0768, 0.0631, 0.0423],
-        tint: [1.2500, 1.0087, 0.7500],
+        sky: [
+            [0.0500, 0.2200, 0.2400],
+            [0.7400, 0.8600, 0.7000],
+            [0.9600, 1.0000, 0.8800],
+        ],
+        fog: [0.7400, 0.8600, 0.7000],
     },
     DreamTheme {
         id: "embroidered-world",
@@ -88,8 +113,12 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/embroidered-world/structure.png"),
             include_bytes!("../assets/dream/themes/embroidered-world/detail.png"),
         ],
-        fog: [0.0509, 0.0561, 0.0805],
-        tint: [0.7500, 0.7500, 1.2500],
+        sky: [
+            [0.1000, 0.1100, 0.4400],
+            [0.8000, 0.8200, 0.9400],
+            [0.9400, 0.9600, 1.0000],
+        ],
+        fog: [0.8000, 0.8200, 0.9400],
     },
     DreamTheme {
         id: "aquatic-living-laboratory",
@@ -99,8 +128,12 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/aquatic-living-laboratory/structure.png"),
             include_bytes!("../assets/dream/themes/aquatic-living-laboratory/detail.png"),
         ],
-        fog: [0.2005, 0.1928, 0.1697],
-        tint: [1.1607, 1.0577, 0.7816],
+        sky: [
+            [0.0400, 0.2400, 0.3000],
+            [0.7200, 0.9200, 0.8800],
+            [1.0000, 0.9200, 0.7000],
+        ],
+        fog: [0.7200, 0.9200, 0.8800],
     },
     DreamTheme {
         id: "alabaster-temple",
@@ -110,8 +143,12 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/alabaster-temple/structure.png"),
             include_bytes!("../assets/dream/themes/alabaster-temple/detail.png"),
         ],
-        fog: [0.2107, 0.1894, 0.1667],
-        tint: [1.2500, 0.9913, 0.7500],
+        sky: [
+            [0.6200, 0.4000, 0.2600],
+            [0.9700, 0.9200, 0.8400],
+            [1.0000, 0.9700, 0.9200],
+        ],
+        fog: [0.9700, 0.9200, 0.8400],
     },
     DreamTheme {
         id: "golden-plains",
@@ -121,8 +158,12 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/golden-plains/structure.png"),
             include_bytes!("../assets/dream/themes/golden-plains/detail.png"),
         ],
-        fog: [0.2008, 0.1812, 0.1467],
-        tint: [1.2500, 1.0407, 0.7500],
+        sky: [
+            [0.6400, 0.1800, 0.0800],
+            [0.9900, 0.8400, 0.5400],
+            [1.0000, 0.9600, 0.8400],
+        ],
+        fog: [0.9900, 0.8400, 0.5400],
     },
     DreamTheme {
         id: "tavern-inn",
@@ -132,8 +173,12 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/tavern-inn/structure.png"),
             include_bytes!("../assets/dream/themes/tavern-inn/detail.png"),
         ],
-        fog: [0.1063, 0.0814, 0.0581],
-        tint: [1.2500, 0.9022, 0.7500],
+        sky: [
+            [0.3000, 0.1000, 0.2400],
+            [0.9400, 0.7000, 0.4400],
+            [1.0000, 0.9200, 0.7600],
+        ],
+        fog: [0.9400, 0.7000, 0.4400],
     },
     DreamTheme {
         id: "crypt-catacombs",
@@ -143,8 +188,12 @@ pub const THEMES: [DreamTheme; 12] = [
             include_bytes!("../assets/dream/themes/crypt-catacombs/structure.png"),
             include_bytes!("../assets/dream/themes/crypt-catacombs/detail.png"),
         ],
-        fog: [0.1105, 0.1017, 0.1086],
-        tint: [1.0780, 0.8870, 1.0351],
+        sky: [
+            [0.1000, 0.1000, 0.1600],
+            [0.7600, 0.7400, 0.7400],
+            [0.9600, 0.9600, 1.0000],
+        ],
+        fog: [0.7600, 0.7400, 0.7400],
     },
 ];
 

@@ -84,6 +84,9 @@ const SURFACE: Vec4 = Vec4::new(1.0, 0.3, 1.5, 0.6);
 /// No tint: strength 0.
 const NO_TINT: Vec4 = Vec4::new(1.0, 1.0, 1.0, 0.0);
 
+/// How many steps a dream room's haze thickens in (`depth_grade.wgsl`).
+pub const DREAM_HAZE_STEPS: f32 = 6.0;
+
 /// The haze. Also the background colour, so open space reads as deep haze.
 pub const FOG_COLOR: Color = Color::srgb(0.045, 0.047, 0.058);
 /// Exponential-squared: clear up close, thick at the far end of a corridor.
@@ -299,9 +302,41 @@ impl Look {
 
     /// The patchwork dreams start from the sanctum's look, a little less
     /// dark; each room's own air is blended in as you walk
-    /// (`dreamscape::thresholds`).
+    /// (`dreamscape::thresholds`). Their rooms stand open to a sky
+    /// (`dream_sky`) whose pale horizon is their haze: distance glows
+    /// here. The haze is clear for the first cells and thickens evenly
+    /// after, so a room's far wall is a third lost in it;
+    /// far colours drain toward the haze's hue but never darken; and the
+    /// view reaches the sky's dome.
     pub const DREAM: Look = Look {
-        ambient_brightness: 35.0,
+        fog: FogFalloff::Linear {
+            start: 3.5,
+            end: 22.0,
+        },
+        grade: DepthGradeUniform {
+            params: Vec4::new(2.0, 10.0, 0.45, 1.0),
+            // What stands beside you is a darker frame round the view,
+            // turned a little toward the room's shade, and comes into the
+            // light over the first two cells: dark near, pale far.
+            tint: Vec4::new(0.95, 0.82, 1.18, 0.6),
+            // The light laid in steps, three to a halving, dithered where
+            // two meet: the lamps' pools are rings, not blooms.
+            light: Vec4::new(3.0, 0.35, 0.35, 0.0),
+            // The haze in six steps (`dreamscape` turns Bevy's own off
+            // on the rooms' surfaces).
+            reach: Vec4::new(0.4, 2.2, DREAM_HAZE_STEPS, 0.0),
+            ..Look::SANCTUM.grade
+        },
+        ambient_brightness: 16.0,
+        view_distance: crate::dream_sky::RADIUS + 4.0,
+        // A dim torch: the rooms' own lamps and the sky's glow carry them.
+        hand_torch: HandTorch {
+            lumens: 2400.0,
+            range: 3.0,
+            held_at: HELD_RIGHT,
+            cone: None,
+            spill: (0.0, 0.0),
+        },
         ..Look::SANCTUM
     };
 
@@ -754,9 +789,10 @@ impl Look {
         untonemapped(self.sky)
     }
 
-    /// Set the colour distance drains toward.
-    pub fn set_tint(&mut self, tint: Vec3) {
-        self.grade.tint = tint.extend(1.0);
+    /// Set the tint far colours drain toward, keeping how much light the
+    /// frame nearest the eye keeps.
+    pub fn set_drain(&mut self, tint: Vec3) {
+        self.grade.tint = tint.extend(self.grade.tint.w);
     }
 
     /// Set how much of its painted colour a surface keeps before it is lit:
@@ -777,6 +813,12 @@ impl Look {
     pub fn shade_tint(&self) -> Color {
         let t = normalised(self.grade.shade);
         Color::linear_rgb(t.x, t.y, t.z)
+    }
+
+    /// Whether this place lays its haze in steps (`depth_grade.wgsl`): a
+    /// surface that takes them leaves Bevy's smooth haze off.
+    pub fn steps_haze(&self) -> bool {
+        self.grade.reach.z > 0.0
     }
 
     /// Wrap a standard material in this place's depth grading.
