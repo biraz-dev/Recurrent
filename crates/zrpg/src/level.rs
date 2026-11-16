@@ -186,8 +186,10 @@ impl Dressing {
             // terracotta floor (a slab of the walls' sandstone there was
             // a patch of another colour on it).
             Theme::Tombs => kit(0.2, 0.0, 0.0, 0.03, 0.02, 0.16),
-            // Hot, cracked depths: bare, many fires.
-            Theme::EmberDeep => kit(0.12, 0.15, 0.0, 0.0, 0.0, 0.18),
+            // Hot, cracked depths: bare, many fires, a seam of lava rising
+            // through a wall here and there; no faces of its members' basalt
+            // (a wall is its columns, end to end).
+            Theme::EmberDeep => kit(0.12, 0.0, 0.0, 0.0, 0.0, 0.18),
             // Cold gothic halls, swept and still: crimson damask hung on
             // the walls and laid as rugs, a blind arcade here and there,
             // lancet windows, and nothing green (red cloth is the one
@@ -336,8 +338,9 @@ struct SkinStyle {
     roughness: [f32; 4],
     /// Albedo saturation of the same four (1 as painted).
     saturation: [f32; 4],
-    /// How much the ground glows by its own colour (lava paving).
-    ground_glow: f32,
+    /// How brightly the lava drawn into its paintings glows (`lava_mask`:
+    /// only their hot texels; 0: nothing glows).
+    lava_glow: f32,
     /// The tint of vines and ferns.
     foliage: Color,
     /// Which of its paintings are drawn texel by texel ([`Drawn`]).
@@ -406,7 +409,7 @@ const STYLES: [SkinStyle; 6] = [
         },
         roughness: [0.88, 0.78, 0.85, 0.85],
         saturation: [1.0; 4],
-        ground_glow: 0.0,
+        lava_glow: 0.0,
         foliage: Color::WHITE,
         drawn: Drawn::All,
     },
@@ -442,7 +445,7 @@ const STYLES: [SkinStyle; 6] = [
         // colour for it (`make_catacombs_stage.py`'s `SATURATION`), so it
         // shows as drawn.
         saturation: [0.25; 4],
-        ground_glow: 0.0,
+        lava_glow: 0.0,
         foliage: Color::srgb(0.81, 0.79, 0.63),
         drawn: Drawn::All,
     },
@@ -472,30 +475,37 @@ const STYLES: [SkinStyle; 6] = [
         },
         roughness: [0.9, 0.85, 0.88, 0.85],
         saturation: [0.85; 4],
-        ground_glow: 0.0,
+        lava_glow: 0.0,
         foliage: Color::srgb(0.95, 0.9, 0.7),
         drawn: Drawn::All,
     },
-    // EmberDeep: basalt over glowing lava paving, a pumice ceiling,
-    // rust-crust stairs that never glow.
+    // EmberDeep: black columnar basalt, a crust of basalt plates
+    // underfoot with ash drifted over them, the columns' ends overhead in
+    // a honeycomb, the members its columns laid along them; all drawn
+    // for it (tools/make_ember_stage.py), nearly unsaturated, so the red
+    // light carries the place. Its carved panel is a cell of the wall with
+    // a seam of lava rising through it, the one hot colour drawn in the
+    // rock, and the only texels that glow (`lava_mask`); the floor no
+    // longer glows all over, so the vents' pools are lit stepping stones
+    // with dark between. The steps are the floor's plates.
     SkinStyle {
-        ceiling: Role::Structure,
-        stairs: Role::Detail,
+        ceiling: Role::Wall,
+        stairs: Role::Ground,
         gain: Gains {
-            wall: 1.77,
-            ground: 1.57,
-            structure: 1.47,
-            detail: 1.38,
-            inset: 1.38,
-            trim: 1.45,
-            ceiling: 1.05,
-            stairs: 1.58,
+            wall: 3.8,
+            ground: 3.4,
+            structure: 3.2,
+            detail: 3.8,
+            inset: 3.4,
+            trim: 3.2,
+            ceiling: 3.8,
+            stairs: 3.4,
         },
-        roughness: [0.9, 0.85, 0.95, 0.8],
+        roughness: [0.9, 0.85, 0.9, 0.85],
         saturation: [1.0; 4],
-        ground_glow: 0.5,
+        lava_glow: LAVA_GLOW,
         foliage: Color::WHITE,
-        drawn: Drawn::Nothing,
+        drawn: Drawn::All,
     },
     // Haunted: silver-blue ashlar, marble slabs worn smooth enough that
     // the moonlight pools catch on them, a blind arcade of lancets, crimson
@@ -522,7 +532,7 @@ const STYLES: [SkinStyle; 6] = [
         },
         roughness: [0.85, 0.7, 0.8, 0.95],
         saturation: [1.0; 4],
-        ground_glow: 0.0,
+        lava_glow: 0.0,
         foliage: Color::srgb(0.72, 0.85, 0.82),
         drawn: Drawn::Tiling,
     },
@@ -543,7 +553,7 @@ const STYLES: [SkinStyle; 6] = [
         },
         roughness: [0.85, 0.8, 0.75, 0.6],
         saturation: [1.0; 4],
-        ground_glow: 0.0,
+        lava_glow: 0.0,
         // (Grey: its vines and fern are painted into their stone,
         // `FOLIAGE_INTO_HOST`; as light as the green tint it had.)
         foliage: Color::srgb(0.886, 0.886, 0.886),
@@ -1150,6 +1160,19 @@ fn gap_mask(png: &[u8]) -> Image {
     })
 }
 
+/// How brightly the Ember deep's lava glows (`SkinStyle::lava_glow`): its
+/// seam's core, drawn a pale yellow, burns past white once tonemapped, its
+/// edges orange and red, the scorched lip a dull red.
+const LAVA_GLOW: f32 = 3.0;
+
+/// The lava drawn into a painting, alone, to glow by (`SkinStyle::lava_glow`):
+/// each texel's own colour (linear) as far as it is hot (`vent_crack`: red
+/// paint with little blue in it), black elsewhere. The basalt, the ash and
+/// the soot are near grey, so none of them glows.
+fn lava_mask(png: &[u8], repeat: bool) -> Image {
+    textures::kit_image_mapped(png, repeat, |c| c.map(srgb_to_linear) * vent_crack(c))
+}
+
 /// How much a vent's paint (sRGB, 0 to 1) cracks: red paint with little
 /// blue in it.
 fn vent_crack(c: Vec3) -> f32 {
@@ -1306,17 +1329,41 @@ fn kit_skin(
     } else {
         sconce.clone()
     };
+    // Where the stage draws lava into its rock, the hot texels of its
+    // tiling paintings and its panel glow (`lava_mask`), and nothing else.
+    let lava = (style.lava_glow > 0.0).then(|| {
+        [(0, true), (1, true), (3, false)]
+            .map(|(i, repeat)| images.add(lava_mask(kit.textures[i], repeat)))
+    });
+    let glow_of = |role: Role| -> (LinearRgba, Option<Handle<Image>>) {
+        let k = style.lava_glow;
+        let slot = match role {
+            Role::Wall => 0,
+            Role::Ground => 1,
+            Role::Detail => 2,
+            Role::Structure => return (LinearRgba::BLACK, None),
+        };
+        match &lava {
+            Some(masks) => (LinearRgba::rgb(k, k, k), Some(masks[slot].clone())),
+            None => (LinearRgba::BLACK, None),
+        }
+    };
     // `glow` is the colour a surface glows by its own texture (black: not
-    // at all).
+    // at all), where its lava does (`glow_of`) by its lava alone.
     let mut surface =
         |image: &Handle<Image>, role: Role, gain: f32, glow: LinearRgba, uv: Affine2| {
             let mut look = look.clone();
             look.set_saturation(style.saturation[role as usize]);
+            let (lava_glow, mask) = glow_of(role);
+            let (glow, emissive_texture) = match mask {
+                Some(mask) if glow == LinearRgba::BLACK => (lava_glow, Some(mask)),
+                _ => (glow, (glow != LinearRgba::BLACK).then(|| image.clone())),
+            };
             materials.add(look.graded(StandardMaterial {
                 base_color: Color::linear_rgb(gain, gain, gain),
                 base_color_texture: Some(image.clone()),
                 emissive: glow,
-                emissive_texture: (glow != LinearRgba::BLACK).then(|| image.clone()),
+                emissive_texture,
                 perceptual_roughness: style.roughness[role as usize],
                 metallic: 0.0,
                 reflectance: reflectance(theme),
@@ -1336,13 +1383,7 @@ fn kit_skin(
         grey(CANDLELIT),
         coursed(0),
     );
-    let ground = surface(
-        &tex[1],
-        Role::Ground,
-        g.ground,
-        grey(style.ground_glow),
-        per_cell(1),
-    );
+    let ground = surface(&tex[1], Role::Ground, g.ground, dark, per_cell(1));
     let structure = surface(&tex[2], Role::Structure, g.structure, dark, plain);
     // A panel laid whole on a wall face is drawn on its courses (the
     // crypt's ledger, the tombs' carving), lifted with them.
@@ -4926,7 +4967,10 @@ mod tests {
         // is them.)
         for theme in Theme::ALL {
             let (rig, geo) = rigged(theme, 3);
-            assert_eq!(depth::has_trims(theme), theme != Theme::Catacombs);
+            assert_eq!(
+                depth::has_trims(theme),
+                !matches!(theme, Theme::Catacombs | Theme::EmberDeep)
+            );
             assert!(!geo.trims.positions.is_empty(), "{theme:?}");
             if theme != Theme::Catacombs {
                 continue;
@@ -5737,13 +5781,17 @@ mod tests {
                 kit.id
             );
             // Only a stage whose stone is drawn for it (the crypt, the
-            // haunted halls, the tombs, the catacombs) has a ceiling of its
-            // own; the others cut theirs from the kit's four.
+            // haunted halls, the tombs, the catacombs, the Ember deep) has a
+            // ceiling of its own; the others cut theirs from the kit's four.
             assert_eq!(
                 kit.ceiling.is_some(),
                 matches!(
                     theme,
-                    Theme::Crypt | Theme::Haunted | Theme::Tombs | Theme::Catacombs
+                    Theme::Crypt
+                        | Theme::Haunted
+                        | Theme::Tombs
+                        | Theme::Catacombs
+                        | Theme::EmberDeep
                 ),
                 "{}: ceiling",
                 kit.id
@@ -6653,6 +6701,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_the_ember_deeps_lava_glows() {
+        // The Ember deep's lava is the one hot colour drawn in its rock
+        // (tools/make_ember_stage.py): its seam panel glows by it, and
+        // nothing in its walls, plates, honeycomb or members is hot enough
+        // to (`lava_mask`); no other stage's paintings glow at all.
+        let hot = |png: &[u8]| {
+            texels(png)
+                .1
+                .iter()
+                .filter(|c| vent_crack(Vec3::from_array(**c)) > 0.0)
+                .count()
+        };
+        let kit = &KITS[Theme::EmberDeep as usize];
+        let ceiling = kit.ceiling.expect("the Ember deep draws its honeycomb");
+        for (what, png) in [
+            ("wall", kit.textures[0]),
+            ("ground", kit.textures[1]),
+            ("structure", kit.textures[2]),
+            ("ceiling", ceiling),
+        ] {
+            assert_eq!(hot(png), 0, "{what}: hot texels");
+        }
+        let seam = hot(kit.textures[3]);
+        assert!(seam > 200, "the seam glows: {seam} hot texels");
+        for theme in Theme::ALL {
+            let glow = STYLES[theme as usize].lava_glow;
+            assert_eq!(glow > 0.0, theme == Theme::EmberDeep, "{theme:?}");
+        }
+    }
+
     /// A picture's texels as linear-free colours in 0..1, and its width.
     fn texels(png: &[u8]) -> (usize, Vec<[f32; 3]>) {
         let image = textures::embedded(png);
@@ -6729,7 +6808,6 @@ mod tests {
     const SEAMS_KNOWN: &[(Theme, &str)] = &[
         (Theme::Crypt, "detail"),
         (Theme::Tombs, "detail"),
-        (Theme::EmberDeep, "structure"),
         (Theme::Haunted, "wall2"),
         (Theme::Haunted, "structure"),
         (Theme::FallenKeep, "structure"),

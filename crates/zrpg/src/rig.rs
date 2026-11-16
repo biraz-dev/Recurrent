@@ -173,9 +173,10 @@ pub mod at {
     pub const BRAZIER_HEIGHT: f32 = 0.28;
     pub const BRAZIER_LIGHT: f32 = 0.5;
     pub const BRAZIER_LIGHT_INSET: f32 = 0.12;
-    /// A lava vent: a square of glowing rock set into the floor, its light
-    /// just above it.
-    pub const VENT_SIZE: f32 = 0.5;
+    /// A lava vent: a square of glowing rock set into the floor (most of a
+    /// cell: its cracks cut it to a ragged edge, `level::VENT_SHOWS`), its
+    /// light just above it.
+    pub const VENT_SIZE: f32 = 0.72;
     pub const VENT_LIGHT: f32 = 0.05;
     /// A ceiling lantern: a cage this wide, hanging up in a coffer of the
     /// ceiling (`depth.rs` cuts it: this wide, about the cell's middle, its
@@ -845,7 +846,9 @@ pub fn motif(theme: Theme) -> Motif {
             fill_corridors_only: false,
         },
         Theme::EmberDeep => {
-            let vent = spec(LavaVent, Color::srgb(1.0, 0.35, 0.08), 6000.0, 2.2, None);
+            // Light from below: each vent a strong red-orange pool on the
+            // plates round it, reaching the feet of the walls beside it.
+            let vent = spec(LavaVent, Color::srgb(1.0, 0.35, 0.08), 9000.0, 2.6, None);
             Motif {
                 key: vent,
                 // Torches where the long lines end: the vents light the
@@ -857,8 +860,8 @@ pub fn motif(theme: Theme) -> Motif {
                 // Smaller vents down the corridors: red light from below, a
                 // band of it every few cells.
                 fill: Some(Spec {
-                    lumens: 4200.0,
-                    range: 2.0,
+                    lumens: 6000.0,
+                    range: 2.3,
                     ..vent
                 }),
                 max_fill: 4,

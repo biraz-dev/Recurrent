@@ -244,7 +244,14 @@ pub(crate) fn way_style(theme: Option<Theme>) -> WayStyle {
             Form::Jagged => WayForm::Jagged,
             Form::Timber => WayForm::Timber,
         },
-        surface: s.surface,
+        // The Ember deep's way on is cut from its wall's own columns, as it
+        // always was: its members' columns laid along a toothed head would
+        // put the arch's mark on other texels than the face under it.
+        surface: if theme == Theme::EmberDeep {
+            Surface::Wall
+        } else {
+            s.surface
+        },
         proud: s.proud[0].max(s.proud[1]).clamp(0.06, 0.1),
         capital: s.capital,
     }
@@ -410,9 +417,11 @@ pub fn bakes_trims(theme: Theme) -> bool {
 /// catacombs do not: their walls are rubble laid against the rock, and the
 /// rubble meets the flags and the rock overhead as it was laid, with only
 /// the shade of the joint (`FLOOR_CONTACT`, the walls' baked tops), never a
-/// moulded band of another stone between them.
+/// moulded band of another stone between them. Nor does the Ember deep:
+/// its basalt columns stand on the crust with ash drifted at their feet,
+/// and their ends run on into the honeycomb overhead.
 pub fn has_trims(theme: Theme) -> bool {
-    theme != Theme::Catacombs
+    !matches!(theme, Theme::Catacombs | Theme::EmberDeep)
 }
 
 pub fn panel_form(theme: Theme) -> PanelForm {
@@ -947,11 +956,18 @@ fn style(theme: Theme) -> Style {
             rib_every: 3,
             through_frame: true,
         },
-        // Basalt: teeth across the ceiling on short columns, fissures with
-        // embers in them; ash low on the walls.
+        // Black columnar basalt: teeth across the ceiling on short
+        // columns, fissures with embers in them, ash low on the walls. Its
+        // members are its columns laid along them (`Surface::Dressed`,
+        // tools/make_ember_stage.py's structure). Its own walls, plates and
+        // honeycomb overhead, two cells each before they repeat. Its light
+        // rises from below: each vent bakes its heat into the plates round
+        // it and the feet of the walls beside it (`fires`), and lays a pool
+        // on the floor in the place's steps (`pool`), so the way reads as
+        // lit stepping stones with black rock between.
         Theme::EmberDeep => Style {
             form: Form::Jagged,
-            surface: Surface::Wall,
+            surface: Surface::Dressed,
             thick: [0.15, 0.12],
             proud: [0.1, 0.06],
             half: [0.1, 0.07],
@@ -962,7 +978,10 @@ fn style(theme: Theme) -> Style {
             // fissure shows as a red streak from along its wall too.
             recess: RecessKind::Fissure,
             recesses: MAX_RECESSES,
-            recess_size: [0.11, 0.06, 0.78, 0.05],
+            // Its head a little under the others' (0.78): the glow's outer
+            // step over it then stays clear of the wall's top edge, which a
+            // wall that bakes its fires would otherwise lose.
+            recess_size: [0.11, 0.06, 0.76, 0.05],
             shrine: None,
             glow: (1.0, Glow::Ember),
             warm: 0.0,
@@ -970,14 +989,20 @@ fn style(theme: Theme) -> Style {
             grime: (0.5, [0.62, 0.56, 0.55]),
             damp: 0.0,
             ceiling: 0.6,
-            paintings: Paintings::CELL,
+            paintings: Paintings {
+                wall: 2,
+                ground: 2,
+                ceiling: 2,
+                by_place: false,
+                steps: 2,
+            },
             votives: 0,
-            flame_bake: 0.0,
+            flame_bake: 1.0,
             rib_soffit: RIB_UNDER,
             niche_candles: false,
             grate_spill: 0.0,
-            fires: 0.0,
-            pool: 0.0,
+            fires: 1.2,
+            pool: EMBER_POOL,
             lantern_pool: 0.0,
             rib_every: 2,
             through_frame: false,
@@ -2948,9 +2973,18 @@ const SHRINE_POOL: f32 = 0.8;
 /// heart, half of it this far off, and none past `POOL_REACH` (in cells).
 const TOMBS_POOL: f32 = 3.0;
 const CATACOMBS_POOL: f32 = 2.4;
+/// The Ember deep's vents lay a pool on the plates round them as a
+/// brazier does (`Style::pool`), a little weaker: the light rises from
+/// below and falls away into black rock.
+const EMBER_POOL: f32 = 3.0;
 /// How much of a torch's light a lantern that pools (`Style::lantern_pool`)
 /// bakes into the rock round it.
 const LANTERN_BAKE: f32 = 2.0;
+/// How far over a lava vent its heat is baked from (`Style::fires`): low,
+/// and clear of the wall torches' own cuts (a torch's furthest lands at
+/// 0.154, which a vent's at 0.124 nearly met: two faces side by side then
+/// cut a hair apart).
+const VENT_HEAT_ABOVE: f32 = 0.1;
 const POOL_HALF: f32 = 1.0;
 const POOL_REACH: f32 = 2.6;
 
@@ -3415,6 +3449,12 @@ impl<'a> Shade<'a> {
             let rig_flames = rig.iter().filter_map(|f| match f.kind {
                 Kind::Candelabrum => Some((f.anchor(), 1.0)),
                 Kind::Brazier if style.fires > 0.0 => Some((f.anchor(), style.fires)),
+                // A lava vent's heat, a hand's breadth over the floor: the
+                // plates round it and the feet of the walls beside it lit
+                // from below.
+                Kind::LavaVent if style.fires > 0.0 => {
+                    Some((f.anchor() + Vec3::Y * VENT_HEAT_ABOVE, style.fires))
+                }
                 Kind::WallTorch if style.fires > 0.0 => {
                     Some((f.anchor(), style.fires * FIRE_TORCH))
                 }
@@ -3463,7 +3503,7 @@ impl<'a> Shade<'a> {
             .collect();
         let pools = rig
             .iter()
-            .filter(|f| f.kind == Kind::Brazier && style.pool > 0.0)
+            .filter(|f| matches!(f.kind, Kind::Brazier | Kind::LavaVent) && style.pool > 0.0)
             .map(|f| (f.anchor().with_y(0.0), 1.0))
             .chain(
                 rig.iter()
@@ -5589,8 +5629,9 @@ mod tests {
         // an alpha of 1 (no light baked in); in the haunted halls (their
         // candles), the tombs (their braziers, torches and the stubs in
         // their offering niches) and the catacombs (their torches and the
-        // stubs in their burial shelves) the stone and the flags right by a
-        // flame are baked hot, and those far from any are not.
+        // stubs in their burial shelves) and the Ember deep (its vents and
+        // torches) the stone and the flags right by a flame are baked hot,
+        // and those far from any are not.
         for case in cases() {
             let map = &case.floor.map;
             let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
@@ -5609,7 +5650,10 @@ mod tests {
             all.colors.extend(&wet.colors);
             all.colors.extend(&coffers.colors);
             let baked = all.colors.iter().filter(|c| c[3] > 1.0).count();
-            if !matches!(case.theme, Theme::Haunted | Theme::Tombs | Theme::Catacombs) {
+            if !matches!(
+                case.theme,
+                Theme::Haunted | Theme::Tombs | Theme::Catacombs | Theme::EmberDeep
+            ) {
                 assert_eq!(baked, 0, "{}", case.name());
                 continue;
             }
@@ -5671,8 +5715,8 @@ mod tests {
         // Their ground's painting spans two cells each way and is laid by
         // its place on the floor: a floor's UVs are its place (its material
         // shows a cell's worth of the painting per unit), and a step shows
-        // as much of it as a cell of floor does. The crypt's, the tombs'
-        // and the catacombs' paintings are two cells each, stepped through
+        // as much of it as a cell of floor does. The crypt's, the tombs',
+        // the catacombs' and the Ember deep's paintings are two cells each, stepped through
         // from cell to cell, their steps showing all of their flags'
         // painting; every other stage's are a cell's.
         for theme in Theme::ALL {
@@ -5683,7 +5727,7 @@ mod tests {
                     by_place: true,
                     ..Paintings::CELL
                 },
-                Theme::Crypt | Theme::Tombs | Theme::Catacombs => Paintings {
+                Theme::Crypt | Theme::Tombs | Theme::Catacombs | Theme::EmberDeep => Paintings {
                     wall: 2,
                     ground: 2,
                     ceiling: 2,
@@ -6310,17 +6354,50 @@ mod tests {
     }
 
     #[test]
+    fn the_ember_deeps_vents_light_it_from_below() {
+        // Each of the Ember deep's lava vents lays a pool on the plates round
+        // it, its own cell brightest and nothing past the pool's reach, and
+        // bakes its heat into the stone beside it: the wall's foot by a vent
+        // is lit hotter than its top.
+        let mut seen = 0;
+        for case in cases().filter(|c| c.theme == Theme::EmberDeep) {
+            let map = &case.floor.map;
+            let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
+            for f in case.rig.iter().filter(|f| f.kind == Kind::LavaVent) {
+                let at = f.anchor().with_y(0.0);
+                let near = shade.pool_light(at);
+                assert!(near >= 1.0, "{}: {near}", case.name());
+                let far = shade.pool_light(at + Vec3::X * (POOL_REACH + 0.5));
+                assert!(far < near, "{}: {far} past {near}", case.name());
+                for dir in Facing::ALL {
+                    if map.is_walkable(f.cell + dir) {
+                        continue;
+                    }
+                    let n = -grid_dir(dir);
+                    let wall = cell_center(f.cell) + grid_dir(dir) * 0.5;
+                    let foot = shade.flame_light(wall + Vec3::Y * 0.1, n);
+                    let top = shade.flame_light(wall + Vec3::Y * 0.9, n);
+                    assert!(foot > top && foot > 0.0, "{}: {foot} {top}", case.name());
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 0, "no vent beside a wall");
+    }
+
+    #[test]
     fn the_tombs_braziers_lay_pools_on_their_flags() {
         // A brazier's cell is baked brightest, a cell on less, two cells on
         // less again, and the flags past its reach not at all: lit
         // stepping stones with dark between. A shrine lays a smaller pool
         // before it. Only the catacombs' lanterns lay pools too
-        // (`the_catacombs_lanterns_pool_on_the_flags_and_light_their_rock`).
+        // (`the_catacombs_lanterns_pool_on_the_flags_and_light_their_rock`),
+        // and the Ember deep's vents (`the_ember_deeps_vents_light_it_from_below`).
         let mut seen = 0;
         for case in cases() {
             let map = &case.floor.map;
             let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
-            if case.theme == Theme::Catacombs {
+            if matches!(case.theme, Theme::Catacombs | Theme::EmberDeep) {
                 continue;
             }
             if case.theme != Theme::Tombs {

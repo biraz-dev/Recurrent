@@ -558,24 +558,50 @@ impl Look {
                 baked: Some(crate::rig::BRAZIER),
                 actor: ACTOR,
             },
-            // Basalt and lava: an ember-dark fill, near-neutral shadows
-            // warmed a little, hot low fires.
+            // Black basalt lit from below by its lava: the vents and the
+            // seams are the one hot colour, and what they light turns red
+            // and orange; the fill is a dim, cold violet, so the rock the
+            // fire does not reach is black stone column by column, its
+            // shade turning cold as it darkens (warm against cool). The
+            // haze is a smoky maroon-black, darker than the unlit rock, so
+            // a passage's far end is lost in smoke and a torch there still
+            // shows its colour.
             Theme::EmberDeep => Air {
-                sky: [0.06, 0.04, 0.07],
+                sky: [0.055, 0.03, 0.035],
                 density: 0.15,
-                ambient: [0.9, 0.62, 0.5],
-                brightness: 19.0,
+                ambient: [0.74, 0.75, 0.84],
+                brightness: 46.0,
                 torch: [1.0, 0.55, 0.28],
-                shade: [1.08, 0.98, 0.9, 0.45],
+                shade: [0.84, 0.88, 1.22, 0.5],
                 key: [1.2, 0.92, 0.65, 0.4],
-                drain: [1.1, 0.8, 0.7],
+                drain: [1.1, 0.8, 0.8],
                 drained: DRAINED,
-                hand: HAND,
+                // A low torch: the walls at your shoulders stay basalt in
+                // the dark, the lit rock is what the lava and the far
+                // torches reach.
+                hand: (2200.0, 3.6),
                 hood: HOODED,
-                steps: SMOOTH,
-                frame: NO_FRAME,
-                ink: 0.0,
-                baked: None,
+                // Its light is laid in steps, three to a halving, dithered
+                // where two meet: a vent's pool on the plates is rings of
+                // orange, red and maroon with black rock between pools.
+                steps: (3.0, 0.5),
+                // What stands right beside you (a column you pass, a
+                // doorway's jambs, the rock at your shoulder) keeps part of
+                // its light, turned toward the cold of the shade: a dark
+                // frame of basalt round the lit middle of the view.
+                frame: Frame {
+                    keep: 0.72,
+                    hue: 0.55,
+                    most: 0.18,
+                    reach: (0.4, 1.3),
+                    members: false,
+                },
+                // Its darks fall toward black: a joint in the fill goes to
+                // ink while the faces either side keep their light.
+                ink: 0.004,
+                // The heat its vents and torches bake into the rock round
+                // them burns the lava's orange.
+                baked: Some(Color::srgb(1.0, 0.46, 0.18)),
                 actor: ACTOR,
             },
             // Cold gothic halls by night: a violet-blue fill that shows the
@@ -1082,18 +1108,24 @@ mod tests {
     }
 
     #[test]
-    fn only_the_crypt_the_haunted_halls_the_tombs_and_the_catacombs_step_their_light_and_frame_the_view()
+    fn only_the_crypt_the_haunted_halls_the_tombs_the_catacombs_and_the_ember_deep_step_their_light()
      {
         // The light laid in steps and the dark frame nearest the eye are
-        // the crypt's, the haunted halls', the tombs' and the catacombs',
-        // each in its own measure; the darks that fall to black are the
-        // haunted halls', the tombs' and the catacombs': every other look
+        // the crypt's, the haunted halls', the tombs', the catacombs' and
+        // the Ember deep's, each in its own measure; the darks that fall to
+        // black are all of theirs but the crypt's: every other look
         // leaves them all alone (no steps, all of its light kept), so it
         // draws as it always did.
         let crypt = Look::stage(Theme::Crypt).grade;
         let haunted = Look::stage(Theme::Haunted).grade;
         let tombs = Look::stage(Theme::Tombs).grade;
         let catacombs = Look::stage(Theme::Catacombs).grade;
+        let ember = Look::stage(Theme::EmberDeep).grade;
+        assert!(
+            (2.0..=4.0).contains(&ember.light.x),
+            "{} steps",
+            ember.light.x
+        );
         assert!(
             (2.0..=4.0).contains(&catacombs.light.x),
             "{} steps",
@@ -1114,7 +1146,7 @@ mod tests {
             "{} steps",
             haunted.light.x
         );
-        for g in [crypt, haunted, tombs, catacombs] {
+        for g in [crypt, haunted, tombs, catacombs, ember] {
             // The dither spans part of a step: flat bands between.
             assert!(g.light.y > 0.0 && g.light.y < 1.0);
             // A dark frame that shows no more than a dim wall does, over
@@ -1142,7 +1174,8 @@ mod tests {
             "{}",
             catacombs.tint.w
         );
-        for g in [haunted, tombs, catacombs] {
+        assert!((0.3..1.0).contains(&ember.tint.w), "{}", ember.tint.w);
+        for g in [haunted, tombs, catacombs, ember] {
             assert!(g.ink.x > 0.0 && g.ink.x < 0.02);
         }
         assert_eq!(crypt.ink, Vec4::ZERO);
@@ -1153,7 +1186,11 @@ mod tests {
                 .filter(|&t| {
                     !matches!(
                         t,
-                        Theme::Crypt | Theme::Haunted | Theme::Tombs | Theme::Catacombs
+                        Theme::Crypt
+                            | Theme::Haunted
+                            | Theme::Tombs
+                            | Theme::Catacombs
+                            | Theme::EmberDeep
                     )
                 })
                 .map(Look::stage),
@@ -1225,7 +1262,7 @@ mod tests {
     }
 
     #[test]
-    fn the_haunted_halls_bake_candlelight_the_tombs_and_catacombs_firelight_and_no_other_place_bakes()
+    fn the_haunted_halls_bake_candlelight_the_tombs_catacombs_and_ember_deep_firelight_and_no_other()
      {
         // The light baked round the flames on the haunted halls' walls is
         // the candles' colour, round the tombs' fires the braziers', round
@@ -1249,12 +1286,16 @@ mod tests {
         let bake = catacombs.grade.ink.yzw();
         assert!((bake - Vec3::new(torch.red, torch.green, torch.blue)).length() < 1e-6);
         assert!(bake.x > bake.y && bake.y > bake.z, "warm: {bake:?}");
+        // The Ember deep's vents and torches bake the lava's orange.
+        let ember = Look::stage(Theme::EmberDeep);
+        let bake = ember.grade.ink.yzw();
+        assert!(bake.x > bake.y && bake.y > bake.z, "hot: {bake:?}");
         for look in every_look() {
             if look.sky == haunted.sky {
                 continue;
             }
             assert_eq!(look.actor, ACTOR, "{:?}", look.sky);
-            if look.sky == tombs.sky || look.sky == catacombs.sky {
+            if look.sky == tombs.sky || look.sky == catacombs.sky || look.sky == ember.sky {
                 continue;
             }
             assert_eq!(
