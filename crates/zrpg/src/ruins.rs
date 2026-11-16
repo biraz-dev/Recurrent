@@ -105,7 +105,7 @@ const WATER_MESH: usize = 3;
 /// Masonry of a mossy instance joins this mesh instead of the sandstone.
 const MOSSY_MESH: usize = 4;
 /// Share of walls and columns that are damp and mossy.
-const MOSSY_SHARE: f32 = 0.45;
+const MOSSY_SHARE: f32 = 0.55;
 
 /// Share of wall faces with a fern at their foot, and with vines down them.
 const FERN_SHARE: f32 = 0.6;
@@ -691,18 +691,25 @@ fn run(placed: &kit_level::Placed) -> Option<u64> {
 /// paving flush, so no groove marks where one module meets the next (the
 /// painting draws the joints). Each run of wall starts its painting at
 /// its own place along it. The rubble and the water keep the kit's own.
+///
+/// The tops of walls and parapets show their courses across them, as
+/// coping stones, not along them like planks.
 fn masonry(slot: usize, placed: &kit_level::Placed) -> kit_level::Bake {
-    let offset = run(placed).map_or(0.0, |key| (mix64(key ^ 0x51a7) % 64) as f32 / 16.0);
+    let key = run(placed);
+    let offset = key.map_or(0.0, |key| (mix64(key ^ 0x51a7) % 64) as f32 / 16.0);
+    let along_x = key.is_some_and(|key| key >> 32 == 1);
     match slot {
         SANDSTONE_SLOT | CARVED_SLOT => kit_level::Bake {
             flush: slot == SANDSTONE_SLOT,
             world_uv: Some(WALL_PAINTING),
             u_offset: offset,
+            turn_tops: along_x,
         },
         FLOOR_SLOT => kit_level::Bake {
             flush: true,
             world_uv: Some(PAVING_PAINTING),
             u_offset: 0.0,
+            turn_tops: false,
         },
         _ => kit_level::Bake::default(),
     }
@@ -944,7 +951,7 @@ mod tests {
                 for c in p.to_array() {
                     let off = (c - (c / grid).round() * grid).abs();
                     assert!(
-                        off < 0.002 || off > kit_level::FLUSH_SNAP * SCALE,
+                        !(0.002..=kit_level::FLUSH_SNAP * SCALE).contains(&off),
                         "{p} lies a chamfer off the grid"
                     );
                 }

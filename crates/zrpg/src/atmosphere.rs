@@ -231,7 +231,7 @@ impl Look {
             tint: Vec4::new(1.04, 1.0, 0.92, 1.0),
             dream: Vec4::ZERO,
             surface: Vec4::new(0.9, 0.3, 1.5, 0.0),
-            shade: Vec4::new(0.96, 0.84, 1.14, 0.42),
+            shade: Vec4::new(0.9, 0.87, 1.14, 0.42),
             key: Vec4::new(1.08, 1.0, 0.86, 0.35),
             air: Vec4::ZERO,
             light: Vec4::new(3.0, 0.5, 0.0, 0.0),
@@ -242,16 +242,17 @@ impl Look {
         // The blue sky fills the shade, and the warm stone bounces its own
         // colour into it: the roofed corridor and the walls turned from the
         // sun go violet-brown, a band darker than the sunlit court.
-        ambient_color: Color::srgb(0.72, 0.68, 0.92),
+        ambient_color: Color::srgb(0.7, 0.69, 0.92),
         ambient_brightness: 56.0,
         view_distance: 32.0,
         // The kit's proposed 1.5 m.
         eye_height: 1.5 * crate::ruins::SCALE,
         torch: crate::lighting::TORCH_COLOR,
-        // A dim torch: enough to lift the roofed corridor beside you, not
-        // to compete with the sun.
+        // A faint torch: a touch of warmth on the roofed corridor's floor
+        // ahead, never enough to make the wall at your shoulder the
+        // brightest thing in view (the near frame stays in shade).
         hand_torch: HandTorch {
-            lumens: 3000.0,
+            lumens: 1200.0,
             range: 4.0,
             held_at: HELD_RIGHT,
             cone: None,
