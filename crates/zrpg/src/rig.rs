@@ -807,13 +807,13 @@ pub fn motif(theme: Theme) -> Motif {
             key: spec(
                 CeilingLantern,
                 Color::srgb(1.0, 0.79, 0.47),
-                11000.0,
+                15000.0,
                 2.6,
                 Some(LANTERN_CONE),
             ),
             // Torches where the long lines end, bright enough that the
             // wall a tunnel ends on is the lit thing you walk toward.
-            focal: torch(9500.0, 3.6),
+            focal: torch(12000.0, 3.6),
             // One more than most: more of its long tunnels end on a lit
             // wall, not a dark hole.
             max_focal: MAX_FOCAL + 1,

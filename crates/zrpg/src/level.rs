@@ -429,9 +429,10 @@ const STYLES: [SkinStyle; 6] = [
             detail: 1.7,
             inset: 1.45,
             trim: 1.5,
-            // The rock overhead is drawn darker than the walls (soot and
-            // its own shade): over the view, a dark mass.
-            ceiling: 2.0,
+            // The rock overhead is drawn a little darker than the walls
+            // (soot and its own shade), and shows slab by slab over the
+            // view: a built ceiling, never a black band.
+            ceiling: 2.4,
             stairs: 1.45,
         },
         roughness: [0.9, 0.82, 0.88, 0.88],
@@ -4542,15 +4543,20 @@ mod tests {
     fn the_catacombs_rubble_meets_the_flags_and_the_rock_with_no_trims() {
         // The catacombs run no skirting and no cornice: their rubble meets
         // the flags and the rock overhead with only the joint's shade. The
-        // other stages keep theirs.
+        // other stages keep theirs. (The catacombs' ribs and posts are
+        // their squared rock, the trims' surface: all that is laid in it
+        // is them.)
         for theme in Theme::ALL {
-            let (_, geo) = rigged(theme, 3);
-            assert_eq!(
-                geo.trims.positions.is_empty(),
-                theme == Theme::Catacombs,
-                "{theme:?}"
-            );
+            let (rig, geo) = rigged(theme, 3);
             assert_eq!(depth::has_trims(theme), theme != Theme::Catacombs);
+            assert!(!geo.trims.positions.is_empty(), "{theme:?}");
+            if theme != Theme::Catacombs {
+                continue;
+            }
+            let bays = depth::plan(&room_floor(), 3, theme, &rig);
+            let mut members = QuadBuilder::default();
+            bays.build(&mut members, 3);
+            assert_eq!(geo.trims.positions.len(), members.positions.len());
         }
     }
 

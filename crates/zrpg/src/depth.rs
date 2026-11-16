@@ -552,6 +552,9 @@ struct Style {
     /// again, the place's light laid in steps, so the way through reads as
     /// lit stepping stones with dark between (0: none).
     pool: f32,
+    /// A share of `pool` its ceiling lanterns lay on the flags under them
+    /// too, tighter than a brazier's (0: none).
+    lantern_pool: f32,
     /// Down a corridor a rib stands at every this many edges, counted
     /// from an open end: every second for most places; every third for the
     /// tombs, whose deep frames stacked two cells apart read as one module
@@ -701,7 +704,14 @@ pub(crate) fn coursing(theme: Option<Theme>) -> Coursing {
             rows: &[3, 43, 63, 83, 106],
             lift: 0,
         },
-        Some(Theme::Catacombs | Theme::EmberDeep) | None => Coursing::Rubble,
+        // tools/make_catacombs_stage.py's wall, as it prints its bed rows:
+        // coursed rubble, ten rough courses whose beds a shelf's sill and
+        // head are cut on. No trims to meet (`has_trims`).
+        Some(Theme::Catacombs) => Coursing::Courses {
+            rows: &[9, 23, 34, 49, 62, 75, 85, 100, 111],
+            lift: 0,
+        },
+        Some(Theme::EmberDeep) | None => Coursing::Rubble,
     }
 }
 
@@ -822,6 +832,7 @@ fn style(theme: Theme) -> Style {
             grate_spill: 0.0,
             fires: 0.0,
             pool: 0.0,
+            lantern_pool: 0.0,
             rib_every: 2,
             through_frame: false,
         },
@@ -833,23 +844,23 @@ fn style(theme: Theme) -> Style {
         // the rock round them, so a flame lights its wall in rings.
         Theme::Catacombs => Style {
             form: Form::Rough,
-            surface: Surface::Wall,
+            surface: Surface::Dressed,
             thick: [0.2, 0.15],
             proud: [0.1, 0.05],
             half: [0.12, 0.08],
             capital: false,
             post: 0.11,
-            post_taper: 0.5,
+            post_taper: 1.0,
             recess: RecessKind::Shelf,
             recesses: 5,
             recess_size: [0.3, 0.22, 0.46, 0.22],
             shrine: None,
-            glow: (0.4, Glow::Candle),
+            glow: (0.65, Glow::Candle),
             warm: 0.0,
             lancet_spill: 0.0,
             grime: (0.5, [0.7, 0.78, 0.86]),
             damp: 0.0,
-            ceiling: 0.6,
+            ceiling: 0.9,
             paintings: Paintings {
                 wall: 2,
                 ground: 2,
@@ -863,7 +874,11 @@ fn style(theme: Theme) -> Style {
             niche_candles: false,
             grate_spill: 0.0,
             fires: 1.2,
-            pool: 0.0,
+            // Each lantern lays a pool on the flags under it, the cell it
+            // hangs over brightest, in the steps of the place's light: the
+            // one clear bright mass in a view of dark rock.
+            pool: CATACOMBS_POOL,
+            lantern_pool: 1.0,
             rib_every: 2,
             through_frame: false,
         },
@@ -926,6 +941,7 @@ fn style(theme: Theme) -> Style {
             grate_spill: 0.0,
             fires: 1.4,
             pool: TOMBS_POOL,
+            lantern_pool: 0.0,
             rib_every: 3,
             through_frame: true,
         },
@@ -960,6 +976,7 @@ fn style(theme: Theme) -> Style {
             grate_spill: 0.0,
             fires: 0.0,
             pool: 0.0,
+            lantern_pool: 0.0,
             rib_every: 2,
             through_frame: false,
         },
@@ -1003,6 +1020,7 @@ fn style(theme: Theme) -> Style {
             grate_spill: 0.6,
             fires: 0.0,
             pool: 0.0,
+            lantern_pool: 0.0,
             rib_every: 2,
             through_frame: false,
         },
@@ -1035,6 +1053,7 @@ fn style(theme: Theme) -> Style {
             grate_spill: 0.0,
             fires: 0.0,
             pool: 0.0,
+            lantern_pool: 0.0,
             rib_every: 2,
             through_frame: false,
         },
@@ -2926,6 +2945,10 @@ const SHRINE_POOL: f32 = 0.8;
 /// A brazier's pool on the flags (`Style::pool`): this much light at its
 /// heart, half of it this far off, and none past `POOL_REACH` (in cells).
 const TOMBS_POOL: f32 = 3.0;
+const CATACOMBS_POOL: f32 = 2.4;
+/// How much of a torch's light a lantern that pools (`Style::lantern_pool`)
+/// bakes into the rock round it.
+const LANTERN_BAKE: f32 = 2.0;
 const POOL_HALF: f32 = 1.0;
 const POOL_REACH: f32 = 2.6;
 
@@ -3382,6 +3405,12 @@ impl<'a> Shade<'a> {
                 Kind::WallTorch if style.fires > 0.0 => {
                     Some((f.anchor(), style.fires * FIRE_TORCH))
                 }
+                // A lantern that pools its light on the flags lights the
+                // rock round its coffer too: the slabs it hangs from warm
+                // in rings, so it lights its ceiling, not only the air.
+                Kind::CeilingLantern if style.lantern_pool > 0.0 => {
+                    Some((f.anchor(), style.lantern_pool * LANTERN_BAKE))
+                }
                 _ => None,
             });
             let votives = bays.votives.iter().map(|&(cell, dir)| {
@@ -3423,6 +3452,11 @@ impl<'a> Shade<'a> {
             .iter()
             .filter(|f| f.kind == Kind::Brazier && style.pool > 0.0)
             .map(|f| (f.anchor().with_y(0.0), 1.0))
+            .chain(
+                rig.iter()
+                    .filter(|f| f.kind == Kind::CeilingLantern && style.lantern_pool > 0.0)
+                    .map(|f| (f.anchor().with_y(0.0), style.lantern_pool)),
+            )
             .chain(
                 bays.recesses
                     .iter()
@@ -4246,11 +4280,15 @@ impl<'a> Shade<'a> {
         // The flame.
         let heart = |_: Vec3| c + Vec3::Y * rig::at::LANTERN_FLAME;
         // A lantern's lamp light.
-        let glow = Glow::Warm.spill() * COFFER_GLOW;
+        // A lantern that pools its light on the flags burns hotter in its
+        // coffer too, and further across it.
+        let pooled = self.style.lantern_pool;
+        let glow = Glow::Warm.spill() * COFFER_GLOW * (1.0 + 1.5 * pooled);
+        let reach = COFFER_REACH.1 * (1.0 + 0.4 * pooled);
         // The colour of the stone at `q`, on a face that looks toward `n`.
         let color = |q: Vec3, n: Vec3| {
             let to = heart(q) - q;
-            let near = 1.0 - smoothstep(COFFER_REACH.0, COFFER_REACH.1, to.length());
+            let near = 1.0 - smoothstep(COFFER_REACH.0, reach, to.length());
             let facing = (to.normalize_or_zero().dot(n)).max(0.0);
             let warm = glow * near * (0.35 + 0.65 * facing);
             (self.drift(q, 1) * self.style.ceiling * self.sooted(q) * (Vec3::ONE + warm))
@@ -6249,11 +6287,15 @@ mod tests {
         // A brazier's cell is baked brightest, a cell on less, two cells on
         // less again, and the flags past its reach not at all: lit
         // stepping stones with dark between. A shrine lays a smaller pool
-        // before it. No other stage lays pools.
+        // before it. Only the catacombs' lanterns lay pools too
+        // (`the_catacombs_lanterns_pool_on_the_flags_and_light_their_rock`).
         let mut seen = 0;
         for case in cases() {
             let map = &case.floor.map;
             let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
+            if case.theme == Theme::Catacombs {
+                continue;
+            }
             if case.theme != Theme::Tombs {
                 assert!(shade.pools.is_empty(), "{}", case.name());
                 continue;
@@ -6280,6 +6322,34 @@ mod tests {
         assert!(rings.windows(2).all(|w| w[0] > w[1]), "{rings:?}");
         assert!(rings[2] > 0.0 && rings[1] < 0.6, "{rings:?}");
         assert_eq!(pool_at(POOL_REACH + 0.01), 0.0);
+    }
+
+    #[test]
+    fn the_catacombs_lanterns_pool_on_the_flags_and_light_their_rock() {
+        // Under each of the catacombs' lanterns the flags are baked
+        // brightest and less a cell on (and nothing past `POOL_REACH`); the
+        // lantern bakes its light into the rock round its coffer, so the
+        // ceiling beside it is lit. No other stage's lantern pools.
+        let mut seen = 0;
+        for case in cases() {
+            let map = &case.floor.map;
+            let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
+            for f in case.rig.iter().filter(|f| f.kind == Kind::CeilingLantern) {
+                let under = f.anchor().with_y(0.0);
+                let beside = f.anchor().with_y(WALL_HEIGHT) + Vec3::X * 0.45;
+                if case.theme != Theme::Catacombs {
+                    assert_eq!(shade.pool_light(under), 0.0, "{}", case.name());
+                    continue;
+                }
+                let near = shade.pool_light(under);
+                assert!(near >= 1.0, "{}: {near}", case.name());
+                assert!(near > shade.pool_light(under + Vec3::X), "{}", case.name());
+                let lit = shade.flame_light(beside, Vec3::NEG_Y);
+                assert!(lit > 0.0, "{}: {lit}", case.name());
+                seen += 1;
+            }
+        }
+        assert!(seen > 0);
     }
 
     #[test]
@@ -6553,10 +6623,16 @@ mod tests {
     /// The places whose courses do not yet meet the datums, and why: a
     /// ratchet (the test fails if one of these comes right, so it leaves
     /// the list, or if another place goes wrong).
-    const OFF_THE_DATUMS: &[(Theme, &str)] = &[(
-        Theme::FallenKeep,
-        "the bar: its slate stays as the owner's favourite frame has it",
-    )];
+    const OFF_THE_DATUMS: &[(Theme, &str)] = &[
+        (
+            Theme::Catacombs,
+            "no skirting and no cornice: its rubble meets the flags and the rock with the joint's shade",
+        ),
+        (
+            Theme::FallenKeep,
+            "the bar: its slate stays as the owner's favourite frame has it",
+        ),
+    ];
 
     #[test]
     fn the_cornice_and_skirting_sit_on_beds() {
@@ -6599,7 +6675,7 @@ mod tests {
         assert_eq!(beds.len(), 6, "{beds:?}");
         assert!((haunted.snap(0.40) - beds[2]).abs() < 1e-6, "{beds:?}");
         assert_eq!(haunted.snap(0.9), level::CORNICE_SOFFIT);
-        assert_eq!(coursing(Some(Theme::Catacombs)).snap(0.4321), 0.4321);
+        assert_eq!(coursing(Some(Theme::EmberDeep)).snap(0.4321), 0.4321);
         assert_eq!(coursing(None), Coursing::Rubble);
         assert_eq!(coursing(Some(Theme::EmberDeep)).v_lift(), 0.0);
     }

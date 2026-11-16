@@ -122,8 +122,14 @@ impl Air {
                 twinkle: 0.8,
                 ..dust
             },
+            // A little dust sinking through the still air, too dim to read
+            // as a lit pixel on the dark rock: a speck shows only where a
+            // lantern's light catches it.
             (_, Some(Theme::Catacombs)) => Air {
-                color: [0.85, 0.82, 0.76],
+                count: 10,
+                color: [0.42, 0.4, 0.37],
+                opacity: 0.4,
+                twinkle: 0.0,
                 flow: Vec3::new(0.0, -0.04, 0.0),
                 ..dust
             },

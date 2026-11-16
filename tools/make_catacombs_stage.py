@@ -4,9 +4,12 @@
     python3 tools/make_catacombs_stage.py [--preview DIR]
 
 The catacombs are tunnels cut through dull rock and lined, where the rock
-was poor, with the rubble that came out of them: rough stones of every
-size fitted to one another as they came (random rubble: no bed runs on
-from stone to stone), their joints packed with dark earth. Every
+was poor, with the rubble that came out of them: rough stones roughly
+squared and laid in ten rough courses up the wall (coursed rubble: the
+beds wander, the stones are every length), their joints packed with dark
+earth. A "metre" here is the game's unit, a wall's height and a cell's
+breadth, so a stone a tenth of it is one you can count at the game's
+size, never a boulder bigger than the flags under it. Every
 surface here is drawn at 128 texels a metre as a painter places it: each
 stone a low pillow of rock (`rubble`) whose top and left arris catch the
 light two and three tones over its face, whose foot and right end fall
@@ -38,22 +41,26 @@ keep of theirs), so each texel's colour is written four times over
 writes, under
 crates/zrpg/assets/stages/bone-cavern/:
 
-    wall.png       256 x 128   random rubble, two metres of it: rough
-                               stones a seventh to a half metre across,
-                               each fitted to its neighbours, damp low and
-                               nitre on a few of the lowest stones
+    wall.png       256 x 128   coursed rubble, two metres of it: rough
+                               stones a tenth of a metre high and a tenth
+                               to a third long, in ten wandering courses,
+                               damp low and nitre on a few of the lowest
+                               stones, few pale grains (a lone pale texel
+                               read as a stray speck of light)
     ground.png     256 x 256   the floor: big rough flags of the same rock,
                                flatter than the walls' stones and worn
                                pale in their middles, each its own value,
                                the joints dark earth with grit in them
-    ceiling.png    256 x 256   the rock overhead, cut flat: great slabs of
-                               it split along their joints, a tone under
-                               the walls, the pick's marks running across
+    ceiling.png    256 x 256   the rock overhead, cut flat: slabs of it a
+                               quarter metre or so, split along their
+                               joints, a tone under the walls, the pick's marks running across
                                them in short slanting rows, old soot in a
                                few broad dabs
-    structure.png  128 x 128   the rock squared into blocks for the
-                               members (the arch's ring, a crystal's shelf,
-                               a lantern's cage), a bed joint at V 0.5
+    structure.png  256 x 256   the rock squared into blocks for the
+                               members (the ribs and their posts, the
+                               arch's ring, a crystal's shelf, a lantern's
+                               cage), at twice the walls' texels, a bed
+                               joint at V 0.5
     detail.png     128 x 128   a cell of the wall with a slab of the rock
                                let into it: the rubble cut back round a
                                dressed slab sunk a little into the wall
@@ -210,6 +217,7 @@ def rubble(
     worn: float = 0.0,
     clear: int = 7,
     split: float = 1.0,
+    spall: float = 1.0,
     layout: str = "courses",
 ) -> Rubble:
     """Lay a sheet `w` by `h` (wrapping) in courses of rough stones: the
@@ -325,8 +333,8 @@ def rubble(
             for a0, a1, b0, b1 in parts:
                 pu0, pu1 = full * a0, full * a1
                 pv0, pv1 = span * b0, span * b1
-                ti = float(rng.choice([0.0, 0.0, rng.uniform(0.5, 3.5)]))
-                bi = float(rng.choice([0.0, 0.0, 0.0, rng.uniform(0.5, 2.5)]))
+                ti = float(rng.choice([0.0, 0.0, rng.uniform(0.5, 3.5)])) * spall
+                bi = float(rng.choice([0.0, 0.0, 0.0, rng.uniform(0.5, 2.5)])) * spall
                 dl, dr = uu - pu0, pu1 - 1 - uu
                 dt, db = v - pv0 - ti, pv1 - 1 - v - bi
                 inside = mine & (dl >= -0.5) & (dr >= -0.5) & (v >= pv0) & (v < pv1)
@@ -502,12 +510,37 @@ def stepped(px: np.ndarray, cover: np.ndarray, colour, strengths=(0.25, 0.45)) -
 
 # The wall's courses from the top of its metre: rough, a fifth of a metre
 # or so, the lowest a little deeper (the footing).
-COURSES = (20, 22, 19, 23, 21, 23)
+COURSES = (10, 14, 11, 15, 12, 13, 11, 14, 12, 16)
 WALL_VALUES = ((4, 0.08), (5, 0.18), (6, 0.28), (7, 0.24), (8, 0.14), (9, 0.08))
 
 
 def wall_sheet() -> Rubble:
-    return rubble(2 * PX, PX, 3101, COURSES, 18, 58, WALL_VALUES, layout="random", end_wander=2.2, radius=(3.0, 8.0), chips=0.55, cracks=0.18, split=1.6, clear=6)
+    """Coursed rubble: rough stones a tenth of the wall's height, laid in
+    ten rough courses whose beds wander, so a wall reads stone by stone
+    at the game's size and no stone outgrows the flags under it."""
+    return rubble(
+        2 * PX,
+        PX,
+        3101,
+        COURSES,
+        12,
+        44,
+        WALL_VALUES,
+        bed_wander=1.0,
+        end_wander=1.5,
+        radius=(1.5, 4.5),
+        joint=(0.45, 0.9),
+        rag=0.9,
+        swell=1.8,
+        relief=2.0,
+        spall=0.4,
+        planes=0.5,
+        pits=0.8,
+        chips=0.4,
+        cracks=0.08,
+        split=0.6,
+        clear=4,
+    )
 
 
 def weathered(s: Rubble, px: np.ndarray, seed: int) -> np.ndarray:
@@ -581,7 +614,7 @@ def ground() -> np.ndarray:
 
 
 def ceiling() -> np.ndarray:
-    """The rock overhead, cut flat: great slabs of it split along their
+    """The rock overhead, cut flat: slabs of it split along their
     joints, a tone under the walls, the pick's marks running across them
     in short slanting rows, old soot in a few broad dabs."""
     n = 2 * PX
@@ -589,15 +622,15 @@ def ceiling() -> np.ndarray:
         n,
         n,
         3307,
-        (40, 34, 44, 38, 36, 64),
-        48,
-        110,
-        ((3, 0.18), (4, 0.34), (5, 0.32), (6, 0.16)),
-        bed_wander=4.0,
-        end_wander=3.0,
-        radius=(4.0, 10.0),
-        joint=(0.9, 1.8),
-        swell=4.0,
+        (26, 30, 24, 32, 28, 22, 30, 28, 36),
+        30,
+        72,
+        ((4, 0.16), (5, 0.32), (6, 0.32), (7, 0.2)),
+        bed_wander=2.5,
+        end_wander=2.0,
+        radius=(2.0, 5.0),
+        joint=(0.7, 1.3),
+        swell=2.6,
         relief=2.2,
         pits=0.8,
         chips=0.3,
@@ -630,27 +663,29 @@ MEMBER_BAND = kits.OWN_BAND["bone-cavern"]
 
 
 def dressed() -> np.ndarray:
-    """The rock squared into blocks for the members (the arch's ring, a
-    crystal's shelf, a lantern's cage), a metre square: five courses of
-    blocks a fifth to a third of a metre long, their arrises a little
-    rounded and lit as the walls' stones are. Its bed joint at V 0.5
-    (`MEMBER_BAND`) is the foot of the course a trim would show."""
-    n = PX
+    """The rock squared into blocks for the members (the ribs, their
+    posts, the arch's ring, a crystal's shelf, a lantern's cage), a metre
+    square at twice the walls' texels (a post is often the nearest thing
+    in view, drawn large): five courses of blocks a fifth to a third of a
+    metre long, their arrises a little rounded and lit as the walls'
+    stones are. Its bed joint at V 0.5 (`MEMBER_BAND`) is the foot of the
+    course a trim would show."""
+    n = 2 * PX
     s = rubble(
         n,
         n,
         3401,
-        (13, 25, 26, 26, 26, 12),
-        26,
-        44,
+        (26, 50, 52, 52, 52, 24),
+        52,
+        88,
         ((5, 0.3), (6, 0.4), (7, 0.3)),
-        bed_wander=0.4,
-        end_wander=0.4,
-        radius=(1.5, 3.0),
-        joint=(0.7, 1.3),
-        rag=0.6,
-        swell=2.6,
-        relief=2.0,
+        bed_wander=0.6,
+        end_wander=0.6,
+        radius=(2.0, 4.5),
+        joint=(1.0, 1.8),
+        rag=0.8,
+        swell=4.0,
+        relief=2.4,
         pits=0.9,
         chips=0.5,
         cracks=0.15,
@@ -813,13 +848,22 @@ def main() -> None:
     wall_px = weathered(wall, coloured(wall), 3107)
     grain = grit_field(3101, PX, 2 * PX)
     out = {
-        "wall": grit(wall_px, grain, amount=0.13),
+        # Few pale grains on the rubble: at the game's size a lone pale
+        # texel on a dark stone read as a stray speck of light.
+        "wall": grit(wall_px, grain, amount=0.09, specks=0.005),
         "ground": ground(),
         "ceiling": ceiling(),
         "structure": dressed(),
-        "detail": grit(panel(wall, wall_px), grain, amount=0.13),
+        "detail": grit(panel(wall, wall_px), grain, amount=0.09, specks=0.005),
         "arch": grit(arch(wall_px), grain),
     }
+    # The wall's bed joints, as the game's coursing table must list them
+    # (depth.rs `coursing`, the catacombs' rows): every row darker than
+    # 0.7 of the median row and darker than the rows either side.
+    rows = (for_the_grade(out["wall"]).astype(float) @ [0.299, 0.587, 0.114]).mean(1)
+    median = np.sort(rows)[len(rows) // 2]
+    beds = [r for r in range(len(rows)) if rows[r] <= 0.7 * median and rows[r] <= rows[r - 1] and rows[r] <= rows[(r + 1) % len(rows)]]
+    print(f"wall bed rows {beds}")
     for name, seen in out.items():
         pixels = for_the_grade(seen)
         kits.save_png(Image.fromarray(pixels), OUT / f"{name}.png")
