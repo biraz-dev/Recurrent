@@ -263,12 +263,17 @@ pub fn load(
     let map = &sanctum.map;
     let (sw, sh) = (map.width(), map.height());
     let sanctum_open = |x: i32, z: i32| map.is_walkable(GridPos::new(x, z));
-    let sanctum_shade = images.add(shade_image(sw, sh, sanctum_open));
+    let sanctum_shade = images.add(shade_image(sw, sh, sanctum_open, SANCTUM_SHADE));
     let sanctum_shaded = shaded(&sanctum_mats, &sanctum_shade, &mut materials);
     let floor_materials = (1..=FLOORS.len() as DreamId)
         .map(|id| {
             let (w, h, cells) = cell_table(id);
-            let image = images.add(shade_image(w, h, |x, z| cells[(z * w + x) as usize] != 255));
+            let image = images.add(shade_image(
+                w,
+                h,
+                |x, z| cells[(z * w + x) as usize] != 255,
+                1.0,
+            ));
             shaded(&theme_materials, &image, &mut materials)
         })
         .collect();
@@ -484,6 +489,10 @@ const SHADE_REACH: f32 = 2.2;
 /// The most a floor reads: a hair under 1, which only a wall reads (its
 /// faces take the sky by their height instead: `depth_grade.wgsl`).
 const SHADE_OPEN: f32 = 0.98;
+/// The sanctum's corridor and hall are roofed, lit by their fill and the
+/// hand torch more than by a sky: their floors sit in half the shade, so
+/// the pattern of the corridor's floor reads down its length.
+const SANCTUM_SHADE: f32 = 0.5;
 
 /// How open to the sky each spot of a dream's floor is, a few texels to a
 /// cell (`SHADE_TEXELS`): little at the foot of a wall, in a corner least,
@@ -529,13 +538,14 @@ pub(crate) fn shade_map(width: i32, height: i32, open: impl Fn(i32, i32) -> bool
 }
 
 /// [`shade_map`] as an image, filtered smoothly (the grade lays its light
-/// in steps).
-fn shade_image(width: i32, height: i32, open: impl Fn(i32, i32) -> bool) -> Image {
+/// in steps), its shade `depth` as deep (1: as drawn).
+fn shade_image(width: i32, height: i32, open: impl Fn(i32, i32) -> bool, depth: f32) -> Image {
     use bevy::image::{ImageSampler, ImageSamplerDescriptor};
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
     let data = shade_map(width, height, open)
         .into_iter()
         .flat_map(|v| {
+            let v = 1.0 - (1.0 - v) * depth;
             let b = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
             [b, b, b, 255]
         })
@@ -1063,16 +1073,16 @@ mod tests {
     }
 
     /// The sanctum lands on the game grid: the 15 x 16 cell layout, open
-    /// to the sky but for the corridor you arrive in (its coffered ceiling,
-    /// up at 4.26 m, is kept over that corridor alone; its walls stand over
-    /// 3 m), its floor slabs' tops at 0, and its lights in the cells where
-    /// the crystals stand.
+    /// to the sky over its reliquary alone (its coffered ceiling, up at
+    /// 4.26 m, is kept over the corridor you arrive in and the hall it
+    /// opens on; its walls stand over 3 m), its floor slabs' tops at 0,
+    /// and its lights in the cells where the crystals stand.
     #[test]
     fn the_sanctum_lands_on_the_game_grid() {
         let (meshes, mut r) = kit_level::parse(LEVEL, 4, |slot, _| slot);
         let all: Vec<[f32; 3]> = meshes.iter().flat_map(|m| m.positions.clone()).collect();
         let triangles: usize = meshes.iter().map(|m| m.indices.len() / 3).sum();
-        assert!((8_000..10_000).contains(&triangles), "{triangles}");
+        assert!((11_500..13_500).contains(&triangles), "{triangles}");
         let (lo, hi) = all.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| {
             let p = Vec3::from_array(*p);
             (lo.min(p), hi.max(p))
@@ -1080,14 +1090,18 @@ mod tests {
         assert!(lo.x >= 0.9 && hi.x <= 14.1, "{lo} {hi}");
         assert!(lo.z >= 0.9 && hi.z <= 15.1, "{lo} {hi}");
         assert!(hi.y > 4.2 * SCALE && hi.y < 4.4 * SCALE, "{hi}");
-        for p in all.iter().filter(|p| p[1] > 4.1 * SCALE) {
-            let (x, z) = (p[0].floor() as i32, p[2].floor() as i32);
-            assert!((6..=8).contains(&x) && z >= 11, "a ceiling over ({x}, {z})");
+        let roof: Vec<&[f32; 3]> = all.iter().filter(|p| p[1] > 4.1 * SCALE).collect();
+        for p in &roof {
+            let (x, z) = (p[0], p[2]);
+            let corridor = (6.0..=9.0).contains(&x) && z >= 11.0;
+            let hall = (1.9..=13.1).contains(&x) && (5.9..=11.1).contains(&z);
+            assert!(corridor || hall, "a ceiling over ({x}, {z})");
         }
         assert!(
-            all.iter().any(|p| p[1] > 4.1 * SCALE),
+            roof.iter().any(|p| p[2] > 12.0),
             "no roof over the corridor"
         );
+        assert!(roof.iter().any(|p| p[2] < 9.0), "no roof over the hall");
         // Floor slabs are 0.2 m thick, top at 0.
         assert!((lo.y - (-0.2 * SCALE)).abs() < 0.01, "{lo}");
         let floor = zrpg_core::dream::sanctum();

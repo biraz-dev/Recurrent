@@ -88,6 +88,16 @@ pub fn sky(theme: usize) -> Sky {
     }
 }
 
+/// The sanctum's own sky: the dream's at dusk, a deep violet falling to a
+/// dim violet glow (its haze, `Look::SANCTUM`), so the long view down its
+/// corridor stays in the marble's own values; over the reliquary the
+/// wheel burns gold against it.
+pub const SANCTUM_SKY: Sky = Sky {
+    zenith: [0.10, 0.05, 0.18],
+    horizon: [0.34, 0.26, 0.42],
+    light: [1.0, 0.76, 0.36],
+};
+
 #[derive(Clone, Copy, Debug, Default, ShaderType)]
 pub struct SkyUniform {
     /// Linear colours as they show (no tone follows): overhead...
@@ -317,7 +327,11 @@ fn keep_sky(
     let theme = cells
         .and_then(|c| c.theme_at(eye.translation))
         .unwrap_or_else(|| crate::dreamscape::start_theme(dream_id(&run)));
-    let want = sky(theme);
+    let want = if dream_id(&run) == SANCTUM {
+        SANCTUM_SKY
+    } else {
+        sky(theme)
+    };
     let now = match *shown {
         Some(s) => {
             let k = 1.0 - (-SETTLE * time.delta_secs()).exp();
@@ -441,11 +455,31 @@ mod tests {
                 theme.id
             );
         }
-        // The sanctum is the first of the pool, under its sky.
-        let sanctum = crate::atmosphere::Look::SANCTUM.sky.to_srgba();
+        // The dreams start from the first of the pool's sky.
+        let dream = crate::atmosphere::Look::DREAM.sky.to_srgba();
         let h = sky(0).horizon;
         assert_eq!(THEMES[0].id, "mindglass-sanctum");
-        assert!((sanctum.red - h[0]).abs() < 1e-3 && (sanctum.blue - h[2]).abs() < 1e-3);
+        assert!((dream.red - h[0]).abs() < 1e-3 && (dream.blue - h[2]).abs() < 1e-3);
+    }
+
+    /// The sanctum is under its own sky, the dream's at dusk: its horizon
+    /// still paler than its zenith, but dim, so the far end of its long
+    /// corridor is never the brightest thing in view; its haze is that
+    /// horizon, and its wheel burns an accent from across the hue wheel.
+    #[test]
+    fn the_sanctum_is_under_a_dusk_sky() {
+        use bevy::color::{Hsva, Srgba};
+        let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let s = SANCTUM_SKY;
+        assert!(luma(s.horizon) > luma(s.zenith) + 0.15);
+        assert!(luma(s.horizon) < 0.4, "a bright haze");
+        assert!(luma(s.horizon) < luma(sky(0).horizon) - 0.3);
+        let haze = crate::atmosphere::Look::SANCTUM.sky.to_srgba();
+        let h = [haze.red, haze.green, haze.blue];
+        assert!((0..3).all(|k| (h[k] - s.horizon[k]).abs() < 1e-3));
+        let hsva = |c: [f32; 3]| Hsva::from(Srgba::rgb(c[0], c[1], c[2]));
+        let d = (hsva(s.zenith).hue - hsva(s.light).hue).abs();
+        assert!(d.min(360.0 - d) >= 100.0, "{d}");
     }
 
     /// The wheel hangs in the north, where you face on arriving, never

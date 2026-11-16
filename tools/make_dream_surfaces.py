@@ -24,8 +24,9 @@ its blocks: median |Laplacian| over the local mean).
 The kit's 256 px variants are used (128 px to the metre, as every place is
 drawn): the wall and the ground repeat every 2 m. Where the kit's paint read
 as a smear in the rooms, the surface is drawn instead (`DRAWN`,
-`dream_masonry.py`): coursed stone, flags, boards and riveted plates, then
-graded the same way.
+`dream_masonry.py`): coursed stone, flags and riveted plates, then graded
+the same way. The toy world alone keeps most of its toys' own colours
+(`KEEP`).
 
     python3 tools/make_dream_surfaces.py
 
@@ -49,8 +50,8 @@ from make_patchwork import ASSETS, KIT, POOL, ROLES, SKIES  # noqa: E402
 # Surfaces drawn here instead of taken from the kit (`dream_masonry.py`):
 # where the kit's paint, a smooth fine-grained noise, read as a smear in the
 # rooms (its rock, its cracked earth, its ribbed metal, its tiled floors),
-# stone you can count, block by block, flags that differ slab to slab,
-# boards and riveted plates. Each is seeded by its theme and role.
+# stone you can count, block by block, flags that differ slab to slab, and
+# riveted plates. Each is seeded by its theme and role.
 DRAWN = {
     "aquatic-living-laboratory": {
         "wall": lambda seed: masonry.ashlar(seed, course=32, lengths=(44, 80)),
@@ -64,10 +65,19 @@ DRAWN = {
         "wall": lambda seed: masonry.plates(seed),
         "ground": lambda seed: masonry.flags(seed, rows=(40, 64), lengths=(48, 96)),
     },
-    "lost-toy-world": {
-        "wall": lambda seed: masonry.boards(seed),
-    },
 }
+
+# The toy world is the one room painted in its toys' own colours: its
+# planked walls show red, yellow and blue blocks between their boards (the
+# kit's own wall, behind its planks), its floor a patchwork in saturated
+# squares. Its surfaces keep this much of their own hue (the rest take
+# their sky's ramp), so wall, floor and members stay apart by colour as
+# well as value; and painted lighter than the others, as toys are.
+KEEP = {"lost-toy-world": 0.8}
+LIGHTER = {"lost-toy-world": 0.14}
+# The forest's members are mossy stone whose moss, drawn large on a way
+# on's frame, read as a loud mottle: they are laid in fewer, closer steps.
+OWN_RANGES = {("enchanted-forest", "structure"): (0.26, 0.48, 4, 0.18)}
 
 # Each role's values: the darkest and lightest it is painted (OKLab L),
 # how many steps between, and how much of the kit's own hue it keeps.
@@ -125,10 +135,14 @@ def from_oklab(lab):
     return linear_to_srgb(lms @ m1.T)
 
 
-def grade(rgb, sky, role, rng):
-    """`rgb` (H x W x 3, sRGB 0..1) regraded into `sky`'s ramp, its grain
-    drawn from `rng`."""
-    lo, hi, steps, keep = RANGES[role]
+def grade(rgb, sky, ranges, rng, keep=None, lighter=0.0):
+    """`rgb` (H x W x 3, sRGB 0..1) regraded into `sky`'s ramp in `ranges`
+    (a role's, `RANGES`), its grain drawn from `rng`, keeping `keep` of its
+    own hue (the range's share if none is given), its range raised by
+    `lighter`."""
+    lo, hi, steps, own = ranges
+    lo, hi = lo + lighter, min(hi + lighter, 0.9)
+    keep = own if keep is None else keep
     lab = to_oklab(rgb)
     light = lab[..., 0]
     # The texture's own values, from its darkest to its lightest few per
@@ -171,7 +185,9 @@ def main():
                 src = KIT / b[role]["low_memory_basecolor"].replace("_128.png", "_256.png")
                 rgb = np.asarray(Image.open(src).convert("RGB"), dtype=np.float64) / 255
             rng = np.random.default_rng(seed)
-            out = (grade(rgb, SKIES[theme], role, rng) * 255).round().astype(np.uint8)
+            ranges = OWN_RANGES.get((theme, role), RANGES[role])
+            out = grade(rgb, SKIES[theme], ranges, rng, KEEP.get(theme), LIGHTER.get(theme, 0.0))
+            out = (out * 255).round().astype(np.uint8)
             Image.fromarray(out, "RGB").save(d / f"{role}.png", optimize=True)
     print(f"{len(POOL)} themes' surfaces graded into their skies")
 

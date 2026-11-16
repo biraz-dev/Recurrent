@@ -264,9 +264,9 @@ impl Look {
         mip_bias: 0.0,
     };
 
-    /// The Mindglass Sanctum, and every dream room after it: they stand
-    /// open to a sky (`dream_sky`) whose pale horizon is their haze, so
-    /// distance glows here: the far end of a view is its brightest part.
+    /// The patchwork dreams: their rooms stand open to a sky (`dream_sky`)
+    /// whose pale horizon is their haze, so distance glows here: the far
+    /// end of a view is its brightest part.
     /// The haze is clear for the first cells and thickens evenly after, in
     /// steps, so a room's far wall keeps its stone and the rooms beyond
     /// fall back into the glow; far colours drain toward amethyst but never
@@ -274,8 +274,10 @@ impl Look {
     /// in steps, and the view reaches the sky's dome. The eye is at the
     /// kit's tall-profile height (its doorways need 2.4 m; a dungeon's 2 m
     /// would not do).
-    pub const SANCTUM: Look = Look {
-        // The sanctum's sky's horizon (`SKIES` in make_patchwork.py).
+    pub const DREAM: Look = Look {
+        // The first pool theme's sky's horizon (`SKIES` in
+        // make_patchwork.py); each room's own is blended in as you walk
+        // (`dreamscape::thresholds`).
         sky: Color::srgb(0.80, 0.66, 0.84),
         fog: FogFalloff::Linear {
             start: 3.5,
@@ -327,9 +329,33 @@ impl Look {
         mip_bias: 0.0,
     };
 
-    /// The patchwork dreams start from the sanctum's look; each room's own
-    /// sky and air is blended in as you walk (`dreamscape::thresholds`).
-    pub const DREAM: Look = Look::SANCTUM;
+    /// The Mindglass Sanctum, as the dreams are but at dusk: it stands
+    /// under a sky of its own (`dream_sky::SANCTUM_SKY`), deep violet
+    /// falling to a dim violet glow, so the long corridor you arrive in,
+    /// and the coffered hall it opens on, lead down in readable marble and
+    /// stepped light to the warm reliquary at the far end, which alone
+    /// stands open to the sky; the haze holds off until past it. The
+    /// marble keeps its light near you (the frame is barely darker), lit
+    /// by a violet fill and the hand torch.
+    pub const SANCTUM: Look = Look {
+        sky: Color::srgb(0.34, 0.26, 0.42),
+        fog: FogFalloff::Linear {
+            start: 10.0,
+            end: 34.0,
+        },
+        grade: DepthGradeUniform {
+            tint: Vec4::new(0.95, 0.82, 1.18, 0.95),
+            ..Look::DREAM.grade
+        },
+        ambient_color: Color::srgb(0.72, 0.62, 0.98),
+        ambient_brightness: 40.0,
+        hand_torch: HandTorch {
+            lumens: 4500.0,
+            range: 3.2,
+            ..Look::DREAM.hand_torch
+        },
+        ..Look::DREAM
+    };
 
     /// How a floor looks: the ruins, the sanctum, a patchwork dream, or a
     /// dungeon stage's own take on the dark.

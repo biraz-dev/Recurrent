@@ -88,9 +88,10 @@ LAYOUTS = {
         floor="floor_inset_2m",
         ceiling="ceiling_coffer_2m",
         open_sky=True,
-        # ...but the corridor you arrive in keeps its coffered ceiling: a
-        # dark built frame round the view of the hall and the sky beyond.
-        roofed=[(7, 11), (7, 12), (7, 13), (7, 14)],
+        # ...but the corridor you arrive in and the hall it opens on keep
+        # their coffered ceilings: a long dark built frame down to the
+        # reliquary, which alone stands under the sky.
+        roofed=[(7, z) for z in range(11, 15)] + [(x, z) for x in range(2, 13) for z in range(6, 11)],
         wall="masonry_inset_panel",
         door="masonry_doorway_pointed",
         portal="crystal_pointed_arch",
