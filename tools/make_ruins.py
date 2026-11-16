@@ -35,14 +35,14 @@ MAP_OUT = ROOT / "crates/zrpg_core/src/ruins.map"
 
 # Material slots, in the order the game binds them (see ruins.rs).
 MATERIALS = ["M_Sandstone", "M_Floor", "M_Carved", "M_Rubble", "M_Water"]
-# The guide's basecolor candidates. M_Carved uses the sandstone fallback:
-# the carved sheet is a motif sheet, not a tile, and needs authored UVs.
+# The guide's basecolor candidates the game still takes from the kit (it
+# lays them into the ruin's own colours at load, ruins.rs). The sandstone,
+# the paving and the mossy walls are drawn for the ruin instead
+# (tools/make_ruins_stone.py, tools/make_ruins_moss.py), painted in world
+# space, so this leaves them alone.
 TEXTURES = {
-    "sandstone.png": "sandstone_blocks_basecolor.png",
-    "floor.png": "worn_floor_basecolor.png",
     "rubble.png": "rubble_stone_basecolor.png",
     "water.png": "water_basecolor.png",
-    "mossy.png": "mossy_stone_basecolor.png",
 }
 FOLIAGE = {
     "fern.png": "fern_cluster_rgba.png",

@@ -8,16 +8,23 @@
 //! everything is scaled by [`SCALE`]. Walls stand 2.0 (4 m) here, twice a
 //! dungeon wall: the ruins are meant to feel open and tall.
 //!
-//! Materials follow the kit's contract: basecolor only (no normal or
-//! roughness maps are supplied), high roughness, shared per material, with
-//! repeat addressing for its tile candidates. The carved slot uses the plain
-//! sandstone, as the kit asks, until its motif sheet gets authored UVs.
+//! Materials: basecolor only, high roughness, shared per material. The
+//! sandstone and the paving are the ruin's own, drawn texel by texel
+//! (`tools/make_ruins_stone.py`) and painted in world space over the kit's
+//! modules, which are laid flush ([`masonry`], `kit_level::Bake`): the
+//! courses run on from module to module and round every corner, with no
+//! groove where one module meets the next, and the same stones never stand
+//! side by side. The carved lintels, capitals and the statue take the same
+//! stone. The kit's rubble and water are laid into the ruin's colours.
 //!
-//! Dressing, all from the kit's art: some walls and columns are mossy;
-//! ferns grow at the feet of walls and vines hang down them (alpha-masked
-//! cards, no collision, clear of the cell centres you walk through); the
-//! pools drift; and a sky dome fades from the haze at the horizon to blue.
+//! Dressing: some runs of wall are mossy along their length (moss in the
+//! joints and over the lowest courses, `tools/make_ruins_moss.py`); ferns
+//! grow at the feet of walls and vines hang down them (the kit's
+//! alpha-masked cards, no collision, clear of the cell centres you walk
+//! through); the pools drift; and a painted sky stands over it all, its
+//! clouds and far hills melting into the warm haze at the horizon.
 
+use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
@@ -25,7 +32,7 @@ use zrpg_core::rng::mix64;
 use zrpg_core::ruins::{Ground, ground};
 use zrpg_core::{Facing, GridPos};
 
-use crate::atmosphere::{GradedMaterial, Look, untonemapped};
+use crate::atmosphere::{GradedMaterial, Look};
 use crate::kit_level::{self, MeshData};
 use crate::level::{cell_center, grid_dir};
 use crate::textures;
@@ -42,6 +49,52 @@ const WATER: &[u8] = include_bytes!("../assets/ruins/water.png");
 const MOSSY: &[u8] = include_bytes!("../assets/ruins/mossy.png");
 const FERN: &[u8] = include_bytes!("../assets/ruins/fern.png");
 const VINES: &[u8] = include_bytes!("../assets/ruins/vines.png");
+const SKY: &[u8] = include_bytes!("../assets/ruins/sky.png");
+
+/// The ruin's sandstone, dark to light, as `tools/make_ruins_stone.py`
+/// draws it (`SANDSTONE` there), from its joints to its sun-bleached
+/// cream, in the middle of which the kit's fallen blocks are laid.
+const STONE_RAMP: [[u8; 3]; 7] = [
+    [56, 41, 49],
+    [78, 59, 61],
+    [102, 79, 73],
+    [126, 100, 86],
+    [150, 122, 100],
+    [171, 143, 114],
+    [190, 163, 129],
+];
+/// The pools, dark to light: a deep green-teal low in saturation, so the
+/// water sits in the stone's light instead of shining out of it like a
+/// sticker; its ripples' crests a pale grey-green.
+const WATER_RAMP: [[u8; 3]; 6] = [
+    [22, 40, 44],
+    [32, 58, 60],
+    [46, 78, 76],
+    [66, 100, 92],
+    [98, 128, 114],
+    [146, 166, 148],
+];
+
+/// How a material's picture is made: drawn for the ruin (its stone, its
+/// paving), or a kit picture laid into one of the ruin's ramps, its luma
+/// from `lo` to `hi` spread over the ramp ([`in_ramp`]).
+#[derive(Clone, Copy)]
+enum Paint {
+    Drawn,
+    Into(&'static [[u8; 3]], f32, f32),
+}
+
+/// A painted colour (sRGB, 0 to 1) laid into `ramp` by its luma, from
+/// `lo` (the ramp's first tone) to `hi` (its last), stepping from tone to
+/// tone as a palette does: in linear light, as `kit_image_mapped` wants.
+fn in_ramp(c: Vec3, ramp: &[[u8; 3]], lo: f32, hi: f32) -> Vec3 {
+    let luma = c.dot(Vec3::new(0.299, 0.587, 0.114));
+    let t = ((luma - lo) / (hi - lo)).clamp(0.0, 1.0);
+    let i = ((t * ramp.len() as f32) as usize).min(ramp.len() - 1);
+    let [r, g, b] = ramp[i];
+    let lin = Color::srgb_u8(r, g, b).to_linear();
+    Vec3::new(lin.red, lin.green, lin.blue)
+}
 
 /// Material slots in `level.bin`, as written by `tools/make_ruins.py`.
 const SLOTS: usize = 5;
@@ -52,11 +105,11 @@ const WATER_MESH: usize = 3;
 /// Masonry of a mossy instance joins this mesh instead of the sandstone.
 const MOSSY_MESH: usize = 4;
 /// Share of walls and columns that are damp and mossy.
-const MOSSY_SHARE: f32 = 0.3;
+const MOSSY_SHARE: f32 = 0.45;
 
 /// Share of wall faces with a fern at their foot, and with vines down them.
-const FERN_SHARE: f32 = 0.45;
-const VINES_SHARE: f32 = 0.4;
+const FERN_SHARE: f32 = 0.6;
+const VINES_SHARE: f32 = 0.55;
 /// Fern cluster size (it is wider than tall), and how much larger it may
 /// grow.
 const FERN_SIZE: Vec2 = Vec2::new(0.5, 0.36);
@@ -87,13 +140,20 @@ const WALL_TOP: f32 = 4.0 * SCALE;
 /// The water's slow drift, in texture repeats per second.
 const WATER_DRIFT: Vec2 = Vec2::new(0.018, 0.011);
 
-/// The sky: the haze at the horizon, rising to a soft blue overhead.
-const SKY_ZENITH: Color = Color::srgb(0.55, 0.69, 0.86);
 /// Inside the far clipping distance, beyond everything in the ruin.
 const SKY_RADIUS: f32 = 30.0;
+/// The painted sky (`tools/make_ruins_stone.py`): half of the round of
+/// it across its width, from this many degrees above the horizon (its top
+/// row) to `SKY_LOW` below it (its last), stored over `SKY_GAIN` as the
+/// colours the tonemapper turns into the painting.
+const SKY_HIGH: f32 = 70.0;
+const SKY_LOW: f32 = -10.0;
+const SKY_GAIN: f32 = 10.0;
 
-/// Afternoon sun, from high over the east: the corridor's roof and the
-/// court walls throw real shadows, as in the kit's reference.
+/// Afternoon sun, from high over the west: the walls you face as you
+/// cross the court (east, and north up the first corridor) stand in it, a
+/// lit middle beyond the cool shade of the corridor's roof, and the court
+/// walls throw real shadows, as in the kit's reference.
 pub(crate) const SUN_COLOR: Color = Color::srgb(1.0, 0.88, 0.68);
 const SUN_LUX: f32 = 1400.0;
 /// A firelit doorway at the far end of the view you arrive to, as in the
@@ -104,7 +164,7 @@ const DOORWAY_LUMENS: f32 = 4000.0;
 const DOORWAY_RANGE: f32 = 3.0;
 const DOORWAY_INSET: f32 = 0.4;
 const DOORWAY_HEIGHT: f32 = 0.6;
-const SUN_TRAVEL: Vec3 = Vec3::new(-0.55, -0.78, -0.3);
+const SUN_TRAVEL: Vec3 = Vec3::new(0.55, -0.78, -0.3);
 
 /// Ground height at the centre of a ruins cell, in game units: the pool's
 /// bed is 0.6 m down, and its stairs climb halfway by their centre.
@@ -164,9 +224,16 @@ pub fn load(
     mut plain: ResMut<Assets<StandardMaterial>>,
 ) {
     let look = Look::RUINS;
-    let mut material = |png: &[u8], roughness: f32| {
-        // Tiles repeat: one texture per 2 m, so 4 m walls show it twice.
-        let image = textures::kit_image(png, true);
+    let mut material = |png: &[u8], roughness: f32, paint: Paint| {
+        // Tiles repeat. The stone drawn texel by texel keeps its joints in
+        // its mips, so a wall a few cells off still shows its courses; the
+        // kit's rubble and water are laid into the ruin's own colours.
+        let image = match paint {
+            Paint::Drawn => textures::drawn_kit_image(png, true),
+            Paint::Into(ramp, lo, hi) => {
+                textures::kit_image_mapped(png, true, |c| in_ramp(c, ramp, lo, hi))
+            }
+        };
         materials.add(look.graded(StandardMaterial {
             base_color_texture: Some(images.add(image)),
             perceptual_roughness: roughness,
@@ -176,12 +243,12 @@ pub fn load(
         }))
     };
     let mats = [
-        material(SANDSTONE, 0.92),
-        material(FLOOR, 0.9),
-        material(RUBBLE, 0.95),
+        material(SANDSTONE, 0.92, Paint::Drawn),
+        material(FLOOR, 0.9, Paint::Drawn),
+        material(RUBBLE, 0.95, Paint::Into(&STONE_RAMP, 0.42, 0.7)),
         // Opaque, as the kit suggests; a little sheen catches the sun.
-        material(WATER, 0.35),
-        material(MOSSY, 0.95),
+        material(WATER, 0.35, Paint::Into(&WATER_RAMP, 0.24, 0.58)),
+        material(MOSSY, 0.95, Paint::Drawn),
     ];
     let water = mats[WATER_MESH].clone();
     let (sandstone, paving) = (mats[0].clone(), mats[1].clone());
@@ -202,7 +269,17 @@ pub fn load(
         wall_faces,
     } = parse(LEVEL);
     let (ferns, vines) = foliage(&wall_faces, &stone(&merged), &tops(&merged));
+    let mut sky_image = textures::embedded(SKY);
+    sky_image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        mag_filter: ImageFilterMode::Nearest,
+        min_filter: ImageFilterMode::Nearest,
+        ..default()
+    });
     let sky = plain.add(StandardMaterial {
+        base_color: Color::linear_rgb(SKY_GAIN, SKY_GAIN, SKY_GAIN),
+        base_color_texture: Some(images.add(sky_image)),
         unlit: true,
         fog_enabled: false,
         cull_mode: None,
@@ -219,7 +296,7 @@ pub fn load(
             (meshes.add(ferns), fern_mat),
             (meshes.add(vines), vines_mat),
         ],
-        sky: (meshes.add(sky_dome(&look)), sky),
+        sky: (meshes.add(sky_dome()), sky),
         water,
         sandstone,
         paving,
@@ -337,25 +414,30 @@ pub fn follow_sky(
     }
 }
 
-/// A sphere coloured by height: the haze at and below the horizon, blending
-/// to blue overhead. Colours are set before tonemapping, like the haze.
-fn sky_dome(look: &Look) -> Mesh {
-    let horizon = untonemapped(look.sky).to_linear();
-    let zenith = untonemapped(SKY_ZENITH).to_linear();
-    let mut mesh = Sphere::new(SKY_RADIUS).mesh().uv(32, 16);
-    let colors: Vec<[f32; 4]> = match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
-        Some(bevy::mesh::VertexAttributeValues::Float32x3(ps)) => ps
+/// A sphere wearing the painted sky: its width twice round, its rows by
+/// elevation (`SKY_HIGH` to `SKY_LOW`; above and below, its first and last
+/// rows), a texel to about a pixel of the canvas.
+fn sky_dome() -> Mesh {
+    let mut mesh = Sphere::new(SKY_RADIUS).mesh().uv(96, 64);
+    let uvs: Vec<[f32; 2]> = match (
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION),
+        mesh.attribute(Mesh::ATTRIBUTE_UV_0),
+    ) {
+        (
+            Some(VertexAttributeValues::Float32x3(ps)),
+            Some(VertexAttributeValues::Float32x2(uvs)),
+        ) => ps
             .iter()
-            .map(|p| {
-                let up = (p[1] / SKY_RADIUS).max(0.0);
-                // Most of the change happens low, as in a real sky.
-                let t = up.powf(0.6);
-                horizon.mix(&zenith, t).to_f32_array()
+            .zip(uvs)
+            .map(|(p, uv)| {
+                let up = (p[1] / SKY_RADIUS).clamp(-1.0, 1.0).asin().to_degrees();
+                let v = ((SKY_HIGH - up) / (SKY_HIGH - SKY_LOW)).clamp(0.0, 1.0);
+                [uv[0] * 2.0, v]
             })
             .collect(),
-        _ => unreachable!("sphere meshes have positions"),
+        _ => unreachable!("sphere meshes have positions and UVs"),
     };
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
     mesh
 }
 
@@ -570,6 +652,62 @@ impl Cards {
     }
 }
 
+/// The kit's material slots for its walls and paving, as `level.bin`
+/// numbers them.
+const SANDSTONE_SLOT: usize = 0;
+const FLOOR_SLOT: usize = 1;
+const CARVED_SLOT: usize = 2;
+/// The modules that stand in runs, as `level.bin` numbers them (the kit's
+/// module names, sorted): the parapet and the wall.
+const RAIL_MODULE: usize = 4;
+const WALL_MODULE: usize = 9;
+/// The walls' painting covers four cells along a wall and its full 4 m
+/// height; the paving's, two cells square (`tools/make_ruins_stone.py`).
+const WALL_PAINTING: Vec2 = Vec2::new(4.0, 2.0);
+const PAVING_PAINTING: Vec2 = Vec2::new(2.0, 2.0);
+
+/// The straight run of wall (or parapet) an instance stands in: which way
+/// it runs and the line it stands on, as one number. Other pieces stand
+/// alone.
+fn run(placed: &kit_level::Placed) -> Option<u64> {
+    if placed.module != WALL_MODULE && placed.module != RAIL_MODULE {
+        return None;
+    }
+    // The kit's walls and parapets run along their own X.
+    let along = placed.linear * Vec3::X;
+    let t = placed.translation;
+    let (axis, line) = if along.x.abs() > along.z.abs() {
+        (1u64, t.z)
+    } else {
+        (2u64, t.x)
+    };
+    Some(axis << 32 | (line * 10.0).round() as i64 as u32 as u64)
+}
+
+/// How the ruin's pieces are baked: its sandstone (walls, parapets,
+/// columns, carved lintels and capitals, the statue) and its paving
+/// painted in world space, so the courses run on from module to module and
+/// round the corners and no two cells show the same stones; walls and
+/// paving flush, so no groove marks where one module meets the next (the
+/// painting draws the joints). Each run of wall starts its painting at
+/// its own place along it. The rubble and the water keep the kit's own.
+fn masonry(slot: usize, placed: &kit_level::Placed) -> kit_level::Bake {
+    let offset = run(placed).map_or(0.0, |key| (mix64(key ^ 0x51a7) % 64) as f32 / 16.0);
+    match slot {
+        SANDSTONE_SLOT | CARVED_SLOT => kit_level::Bake {
+            flush: slot == SANDSTONE_SLOT,
+            world_uv: Some(WALL_PAINTING),
+            u_offset: offset,
+        },
+        FLOOR_SLOT => kit_level::Bake {
+            flush: true,
+            world_uv: Some(PAVING_PAINTING),
+            u_offset: 0.0,
+        },
+        _ => kit_level::Bake::default(),
+    }
+}
+
 /// What `level.bin` holds, ready to use.
 struct Parsed {
     /// One merged mesh per material.
@@ -578,16 +716,29 @@ struct Parsed {
     wall_faces: Vec<(GridPos, Facing)>,
 }
 
-/// Place every module instance and merge the lot by material; some walls
-/// and columns, picked by a hash, are mossy.
+/// Place every module instance and merge the lot by material. The
+/// masonry (walls, parapets, columns, the carved lintels and capitals,
+/// the statue) and the paving are painted in world space, walls and paving
+/// laid flush ([`masonry`]); some runs of wall, picked by a hash of their
+/// line, are mossy along their whole length.
 fn parse(bytes: &[u8]) -> Parsed {
-    let (meshes, mut r) = kit_level::parse(bytes, MESHES, |slot, instance| {
-        let mossy = (mix64(instance as u64 ^ 0x6d05) % 1000) as f32 / 1000.0 < MOSSY_SHARE;
-        match SLOT_MESH[slot] {
-            0 if mossy => MOSSY_MESH,
-            mesh => mesh,
-        }
-    });
+    let (meshes, mut r) = kit_level::parse_placed(
+        bytes,
+        MESHES,
+        |slot, _, placed| {
+            // Only walls take moss, a whole run at a time: the low
+            // parapets, the plinths and the columns would be green from end
+            // to end (or over their tops) under the moss's metre.
+            let mossy = placed.module == WALL_MODULE
+                && run(placed)
+                    .is_some_and(|key| (mix64(key ^ 0x6d05) % 1000) as f32 / 1000.0 < MOSSY_SHARE);
+            match SLOT_MESH[slot] {
+                0 if mossy => MOSSY_MESH,
+                mesh => mesh,
+            }
+        },
+        masonry,
+    );
     let wall_faces = (0..r.u32())
         .map(|_| {
             let x = r.u32() as i32;
@@ -738,6 +889,98 @@ mod tests {
             "{buried} of {} buried",
             vines.len()
         );
+    }
+
+    fn uvs(mesh: &Mesh) -> Vec<Vec2> {
+        match mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
+            Some(VertexAttributeValues::Float32x2(v)) => {
+                v.iter().map(|p| Vec2::from_array(*p)).collect()
+            }
+            _ => panic!("uvs"),
+        }
+    }
+
+    fn normals(mesh: &Mesh) -> Vec<Vec3> {
+        match mesh.attribute(Mesh::ATTRIBUTE_NORMAL) {
+            Some(VertexAttributeValues::Float32x3(v)) => {
+                v.iter().map(|p| Vec3::from_array(*p)).collect()
+            }
+            _ => panic!("normals"),
+        }
+    }
+
+    /// The masonry is painted in world space, so the courses run on from
+    /// module to module: every upright face of stone takes its rows from
+    /// its height alone (the painting's last row at the ground), and the
+    /// paving its texels from where it lies. Walls and paving are laid
+    /// flush: no vertex stands a chamfer's width off a cell's edge or a
+    /// course's bed, where a dark groove showed every module's seam.
+    #[test]
+    fn the_masonry_is_painted_in_world_space_and_laid_flush() {
+        let meshes = parse(LEVEL).meshes;
+        for (i, mesh) in meshes.iter().enumerate() {
+            if i == WATER_MESH || i == SLOT_MESH[3] {
+                continue;
+            }
+            let painting = if i == SLOT_MESH[FLOOR_SLOT] {
+                PAVING_PAINTING
+            } else {
+                WALL_PAINTING
+            };
+            for ((p, n), uv) in positions(mesh).iter().zip(normals(mesh)).zip(uvs(mesh)) {
+                if n.y.abs() < 0.7 {
+                    assert!((uv.y - (1.0 - p.y / painting.y)).abs() < 1e-4, "{p} {uv}");
+                } else if i == SLOT_MESH[FLOOR_SLOT] {
+                    assert!((uv - p.xz() / painting.x).length() < 1e-4, "{p} {uv}");
+                }
+            }
+        }
+        // The mossy walls and the paving are all flush-laid modules: on the
+        // kit's 0.1 m grid (0.05 here) or well clear of it.
+        let grid = kit_level::FLUSH_GRID * SCALE;
+        for i in [MOSSY_MESH, SLOT_MESH[FLOOR_SLOT]] {
+            assert!(!positions(&meshes[i]).is_empty());
+            for p in positions(&meshes[i]) {
+                for c in p.to_array() {
+                    let off = (c - (c / grid).round() * grid).abs();
+                    assert!(
+                        off < 0.002 || off > kit_level::FLUSH_SNAP * SCALE,
+                        "{p} lies a chamfer off the grid"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Moss grows along whole runs of wall: two walls standing in one
+    /// line are one run (both mossy or both clean), a wall across it is
+    /// another, and only walls are ever mossy, never a column or the
+    /// statue in the middle of a cell.
+    #[test]
+    fn moss_runs_the_length_of_a_wall() {
+        let wall = |linear: Mat3, translation: Vec3| kit_level::Placed {
+            module: WALL_MODULE,
+            linear,
+            translation,
+        };
+        let turned = Mat3::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        let a = run(&wall(Mat3::IDENTITY, Vec3::new(3.0, 0.0, 8.0)));
+        let b = run(&wall(Mat3::IDENTITY, Vec3::new(11.0, 0.0, 8.0)));
+        let c = run(&wall(turned, Vec3::new(3.0, 0.0, 8.0)));
+        assert!(a.is_some() && a == b && a != c, "{a:?} {b:?} {c:?}");
+        let column = kit_level::Placed {
+            module: WALL_MODULE - 8,
+            linear: Mat3::IDENTITY,
+            translation: Vec3::ZERO,
+        };
+        assert_eq!(run(&column), None);
+        let meshes = parse(LEVEL).meshes;
+        let mossy = positions(&meshes[MOSSY_MESH]);
+        assert!(!mossy.is_empty(), "some wall is mossy");
+        for p in &mossy {
+            let edge = |c: f32| (c - c.round()).abs() <= 0.1 + 1e-4;
+            assert!(edge(p.x) || edge(p.z), "{p}: moss off a wall's line");
+        }
     }
 
     #[test]
