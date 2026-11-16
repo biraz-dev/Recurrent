@@ -1336,11 +1336,18 @@ fn kit_skin(
         cells[slot] = Vec2::new(image.width() as f32, image.height() as f32) / KIT_CELL_PX;
         images.add(image)
     };
+    // A panel picture drawn over more cells of the wall's painting than one
+    // (`depth::detail_cells`) shows a cell's worth of it per unit of UV, as
+    // the wall does.
+    let detail_image = decode(kit.textures[3], false, drawn_panels);
+    let per_detail = Affine2::from_scale(
+        KIT_CELL_PX / Vec2::new(detail_image.width() as f32, detail_image.height() as f32),
+    );
     let tex: [Handle<Image>; 4] = [
         tiling(kit.textures[0], 0, images),
         tiling(kit.textures[1], 1, images),
         images.add(decode(kit.textures[2], false, drawn_panels)),
-        images.add(decode(kit.textures[3], false, drawn_panels)),
+        images.add(detail_image),
     ];
     // A ceiling painted for the stage, or one cut from its kit.
     let own_ceiling = kit.ceiling.map(|png| tiling(png, 4, images));
@@ -1422,7 +1429,7 @@ fn kit_skin(
     let structure = surface(&tex[2], Role::Structure, g.structure, dark, plain);
     // A panel laid whole on a wall face is drawn on its courses (the
     // crypt's ledger, the tombs' carving), lifted with them.
-    let detail = surface(&tex[3], Role::Detail, g.detail, dark, lift);
+    let detail = surface(&tex[3], Role::Detail, g.detail, dark, lift * per_detail);
     let integrates = depth::integrates(theme);
     // What is set into the floor: the detail panel (`Dressing::inset_part`
     // may show a part of it), or the haunted halls' damask lying flat as a
@@ -1441,7 +1448,10 @@ fn kit_skin(
     } else {
         g.inset
     };
-    let inset = surface(&inset_image, Role::Detail, inset_gain, dark, plain);
+    // Its texels are counted in cells of the panel (`add_inset`): of the
+    // first, where the picture covers more than one.
+    let inset_uv = if haunted { plain } else { per_detail };
+    let inset = surface(&inset_image, Role::Detail, inset_gain, dark, inset_uv);
     // The haunted halls' second wall.
     let wall2 = haunted.then(|| {
         let image = images.add(textures::drawn_kit_image(stage_kits::HAUNTED_WALL2, true));
@@ -3352,7 +3362,14 @@ impl LevelGeometry {
                             (true, PanelForm::Flush) => {
                                 shade.flush_panel(&mut geo.walls[face.kind], p, dir);
                             }
-                            _ => shade.wall(&mut geo.walls[face.kind], p, dir, face.kind < 2),
+                            // A panel drawn over the wall's painting's
+                            // cells steps through them as the wall does.
+                            _ => {
+                                let tiles = face.kind < 2
+                                    || (face.kind == 3
+                                        && theme.is_some_and(|t| depth::detail_cells(t) > 1));
+                                shade.wall(&mut geo.walls[face.kind], p, dir, tiles);
+                            }
                         }
                         if let Some(recess) = recess(p, dir) {
                             let into = depth::RecessInto {
@@ -6024,8 +6041,13 @@ mod tests {
             // length (it is one cell high), a floor or a ceiling both ways.
             let n = depth::paintings(theme);
             let (wall, ground, ceiling) = (n.wall as u32, n.ground as u32, n.ceiling as u32);
-            for png in [kit.textures[3], kit.arch] {
-                assert_eq!(size(png), (128, 128), "{}", kit.id);
+            // (A panel drawn on the wall's painting covers as many of its
+            // cells as `depth::detail_cells` says: the crypt's ledger both.)
+            assert_eq!(size(kit.arch), (128, 128), "{}", kit.id);
+            let detail = depth::detail_cells(theme);
+            assert_eq!(size(kit.textures[3]), (128 * detail, 128), "{}", kit.id);
+            if detail > 1 {
+                assert_eq!(detail, wall, "{}: a panel on both cells", kit.id);
             }
             // The structure is a cell's too; dressed stone drawn for a
             // stage's members (the crypt's) is a cell of it at twice the
@@ -6070,6 +6092,46 @@ mod tests {
     }
 
     #[test]
+    fn the_crypts_ledger_faces_step_with_its_walls() {
+        // The crypt's ledger is drawn over both cells of its wall's
+        // painting, and a face carved with one shows the cell its place
+        // along the wall gives it, as a plain face there would: its stones
+        // run on from its neighbours' either way. Elsewhere a panel is one
+        // cell, the same on every face.
+        for theme in Theme::ALL {
+            assert_eq!(
+                depth::detail_cells(theme),
+                if theme == Theme::Crypt { 2 } else { 1 }
+            );
+        }
+        let mut faces = 0;
+        for seed in 0..12 {
+            let (rig, geo) = rigged(Theme::Crypt, seed);
+            let floor = room_floor();
+            let bays = depth::plan(&floor, seed, Theme::Crypt, &rig);
+            let shade = Shade::new(&floor.map, &bays, seed, &rig).unwrap();
+            let quads = geo.walls[3]
+                .positions
+                .chunks(4)
+                .zip(geo.walls[3].uvs.chunks(4));
+            for ((ps, uvs), ns) in quads.zip(geo.walls[3].normals.chunks(4)) {
+                let center = ps.iter().map(|p| Vec3::from(*p)).sum::<Vec3>() / 4.0;
+                let (p, dir) = wall_of(center, Vec3::from(ns[0]));
+                let du = shade.face_du(p, dir);
+                for uv in uvs {
+                    assert!(
+                        (du - 1e-4..=du + 1.0 + 1e-4).contains(&uv[0]),
+                        "seed {seed}: {p:?} {dir:?} at U {} (its cell {du})",
+                        uv[0]
+                    );
+                }
+                faces += 1;
+            }
+        }
+        assert!(faces > 0, "no ledger faces");
+    }
+
+    #[test]
     fn the_crypts_grave_slab_is_its_walls_own_stone() {
         // The crypt's panel picture is a cell of its wall with a ledger
         // stone set into the middle three courses (`LEDGER`): its other
@@ -6110,10 +6172,19 @@ mod tests {
         let rgb_lin = |p: &[u8; 3]| Vec3::new(lin(p[0]), lin(p[1]), lin(p[2]));
         let lum = |p: &[u8; 3]| rgb_lin(p).dot(Vec3::new(0.2126, 0.7152, 0.0722));
         let mean = |px: &[[u8; 3]]| px.iter().map(rgb_lin).sum::<Vec3>() / px.len() as f32;
-        let [x0, y0, x1, y1] = LEDGER.map(|v| v as usize);
+        // Both cells of the wall's painting, a slab in each (a ledger face
+        // steps through them as the wall's faces do): the picture is the
+        // wall's width, and every texel but the slab's and those of the
+        // stones it cuts (within a few texels of it) is the wall's own, so
+        // its courses keep the wall's stones and perpends right up to it.
+        assert_eq!(dw, ww, "the wall's two cells");
+        let [lx0, y0, lx1, y1] = LEDGER.map(|v| v as usize);
         let at = |x: usize, y: usize| &detail[y * dw + x];
-        for y in (0..detail.len() / dw).filter(|&y| y < y0 || y > y1) {
-            for x in 0..dw {
+        let near_a_slab = |x: usize| {
+            (0..dw / 128).any(|c| (lx0 + 128 * c).saturating_sub(6) <= x && x <= lx1 + 128 * c + 6)
+        };
+        for y in 0..detail.len() / dw {
+            for x in (0..dw).filter(|&x| y < y0 || y > y1 || !near_a_slab(x)) {
                 assert_eq!(at(x, y), &wall[y * ww + x], "({x}, {y}): not the wall's");
             }
         }
@@ -6127,60 +6198,62 @@ mod tests {
         let mut tones: Vec<f32> = colours.iter().map(lum).collect();
         tones.sort_by(f32::total_cmp);
         let joint = tones[1] + 1e-6;
-        for x in x0..=x1 {
+        for (x0, x1) in (0..dw / 128).map(|c| (lx0 + 128 * c, lx1 + 128 * c)) {
+            for x in x0..=x1 {
+                assert!(
+                    lum(at(x, y0)) <= joint && lum(at(x, y1)) <= joint,
+                    "the joint at {x}"
+                );
+            }
+            for y in y0..=y1 {
+                assert!(
+                    lum(at(x0, y)) <= joint && lum(at(x1, y)) <= joint,
+                    "the joint at {y}"
+                );
+            }
+            let slab: Vec<[u8; 3]> = (y0..=y1)
+                .flat_map(|y| (x0..=x1).map(move |x| (x, y)))
+                .map(|(x, y)| *at(x, y))
+                .collect();
+            let slab_mean = mean(&slab);
+            let middle = slab_mean.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+            // The border's inner edge: a row in the slab's upper quarter, and a
+            // column in its left quarter, dark most of the way along.
+            let dark = |texels: &mut dyn Iterator<Item = &[u8; 3]>| {
+                let all: Vec<f32> = texels.map(lum).collect();
+                all.iter().filter(|&&l| l < middle * 0.7).count() as f32 / all.len() as f32
+            };
+            let (w, h) = (x1 - x0, y1 - y0);
+            let top = (y0 + 2..y0 + h / 4)
+                .map(|y| dark(&mut (x0 + 2..x1 - 1).map(|x| at(x, y))))
+                .fold(0.0, f32::max);
+            let left = (x0 + 2..x0 + w / 4)
+                .map(|x| dark(&mut (y0 + 2..y1 - 1).map(|y| at(x, y))))
+                .fold(0.0, f32::max);
             assert!(
-                lum(at(x, y0)) <= joint && lum(at(x, y1)) <= joint,
-                "the joint at {x}"
+                top > 0.6 && left > 0.6,
+                "the border's inner edge: {top} {left}"
             );
+            let luma = |c: Vec3| c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+            let on_wall = luma(slab_mean) * gain.detail / (luma(mean(&wall)) * gain.wall);
+            let on_floor = luma(slab_mean) * gain.inset / (luma(mean(&ground)) * gain.ground);
+            assert!((0.85..=1.1).contains(&on_wall), "on a wall: {on_wall}");
+            assert!((0.6..=1.05).contains(&on_floor), "in a floor: {on_floor}");
+            // The same hue (OKLab), as painted.
+            let hue = |c: Vec3| {
+                let lms = Vec3::new(
+                    0.412_221_5 * c.x + 0.536_332_5 * c.y + 0.051_446 * c.z,
+                    0.211_903_5 * c.x + 0.680_699_5 * c.y + 0.107_397 * c.z,
+                    0.088_302_5 * c.x + 0.281_718_8 * c.y + 0.629_978_7 * c.z,
+                )
+                .map(f32::cbrt);
+                let a = 1.977_998_5 * lms.x - 2.428_592_2 * lms.y + 0.450_593_7 * lms.z;
+                let b = 0.025_904 * lms.x + 0.782_771_8 * lms.y - 0.808_675_8 * lms.z;
+                b.atan2(a).to_degrees()
+            };
+            let gap = (hue(slab_mean) - hue(mean(&wall))).abs();
+            assert!(gap.min(360.0 - gap) < 10.0, "hue {gap}");
         }
-        for y in y0..=y1 {
-            assert!(
-                lum(at(x0, y)) <= joint && lum(at(x1, y)) <= joint,
-                "the joint at {y}"
-            );
-        }
-        let slab: Vec<[u8; 3]> = (y0..=y1)
-            .flat_map(|y| (x0..=x1).map(move |x| (x, y)))
-            .map(|(x, y)| *at(x, y))
-            .collect();
-        let slab_mean = mean(&slab);
-        let middle = slab_mean.dot(Vec3::new(0.2126, 0.7152, 0.0722));
-        // The border's inner edge: a row in the slab's upper quarter, and a
-        // column in its left quarter, dark most of the way along.
-        let dark = |texels: &mut dyn Iterator<Item = &[u8; 3]>| {
-            let all: Vec<f32> = texels.map(lum).collect();
-            all.iter().filter(|&&l| l < middle * 0.7).count() as f32 / all.len() as f32
-        };
-        let (w, h) = (x1 - x0, y1 - y0);
-        let top = (y0 + 2..y0 + h / 4)
-            .map(|y| dark(&mut (x0 + 2..x1 - 1).map(|x| at(x, y))))
-            .fold(0.0, f32::max);
-        let left = (x0 + 2..x0 + w / 4)
-            .map(|x| dark(&mut (y0 + 2..y1 - 1).map(|y| at(x, y))))
-            .fold(0.0, f32::max);
-        assert!(
-            top > 0.6 && left > 0.6,
-            "the border's inner edge: {top} {left}"
-        );
-        let luma = |c: Vec3| c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
-        let on_wall = luma(slab_mean) * gain.detail / (luma(mean(&wall)) * gain.wall);
-        let on_floor = luma(slab_mean) * gain.inset / (luma(mean(&ground)) * gain.ground);
-        assert!((0.85..=1.1).contains(&on_wall), "on a wall: {on_wall}");
-        assert!((0.6..=1.05).contains(&on_floor), "in a floor: {on_floor}");
-        // The same hue (OKLab), as painted.
-        let hue = |c: Vec3| {
-            let lms = Vec3::new(
-                0.412_221_5 * c.x + 0.536_332_5 * c.y + 0.051_446 * c.z,
-                0.211_903_5 * c.x + 0.680_699_5 * c.y + 0.107_397 * c.z,
-                0.088_302_5 * c.x + 0.281_718_8 * c.y + 0.629_978_7 * c.z,
-            )
-            .map(f32::cbrt);
-            let a = 1.977_998_5 * lms.x - 2.428_592_2 * lms.y + 0.450_593_7 * lms.z;
-            let b = 0.025_904 * lms.x + 0.782_771_8 * lms.y - 0.808_675_8 * lms.z;
-            b.atan2(a).to_degrees()
-        };
-        let gap = (hue(slab_mean) - hue(mean(&wall))).abs();
-        assert!(gap.min(360.0 - gap) < 10.0, "hue {gap}");
     }
 
     #[test]
@@ -7028,7 +7101,6 @@ mod tests {
     /// share their edges (the places' own variants and panels): a ratchet,
     /// the list shrinks as each is drawn to its wall's edge.
     const SEAMS_KNOWN: &[(Theme, &str)] = &[
-        (Theme::Crypt, "detail"),
         (Theme::Tombs, "detail"),
         (Theme::EmberDeep, "structure"),
         (Theme::Haunted, "wall2"),
@@ -7061,12 +7133,25 @@ mod tests {
             for (what, png) in faces {
                 let face = texels(png);
                 let (fw, face_step) = (face.0, column_step(&face));
-                let meets = (0..ww / 128).all(|k| {
-                    let cell = k * 128;
-                    let into = column_gap(&wall, cell + fw - 1, &face, 0);
-                    let out = column_gap(&face, fw - 1, &wall, cell);
-                    into <= SEAM_MOST * wall_step && out <= SEAM_MOST * face_step
-                });
+                let meets = if fw > 128 {
+                    // Drawn over the painting's cells, it steps through them
+                    // as the wall does: each of its cells meets the wall's
+                    // cells either side as the wall's own would.
+                    assert_eq!(fw, ww, "{theme:?} {what}: the wall's cells");
+                    (0..fw / 128).all(|k| {
+                        let (first, last) = (k * 128, k * 128 + 127);
+                        let into = column_gap(&wall, (first + ww - 1) % ww, &face, first);
+                        let out = column_gap(&face, last, &wall, (last + 1) % ww);
+                        into <= SEAM_MOST * wall_step && out <= SEAM_MOST * face_step
+                    })
+                } else {
+                    (0..ww / 128).all(|k| {
+                        let cell = k * 128;
+                        let into = column_gap(&wall, cell + fw - 1, &face, 0);
+                        let out = column_gap(&face, fw - 1, &wall, cell);
+                        into <= SEAM_MOST * wall_step && out <= SEAM_MOST * face_step
+                    })
+                };
                 if !meets {
                     seams.push((theme, what));
                 }

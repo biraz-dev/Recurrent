@@ -423,6 +423,15 @@ pub fn bakes_trims(theme: Theme) -> bool {
     integrates(theme) && theme != Theme::FallenKeep
 }
 
+/// How many cells of the wall's painting a stage's panel picture
+/// (`detail.png`) covers: the crypt's ledger is drawn into both cells of
+/// its wall, so a ledger face steps through them as the wall's own faces do
+/// and its stones run on from theirs whichever cell it shows; elsewhere a
+/// panel is one cell, the same on every face.
+pub(crate) fn detail_cells(theme: Theme) -> u32 {
+    if theme == Theme::Crypt { 2 } else { 1 }
+}
+
 /// Whether a stage's cornice runs on over the haunches of a doorway built
 /// in its room's wall (`Mouth`), its end cut along the ring of the head so
 /// that it dies into the voussoirs, rather than stopping square at the
