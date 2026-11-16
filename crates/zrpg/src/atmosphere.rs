@@ -60,10 +60,6 @@ use crate::{Frame, Run};
 /// cells off, short of the shimmer a whole mip would bring.
 pub const TOMBS_MIP_BIAS: f32 = -0.6;
 
-/// The ruins' drawn surfaces are drawn from a finer mip too, a little
-/// less than the tombs' ([`Look::mip_bias`]).
-pub const RUINS_MIP_BIAS: f32 = -0.5;
-
 /// How much of its light the far end of a tombs passage keeps (every other
 /// place keeps 0.6): the warm haze, not a further dimming, carries the
 /// distance there, so a passage ends on stone in shadow you can read, not
@@ -87,6 +83,13 @@ const DRAIN_TINT: Vec3 = Vec3::new(0.82, 0.9, 1.05);
 const SURFACE: Vec4 = Vec4::new(1.0, 0.3, 1.5, 0.6);
 /// No tint: strength 0.
 const NO_TINT: Vec4 = Vec4::new(1.0, 1.0, 1.0, 0.0);
+
+/// How much of the open sky's light falls on a dream room
+/// (`depth_grade.wgsl`), at the top of its walls.
+pub const DREAM_SKYLIGHT: f32 = 0.36;
+
+/// How many steps a dream room's haze thickens in (`depth_grade.wgsl`).
+pub const DREAM_HAZE_STEPS: f32 = 6.0;
 
 /// The haze. Also the background colour, so open space reads as deep haze.
 pub const FOG_COLOR: Color = Color::srgb(0.045, 0.047, 0.058);
@@ -214,55 +217,39 @@ impl Look {
         mip_bias: 0.0,
     };
 
-    /// Sunlit sandstone under an open sky: the far court fades into a
-    /// warm, pale haze (the painted sky's horizon, `ruins.rs`) that glows
-    /// toward the sun. Warm against cool: what the sun lights takes a warm
-    /// key, and the shade, filled by the sky and by the sun thrown back off
-    /// the sandstone, stays a warm umber, a band or two darker than the
-    /// sunlit stone: sandstone in shadow, never the grey of a dungeon. The
-    /// roofed corridor is a dark frame round the sun that falls through its
-    /// broken roof and round the sunlit court beyond. The light is laid in steps
-    /// meeting in the dither, as in the dungeons, so a shadow's edge on the
-    /// stone is a few hard bands, not an airbrushed blur. No torch in
-    /// daylight.
+    /// Sunlit sandstone: the far court fades into a golden haze that glows
+    /// toward the sun, and shadows are a cooler green, as in the kit's
+    /// reference. No torch in daylight.
     pub const RUINS: Look = Look {
-        sky: Color::srgb(0.84, 0.784, 0.667),
+        sky: Color::srgb(0.8, 0.73, 0.56),
         fog: FogFalloff::ExponentialSquared { density: 0.035 },
         grade: DepthGradeUniform {
             params: Vec4::new(5.0, 22.0, 0.45, 0.9),
-            // Stone within a step or so of the eye keeps under half its light: the
-            // walls and the roof at your shoulders are a dark frame round
-            // the lit middle of the view.
-            tint: Vec4::new(1.04, 1.0, 0.92, 0.4),
+            tint: Vec4::new(1.06, 1.0, 0.86, 1.0),
             dream: Vec4::ZERO,
-            surface: Vec4::new(0.9, 0.3, 1.5, 0.0),
-            shade: Vec4::new(1.07, 0.95, 0.8, 0.4),
-            key: Vec4::new(1.08, 1.0, 0.86, 0.35),
+            surface: Vec4::new(1.0, 0.3, 1.5, 0.0),
+            shade: NO_TINT,
+            key: NO_TINT,
             air: Vec4::ZERO,
-            // Its steps meet in the thinnest seam of the dither: sunlit or
-            // shaded stone, and the soft edge of a shadow across it, are
-            // flat bands of light over the painted grain, never a screen
-            // of alternating pixels (which, at a pixel to a texel, reads
-            // as a checkerboard over the stone).
-            light: Vec4::new(3.0, 0.04, 0.25, 0.0),
+            light: Vec4::ZERO,
             ink: Vec4::ZERO,
-            reach: Vec4::new(0.3, 1.6, 0.0, 0.0),
+            reach: Vec4::ZERO,
             fill: Vec4::ZERO,
         },
-        // The sky and the sunlit stone fill the shade between them: a warm
-        // grey that the split tone turns to umber, a band darker than the
-        // sunlit court, darker still under the corridor's roof.
-        ambient_color: Color::srgb(0.84, 0.8, 0.8),
-        ambient_brightness: 38.0,
+        // Daylight bounced from the sunlit court fills the roofed corridor:
+        // there is no torch here, so the fill carries the shade.
+        ambient_color: Color::srgb(0.66, 0.78, 0.74),
+        ambient_brightness: 60.0,
         view_distance: 32.0,
-        // The kit's proposed 1.5 m.
+        // The kit's proposed 1.5 m. It also keeps the eye well clear of the
+        // walls' block-course ledges (at 1 m and 2 m), which would otherwise
+        // show as a bright line on the horizon whenever a hit shakes you.
         eye_height: 1.5 * crate::ruins::SCALE,
         torch: crate::lighting::TORCH_COLOR,
-        // A faint torch: a touch of warmth on the roofed corridor's floor
-        // ahead, never enough to make the wall at your shoulder the
-        // brightest thing in view (the near frame stays in shade).
+        // A dim torch: enough to lift the roofed corridor beside you, not
+        // to compete with the sun.
         hand_torch: HandTorch {
-            lumens: 1200.0,
+            lumens: 3000.0,
             range: 4.0,
             held_at: HELD_RIGHT,
             cone: None,
@@ -274,40 +261,63 @@ impl Look {
         sun_glow_exponent: 6.0,
         actor: ACTOR,
         frames_members: false,
-        // Its drawn stone and paving keep their joints a few cells off and
-        // at a slant, as the tombs' do.
-        mip_bias: RUINS_MIP_BIAS,
+        mip_bias: 0.0,
     };
 
-    /// The Mindglass Sanctum: violet dusk indoors. Its crystals give most
-    /// of the light; the haze deepens to violet-black, colours drain toward
-    /// amethyst, and the eye is at the kit's tall-profile height (its
-    /// doorways need 2.4 m; a dungeon's 2 m would not do).
-    pub const SANCTUM: Look = Look {
-        sky: Color::srgb(0.045, 0.03, 0.075),
-        fog: FogFalloff::ExponentialSquared { density: 0.085 },
+    /// The patchwork dreams: their rooms stand open to a sky (`dream_sky`)
+    /// whose pale horizon is their haze, so distance glows here: the far
+    /// end of a view is its brightest part.
+    /// The haze is clear for the first cells and thickens evenly after, in
+    /// steps, so a room's far wall keeps its stone and the rooms beyond
+    /// fall back into the glow; far colours drain toward amethyst but never
+    /// darken. What stands beside you is a darker frame, the light is laid
+    /// in steps, and the view reaches the sky's dome. The eye is at the
+    /// kit's tall-profile height (its doorways need 2.4 m; a dungeon's 2 m
+    /// would not do).
+    pub const DREAM: Look = Look {
+        // The first pool theme's sky's horizon (`SKIES` in
+        // make_patchwork.py); each room's own is blended in as you walk
+        // (`dreamscape::thresholds`).
+        sky: Color::srgb(0.80, 0.66, 0.84),
+        fog: FogFalloff::Linear {
+            start: 3.5,
+            end: 22.0,
+        },
         grade: DepthGradeUniform {
-            params: Vec4::new(3.0, 13.0, 0.5, 0.55),
-            tint: Vec4::new(0.95, 0.82, 1.18, 1.0),
+            params: Vec4::new(2.0, 10.0, 0.45, 1.0),
+            // What stands beside you keeps this much of its light, turned
+            // a little toward the room's shade, and comes into the light
+            // over the first two cells: dark near, pale far.
+            tint: Vec4::new(0.95, 0.82, 1.18, 0.5),
             dream: Vec4::ZERO,
             surface: SURFACE,
             shade: NO_TINT,
             key: NO_TINT,
             air: Vec4::ZERO,
-            light: Vec4::ZERO,
+            // The light laid in steps, three to a halving, dithered where
+            // two meet: the lamps' pools are rings, not blooms.
+            light: Vec4::new(3.0, 0.35, 0.35, 0.0),
             ink: Vec4::ZERO,
-            reach: Vec4::ZERO,
-            fill: Vec4::ZERO,
+            // The haze in steps (`dreamscape` turns Bevy's own off on the
+            // rooms' surfaces); slow waves of light roll over the floors,
+            // doubling their light at the crest.
+            reach: Vec4::new(0.4, 2.2, DREAM_HAZE_STEPS, 1.0),
+            // The open sky's light on the rooms: the walls' tops take the
+            // most, their feet the least (they stand 2.4 units high, to
+            // their coping).
+            fill: Vec4::new(0.0, DREAM_SKYLIGHT, 2.4, 0.0),
         },
-        ambient_color: Color::srgb(0.72, 0.62, 0.98),
-        ambient_brightness: 30.0,
-        view_distance: 18.0,
+        // The sky's light: its horizon's glow, dim.
+        ambient_color: Color::srgb(0.80, 0.66, 0.84),
+        ambient_brightness: 12.0,
+        view_distance: crate::dream_sky::RADIUS + 4.0,
         eye_height: 1.5 * crate::ruins::SCALE,
-        // The hand torch burns a little cooler and smaller here.
+        // The hand torch burns a little cooler and dimmer here: the rooms'
+        // own lamps and the sky's glow carry them.
         torch: Color::srgb(1.0, 0.86, 0.92),
         hand_torch: HandTorch {
-            lumens: 4500.0,
-            range: 3.2,
+            lumens: 2400.0,
+            range: 3.0,
             held_at: HELD_RIGHT,
             cone: None,
             spill: (0.0, 0.0),
@@ -319,12 +329,32 @@ impl Look {
         mip_bias: 0.0,
     };
 
-    /// The patchwork dreams start from the sanctum's look, a little less
-    /// dark; each room's own air is blended in as you walk
-    /// (`dreamscape::thresholds`).
-    pub const DREAM: Look = Look {
-        ambient_brightness: 35.0,
-        ..Look::SANCTUM
+    /// The Mindglass Sanctum, as the dreams are but at dusk: it stands
+    /// under a sky of its own (`dream_sky::SANCTUM_SKY`), deep violet
+    /// falling to a dim violet glow, so the long corridor you arrive in,
+    /// and the coffered hall it opens on, lead down in readable marble and
+    /// stepped light to the warm reliquary at the far end, which alone
+    /// stands open to the sky; the haze holds off until past it. The
+    /// marble keeps its light near you (the frame is barely darker), lit
+    /// by a violet fill and the hand torch.
+    pub const SANCTUM: Look = Look {
+        sky: Color::srgb(0.34, 0.26, 0.42),
+        fog: FogFalloff::Linear {
+            start: 10.0,
+            end: 34.0,
+        },
+        grade: DepthGradeUniform {
+            tint: Vec4::new(0.95, 0.82, 1.18, 0.95),
+            ..Look::DREAM.grade
+        },
+        ambient_color: Color::srgb(0.72, 0.62, 0.98),
+        ambient_brightness: 48.0,
+        hand_torch: HandTorch {
+            lumens: 4500.0,
+            range: 3.2,
+            ..Look::DREAM.hand_torch
+        },
+        ..Look::DREAM
     };
 
     /// How a floor looks: the ruins, the sanctum, a patchwork dream, or a
@@ -776,9 +806,10 @@ impl Look {
         untonemapped(self.sky)
     }
 
-    /// Set the colour distance drains toward.
-    pub fn set_tint(&mut self, tint: Vec3) {
-        self.grade.tint = tint.extend(1.0);
+    /// Set the tint far colours drain toward, keeping how much light the
+    /// frame nearest the eye keeps.
+    pub fn set_drain(&mut self, tint: Vec3) {
+        self.grade.tint = tint.extend(self.grade.tint.w);
     }
 
     /// Set how much of its painted colour a surface keeps before it is lit:
@@ -799,6 +830,12 @@ impl Look {
     pub fn shade_tint(&self) -> Color {
         let t = normalised(self.grade.shade);
         Color::linear_rgb(t.x, t.y, t.z)
+    }
+
+    /// Whether this place lays its haze in steps (`depth_grade.wgsl`): a
+    /// surface that takes them leaves Bevy's smooth haze off.
+    pub fn steps_haze(&self) -> bool {
+        self.grade.reach.z > 0.0
     }
 
     /// Wrap a standard material in this place's depth grading.
@@ -1114,17 +1151,14 @@ mod tests {
     }
 
     #[test]
-    fn only_the_tombs_and_the_ruins_draw_their_surfaces_from_a_finer_mip() {
-        // The tombs' and the ruins' hand-placed stone keeps its grain a few
-        // cells off (the ruins' sunlit paving, seen at a slant, would
-        // otherwise smear into streaks): their surfaces are drawn from half
-        // a mip finer than their distance asks, no more (a whole mip would
-        // shimmer as you walk). Every other look is drawn as its distance
-        // asks.
-        for bias in [Look::stage(Theme::Tombs).mip_bias, Look::RUINS.mip_bias] {
-            assert!((-0.8..=-0.3).contains(&bias), "{bias}");
-        }
-        let mut others = vec![Look::DUNGEON, Look::SANCTUM, Look::DREAM];
+    fn only_the_tombs_draw_their_surfaces_from_a_finer_mip() {
+        // The tombs' hand-placed stone keeps its grain a few cells off: its
+        // surfaces are drawn from half a mip finer than their distance asks,
+        // no more (a whole mip would shimmer as you walk). Every other look
+        // is drawn as its distance asks.
+        let tombs = Look::stage(Theme::Tombs).mip_bias;
+        assert!((-0.8..=-0.3).contains(&tombs), "{tombs}");
+        let mut others = vec![Look::DUNGEON, Look::RUINS, Look::SANCTUM, Look::DREAM];
         others.extend(
             Theme::ALL
                 .into_iter()
@@ -1138,7 +1172,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_crypt_the_haunted_halls_the_tombs_the_catacombs_and_the_ember_deep_step_their_light()
+    fn only_the_crypt_the_haunted_halls_the_tombs_the_catacombs_the_ember_deep_and_the_dreams_step_their_light()
      {
         // The light laid in steps and the dark frame nearest the eye are
         // the crypt's, the haunted halls', the tombs', the catacombs' and
@@ -1209,24 +1243,19 @@ mod tests {
             assert!(g.ink.x > 0.0 && g.ink.x < 0.02);
         }
         assert_eq!(crypt.ink, Vec4::ZERO);
-        // The ruins step their sunlight too (a shadow's edge in a few hard
-        // bands) and ink nothing: daylight fills them. They frame their
-        // view with the stone at your shoulders in shade, but only within
-        // the cell you stand in, so a wall you face a cell or more off
-        // keeps all its light, and with no limit on the light it shows:
-        // where the sun reaches it, it is lit.
-        let ruins = Look::RUINS.grade;
-        assert!((2.0..=4.0).contains(&ruins.light.x), "{}", ruins.light.x);
-        assert!(ruins.light.y > 0.0 && ruins.light.y < 1.0);
-        assert_eq!(ruins.light.w, 0.0);
-        assert_eq!(ruins.ink, Vec4::ZERO);
-        assert!((0.3..1.0).contains(&ruins.tint.w), "{}", ruins.tint.w);
-        assert!(
-            0.0 < ruins.reach.x && ruins.reach.x < ruins.reach.y && ruins.reach.y < 1.7,
-            "{:?}",
-            ruins.reach
-        );
-        let mut others = vec![Look::DUNGEON, Look::SANCTUM, Look::DREAM];
+        // The dream rooms step their light too, and frame their view a
+        // little, but never ink their darks: the pause between places.
+        let dreams = [Look::SANCTUM, Look::DREAM]
+            .into_iter()
+            .chain((0..crate::dream_pool::THEMES.len()).map(crate::dreamscape::theme_look));
+        for look in dreams {
+            let g = look.grade;
+            assert!(g.light.x >= 2.0 && g.light.y > 0.0, "{:?}", look.sky);
+            assert!(g.tint.w < 1.0 && g.tint.w >= 0.5, "{:?}", look.sky);
+            assert_eq!(g.ink, Vec4::ZERO, "{:?} inks its darks", look.sky);
+            assert!(!look.frames_members, "{:?} frames its members", look.sky);
+        }
+        let mut others = vec![Look::DUNGEON, Look::RUINS];
         others.extend(
             Theme::ALL
                 .into_iter()
@@ -1242,7 +1271,6 @@ mod tests {
                 })
                 .map(Look::stage),
         );
-        others.extend((0..crate::dream_pool::THEMES.len()).map(crate::dreamscape::theme_look));
         for look in others {
             let g = look.grade;
             assert_eq!(g.light, Vec4::ZERO, "{:?} steps its light", look.sky);
@@ -1359,19 +1387,43 @@ mod tests {
 
     #[test]
     fn only_a_prop_keeps_a_fill() {
-        // Walls, creatures and mist are lit as Bevy lights them; a prop's
-        // card is floored by the light on its own face, as asked.
+        // Walls, creatures and mist are lit as Bevy lights them (and, in
+        // the dreams, by their open sky); a prop's card is floored by the
+        // light on its own face, as asked.
         let base = StandardMaterial::default;
         for look in every_look() {
-            assert_eq!(look.grade.fill, Vec4::ZERO);
-            assert_eq!(look.graded(base()).extension.grade.fill, Vec4::ZERO);
-            assert_eq!(look.graded_actor(base()).extension.grade.fill, Vec4::ZERO);
+            let sky = Vec4::new(0.0, look.grade.fill.y, look.grade.fill.z, 0.0);
+            assert_eq!(look.grade.fill, sky);
+            assert_eq!(look.graded(base()).extension.grade.fill, sky);
+            assert_eq!(look.graded_actor(base()).extension.grade.fill, sky);
             let prop = look.graded_prop(base(), 0.7, 1.0, 0.6).extension.grade;
-            assert_eq!(prop.fill, Vec4::new(0.7, 0.0, 0.0, 0.0));
+            assert_eq!(prop.fill, sky + Vec4::new(0.7, 0.0, 0.0, 0.0));
             assert_eq!(
                 look.graded_prop(base(), 0.0, 1.0, 0.6).extension.grade.fill,
-                Vec4::ZERO
+                sky
             );
+        }
+    }
+
+    /// Only the dream rooms stand open to a sky: no other place lets one
+    /// light it, steps its haze, or rolls waves of light over its floors.
+    #[test]
+    fn only_the_dreams_are_open_to_a_sky() {
+        let dreams = [Look::SANCTUM, Look::DREAM]
+            .into_iter()
+            .chain((0..crate::dream_pool::THEMES.len()).map(crate::dreamscape::theme_look));
+        for look in dreams {
+            assert!(look.grade.fill.y > 0.0 && look.grade.fill.z > 0.0);
+            assert!(look.steps_haze());
+            assert!(look.grade.reach.w > 0.0);
+            assert!(matches!(look.fog, FogFalloff::Linear { .. }));
+        }
+        let mut others = vec![Look::DUNGEON, Look::RUINS];
+        others.extend(Theme::ALL.iter().map(|&t| Look::stage(t)));
+        for look in others {
+            assert_eq!(look.grade.fill.yzw(), Vec3::ZERO, "{:?}", look.sky);
+            assert!(!look.steps_haze(), "{:?}", look.sky);
+            assert_eq!(look.grade.reach.w, 0.0, "{:?}", look.sky);
         }
     }
 
