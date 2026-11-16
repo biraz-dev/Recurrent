@@ -128,7 +128,8 @@ pub(crate) fn shoot(
     mut writer: MessageWriter<GameEvent>,
     mut buf: Local<Vec<Event>>,
 ) {
-    if hold.holds_the_game() || !run.player.is_alive() {
+    // Nothing is loosed at an area not yet in view (`Game::still`).
+    if hold.holds_the_game() || !run.player.is_alive() || run.still {
         return;
     }
     if actions.just_pressed(Action::Shoot) || bot.presses(Action::Shoot) {

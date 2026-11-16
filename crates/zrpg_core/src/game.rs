@@ -507,6 +507,9 @@ pub struct Game {
     /// count). Not saved.
     pub still: bool,
     still_for: f32,
+    /// Struck at while `still` (an attack, a shot or a spell at the area
+    /// not yet in view): it settles with no grace. Not saved.
+    struck: bool,
     /// Seconds left in which nothing notices you: the grace after a new
     /// area has settled. A strike ends it. Not saved.
     pub unaware: f32,
@@ -539,6 +542,7 @@ impl Game {
             crossing: false,
             still: false,
             still_for: 0.0,
+            struck: false,
             unaware: 0.0,
             ahead: None,
         }
@@ -586,8 +590,23 @@ impl Game {
     pub fn settle(&mut self) {
         if self.still {
             self.still = false;
-            self.unaware = tuning::ARRIVAL_GRACE;
+            self.unaware = if self.struck {
+                0.0
+            } else {
+                tuning::ARRIVAL_GRACE
+            };
+            self.struck = false;
         }
+    }
+
+    /// The area about you is not in view yet (a resume, or come through
+    /// an arch): its residents hold still until the front end says it is
+    /// ([`Game::settle`]), as after a crossing.
+    pub fn hold_still(&mut self) {
+        self.still = true;
+        self.still_for = 0.0;
+        self.struck = false;
+        self.unaware = 0.0;
     }
 
     /// The new area is not in view yet: its residents keep holding still
@@ -596,10 +615,14 @@ impl Game {
         self.still_for = 0.0;
     }
 
-    /// A strike ends any calm: the grace, and the stillness.
+    /// A strike ends the grace; struck before the area is in view, the
+    /// residents still hold still until it is (nothing wakes unseen), but
+    /// get no grace after.
     fn break_the_calm(&mut self) {
-        self.still = false;
         self.unaware = 0.0;
+        if self.still {
+            self.struck = true;
+        }
     }
 
     /// Generate the next area (or take the one made ahead) and place the
@@ -613,9 +636,7 @@ impl Game {
             Some(a) if a.0 == self.depth => a.1,
             _ => Floor::for_depth(self.run_seed, self.depth, &self.params),
         };
-        self.still = true;
-        self.still_for = 0.0;
-        self.unaware = 0.0;
+        self.hold_still();
         self.enemies = spawn_enemies(&self.floor, self.run_seed, self.depth);
         // Gold left behind stays behind, as do arrows in the air.
         self.drops.clear();
@@ -815,7 +836,10 @@ impl Game {
             Command::Choose(n) => self.choose(n as usize, out),
             Command::UseItem(item) => self.use_item(item, out),
             Command::Cast(spell) => {
-                self.break_the_calm();
+                // A blade conjured into your own hand strikes no one.
+                if spell != Spell::PsionicBlade {
+                    self.break_the_calm();
+                }
                 self.cast(spell, out);
             }
             Command::Shoot => {
@@ -3013,10 +3037,38 @@ mod stairs_tests {
         assert_eq!(g.unaware, 0.0);
         let out = run(&mut g, 0.1);
         assert!(out.contains(&Event::EnemyNoticed { id: 7 }), "{out:?}");
-        // Struck before the area settled: no stillness either.
+        // Struck before the area is in view: they still hold still (nothing
+        // wakes unseen), but once it is, there is no grace.
         let mut g = arrived_beside_a_resident();
         g.apply(Command::Attack, &mut Vec::new());
-        assert!(!g.still && g.unaware == 0.0);
+        assert!(g.still && g.unaware == 0.0);
+        for _ in 0..120 {
+            g.keep_still();
+            assert!(!acted(&run(&mut g, DT)));
+        }
+        g.settle();
+        assert_eq!(g.unaware, 0.0);
+        let out = run(&mut g, 0.1);
+        assert!(out.contains(&Event::EnemyNoticed { id: 7 }), "{out:?}");
+        // A blade conjured into your own hand is no strike.
+        let mut g = arrived_beside_a_resident();
+        g.settle();
+        g.apply(Command::Cast(Spell::PsionicBlade), &mut Vec::new());
+        assert!(g.unaware > 0.0);
+    }
+
+    #[test]
+    fn a_resumed_game_can_hold_still_until_in_view() {
+        let mut g = arrived_beside_a_resident();
+        g.settle();
+        g.unaware = 0.0;
+        g.hold_still();
+        for _ in 0..120 {
+            g.keep_still();
+            assert!(!acted(&run(&mut g, DT)));
+        }
+        g.settle();
+        assert_eq!(g.unaware, tuning::ARRIVAL_GRACE);
     }
 
     #[test]

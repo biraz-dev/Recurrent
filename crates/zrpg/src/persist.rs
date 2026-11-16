@@ -85,7 +85,10 @@ pub fn resume() -> Option<Resumed> {
     if version != VERSION {
         return None;
     }
-    let game = Game::load(game)?;
+    let mut game = Game::load(game)?;
+    // Its residents hold still until the area is in view, as after a
+    // crossing (a run is most often saved as it arrives somewhere).
+    game.hold_still();
     game.player.is_alive().then_some(Resumed {
         game,
         auto: auto != 0,

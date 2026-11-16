@@ -389,10 +389,10 @@ impl Animator {
     }
 
     /// Whether the area is wholly in view: no crossing under way, and its
-    /// coming into view through an arch done (a start's dither does not
-    /// count: there the residents never held still).
+    /// coming into view done (through an arch, or a resume's dither in; a
+    /// new run's residents never hold still, so its start does not wait).
     fn in_view(&self) -> bool {
-        self.crossing.is_none() && (!self.arrival.through || self.arriving_left() <= 0.0)
+        self.crossing.is_none() && self.arriving_left() <= 0.0
     }
 
     /// Seconds since the field began to clear on an area come into through
@@ -662,10 +662,15 @@ pub(crate) fn drive_player(
         let swaps = anim.swaps;
         *anim = Animator::arriving(&run, arrival);
         anim.swaps = swaps;
-        hold_residents(&anim, &mut run);
+        if run.still {
+            hold_residents(&anim, &mut run);
+        }
         return;
     }
-    hold_residents(&anim, &mut run);
+    // (Read first: `Run` is touched only while its residents hold still.)
+    if run.still {
+        hold_residents(&anim, &mut run);
+    }
     if !run.player.is_alive() {
         anim.crossing = None;
         return;
@@ -723,8 +728,10 @@ pub(crate) fn drive_player(
     // nothing there (a kill, a creature shoved a cell back) it waits for
     // the next to come in front rather than spend Chi on the air. A fresh
     // press still swings at nothing.
+    // While the area is not yet in view (its residents holding still) a
+    // press swings at nothing: no blow wakes what you cannot see.
     let p = &run.player;
-    let pressed = actions.just_pressed(Action::Attack);
+    let pressed = actions.just_pressed(Action::Attack) && !run.still;
     if pressed {
         anim.attack_buffer = ATTACK_BUFFER_SECS.max(p.attack_cooldown + ATTACK_GRACE_SECS);
     }
@@ -732,6 +739,7 @@ pub(crate) fn drive_player(
     anim.attack_buffer = (anim.attack_buffer - dt).max(0.0);
     let held = actions.pressed(Action::Attack) && run.foe_in_reach().is_some();
     if p.attack_cooldown <= 0.0
+        && !run.still
         && (attack_now(pending, pressed, anim.attack_buffer <= 0.0, p.can_attack())
             || (held && p.can_attack())
             || bot.presses(Action::Attack))
@@ -825,7 +833,8 @@ fn hold_residents(anim: &Animator, run: &mut Game) {
     }
 }
 
-/// In the way-on cell, or a step from it: the next area should be ready.
+/// In the way-on cell or a cell beside it (beside on the grid: a cell
+/// through a wall counts too): the next area should be ready.
 fn near_the_way_on(game: &Game) -> bool {
     let (at, way) = (game.player.pos, game.floor.stairs);
     (at.x - way.x).abs() + (at.y - way.y).abs() <= 1
@@ -1724,6 +1733,90 @@ mod tests {
                 "between {between}: dissolved at once"
             );
         }
+    }
+
+    #[test]
+    fn a_resumed_area_holds_still_until_it_has_dithered_in() {
+        // As `persist::resume` leaves it: holding still. A creature beside
+        // you stirs only once the start's dither is done, and a grace on.
+        use zrpg_core::Enemy;
+        let mut g = testing::corridor(6);
+        let ahead = g.player.pos + g.player.facing;
+        g.enemies = vec![Enemy::new(9, ahead)];
+        g.hold_still();
+        let mut app = testing::app(g);
+        let mut frames = 0;
+        while fade_now(app.world_mut()).0 > 0.0 {
+            testing::frame(&mut app, &[Action::Attack]);
+            frames += 1;
+            assert!(frames < 300, "never cleared");
+        }
+        let seen = &app.world().resource::<Seen>().0;
+        assert!(
+            !seen.iter().any(|e| matches!(
+                e,
+                Event::Swung { .. } | Event::EnemyNoticed { .. } | Event::EnemyWindUp { .. }
+            )),
+            "{seen:?}"
+        );
+        testing::frame(&mut app, &[]);
+        let run = app.world().resource::<Run>();
+        assert!(!run.still && run.unaware > 0.0);
+    }
+
+    #[test]
+    fn a_swing_while_the_next_area_comes_into_view_wakes_nothing() {
+        // Pressing attack (and casting, and shooting) on every frame from the
+        // swap until the area is clear: nothing is struck at and nothing
+        // in it stirs before it is in view.
+        use zrpg_core::Enemy;
+        let mut app = testing::app(testing::corridor(6));
+        let mut frames = 0;
+        while depth(&app) == 1 {
+            testing::frame(&mut app, &[Action::Forward]);
+            frames += 1;
+            assert!(frames < 300, "never went through");
+        }
+        let mut run = app.world_mut().resource_mut::<Run>();
+        let ahead = run.player.pos + run.player.facing;
+        run.enemies = vec![Enemy::new(9, ahead)];
+        let seen = app.world().resource::<Seen>().0.len();
+        let mut clear = false;
+        for _ in 0..600 {
+            let (field, _) = fade_now(app.world_mut());
+            let (dissolve, _) = dissolve_now(app.world_mut());
+            if field == 0.0 && dissolve == 0.0 {
+                clear = true;
+                break;
+            }
+            let press = if frames % 2 == 0 {
+                [Action::Attack, Action::Shoot]
+            } else {
+                [Action::Attack, Action::SPELLS[0]]
+            };
+            testing::frame(&mut app, &press);
+            frames += 1;
+        }
+        assert!(clear, "never cleared");
+        let after = &app.world().resource::<Seen>().0[seen..];
+        assert!(
+            !after.iter().any(|e| matches!(
+                e,
+                Event::Swung { .. }
+                    | Event::SpellCast { .. }
+                    | Event::Launched { .. }
+                    | Event::OutOfArrows
+                    | Event::EnemyNoticed { .. }
+                    | Event::EnemyMoved { .. }
+                    | Event::EnemyWindUp { .. }
+                    | Event::EnemyStruck { .. }
+            )),
+            "struck or stirred before the area was in view: {after:?}"
+        );
+        // Then it settles, with its grace (no blow was struck).
+        testing::frame(&mut app, &[]);
+        let run = app.world().resource::<Run>();
+        assert!(!run.still && run.unaware > 0.0, "grace kept");
     }
 
     #[test]
