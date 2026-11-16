@@ -428,7 +428,7 @@ const STYLES: [SkinStyle; 6] = [
             structure: 1.5,
             detail: 1.7,
             inset: 1.45,
-            trim: 1.5,
+            trim: 1.35,
             // The rock overhead is drawn a little darker than the walls
             // (soot and its own shade), and shows slab by slab over the
             // view: a built ceiling, never a black band.
