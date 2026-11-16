@@ -1238,7 +1238,7 @@ fn kit_skin(
     // drawn on them) is lifted so its top bed meets the cornice's soffit
     // (`depth::coursing`); only in the material, so every vertex still maps
     // its height straight to its picture.
-    let lift = Affine2::from_translation(Vec2::new(0.0, depth::coursing(Some(theme)).v_lift()));
+    let lift = depth::coursing(Some(theme)).lift_uv();
     let coursed = |slot: usize| lift * per_cell(slot);
     // The haunted halls' own pictures besides their kit's four.
     let haunted = theme == Theme::Haunted;

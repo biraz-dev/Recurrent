@@ -69,6 +69,7 @@
 //! something to stand in). For a contact shadow under a prop, see
 //! `contact.rs`.
 
+use bevy::math::Affine2;
 use bevy::prelude::*;
 use zrpg_core::{Facing, Floor, GridPos, Map, Theme};
 
@@ -643,16 +644,28 @@ impl Coursing {
             Coursing::Courses { lift, .. } => f32::from(lift) / COURSE_ROWS,
         }
     }
+
+    /// The lift as the materials of what is laid on the courses apply it,
+    /// after their own scale: only there, so every vertex keeps V = 1 - y.
+    pub(crate) fn lift_uv(self) -> Affine2 {
+        Affine2::from_translation(Vec2::new(0.0, self.v_lift()))
+    }
 }
 
 /// How a stage's wall is laid ([`Coursing`]); the original dungeon's walls
 /// (no stage) are not coursed to the datums.
 pub(crate) fn coursing(theme: Option<Theme>) -> Coursing {
     match theme {
-        // tools/make_crypt_stage.py's `COURSES` (26, 25, 26, 25, 26).
+        // tools/make_crypt_stage.py's `COURSES` (26, 25, 26, 25, 26),
+        // lifted eight rows: its top bed is the cornice's soffit (where a
+        // sliver of a course showed under it), and the skirting stands on
+        // most of its lowest course. The rows lifted past the top of the
+        // wall wrap round behind the skirting. Its courses show at 0.266,
+        // 0.461, 0.664 and 0.859; the ledger fills the three under the
+        // cornice.
         Some(Theme::Crypt) => Coursing::Courses {
             rows: &[25, 50, 76, 101, 127],
-            lift: 0,
+            lift: 8,
         },
         // tools/make_haunted_stage.py's `COURSES`: painted to the datums.
         Some(Theme::Haunted) => Coursing::Courses {
@@ -6231,13 +6244,10 @@ mod tests {
     /// The places whose courses do not yet meet the datums, and why: a
     /// ratchet (the test fails if one of these comes right, so it leaves
     /// the list, or if another place goes wrong).
-    const OFF_THE_DATUMS: &[(Theme, &str)] = &[
-        (Theme::Crypt, "its painting is not lifted yet"),
-        (
-            Theme::FallenKeep,
-            "the bar: its slate stays as the owner's favourite frame has it",
-        ),
-    ];
+    const OFF_THE_DATUMS: &[(Theme, &str)] = &[(
+        Theme::FallenKeep,
+        "the bar: its slate stays as the owner's favourite frame has it",
+    )];
 
     #[test]
     fn the_cornice_and_skirting_sit_on_beds() {
@@ -6283,6 +6293,34 @@ mod tests {
         assert_eq!(coursing(Some(Theme::Catacombs)).snap(0.4321), 0.4321);
         assert_eq!(coursing(None), Coursing::Rubble);
         assert_eq!(coursing(Some(Theme::EmberDeep)).v_lift(), 0.0);
+    }
+
+    #[test]
+    fn the_crypts_courses_meet_its_cornice_and_skirting() {
+        // Through its materials' lift, the crypt's top bed joint (row 25)
+        // lies just behind the cornice, its foot on the soffit, so the stone
+        // under the soffit is the top course's own (row 26 on) and no sliver
+        // of another course shows; the texel just over the skirting's top is
+        // stone of its lowest course, and the beds show at 0.266, 0.461,
+        // 0.664 and 0.859.
+        let c = coursing(Some(Theme::Crypt));
+        let row = |y: f32| {
+            let v = c.lift_uv().transform_point2(Vec2::new(0.0, 1.0 - y)).y;
+            (v.rem_euclid(1.0) * COURSE_ROWS).floor() as u32
+        };
+        assert_eq!(row(level::CORNICE_SOFFIT + 0.4 / COURSE_ROWS), 25);
+        assert_eq!(row(level::CORNICE_SOFFIT - 0.4 / COURSE_ROWS), 26);
+        let skirting = row(level::SKIRTING_TOP + 0.5 / COURSE_ROWS);
+        assert!((102..126).contains(&skirting), "{skirting}");
+        let beds = c.beds();
+        for (bed, want) in beds.iter().zip([0.266, 0.461, 0.664, 0.859]) {
+            assert!((bed - want).abs() < 0.002, "{beds:?}");
+        }
+        assert_eq!(beds.len(), 4);
+        // Rubble and the places painted to the datums are not lifted.
+        for theme in [Theme::Catacombs, Theme::Haunted, Theme::Tombs] {
+            assert_eq!(coursing(Some(theme)).lift_uv(), Affine2::IDENTITY);
+        }
     }
 
     #[test]
