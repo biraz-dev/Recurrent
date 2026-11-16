@@ -85,13 +85,14 @@ pub(crate) const MARK_RADIUS: f32 = 3.0;
 pub(crate) const MARK_GAP: f32 = 0.36;
 /// The place's light falls in steps, three to a halving: a step.
 pub(crate) const LIGHT_STEP: f32 = 0.7937;
-/// The groove is a shallow cut: within a step of the stone round it, so
-/// from any distance it is only wear. Where the arch's own light, from
-/// beyond and below, rakes it, the lip over each cut catches that light
-/// (the down-turned wall of the groove, which faces it).
-pub(crate) const MARK_GROOVE: f32 = 0.8;
-pub(crate) const MARK_RAKE: f32 = 1.5;
-const _: () = assert!(MARK_GROOVE >= LIGHT_STEP && MARK_GROOVE < 1.0);
+/// The groove is cut two steps into the stone round it: from across a
+/// room only wear, but plain to whoever stands at the arch (within a step
+/// it was cut so shallow no one saw it at all). Where the arch's own light,
+/// from beyond and below, rakes it, the lip over each cut catches that
+/// light (the down-turned wall of the groove, which faces it).
+pub(crate) const MARK_GROOVE: f32 = 0.64;
+pub(crate) const MARK_RAKE: f32 = 1.9;
+const _: () = assert!(MARK_GROOVE >= LIGHT_STEP * LIGHT_STEP && MARK_GROOVE < 1.0);
 /// The cut lies this hair before its member's face (where its texels are
 /// the face's own), so it never flickers against it.
 const MARK_LIFT: f32 = 0.0015;
@@ -2779,8 +2780,8 @@ mod tests {
         }
         // A shallow cut: within a step of the stone; only the raked lip
         // stands out of it.
-        assert!((LIGHT_STEP..1.0).contains(&MARK_GROOVE));
-        const { assert!(MARK_RAKE > 1.0 && MARK_RAKE <= 1.0 / (LIGHT_STEP * LIGHT_STEP)) };
+        assert!((LIGHT_STEP * LIGHT_STEP..1.0).contains(&MARK_GROOVE));
+        const { assert!(MARK_RAKE > 1.0 && MARK_RAKE <= 1.0 / (LIGHT_STEP * LIGHT_STEP * LIGHT_STEP)) };
     }
 
     /// Every arch's members carry the mark on their key member, in the
