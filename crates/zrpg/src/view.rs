@@ -384,7 +384,14 @@ impl Animator {
             _ if self.arrival.through => (self.arriving_left(), self.arrival.field),
             _ => return (0.0, Color::NONE),
         };
-        let lean = TINT_MOST * 4.0 * left * (1.0 - left);
+        // Eased at both ends: the first and the last steps of the dither
+        // are small, so it neither jumps off the held picture nor snaps to
+        // clear.
+        let left = 1.0 - smoothstep(1.0 - left);
+        // The lean steps with the dither (a change of the layer's look at
+        // most once a step).
+        let k = crate::screen::dissolve_level(left) as f32 / 16.0;
+        let lean = TINT_MOST * 4.0 * k * (1.0 - k);
         (left, toward.with_alpha(lean))
     }
 
@@ -487,6 +494,12 @@ impl Animator {
 
 fn ease(t: f32) -> f32 {
     glide(t, 0.0, 0.0)
+}
+
+/// 0 to 1, easing in and out (the dissolve's pace).
+fn smoothstep(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// How long a glide takes to stop from `u0` (cells per second) in `d`
