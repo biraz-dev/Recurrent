@@ -165,10 +165,14 @@ struct Vignette;
 
 /// With `ZRPG_HUD=0`, hide every interface layer and the weapon in hand,
 /// each frame, so a capture shows the place alone. The vignette stays: it
-/// is part of the picture. (The floor fade goes too, so a capture taken as
-/// a floor arrives is not black.)
+/// is part of the picture, and so is a crossing's dissolve. (The floor fade
+/// goes, so a capture taken as a floor arrives is not black.)
+#[allow(clippy::type_complexity)]
 fn clear_the_picture(
-    roots: Query<(Entity, Option<&Children>), With<UiTargetCamera>>,
+    roots: Query<
+        (Entity, Option<&Children>),
+        (With<UiTargetCamera>, Without<crate::screen::DissolveLayer>),
+    >,
     vignettes: Query<(), With<Vignette>>,
     mut shown: Query<&mut Visibility>,
 ) {
@@ -718,12 +722,13 @@ fn dream_name(theme: usize) -> &'static str {
     }
 }
 
-/// How visible the place's name is, `t` seconds after the field began to
-/// clear: rising as it clears, held, then fading.
+/// How visible the place's name is, `t` seconds after the picture began to
+/// clear: nothing until it is half clear (never a label on what is left
+/// behind), rising as the rest clears, held, then fading.
 fn banner_alpha(t: f32) -> f32 {
     let out = crate::arch::BETWEEN.out;
     if t < out {
-        t / out
+        ((t - 0.5 * out) / (0.5 * out)).max(0.0)
     } else {
         (1.0 - (t - out - BANNER_HOLD) / BANNER_FADE).clamp(0.0, 1.0)
     }

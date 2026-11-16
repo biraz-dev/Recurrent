@@ -4,6 +4,7 @@
 //! [`Game::tick`] once per frame. Both resolve instantly and append
 //! [`Event`]s, which the front-end animates at whatever pace it likes.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::archery::{Flight, Missile, tuning as arrow_tuning};
@@ -42,6 +43,12 @@ pub mod tuning {
     pub const SWAP_SECS: f32 = 0.25;
     /// Health restored on reaching a new floor: a small reward for pressing on.
     pub const DESCEND_HEAL: i32 = 5;
+    /// Seconds after a new area has come into view (`Game::settle`) in
+    /// which its residents do not notice you, unless you strike.
+    pub const ARRIVAL_GRACE: f32 = 1.0;
+    /// The longest a new area's residents hold still waiting to be told it
+    /// is in view (a game played without a front end settles by itself).
+    pub const STILL_MOST: f32 = 4.0;
 }
 
 /// What each ability adds per time it is taken (see `progression.rs`).
@@ -493,6 +500,22 @@ pub struct Game {
     /// a blow wound up beside you misses. Not saved: a run resumed
     /// mid-crossing goes through at the next press on.
     pub crossing: bool,
+    /// A new area is coming into view: its residents hold still (no clock
+    /// of theirs runs; nothing notices, winds up, strikes or moves) until
+    /// the front end says it is in view ([`Game::settle`]), or for
+    /// `STILL_MOST` seconds at most ([`Game::keep_still`] restarts that
+    /// count). Not saved.
+    pub still: bool,
+    still_for: f32,
+    /// Struck at while `still` (an attack, a shot or a spell at the area
+    /// not yet in view): it settles with no grace. Not saved.
+    struck: bool,
+    /// Seconds left in which nothing notices you: the grace after a new
+    /// area has settled. A strike ends it. Not saved.
+    pub unaware: f32,
+    /// The next area, made ahead ([`Game::prepare_next`]): the very floor
+    /// `Descend` would make, kept for it so the step through is quick.
+    ahead: Option<Box<(u32, Floor)>>,
 }
 
 impl Game {
@@ -517,6 +540,11 @@ impl Game {
             next_flight: 0,
             rng: Rng::new(mix64(run_seed ^ 0xC0FF_EE00)),
             crossing: false,
+            still: false,
+            still_for: 0.0,
+            struck: false,
+            unaware: 0.0,
+            ahead: None,
         }
     }
 
@@ -539,13 +567,76 @@ impl Game {
         self.crossing
     }
 
-    /// Generate the next area and place the player at its start, the
-    /// sealed arch at their back. Health, Energy and the run's RNG carry
-    /// over.
+    /// The area the way on leads to, as `Descend` makes it.
+    pub fn next_floor(&self) -> Floor {
+        Floor::for_depth(self.run_seed, self.depth + 1, &self.params)
+    }
+
+    /// Make the next area now, ahead of the step through (as you near the
+    /// way on), so `Descend` need not; once per floor.
+    pub fn prepare_next(&mut self) {
+        if self.ahead.as_ref().is_none_or(|a| a.0 != self.depth + 1) {
+            self.ahead = Some(Box::new((self.depth + 1, self.next_floor())));
+        }
+    }
+
+    /// Whether the next area has been made ahead.
+    pub fn next_is_prepared(&self) -> bool {
+        self.ahead.as_ref().is_some_and(|a| a.0 == self.depth + 1)
+    }
+
+    /// The new area is in view: its residents may move again, but notice
+    /// you only after `ARRIVAL_GRACE` (unless you strike first).
+    pub fn settle(&mut self) {
+        if self.still {
+            self.still = false;
+            self.unaware = if self.struck {
+                0.0
+            } else {
+                tuning::ARRIVAL_GRACE
+            };
+            self.struck = false;
+        }
+    }
+
+    /// The area about you is not in view yet (a resume, or come through
+    /// an arch): its residents hold still until the front end says it is
+    /// ([`Game::settle`]), as after a crossing.
+    pub fn hold_still(&mut self) {
+        self.still = true;
+        self.still_for = 0.0;
+        self.struck = false;
+        self.unaware = 0.0;
+    }
+
+    /// The new area is not in view yet: its residents keep holding still
+    /// (each call restarts the `STILL_MOST` count).
+    pub fn keep_still(&mut self) {
+        self.still_for = 0.0;
+    }
+
+    /// A strike ends the grace; struck before the area is in view, the
+    /// residents still hold still until it is (nothing wakes unseen), but
+    /// get no grace after.
+    fn break_the_calm(&mut self) {
+        self.unaware = 0.0;
+        if self.still {
+            self.struck = true;
+        }
+    }
+
+    /// Generate the next area (or take the one made ahead) and place the
+    /// player at its start, the sealed arch at their back. Its residents
+    /// hold still until it is in view (`still`). Health, Energy and the
+    /// run's RNG carry over.
     fn descend(&mut self) {
         self.crossing = false;
         self.depth += 1;
-        self.floor = Floor::for_depth(self.run_seed, self.depth, &self.params);
+        self.floor = match self.ahead.take() {
+            Some(a) if a.0 == self.depth => a.1,
+            _ => Floor::for_depth(self.run_seed, self.depth, &self.params),
+        };
+        self.hold_still();
         self.enemies = spawn_enemies(&self.floor, self.run_seed, self.depth);
         // Gold left behind stays behind, as do arrows in the air.
         self.drops.clear();
@@ -732,7 +823,10 @@ impl Game {
                     turn,
                 });
             }
-            Command::Attack => self.attack(out),
+            Command::Attack => {
+                self.break_the_calm();
+                self.attack(out);
+            }
             Command::Descend => {
                 if self.on_stairs() {
                     self.descend();
@@ -741,8 +835,17 @@ impl Game {
             }
             Command::Choose(n) => self.choose(n as usize, out),
             Command::UseItem(item) => self.use_item(item, out),
-            Command::Cast(spell) => self.cast(spell, out),
-            Command::Shoot => self.shoot(out),
+            Command::Cast(spell) => {
+                // A blade conjured into your own hand strikes no one.
+                if spell != Spell::PsionicBlade {
+                    self.break_the_calm();
+                }
+                self.cast(spell, out);
+            }
+            Command::Shoot => {
+                self.break_the_calm();
+                self.shoot(out);
+            }
             Command::Swap => self.swap(out),
         }
     }
@@ -1303,6 +1406,16 @@ impl Game {
             return;
         }
 
+        // A new area's residents hold still until it is in view; then
+        // nothing notices you for a moment.
+        if self.still {
+            self.still_for += dt;
+            if self.still_for < tuning::STILL_MOST {
+                return;
+            }
+            self.settle();
+        }
+        self.unaware = (self.unaware - dt).max(0.0);
         if self.enemies.is_empty() {
             return;
         }
@@ -1327,7 +1440,7 @@ impl Game {
 
         match self.enemies[i].state {
             EnemyState::Dormant => {
-                if walk_dist.is_some_and(|d| d <= stats.notice_range) {
+                if self.unaware <= 0.0 && walk_dist.is_some_and(|d| d <= stats.notice_range) {
                     self.enemies[i].state = EnemyState::Chasing;
                     out.push(Event::EnemyNoticed { id });
                 }
@@ -2749,6 +2862,17 @@ mod tests {
 #[cfg(test)]
 mod stairs_tests {
     use super::*;
+    use crate::map::Map;
+
+    const DT: f32 = 1.0 / 60.0;
+
+    fn run(g: &mut Game, seconds: f32) -> Vec<Event> {
+        let mut out = Vec::new();
+        for _ in 0..(seconds / DT).round() as usize {
+            g.tick(DT, &mut out);
+        }
+        out
+    }
 
     /// Walk the shortest path to the stairs, one step at a time.
     fn walk_to_stairs(g: &mut Game) {
@@ -2813,6 +2937,176 @@ mod stairs_tests {
         walk_to_stairs(&mut g);
         g.apply(Command::Descend, &mut Vec::new());
         assert_eq!(g.player.hp, 3 + tuning::DESCEND_HEAL);
+    }
+
+    #[test]
+    fn the_floor_made_ahead_is_the_one_descend_makes() {
+        for seed in [0u64, 5, 11, 77, 1234] {
+            let mut ahead = Game::new(seed);
+            let mut plain = Game::new(seed);
+            for _ in 0..14 {
+                ahead.prepare_next();
+                assert!(ahead.next_is_prepared());
+                assert_eq!(
+                    ahead.next_floor(),
+                    Floor::for_depth(seed, ahead.depth + 1, &ahead.params)
+                );
+                for g in [&mut ahead, &mut plain] {
+                    walk_to_stairs(g);
+                    g.apply(Command::Descend, &mut Vec::new());
+                }
+                assert_eq!(ahead.depth, plain.depth);
+                assert_eq!(
+                    ahead.floor, plain.floor,
+                    "seed {seed} floor {}",
+                    plain.depth
+                );
+                assert_eq!(ahead.enemies.len(), plain.enemies.len());
+                for (a, b) in ahead.enemies.iter().zip(&plain.enemies) {
+                    assert_eq!((a.pos, a.kind), (b.pos, b.kind));
+                }
+                assert!(!ahead.next_is_prepared(), "made for the floor before");
+            }
+        }
+    }
+
+    /// A game come through an arch, one of its residents awake-able and a
+    /// cell off, nothing between.
+    fn arrived_beside_a_resident() -> Game {
+        let mut g = Game::new(3);
+        walk_to_stairs(&mut g);
+        g.apply(Command::Descend, &mut Vec::new());
+        assert!(g.still);
+        let mut map = Map::filled(12, 3, Tile::Wall);
+        for x in 1..11 {
+            map.set(GridPos::new(x, 1), Tile::Floor);
+        }
+        g.floor.map = map;
+        g.player.pos = GridPos::new(1, 1);
+        g.player.facing = Facing::East;
+        g.enemies = alloc::vec![Enemy::new(7, GridPos::new(3, 1))];
+        g
+    }
+
+    fn acted(out: &[Event]) -> bool {
+        out.iter().any(|e| {
+            matches!(
+                e,
+                Event::EnemyNoticed { .. }
+                    | Event::EnemyMoved { .. }
+                    | Event::EnemyWindUp { .. }
+                    | Event::EnemyStruck { .. }
+            )
+        })
+    }
+
+    #[test]
+    fn a_new_areas_residents_hold_still_until_it_is_in_view_and_a_grace_after() {
+        let mut g = arrived_beside_a_resident();
+        // However long it takes to come into view, told so each frame.
+        for _ in 0..600 {
+            g.keep_still();
+            let out = run(&mut g, DT);
+            assert!(!acted(&out), "acted before the area was in view: {out:?}");
+        }
+        assert!(g.still);
+        // In view: still nothing for the grace...
+        g.settle();
+        assert!(!g.still);
+        let out = run(&mut g, tuning::ARRIVAL_GRACE - 0.05);
+        assert!(!acted(&out), "noticed in the grace: {out:?}");
+        // ...then they notice, close in and strike, as anywhere.
+        let out = run(&mut g, 0.1);
+        assert!(out.contains(&Event::EnemyNoticed { id: 7 }));
+        // Even a creature that was mid-blow holds it while still.
+        let mut g = arrived_beside_a_resident();
+        g.enemies[0].pos = GridPos::new(2, 1);
+        g.enemies[0].state = EnemyState::WindUp { left: 0.01 };
+        g.keep_still();
+        let hp = g.player.hp;
+        let out = run(&mut g, 2.0);
+        assert!(!acted(&out) && g.player.hp == hp, "{out:?}");
+        assert_eq!(g.enemies[0].state, EnemyState::WindUp { left: 0.01 });
+    }
+
+    #[test]
+    fn a_strike_ends_the_grace() {
+        let mut g = arrived_beside_a_resident();
+        g.settle();
+        g.apply(Command::Attack, &mut Vec::new());
+        assert_eq!(g.unaware, 0.0);
+        let out = run(&mut g, 0.1);
+        assert!(out.contains(&Event::EnemyNoticed { id: 7 }), "{out:?}");
+        // Struck before the area is in view: they still hold still (nothing
+        // wakes unseen), but once it is, there is no grace.
+        let mut g = arrived_beside_a_resident();
+        g.apply(Command::Attack, &mut Vec::new());
+        assert!(g.still && g.unaware == 0.0);
+        for _ in 0..120 {
+            g.keep_still();
+            assert!(!acted(&run(&mut g, DT)));
+        }
+        g.settle();
+        assert_eq!(g.unaware, 0.0);
+        let out = run(&mut g, 0.1);
+        assert!(out.contains(&Event::EnemyNoticed { id: 7 }), "{out:?}");
+        // A blade conjured into your own hand is no strike.
+        let mut g = arrived_beside_a_resident();
+        g.settle();
+        g.apply(Command::Cast(Spell::PsionicBlade), &mut Vec::new());
+        assert!(g.unaware > 0.0);
+    }
+
+    #[test]
+    fn a_resumed_game_can_hold_still_until_in_view() {
+        let mut g = arrived_beside_a_resident();
+        g.settle();
+        g.unaware = 0.0;
+        g.hold_still();
+        for _ in 0..120 {
+            g.keep_still();
+            assert!(!acted(&run(&mut g, DT)));
+        }
+        g.settle();
+        assert_eq!(g.unaware, tuning::ARRIVAL_GRACE);
+    }
+
+    #[test]
+    fn played_without_a_front_end_a_new_area_settles_by_itself() {
+        let mut g = arrived_beside_a_resident();
+        let out = run(&mut g, tuning::STILL_MOST - 0.1);
+        assert!(!acted(&out) && g.still);
+        let out = run(&mut g, 0.2 + tuning::ARRIVAL_GRACE);
+        assert!(!g.still);
+        assert!(acted(&out), "never woke");
+    }
+
+    #[test]
+    fn residents_start_clear_of_the_arrival() {
+        // Walk cells from where you arrive to the nearest resident: a few,
+        // on every kind of floor (the generated floors of many runs, the
+        // ruins and every dream).
+        const CLEAR: u32 = 4;
+        let check = |f: &Floor, what: &str| {
+            let dist = f.map.distances(f.start);
+            for &s in &f.enemy_spawns {
+                let d = dist[f.map.index(s)];
+                assert!(
+                    d.is_none_or(|d| d >= CLEAR),
+                    "{what}: {s:?} {d:?} from the start"
+                );
+            }
+        };
+        check(&crate::ruins::floor(), "the ruins");
+        for id in 0..crate::dream::count() as crate::dream::DreamId {
+            check(&crate::dream::floor(id), &alloc::format!("dream {id}"));
+        }
+        for seed in 0..60u64 {
+            for depth in 1..16 {
+                let f = Floor::for_depth(seed, depth, &GenParams::default());
+                check(&f, &alloc::format!("seed {seed} floor {depth}"));
+            }
+        }
     }
 
     #[test]

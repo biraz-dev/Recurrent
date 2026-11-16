@@ -938,6 +938,17 @@ fn cut_material(sheet: Handle<Image>, gain: f32) -> StandardMaterial {
     }
 }
 
+/// One of each kind of material a stage's props are drawn in (pictureless):
+/// `prewarm.rs` warms their drawing before a stage is first come into.
+pub(crate) fn kinds() -> [StandardMaterial; 4] {
+    [
+        cut_material(Handle::default(), 1.0),
+        soft_material(Handle::default(), 1.0),
+        silhouette_material(Handle::default()),
+        shadow_material(Handle::default()),
+    ]
+}
+
 /// A floor decal's material: its sheet blended over the floor, lit as the
 /// floor is, and drawn before every other blended thing.
 fn soft_material(sheet: Handle<Image>, gain: f32) -> StandardMaterial {

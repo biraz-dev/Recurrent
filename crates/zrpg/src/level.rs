@@ -745,7 +745,7 @@ struct Skin {
 }
 
 #[derive(Resource)]
-struct LevelMaterials {
+pub(crate) struct LevelMaterials {
     /// The original dungeon's set...
     classic: Skin,
     /// ...and the same surfaces in the ruins' and the dreams' grades, for
@@ -767,7 +767,43 @@ struct LevelMaterials {
     rug_shade: Handle<StandardMaterial>,
 }
 
+impl Skin {
+    fn all(&self) -> Vec<Handle<GradedMaterial>> {
+        let mut all: Vec<_> = self.walls.iter().chain(&self.floors).cloned().collect();
+        all.extend(
+            [
+                &self.inset,
+                &self.ceiling,
+                &self.stairs,
+                &self.trim,
+                &self.vines,
+                &self.fern,
+                &self.sconce,
+                &self.candelabrum,
+                &self.vent,
+                &self.grate,
+                &self.wax,
+                &self.candlelit,
+            ]
+            .map(Clone::clone),
+        );
+        all.extend(self.glow.iter().chain(&self.window).cloned());
+        all.dedup();
+        all
+    }
+}
+
 impl LevelMaterials {
+    /// Every material `floor`'s level may be built in: its skin's, and the
+    /// plain ones every level shares (for `prewarm.rs`).
+    pub(crate) fn drawn_in(
+        &self,
+        floor: &Floor,
+    ) -> (Vec<Handle<GradedMaterial>>, Vec<Handle<StandardMaterial>>) {
+        let plain = [&self.window, &self.lancet, &self.glow, &self.rug_shade];
+        (self.skin(floor).all(), plain.map(Clone::clone).to_vec())
+    }
+
     fn skin(&self, floor: &Floor) -> &Skin {
         match (floor.place, floor.stage) {
             (Place::Dungeon, Some(stage)) => &self.stages[stage.theme as usize],

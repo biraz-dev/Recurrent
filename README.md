@@ -323,14 +323,24 @@ place's stone and its light.
 Walk into the arch to go through: a step into its cell toward it carries
 you on in, as does pressing forward while standing in it facing it; backing,
 strafing or turning in never does, and once you have started through, a
-blow wound up beside you misses. The picture dithers away into one flat
-colour, the next place's, and the next area dithers in out of it: briskly
-within a place, with a beat and a slower glide into a new one. You arrive
-in a niche, the arch you came through sealed at your back, the old place's
-light lingering on it a moment. Coming into a new place (a stage's first
-area, or a dream) its name rises as the colour clears; within a place only
-the colour tells you. Each arch you pass through heals 5 Health. The
-labyrinth never runs out, and a seed always gives the same areas.
+blow wound up beside you misses. The eye glides into the arch, and the
+world dissolves into the next: the last picture of the old area holds over
+the new one and dithers away pixel by pixel, leaning a little toward the
+next place's colour on the way, briskly within a place and a touch slower
+into a new one (from the press to the new area clear in about 0.8 s). The
+next area is made as you near the arch (and, where the renderer allows,
+its drawing readied out of sight), so the step through is quick, and
+nothing in it stirs until it is wholly in view, nor notices you for a
+second after unless you strike first; a swing, shot or spell pressed while
+it comes into view does nothing. A resumed run's creatures likewise wait
+until it has come into view. You arrive in a niche, at least four
+steps from anything living, the arch you came through sealed at your back,
+the old place's light lingering on it a moment. Coming into a new place (a
+stage's first area, or a dream) its name rises as the old picture
+dissolves; within a place only the change of light tells you. A run's
+start and a resume dither in out of the place's own colour. Each arch you
+pass through heals 5 Health. The labyrinth never runs out, and a seed
+always gives the same areas.
 
 ## Sound
 
@@ -371,9 +381,8 @@ with the first key or tap, as all sound does there.
 
 The effects are synthesized at startup. A bed is synthesized when its place
 is entered (10 to 50 ms on a desktop, 20 to 110 ms in a browser, while the
-picture is one flat colour in the arch) and let go once the next has taken
-over, so
-only one is held: 26 to 65 seconds of sound, 2.3 to 5.7 MB as 32-bit
+last picture of the old area is held) and let go once the next has taken
+over, so only one is held: 26 to 65 seconds of sound, 2.3 to 5.7 MB as 32-bit
 samples.
 
 `cargo run -p zrpg --example sfx` writes every effect to `target/sfx/` to

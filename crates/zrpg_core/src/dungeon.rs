@@ -172,7 +172,7 @@ pub fn whereabouts(run_seed: u64, depth: u32, params: &GenParams) -> Option<Wher
 }
 
 /// One dungeon floor.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Floor {
     pub map: Map,
     /// Where you arrive: on a generated floor, a niche one cell deep with
