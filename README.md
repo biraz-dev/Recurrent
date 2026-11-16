@@ -5,7 +5,7 @@
 ZRPG is an open-source, minimalist, first-person dungeon crawler roguelike in
 the spirit of Dungeon Hack, Lands of Lore, Eye of the Beholder and Anvil of
 Dawn: grid movement, 90° turns, real-time combat, and an endless seeded labyrinth.
-Pick it up, play a floor, put it down.
+Pick it up, play an area, put it down.
 
 ![A zombie shambles down a sandstone corridor (seed 7)](docs/screenshot.png)
 
@@ -181,8 +181,8 @@ arrows are placeholder art from `tools/make_archery_art.py`.
 
 ## Dreams
 
-The run passes through dreams: floor 2, and one between every two stages
-(floors 7, 12, 17...). Each is built from Bodai's Dreamscape modular kits
+The run passes through dreams: the first just past the ruins, and one
+between every two stages after that. Each is built from Bodai's Dreamscape modular kits
 (`art/kits/dreamscape-modular-v1`, 54 themes plus the sandstone; read
 `MODULAR_ASSET_HANDOFF.md`, then extract with
 `python3 tools/extract_dreamscape_assets.py --with-sources`).
@@ -262,9 +262,10 @@ A run starts in sunlit sandstone ruins: a roofed corridor, an open junction,
 a bridge over a pool (or wade through the pool's southern half), and a statue
 chamber where a gate at the statue's feet leads on. Two smouldering undead
 keep watch. Beyond it, every area is generated, and each brings creatures
-from a growing cast: zombie and skeleton warrior from floor 2, mummy and undead
-from 3, ember skeleton and wraith from 4, skeleton knight, inner demon and
-royal mummy from 5, demon knight from 6. Each kind has its own health, pace
+from a growing cast: zombie and skeleton warrior from the area just past the
+ruins, mummy and undead from the one after, ember skeleton and wraith a step
+deeper, skeleton knight, inner demon and royal mummy deeper still, and the
+demon knight only once you are well on. Each kind has its own health, pace
 and blows.
 
 The ruins, the nine animated creatures and the sword in your hand come from

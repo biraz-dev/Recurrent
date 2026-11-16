@@ -1497,7 +1497,7 @@ pub fn panels(
 
 /// Plan the bays of a stage floor: its ribs, pilasters, posts, recesses
 /// and damp patches, around its light `rig` (nothing of the bays touches a
-/// fixture) and its way down (the stairs' cell is left as it is).
+/// fixture) and its way on (the way on's cell is left as it is).
 pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
     let map = &floor.map;
     let style = style(theme);
@@ -1532,7 +1532,7 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
             }
             let last = cells[cells.len() - 1];
             let len = cells.len() as i32;
-            // A run opens onto more floor, or ends in rock (or the stairs).
+            // A run opens onto more floor, or ends in rock (or the way on).
             let opens = [
                 open(first + axis.back()) && map.can_step(first, axis.back()),
                 open(last + axis) && map.can_step(last, axis),
@@ -1963,9 +1963,8 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
 
 /// The wall faces of a stage floor that hold a carved panel, as the level
 /// dresses them (`level::panel_at`): never where a fixture of `rig` hangs,
-/// nor in the arch the stairs go down under, nor where a votive burns
-/// (`Bays::votives`), and, where the stage [`integrates`], nowhere on the
-/// stairs' cell. In reading order, each cell's faces in `Facing::ALL`
+/// nor in the way on's arch, nor where a votive burns (`Bays::votives`),
+/// and, where the stage [`integrates`], nowhere on the way on's cell. In reading order, each cell's faces in `Facing::ALL`
 /// order: [`panels`]' walls.
 pub fn carved_faces(
     floor: &Floor,
@@ -6337,7 +6336,7 @@ mod tests {
             planned += panels.len();
             let style = case.style();
             for p in &case.bays.panels {
-                // Never in the stairs' arch; where the stage integrates,
+                // Never in the way on's arch; where the stage integrates,
                 // nowhere on their cell (the others keep what they had).
                 let stairs = (case.floor.stairs, case.floor.stairs_dir);
                 assert_ne!((p.cell, p.dir), stairs, "{}", case.name());

@@ -216,13 +216,16 @@ pub fn light_the_way(rig: &mut [crate::rig::Fixture], light: LinearRgba) {
     }
 }
 
-/// The afterglow of the place you came from, round the sealed arch you
-/// arrive through: it holds a beat, then cools in two steps to nothing.
+/// The afterglow of the place you came from: a light in its colour in the
+/// sealed arch you arrive through, falling on the stone round it and the
+/// floor ahead as any light does (through their paint, in the place's steps
+/// of light, fading with its reach). It holds a beat, then cools in two
+/// steps to nothing.
 #[derive(Component)]
 pub struct Afterglow {
     pub since: f32,
-    pub color: LinearRgba,
-    pub material: Handle<StandardMaterial>,
+    /// Its light at full strength.
+    pub lumens: f32,
 }
 
 /// How strong the afterglow is `since` seconds after the picture began to
@@ -245,11 +248,10 @@ pub fn afterglow_strength(since: f32) -> f32 {
 fn afterglow(
     time: Res<Time>,
     fade: Option<Res<crate::view::ScreenFade>>,
-    mut glows: Query<(&mut Afterglow, &mut Visibility)>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut glows: Query<(&mut Afterglow, &mut SpotLight, &mut Visibility)>,
 ) {
     let clearing = fade.is_none_or(|f| f.amount < 1.0 && f.dissolve < 1.0);
-    for (mut g, mut shown) in &mut glows {
+    for (mut g, mut light, mut shown) in &mut glows {
         if g.since > 0.0 || clearing {
             g.since += time.delta_secs().min(FRAME_CLAMP);
         }
@@ -257,12 +259,13 @@ fn afterglow(
         if k <= 0.0 {
             if *shown != Visibility::Hidden {
                 *shown = Visibility::Hidden;
+                light.intensity = 0.0;
             }
             continue;
         }
-        if let Some(mut m) = materials.get_mut(&g.material) {
-            let c = g.color;
-            m.base_color = Color::linear_rgb(c.red * k, c.green * k, c.blue * k);
+        let lumens = g.lumens * k;
+        if light.intensity != lumens {
+            light.intensity = lumens;
         }
     }
 }

@@ -35,6 +35,7 @@ use crate::kit_level::{self, Library, MeshData, Reader, SCALE};
 use crate::lighting::{self, TorchAssets};
 use crate::palettes::PALETTES;
 use crate::view::PlayerCamera;
+use crate::ways;
 use crate::{Run, textures};
 
 const LEVEL: &[u8] = include_bytes!("../assets/dream/mindglass-sanctum/level.bin");
@@ -98,6 +99,8 @@ pub struct DreamAssets {
     library: Library,
     /// Four per pool theme, in role order.
     theme_materials: Vec<Handle<GradedMaterial>>,
+    /// The wall the sanctum's blind arch stands against.
+    sanctum_blind: Option<ways::WallFace>,
 }
 
 /// Which pool theme each cell of the current patchwork is in (255 for
@@ -200,9 +203,10 @@ pub fn load(
             )
         })
         .collect();
-    let (merged, mut r) = kit_level::parse(LEVEL, 4, |slot, _| slot);
+    let (mut merged, mut r) = kit_level::parse(LEVEL, 4, |slot, _| slot);
     let mut sanctum_glows = read_glows(&mut r);
     assert!(r.is_done(), "sanctum level.bin has trailing data");
+    let (sanctum_blind, recess) = blind(&zrpg_core::dream::sanctum(), &mut merged);
     // The ring stands over the way down.
     let sanctum = zrpg_core::dream::sanctum();
     let ring = crate::level::cell_center(sanctum.stairs);
@@ -234,13 +238,19 @@ pub fn load(
         sanctum: merged
             .into_iter()
             .map(MeshData::into_mesh)
-            .zip(sanctum_mats)
+            .zip(sanctum_mats.iter().cloned())
+            .chain(
+                recess
+                    .into_iter()
+                    .map(|(slot, m)| (m.into_mesh(), sanctum_mats[slot].clone())),
+            )
             .map(|(mesh, mat)| (meshes.add(mesh), mat))
             .collect(),
         sanctum_glows,
         ring: measure_ring(),
         library: Library::parse(MODULES),
         theme_materials,
+        sanctum_blind,
     });
 }
 
@@ -336,6 +346,8 @@ pub struct Built {
     pub(crate) glows: Vec<(Vec3, Color, f32)>,
     /// For a patchwork: which theme each cell is in.
     pub cells: Option<DreamCells>,
+    /// The wall the blind arch you arrive through stands against.
+    blind: Option<ways::WallFace>,
 }
 
 impl Built {
@@ -372,6 +384,20 @@ impl Built {
             }
         };
         (role(GROUND), role(STRUCTURE))
+    }
+
+    /// The wall the blind arch you arrive through is walled up with: its
+    /// face as the kit drew it, and its material.
+    pub fn blind_wall(
+        &self,
+        assets: &DreamAssets,
+    ) -> Option<(ways::WallFace, Handle<GradedMaterial>)> {
+        let face = self.blind?;
+        let material = match &self.cells {
+            None => assets.sanctum.get(face.slot)?.1.clone(),
+            Some(_) => assets.theme_materials.get(face.slot)?.clone(),
+        };
+        Some((face, material))
     }
 }
 
@@ -411,9 +437,11 @@ pub fn build(id: DreamId, assets: &DreamAssets, meshes: &mut Assets<Mesh>) -> Bu
             parts: assets.sanctum.clone(),
             glows: assets.sanctum_glows.clone(),
             cells: None,
+            blind: assets.sanctum_blind,
         };
     }
-    let (merged, mut r) = assets.library.place(FLOORS[id as usize - 1], THEMES.len());
+    let (mut merged, mut r) = assets.library.place(FLOORS[id as usize - 1], THEMES.len());
+    let (blind, recess) = blind(&zrpg_core::dream::floor(id), &mut merged);
     let glows = read_glows(&mut r);
     let (width, height) = (r.u32() as i32, r.u32() as i32);
     let themes = r.bytes((width * height) as usize).to_vec();
@@ -427,6 +455,7 @@ pub fn build(id: DreamId, assets: &DreamAssets, meshes: &mut Assets<Mesh>) -> Bu
         .into_iter()
         .enumerate()
         .filter(|(_, m)| !m.indices.is_empty())
+        .chain(recess)
         .map(|(slot, m)| {
             (
                 meshes.add(m.into_mesh()),
@@ -442,7 +471,30 @@ pub fn build(id: DreamId, assets: &DreamAssets, meshes: &mut Assets<Mesh>) -> Bu
             height,
             themes,
         }),
+        blind,
     }
+}
+
+/// The blind arch you arrive through on `floor`, if it has one: the wall
+/// it stands against, read from the kit's meshes, which are then cleared
+/// of whatever stood in its opening or before its frame; and, by mesh, the
+/// wall that stood in its opening, set back into it.
+fn blind(
+    floor: &zrpg_core::Floor,
+    meshes: &mut [MeshData],
+) -> (Option<ways::WallFace>, Vec<(usize, MeshData)>) {
+    let Some(face) = ways::arrival_face(floor) else {
+        return (None, Vec::new());
+    };
+    let (o, _) = ways::dream_portal();
+    let wall = ways::blind_wall(meshes, &face, &o);
+    let recess = meshes
+        .iter_mut()
+        .enumerate()
+        .map(|(slot, mesh)| (slot, ways::clear_blind(mesh, &face, &o)))
+        .filter(|(_, m)| !m.indices.is_empty())
+        .collect();
+    (wall, recess)
 }
 
 /// A dream's geometry and lights (each with a soft halo), as children of
@@ -539,6 +591,209 @@ pub fn thresholds(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Dream `id`'s kit meshes, placed (the sanctum's as loaded).
+    fn kit_meshes(id: DreamId) -> Vec<MeshData> {
+        if id == SANCTUM {
+            kit_level::parse(LEVEL, 4, |slot, _| slot).0
+        } else {
+            Library::parse(MODULES)
+                .place(FLOORS[id as usize - 1], THEMES.len())
+                .0
+        }
+    }
+
+    fn dream_floor(id: DreamId) -> zrpg_core::Floor {
+        if id == SANCTUM {
+            zrpg_core::dream::sanctum()
+        } else {
+            zrpg_core::dream::floor(id)
+        }
+    }
+
+    /// The blind arch you arrive through in every dream is walled up in the
+    /// very wall face it stands on: straight on, every point of its opening
+    /// shows the same kit mesh (so the same material) and the same texel
+    /// as the wall showed there before, set back a reveal's depth into it;
+    /// and its seal behind (for any gap) is in the mesh most of that face
+    /// is seen in, its texture running on from the wall's own where the
+    /// wall stood in the opening.
+    #[test]
+    fn a_blind_arch_is_walled_up_in_the_wall_it_stands_on() {
+        let (o, _) = ways::dream_portal();
+        let off = |a: f32, b: f32| {
+            let d = (a - b).rem_euclid(1.0);
+            d.min(1.0 - d)
+        };
+        let mut seen = 0;
+        for id in 0..zrpg_core::dream::count() as DreamId {
+            let floor = dream_floor(id);
+            let Some(face) = ways::arrival_face(&floor) else {
+                continue;
+            };
+            seen += 1;
+            let mut meshes = kit_meshes(id);
+            let wall = ways::blind_wall(&meshes, &face, &o).expect("a wall behind the arch");
+            let before = ways::wall_triangles(&meshes, &face, &o);
+            let mut recess = vec![MeshData::default(); meshes.len()];
+            for (mesh, set_back) in meshes.iter_mut().zip(recess.iter_mut()) {
+                *set_back = ways::clear_blind(mesh, &face, &o);
+            }
+            for (mesh, set_back) in meshes.iter_mut().zip(recess) {
+                let base = mesh.positions.len() as u32;
+                mesh.positions.extend(set_back.positions);
+                mesh.normals.extend(set_back.normals);
+                mesh.uvs.extend(set_back.uvs);
+                mesh.indices
+                    .extend(set_back.indices.iter().map(|i| i + base));
+            }
+            let after = ways::wall_triangles(&meshes, &face, &o);
+            // What of the face is seen straight on, by mesh, finely.
+            let mut seen_by = vec![0usize; meshes.len()];
+            for i in -45..=45 {
+                for j in 1..=((o.top / 0.01) as i32) {
+                    if let Some((k, _)) = ways::wall_hit(&before, i as f32 * 0.01, j as f32 * 0.01)
+                    {
+                        seen_by[before[k].0] += 1;
+                    }
+                }
+            }
+            let most = (0..seen_by.len()).max_by_key(|&i| seen_by[i]).unwrap();
+            assert_eq!(
+                wall.slot, most,
+                "dream {id}: sealed in another mesh than its wall"
+            );
+            let at = |tris: &[ways::WallTriangle], u: f32, y: f32| {
+                ways::wall_hit(tris, u, y).map(|(k, w)| {
+                    let (slot, l, uv) = &tris[k];
+                    let d = l[0].z * w[0] + l[1].z * w[1] + l[2].z * w[2];
+                    (*slot, uv[0] * w[0] + uv[1] * w[1] + uv[2] * w[2], d)
+                })
+            };
+            let (mut asked, mut runs_on) = (0, 0);
+            for i in -6..=6 {
+                for j in 1..=12 {
+                    let (u, y) = (i as f32 * 0.05, j as f32 * 0.075);
+                    let Some((slot, uv, d)) = at(&before, u, y) else {
+                        continue;
+                    };
+                    let (slot2, uv2, d2) = at(&after, u, y).expect("the opening is walled up");
+                    assert_eq!(
+                        (slot2, off(uv2.x, uv.x) < 1e-3, off(uv2.y, uv.y) < 1e-3),
+                        (slot, true, true),
+                        "dream {id} at ({u}, {y}): not the wall that stood there"
+                    );
+                    assert!(
+                        d2 >= d + ways::BLIND_SET_BACK - 1e-3
+                            && d2 > -ways::BLIND_OUT - ways::GATE_DEPTH,
+                        "dream {id} at ({u}, {y}): set back from {d} only to {d2}"
+                    );
+                    if slot == wall.slot {
+                        asked += 1;
+                        let want = wall.uv(u, y);
+                        if off(uv.x, want[0]) < 0.01 && off(uv.y, want[1]) < 0.01 {
+                            runs_on += 1;
+                        }
+                    }
+                }
+            }
+            assert!(
+                asked > 0 && runs_on > 0,
+                "dream {id}: its seal's texture runs on nowhere"
+            );
+        }
+        assert!(seen >= 10, "{seen}");
+    }
+
+    /// Whether the segment from `a` to `b` passes through any of `meshes`'
+    /// triangles short of `b`.
+    fn blocked(meshes: &[MeshData], a: Vec3, b: Vec3) -> bool {
+        let dir = b - a;
+        meshes.iter().any(|m| {
+            m.indices.chunks_exact(3).any(|t| {
+                let [p0, p1, p2] = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+                let (e1, e2) = (p1 - p0, p2 - p0);
+                let h = dir.cross(e2);
+                let det = e1.dot(h);
+                if det.abs() < 1e-9 {
+                    return false;
+                }
+                let f = 1.0 / det;
+                let s = a - p0;
+                let u = f * s.dot(h);
+                if !(0.0..=1.0).contains(&u) {
+                    return false;
+                }
+                let q = s.cross(e1);
+                let v = f * dir.dot(q);
+                if v < 0.0 || u + v > 1.0 {
+                    return false;
+                }
+                let t = f * e2.dot(q);
+                t > 1e-4 && t < 1.0 - 1e-3
+            })
+        })
+    }
+
+    /// Nothing of the kit stands in front of the blind arch you arrive
+    /// through, in any dream: from where you stand on arriving (turned
+    /// round) and from the cell before it, the whole of its opening, at its
+    /// face, and of its piers' faces is in plain sight. Before the kit is
+    /// cleared, some dreams' leaves and rock stood before it.
+    #[test]
+    fn nothing_of_the_kit_stands_before_a_blind_arch() {
+        let (o, _) = ways::dream_portal();
+        let mut hidden_before = 0;
+        for id in 0..zrpg_core::dream::count() as DreamId {
+            let floor = dream_floor(id);
+            let Some(face) = ways::arrival_face(&floor) else {
+                continue;
+            };
+            let eye_high = crate::atmosphere::Look::of(&floor).eye_height;
+            let eyes = [-0.5, -1.5].map(|d| face.at(0.0, eye_high, d - crate::view::EYE_BACK));
+            let mut targets = Vec::new();
+            for i in -6..=6 {
+                let u = i as f32 / 6.0 * (o.half - 0.04);
+                let rise = (o.half * o.half - u * u).max(0.0).sqrt();
+                for j in 1..=12 {
+                    let y = j as f32 / 12.0 * (o.jamb_top + rise - 0.05);
+                    targets.push(face.at(u, y, -ways::BLIND_OUT - ways::GATE_DEPTH));
+                }
+            }
+            for side in [-1.0, 1.0] {
+                for j in 1..=8 {
+                    let y = j as f32 / 8.0 * o.jamb_top;
+                    targets.push(face.at(
+                        side * (o.half + 0.03),
+                        y,
+                        -ways::BLIND_OUT - ways::GATE_DEPTH,
+                    ));
+                }
+            }
+            let mut meshes = kit_meshes(id);
+            let count = |meshes: &[MeshData]| {
+                eyes.iter()
+                    .flat_map(|&e| targets.iter().map(move |&t| (e, t)))
+                    .filter(|&(e, t)| blocked(meshes, e, t))
+                    .count()
+            };
+            hidden_before += count(&meshes);
+            let mut recess = Vec::new();
+            for mesh in meshes.iter_mut() {
+                recess.push(ways::clear_blind(mesh, &face, &o));
+            }
+            meshes.extend(recess);
+            let hidden = count(&meshes);
+            assert_eq!(
+                hidden, 0,
+                "dream {id}: {hidden} sight lines to its blind arch blocked"
+            );
+        }
+        assert!(
+            hidden_before > 0,
+            "the kit stood before none of them: the test sees nothing"
+        );
+    }
 
     #[test]
     fn palettes_follow_the_pool() {

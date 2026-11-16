@@ -958,7 +958,7 @@ fn parts(fixture: &Fixture) -> Vec<Part> {
         Kind::CeilingLantern => vec![flame(at, 0.5, 1.0, false), halo(at, 0.16)],
         Kind::GhostLight => vec![flame(at, 0.9, 0.3, false), halo(at, GHOST_HALO_RADIUS)],
         Kind::Crystal => vec![Part::Crystal { at }, halo(at, 0.3)],
-        // Its glimpse is its source (`arch.rs` spawns its core and halo).
+        // Its light is unseen: the glimpse shows where it falls.
         Kind::Arch => Vec::new(),
         Kind::ColdWindow => vec![halo(at, WINDOW_HALO_RADIUS)],
         // The vent's rock glows by itself.
@@ -1099,34 +1099,6 @@ impl Small {
         }
     }
 }
-
-/// The light at the end of an arch's glimpse: a small hot core, fog-free
-/// like a flame, in where it leads's colour. (The glimpse round it takes
-/// the fog; a halo round the core swelled into a disc as you walked in.)
-pub fn spawn_arch_core(
-    parent: &mut ChildSpawnerCommands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-    at: Vec3,
-    color: LinearRgba,
-) {
-    let c = Vec3::new(color.red, color.green, color.blue).lerp(Vec3::ONE, 0.3) * FLAME_HDR;
-    let hot = LinearRgba::rgb(c.x, c.y, c.z);
-    parent.spawn((
-        Mesh3d(meshes.add(Sphere::new(ARCH_CORE * 0.5))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::LinearRgba(hot.with_alpha(1.0)),
-            unlit: true,
-            fog_enabled: false,
-            ..default()
-        })),
-        Transform::from_translation(at),
-        bevy::light::NotShadowCaster,
-    ));
-}
-
-/// The arch's light: its core's size.
-const ARCH_CORE: f32 = 0.028;
 
 /// Small flames of `kind`, with no light of their own, standing on their
 /// `feet` (the wicks they burn on).

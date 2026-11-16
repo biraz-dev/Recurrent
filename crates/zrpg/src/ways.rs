@@ -1104,63 +1104,22 @@ pub(crate) fn add_arrival(
     sill(sill_into, p, o);
 }
 
-/// The afterglow of the place you came from, as you arrive: on the seal
-/// behind you, on a band of the floor ahead (where the first view first
-/// shows it: `near` and `far` from the start's centre), and on the front
-/// ends of a niche's side walls. White: its material's colour is stepped
-/// down by `arch::afterglow`.
-pub(crate) fn add_afterglow(
-    into: &mut QuadBuilder,
-    p: &Plane,
-    o: &Opening,
-    niche: bool,
-    eye_floor: f32,
-    seal: f32,
-) {
-    let outline = o.outline();
-    let full = [1.0, 1.0, 1.0, 1.0];
-    let half = [0.5, 0.5, 0.5, 1.0];
-    for pair in outline.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        let pts = [Vec2::new(a.x, 0.0), Vec2::new(b.x, 0.0), b, a];
-        face(
-            into,
-            pts.map(|v| p.at(v.x, v.y, seal - 0.01)),
-            [[0.0, 0.0]; 4],
-            [full; 4],
-            -p.f,
-        );
-    }
-    // The start's centre is half a cell out from the arch's wall.
-    let lift = crate::level::DECAL_OFFSET;
-    let band = |into: &mut QuadBuilder, near: f32, far: f32, c: [f32; 4]| {
-        let (d0, d1) = (-0.5 - near, -0.5 - far);
-        let pts = [
-            p.at(-0.3, lift, d0),
-            p.at(0.3, lift, d0),
-            p.at(0.3, lift, d1),
-            p.at(-0.3, lift, d1),
-        ];
-        face(into, pts, [[0.0, 0.0]; 4], [c; 4], Vec3::Y);
-    };
-    let mid = eye_floor + (1.05 - 0.62);
-    band(into, eye_floor, mid, full);
-    band(into, mid, mid + 0.45, half);
-    if niche {
-        // The niche's side walls' front ends, as the canvas's edges show
-        // them: at half strength, so near the eye.
-        for side in [-1.0f32, 1.0] {
-            let u = side * (0.5 - lift);
-            let pts = [
-                p.at(u, 0.0, -0.75),
-                p.at(u, 0.0, -1.0),
-                p.at(u, 0.6, -1.0),
-                p.at(u, 0.6, -0.75),
-            ];
-            face(into, pts, [[0.0, 0.0]; 4], [half; 4], -p.r * side);
-        }
-    }
+/// The afterglow of the place you came from, as you arrive: a light in
+/// the sealed arch behind you, at the middle of its opening a little before
+/// its seal, shining out of it, so it falls on the reveal, the walls beside
+/// it and the floor ahead as any light does (`arch::Afterglow`). Where it
+/// burns, and the way it shines.
+pub(crate) fn afterglow_at(p: &Plane, o: &Opening, seal: f32) -> (Vec3, Vec3) {
+    (
+        p.at(0.0, o.height() * AFTERGLOW_HIGH, seal - AFTERGLOW_OUT),
+        -p.f,
+    )
 }
+
+/// The afterglow's light stands this far up its opening (of its height)
+/// and this far before its seal.
+const AFTERGLOW_HIGH: f32 = 0.45;
+const AFTERGLOW_OUT: f32 = 0.18;
 
 /// The ruins' gate: a trilithon of their sandstone at the statue's feet,
 /// 0.62 wide and 1.25 high, its piers 0.14 wide, its lintel 0.16 deep, in
@@ -1262,36 +1221,598 @@ pub(crate) fn add_disc(into: &mut QuadBuilder, centre: Vec3, normal: Vec3, radiu
     }
 }
 
-/// How far before the wall a blind arch's seal stands (a dream's arch you
-/// arrive through, stood against the room's wall).
-/// (The kits' walls stand a little proud of their cells' edges: the arch
-/// stands this far before the edge, against them.)
+/// How far before the wall a blind arch stands (a dream's arch you arrive
+/// through, stood against the room's wall): the kits' walls stand a little
+/// proud of their cells' edges, so the arch stands this far before the
+/// edge, against them. Its opening is walled up well back, behind the
+/// cell's edge, in the very wall round it, so it is seen in a real reveal;
+/// whatever of the kit stood in the opening, or before the arch's frame, is
+/// cleared away ([`clear_blind`]) so nothing stands in front of it.
 pub(crate) const BLIND_OUT: f32 = 0.06;
-pub(crate) const BLIND_SEAL: f32 = -BLIND_OUT - 0.012;
+pub(crate) const BLIND_SEAL: f32 = 0.16;
+/// How far the wall in the opening is set back into it; behind it all, at
+/// [`BLIND_SEAL`], the seal closes any gap in it.
+pub(crate) const BLIND_SET_BACK: f32 = 0.12;
+/// The afterglow stands out from the blind arch's frame, as from the front
+/// of a stage's seal.
+pub(crate) const BLIND_GLOW: f32 = -BLIND_OUT - GATE_DEPTH * 0.9;
+/// What of a kit's meshes reaches this far into the room from the wall's
+/// edge is part of the room (a side wall, a pillar), not of the wall, and
+/// stays whole.
+pub(crate) const BLIND_REACH: f32 = 0.35;
+/// The floor stays: nothing this low is cleared.
+const BLIND_FOOT: f32 = 0.005;
+/// How the blind arch's walled-up opening is shaded: the seal, from its
+/// foot to its top, then its reveals, at the seal and at the arch, and the
+/// sill under it.
+const BLIND_SEAL_LIGHT: [f32; 2] = [0.42, 0.55];
+const BLIND_REVEAL: [f32; 2] = [0.36, 0.62];
+const BLIND_SILL: f32 = 0.42;
+/// The wall set back in the opening, from its foot to the opening's top.
+const BLIND_RECESS: [f32; 2] = [0.4, 0.55];
+/// And darker still where it meets its reveals, within this of them, to
+/// this share.
+const BLIND_EDGE: (f32, f32) = (0.1, 0.7);
+/// The sill stands this high: clear of the floor's own edge under the
+/// opening, which showed through a sill laid flush as a thin pale line.
+const BLIND_SILL_HIGH: f32 = 0.02;
+
+/// The face of the wall behind where you arrive on `floor`, where its
+/// blind arch stands (if it has one): `u` across as you face it, `d` in.
+pub(crate) fn arrival_face(floor: &zrpg_core::Floor) -> Option<Plane> {
+    let back = floor.arrival_arch()?;
+    let (f, r) = (
+        crate::level::grid_dir(back),
+        crate::level::grid_dir(back.right()),
+    );
+    Some(Plane {
+        mid: crate::level::cell_center(floor.start) + f * 0.5,
+        f,
+        r,
+    })
+}
+
+/// The face of a wall a blind arch stands against, as its kit drew it:
+/// which of the kit's meshes it is in, and how its texture runs across it,
+/// as an affine map from the arch's plane (`u` across, `y` up) to UV.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct WallFace {
+    pub slot: usize,
+    pub s: Vec3,
+    pub t: Vec3,
+}
+
+impl WallFace {
+    pub fn uv(&self, u: f32, y: f32) -> [f32; 2] {
+        [
+            self.s.x * u + self.s.y * y + self.s.z,
+            self.t.x * u + self.t.y * y + self.t.z,
+        ]
+    }
+}
+
+/// A point of a plane in its own terms: across, up, and in from the face.
+pub(crate) fn local(p: &Plane, at: Vec3) -> Vec3 {
+    let q = at - p.mid;
+    Vec3::new(q.dot(p.r), q.y, q.dot(p.f))
+}
+
+/// The kit's triangles on the wall round a blind arch (none reaching
+/// [`BLIND_REACH`] into the room) that face the room, near it: their mesh,
+/// corners in the plane's terms, and UVs.
+pub(crate) type WallTriangle = (usize, [Vec3; 3], [Vec2; 3]);
+
+pub(crate) fn wall_triangles(
+    meshes: &[crate::kit_level::MeshData],
+    p: &Plane,
+    o: &Opening,
+) -> Vec<WallTriangle> {
+    let reach = o.outer + 0.4;
+    let mut out = Vec::new();
+    for (slot, m) in meshes.iter().enumerate() {
+        for t in m.indices.chunks_exact(3) {
+            let k = [t[0], t[1], t[2]].map(|i| i as usize);
+            let l = k.map(|i| local(p, Vec3::from(m.positions[i])));
+            if l.iter().any(|v| v.z <= -BLIND_REACH)
+                || l.iter().all(|v| v.x.abs() > reach)
+                || l.iter().all(|v| v.z > 0.6)
+            {
+                continue;
+            }
+            let n: Vec3 = k.iter().map(|&i| Vec3::from(m.normals[i])).sum();
+            if n.normalize_or_zero().dot(-p.f) < 0.7 {
+                continue;
+            }
+            out.push((slot, l, k.map(|i| Vec2::from(m.uvs[i]))));
+        }
+    }
+    out
+}
+
+/// Where a ray straight into the wall at (`u`, `y`) first meets one of
+/// `tris`: which, and its barycentric weights.
+pub(crate) fn wall_hit(tris: &[WallTriangle], u: f32, y: f32) -> Option<(usize, [f32; 3])> {
+    let mut best: Option<(f32, usize, [f32; 3])> = None;
+    for (k, (_, l, _)) in tris.iter().enumerate() {
+        let (a, b, c) = (l[0].truncate(), l[1].truncate(), l[2].truncate());
+        let det = (b - a).perp_dot(c - a);
+        if det.abs() < 1e-8 {
+            continue;
+        }
+        let q = Vec2::new(u, y);
+        let w1 = (q - a).perp_dot(c - a) / det;
+        let w2 = (b - a).perp_dot(q - a) / det;
+        let w0 = 1.0 - w1 - w2;
+        if w0 < -1e-5 || w1 < -1e-5 || w2 < -1e-5 {
+            continue;
+        }
+        let d = w0 * l[0].z + w1 * l[1].z + w2 * l[2].z;
+        if best.is_none_or(|(bd, ..)| d < bd) {
+            best = Some((d, k, [w0, w1, w2]));
+        }
+    }
+    best.map(|(_, k, w)| (k, w))
+}
+
+/// The wall a blind arch on `p` stands against, read from the kit's own
+/// meshes: the mesh most of the face of the cell it stands on is in (seen
+/// straight on), and the way its texture runs across the face nearest the
+/// opening's middle.
+pub(crate) fn blind_wall(
+    meshes: &[crate::kit_level::MeshData],
+    p: &Plane,
+    o: &Opening,
+) -> Option<WallFace> {
+    let tris = wall_triangles(meshes, p, o);
+    let top = o.top.max(o.height());
+    let mut hits: Vec<(f32, usize)> = Vec::new();
+    let mut votes = vec![0usize; meshes.len()];
+    // Across the face of the cell it stands on, up to its top.
+    for i in -45..=45 {
+        for j in 1..=((top / 0.02) as i32) {
+            let (u, y) = (i as f32 * 0.01, j as f32 * 0.02);
+            if let Some((k, _)) = wall_hit(&tris, u, y) {
+                votes[tris[k].0] += 1;
+                hits.push((Vec2::new(u, y).distance(Vec2::new(0.0, top * 0.5)), k));
+            }
+        }
+    }
+    let slot = (0..votes.len()).max_by_key(|&i| votes[i])?;
+    if votes[slot] == 0 {
+        return None;
+    }
+    hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+    hits.iter().find_map(|&(_, k)| {
+        let (s, l, uv) = &tris[k];
+        if *s != slot {
+            return None;
+        }
+        // uv = M (u, y, 1): solved from the triangle's three corners.
+        let m = Mat3::from_cols(
+            Vec3::new(l[0].x, l[1].x, l[2].x),
+            Vec3::new(l[0].y, l[1].y, l[2].y),
+            Vec3::ONE,
+        );
+        if m.determinant().abs() < 1e-6 {
+            return None;
+        }
+        let inv = m.inverse();
+        Some(WallFace {
+            slot,
+            s: inv * Vec3::new(uv[0].x, uv[1].x, uv[2].x),
+            t: inv * Vec3::new(uv[0].y, uv[1].y, uv[2].y),
+        })
+    })
+}
+
+/// A corner of a kit triangle being clipped: where it is, its normal and
+/// UV, and where it is in the arch's plane.
+#[derive(Clone, Copy)]
+struct Corner {
+    at: Vec3,
+    n: Vec3,
+    uv: Vec2,
+    l: Vec3,
+}
+
+/// A half-space in the arch's plane's terms: `g . l + c <= 0` is inside.
+type Half = (Vec3, f32);
+
+/// The part of `poly` on the side of `h` where it is at most 0 (`keep_in`)
+/// or at least 0.
+fn clip(poly: &[Corner], h: Half, keep_in: bool) -> Vec<Corner> {
+    let g = |c: &Corner| {
+        let v = h.0.dot(c.l) + h.1;
+        if keep_in { v } else { -v }
+    };
+    let mut out = Vec::new();
+    for k in 0..poly.len() {
+        let (a, b) = (poly[k], poly[(k + 1) % poly.len()]);
+        let (ga, gb) = (g(&a), g(&b));
+        if ga <= 0.0 {
+            out.push(a);
+        }
+        if (ga < 0.0 && gb > 0.0) || (ga > 0.0 && gb < 0.0) {
+            let t = ga / (ga - gb);
+            out.push(Corner {
+                at: a.at.lerp(b.at, t),
+                n: a.n.lerp(b.n, t),
+                uv: a.uv.lerp(b.uv, t),
+                l: a.l.lerp(b.l, t),
+            });
+        }
+    }
+    out
+}
+
+/// `poly` cut by the convex region all `region` bounds: what is left of it
+/// outside, in convex pieces, and what of it was inside.
+fn subtract(poly: Vec<Corner>, region: &[Half]) -> (Vec<Vec<Corner>>, Vec<Corner>) {
+    let mut pieces = Vec::new();
+    let mut rest = poly;
+    for &h in region {
+        let outside = clip(&rest, h, false);
+        if outside.len() >= 3 {
+            pieces.push(outside);
+        }
+        rest = clip(&rest, h, true);
+        if rest.len() < 3 {
+            return (pieces, Vec::new());
+        }
+    }
+    (pieces, rest)
+}
+
+/// The regions a blind arch on `p` clears of the kit: its opening, from
+/// [`BLIND_REACH`] before the wall back to its seal; and its frame's
+/// footprint, before the wall up to the frame's back.
+fn blind_regions(o: &Opening) -> [Vec<Half>; 2] {
+    let outline = o.outline();
+    let body = outline.iter().copied().sum::<Vec2>() / outline.len() as f32;
+    let mut opening: Vec<Half> = outline
+        .windows(2)
+        .filter_map(|w| {
+            let (a, b) = (w[0], w[1]);
+            let along = (b - a).normalize_or_zero();
+            if along == Vec2::ZERO {
+                return None;
+            }
+            let mut n = Vec2::new(-along.y, along.x);
+            if n.dot(body - a) > 0.0 {
+                n = -n;
+            }
+            Some((Vec3::new(n.x, n.y, 0.0), -n.dot(a)))
+        })
+        .collect();
+    let floor_and_depth = |back: f32| {
+        [
+            (Vec3::NEG_Y, BLIND_FOOT),
+            (Vec3::NEG_Z, -BLIND_REACH),
+            (Vec3::Z, -back),
+        ]
+    };
+    opening.extend(floor_and_depth(BLIND_SEAL));
+    let top = o.top.max(o.height());
+    let mut frame = vec![
+        (Vec3::X, -o.outer),
+        (Vec3::NEG_X, -o.outer),
+        (Vec3::Y, -top),
+    ];
+    frame.extend(floor_and_depth(-BLIND_OUT));
+    [opening, frame]
+}
+
+/// Clear a kit's mesh for a blind arch on `p`: whatever of the wall stood
+/// in its opening is cut out along the opening's own outline and returned
+/// set back [`BLIND_SET_BACK`] into it, as it was (its texture, its
+/// relief), in the recess's shade, so the opening is walled up in the very
+/// wall round it, behind a reveal; whatever stood proud of the wall before
+/// its frame is cut away along the frame's lines. What reaches far into
+/// the room (a side wall, a pillar) and the floor stay.
+pub(crate) fn clear_blind(
+    mesh: &mut crate::kit_level::MeshData,
+    p: &Plane,
+    o: &Opening,
+) -> crate::kit_level::MeshData {
+    let regions = blind_regions(o);
+    let height = o.height().max(1e-3);
+    let outline = o.outline();
+    let mut recess = crate::kit_level::MeshData::default();
+    let top = o.top.max(o.height());
+    let old = std::mem::take(&mut mesh.indices);
+    let mut indices = Vec::with_capacity(old.len());
+    for t in old.chunks_exact(3) {
+        let k = [t[0], t[1], t[2]].map(|i| i as usize);
+        let l = k.map(|i| local(p, Vec3::from(mesh.positions[i])));
+        let near = l.iter().all(|v| v.z > -BLIND_REACH)
+            && !l.iter().all(|v| v.x > o.outer)
+            && !l.iter().all(|v| v.x < -o.outer)
+            && !l.iter().all(|v| v.y > top)
+            && !l.iter().all(|v| v.y < BLIND_FOOT)
+            && !l.iter().all(|v| v.z > BLIND_SEAL);
+        if !near {
+            indices.extend_from_slice(t);
+            continue;
+        }
+        let corners: Vec<Corner> = (0..3)
+            .map(|j| Corner {
+                at: Vec3::from(mesh.positions[k[j]]),
+                n: Vec3::from(mesh.normals[k[j]]),
+                uv: Vec2::from(mesh.uvs[k[j]]),
+                l: l[j],
+            })
+            .collect();
+        // What stood in the opening is set back into it, as it was, so
+        // the opening is walled up in the very wall round it; what stood
+        // before the frame is cut away.
+        let (outside, inside) = subtract(corners, &regions[0]);
+        let pieces: Vec<Vec<Corner>> = outside
+            .into_iter()
+            .flat_map(|piece| {
+                let (out, _) = subtract(piece, &regions[1]);
+                out
+            })
+            .collect();
+        // Untouched: as it was.
+        if inside.is_empty()
+            && pieces.len() == 1
+            && pieces[0].len() == 3
+            && (0..3).all(|j| pieces[0][j].l == l[j])
+        {
+            indices.extend_from_slice(t);
+            continue;
+        }
+        if inside.len() >= 3 {
+            // Set back, in the recess's shade.
+            let base = recess.positions.len() as u32;
+            for c in &inside {
+                let edge = outline
+                    .windows(2)
+                    .map(|w| {
+                        let (a, b) = (w[0], w[1]);
+                        let q = c.l.truncate();
+                        let t = ((q - a).dot(b - a) / (b - a).length_squared().max(1e-9))
+                            .clamp(0.0, 1.0);
+                        q.distance(a + (b - a) * t)
+                    })
+                    .fold(f32::MAX, f32::min);
+                let edge =
+                    BLIND_EDGE.1 + (1.0 - BLIND_EDGE.1) * (edge / BLIND_EDGE.0).clamp(0.0, 1.0);
+                let shade = edge
+                    * (BLIND_RECESS[0]
+                        + (BLIND_RECESS[1] - BLIND_RECESS[0]) * (c.l.y / height).clamp(0.0, 1.0));
+                recess
+                    .positions
+                    .push((c.at + p.f * BLIND_SET_BACK).to_array());
+                recess.normals.push(c.n.normalize_or_zero().to_array());
+                recess.uvs.push(c.uv.to_array());
+                recess.colors.push(grey(shade));
+            }
+            for j in 1..inside.len() as u32 - 1 {
+                recess
+                    .indices
+                    .extend_from_slice(&[base, base + j, base + j + 1]);
+            }
+        }
+        for piece in pieces {
+            let base = mesh.positions.len() as u32;
+            for c in &piece {
+                mesh.positions.push(c.at.to_array());
+                mesh.normals.push(c.n.normalize_or_zero().to_array());
+                mesh.uvs.push(c.uv.to_array());
+            }
+            for j in 1..piece.len() as u32 - 1 {
+                indices.extend_from_slice(&[base, base + j, base + j + 1]);
+            }
+        }
+    }
+    mesh.indices = indices;
+    recess
+}
 
 /// The arch you arrive through in a dream: `o`'s gate stood with its back
-/// against the room's wall (whose face `p` is), its opening sealed a hair
-/// before the wall, dark, in the room's own structure.
-pub(crate) fn add_blind(members: &mut QuadBuilder, p: &Plane, o: &Opening, s: &WayStyle) {
+/// against the room's wall (whose face `p` is), its round head built of
+/// voussoirs as the opening's own outline runs, into `members` (the room's
+/// structure); its opening walled up behind the wall's face, in shade, into
+/// `seal`: in the very wall round it (`wall`, its texture running on from
+/// the wall's own; else mapped as walls are), with reveals of the same
+/// wall from the arch back to it and a sill under it. The kits' structure
+/// is painted once over a piece (some clamp at their edges), so the whole
+/// gate takes its painting once across, never past its edges.
+pub(crate) fn add_blind(
+    members: &mut QuadBuilder,
+    seal: &mut QuadBuilder,
+    p: &Plane,
+    o: &Opening,
+    s: &WayStyle,
+    wall: Option<&WallFace>,
+) {
     let gate = Plane {
         mid: p.mid - p.f * (BLIND_OUT + GATE_DEPTH * 0.5),
         ..*p
     };
-    add_standing(members, &gate, o, s);
+    let m = Mapping {
+        surface: s.surface,
+        du: 0.0,
+        light: &unlit,
+    };
+    let top = o.top.max(o.height()).max(1e-3);
+    // The structure's painting runs up one pier, round the head and down
+    // the other as one band (as a moulding would): across the band from
+    // the opening's edge to the frame's, along it from foot to foot.
+    let across = o.hole.max(o.outer).max(1e-3);
+    let band = |x: f32| (0.5 - x.abs() / (2.0 * across)).clamp(0.0, 1.0);
+    let (inner, outer) = (band(o.half), band(o.outer));
+    let mids: Vec<f32> = {
+        let mut along = vec![o.jamb_top];
+        for pair in o.head.windows(2) {
+            let mid = |(i, o): (Vec2, Vec2)| (i + o) * 0.5;
+            let step = (mid(pair[1]) - mid(pair[0])).length();
+            along.push(along.last().copied().unwrap_or(0.0) + step);
+        }
+        along
+    };
+    let whole = mids.last().copied().unwrap_or(0.0) + o.jamb_top;
+    let v_at = |along: f32| (1.0 - along / whole.max(1e-3)).clamp(0.0, 1.0);
+    let depth = GATE_DEPTH;
+    // The piers, then the head's voussoirs (a block each, its key a step
+    // lighter), each a prism through the gate's depth, with its corners'
+    // places on the band.
+    type Piece = ([Vec2; 4], [[f32; 2]; 4], f32);
+    let mut pieces: Vec<Piece> = [-1.0f32, 1.0]
+        .iter()
+        .enumerate()
+        .map(|(i, &side)| {
+            let (a, b) = (side * o.half, side * o.outer);
+            let (a, b) = (a.min(b), a.max(b));
+            let pts = [
+                Vec2::new(a, 0.0),
+                Vec2::new(b, 0.0),
+                Vec2::new(b, o.jamb_top),
+                Vec2::new(a, o.jamb_top),
+            ];
+            let along = |y: f32| if side < 0.0 { y } else { whole - y };
+            (
+                pts,
+                pts.map(|v| [band(v.x), v_at(along(v.y))]),
+                STEPS[i * 2],
+            )
+        })
+        .collect();
+    for (i, pair) in o.head.windows(2).enumerate() {
+        let ((i0, o0), (i1, o1)) = (pair[0], pair[1]);
+        let key = o.keystone == Some(i);
+        let st = STEPS[(i + 1) % 3] * if key { 1.06 } else { 1.0 };
+        let (v0, v1) = (v_at(mids[i]), v_at(mids[i + 1]));
+        pieces.push((
+            [i0, i1, o1, o0],
+            [[inner, v0], [inner, v1], [outer, v1], [outer, v0]],
+            st,
+        ));
+    }
+    for (pts, uvs, st) in pieces {
+        let c = |v: Vec2, part: f32| m.color(v, top, part, st);
+        for (d, toward) in [(-depth * 0.5, -gate.f), (depth * 0.5, gate.f)] {
+            face(
+                members,
+                pts.map(|v| gate.at(v.x, v.y, d)),
+                uvs,
+                pts.map(|v| c(v, 1.0)),
+                toward,
+            );
+        }
+        let body = (pts[0] + pts[1] + pts[2] + pts[3]) * 0.25;
+        for k in 0..4 {
+            let (a, b) = (pts[k], pts[(k + 1) % 4]);
+            if (b - a).length_squared() < 1e-10 {
+                continue;
+            }
+            // An underside (facing down into the opening) in its shade.
+            let toward = away(&gate, a, b, body);
+            let part = if toward.y < -0.3 { SOFFIT } else { RETURN };
+            let lift = [0.0, depth / whole.max(1e-3)];
+            let (ua, ub) = (uvs[k], uvs[(k + 1) % 4]);
+            face(
+                members,
+                [
+                    gate.at(a.x, a.y, -depth * 0.5),
+                    gate.at(b.x, b.y, -depth * 0.5),
+                    gate.at(b.x, b.y, depth * 0.5),
+                    gate.at(a.x, a.y, depth * 0.5),
+                ],
+                [
+                    ua,
+                    ub,
+                    [ub[0], (ub[1] + lift[1]).min(1.0)],
+                    [ua[0], (ua[1] + lift[1]).min(1.0)],
+                ],
+                [c(a, part), c(b, part), c(b, part * 0.8), c(a, part * 0.8)],
+                toward,
+            );
+        }
+    }
     let outline = o.outline();
-    let c =
-        |y: f32| grey(SEAL_LIGHT[0] + (SEAL_LIGHT[1] - SEAL_LIGHT[0]) * (y / o.height().max(1e-3)));
+    // The wall's own texture, run on into the opening; folded round its
+    // edges into the reveals and the sill, as if the wall turned in.
+    let uv = |v: Vec2| match wall {
+        Some(w) => w.uv(v.x, v.y),
+        None => [v.x + 0.5, 1.0 - v.y],
+    };
+    let c = |y: f32| {
+        grey(
+            BLIND_SEAL_LIGHT[0]
+                + (BLIND_SEAL_LIGHT[1] - BLIND_SEAL_LIGHT[0]) * (y / o.height().max(1e-3)),
+        )
+    };
     for pair in outline.windows(2) {
         let (a, b) = (pair[0], pair[1]);
         let pts = [Vec2::new(a.x, 0.0), Vec2::new(b.x, 0.0), b, a];
         face(
-            members,
+            seal,
             pts.map(|v| p.at(v.x, v.y, BLIND_SEAL)),
-            pts.map(|v| [v.x + 0.5, 1.0 - v.y]),
+            pts.map(uv),
             pts.map(|v| c(v.y)),
             -p.f,
         );
     }
+    let body = outline.iter().copied().sum::<Vec2>() / outline.len() as f32;
+    let depth = BLIND_SEAL + BLIND_OUT;
+    let reveal = |d: f32| {
+        grey(BLIND_REVEAL[0] + (BLIND_REVEAL[1] - BLIND_REVEAL[0]) * ((BLIND_SEAL - d) / depth))
+    };
+    for pair in outline.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let along = (b - a).normalize_or_zero();
+        if along == Vec2::ZERO {
+            continue;
+        }
+        // Out from the opening, into the wall.
+        let mut n = Vec2::new(-along.y, along.x);
+        if n.dot((a + b) * 0.5 - body) < 0.0 {
+            n = -n;
+        }
+        let fold = |v: Vec2, d: f32| uv(v + n * (BLIND_SEAL - d));
+        face(
+            seal,
+            [
+                p.at(a.x, a.y, -BLIND_OUT),
+                p.at(b.x, b.y, -BLIND_OUT),
+                p.at(b.x, b.y, BLIND_SEAL),
+                p.at(a.x, a.y, BLIND_SEAL),
+            ],
+            [
+                fold(a, -BLIND_OUT),
+                fold(b, -BLIND_OUT),
+                fold(b, BLIND_SEAL),
+                fold(a, BLIND_SEAL),
+            ],
+            [
+                reveal(-BLIND_OUT),
+                reveal(-BLIND_OUT),
+                reveal(BLIND_SEAL),
+                reveal(BLIND_SEAL),
+            ],
+            -(p.r * n.x + Vec3::Y * n.y),
+        );
+    }
+    let foot = |x: f32, d: f32| uv(Vec2::new(x, -(BLIND_SEAL - d)));
+    face(
+        seal,
+        [
+            p.at(-o.half, BLIND_SILL_HIGH, -BLIND_OUT),
+            p.at(o.half, BLIND_SILL_HIGH, -BLIND_OUT),
+            p.at(o.half, BLIND_SILL_HIGH, BLIND_SEAL),
+            p.at(-o.half, BLIND_SILL_HIGH, BLIND_SEAL),
+        ],
+        [
+            foot(-o.half, -BLIND_OUT),
+            foot(o.half, -BLIND_OUT),
+            foot(o.half, BLIND_SEAL),
+            foot(-o.half, BLIND_SEAL),
+        ],
+        [grey(BLIND_SILL); 4],
+        Vec3::Y,
+    );
 }
 
 /// How deep a gate standing free is, front to back.
@@ -1580,6 +2101,176 @@ mod tests {
         }
     }
 
+    /// An exit built on the plane every test here uses, with `light` as the
+    /// wall's light round it: (wall, floor, members, sill, card).
+    fn built_exit(
+        s: &WayStyle,
+        grand: bool,
+        light: &WallLight,
+    ) -> (Plane, Opening, [QuadBuilder; 5]) {
+        let p = Plane {
+            mid: Vec3::new(3.5, 0.0, 2.0),
+            f: Vec3::NEG_Z,
+            r: Vec3::X,
+        };
+        let o = opening(s, grand, 3, GridPos::new(3, 2));
+        let (mut wall, mut floor, mut m, mut sill, mut glows, mut card) = Default::default();
+        add_exit(
+            WayInto {
+                wall: &mut wall,
+                floor: &mut floor,
+                members: Some(&mut m),
+                sill: &mut sill,
+                glows: &mut glows,
+            },
+            &p,
+            &o,
+            s,
+            light,
+            7,
+            GridPos::new(3, 2),
+            Some(LinearRgba::WHITE),
+        );
+        add_card(
+            &mut card,
+            &p,
+            &o.passage_outline(),
+            PASSAGE,
+            card_square(&o),
+        );
+        (p, o, [wall, floor, m, sill, card])
+    }
+
+    /// Where (u across, y up, d in) a point lies in the arch's plane.
+    fn in_plane(p: &Plane, v: Vec3) -> Vec3 {
+        let w = v - p.mid;
+        Vec3::new(w.dot(p.r), w.y, w.dot(p.f))
+    }
+
+    /// The members take the wall's own texels (where they are of the wall's
+    /// surface, its planar mapping, so its courses run on across the
+    /// joint; a timber member stays on its plank) and the wall's own light
+    /// where they stand, a value step from it, never a light of their own.
+    #[test]
+    fn members_share_their_walls_texels_and_light() {
+        let wall_light = |u: f32, y: f32| [0.2 + 0.5 * u, 0.3 + 0.4 * y, 0.45, 1.0];
+        let light = WallLight {
+            color: &wall_light,
+            du: 0.3,
+        };
+        let mut walled = 0;
+        for s in styles() {
+            for grand in [false, true] {
+                let (p, _, [_, _, m, _, _]) = built_exit(&s, grand, &light);
+                assert!(!m.positions.is_empty(), "{s:?}");
+                for k in 0..m.positions.len() {
+                    let v = in_plane(&p, Vec3::from(m.positions[k]));
+                    let lit = wall_light(v.x + 0.5, v.y);
+                    for (have, want) in m.colors[k].iter().zip(&lit[..3]) {
+                        let step = have / want;
+                        assert!((0.25..=1.15).contains(&step), "{s:?}: {step} at {v}");
+                    }
+                    let front = Vec3::from(m.normals[k]).dot(-p.f) > 0.99;
+                    let uv = m.uvs[k];
+                    match s.surface {
+                        Surface::Wall if front => {
+                            walled += 1;
+                            let want = [v.x + 0.5 + light.du, 1.0 - v.y];
+                            assert!(
+                                (uv[0] - want[0]).abs() < 1e-4 && (uv[1] - want[1]).abs() < 1e-4,
+                                "{s:?}: {uv:?} at {v}, the wall's is {want:?}"
+                            );
+                        }
+                        Surface::Timber => {
+                            assert!((0.03 - 1e-4..=0.18 + 1e-4).contains(&uv[0]), "{uv:?}")
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert!(walled > 0, "no member of the wall's own surface was seen");
+    }
+
+    /// Where a ray from `o` along `d` meets triangle `t`, if it does.
+    fn meets(o: Vec3, d: Vec3, t: [Vec3; 3]) -> Option<f32> {
+        let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
+        let h = d.cross(e2);
+        let a = e1.dot(h);
+        if a.abs() < 1e-9 {
+            return None;
+        }
+        let s = (o - t[0]) / a;
+        let u = s.dot(h);
+        let q = s.cross(e1);
+        let v = d.dot(q);
+        let t = e2.dot(q);
+        (u >= -1e-5 && v >= -1e-5 && u + v <= 1.0 + 1e-5 && t > 1e-4).then_some(t)
+    }
+
+    /// Whether `v` lies inside the closed outline `poly`.
+    fn within(poly: &[Vec2], v: Vec2) -> bool {
+        let mut inside = false;
+        for i in 0..poly.len() {
+            let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+            if (a.y > v.y) != (b.y > v.y) && v.x < a.x + (v.y - a.y) / (b.y - a.y) * (b.x - a.x) {
+                inside = !inside;
+            }
+        }
+        inside
+    }
+
+    /// Looking into the way on from its cell or the cell before, every
+    /// line of sight through the opening ends on the passage, the frame or
+    /// the glimpse: nothing shows past the card, and no crack lets the dark
+    /// through.
+    #[test]
+    fn nothing_shows_past_the_card() {
+        let light = WallLight {
+            color: &|_, _| [0.5, 0.5, 0.5, 1.0],
+            du: 0.0,
+        };
+        for s in styles() {
+            for grand in [false, true] {
+                let (p, o, parts) = built_exit(&s, grand, &light);
+                let tris: Vec<[Vec3; 3]> = parts
+                    .iter()
+                    .flat_map(|b| b.positions.chunks(4))
+                    .flat_map(|q| {
+                        let v = q.iter().map(|c| Vec3::from(*c)).collect::<Vec<_>>();
+                        [[v[0], v[1], v[2]], [v[0], v[2], v[3]]]
+                    })
+                    .collect();
+                let outline = o.outline();
+                let height = o.height();
+                for back in [0.5, 1.5] {
+                    let eye = p.at(0.0, crate::view::EYE_HEIGHT, -back - crate::view::EYE_BACK);
+                    for j in 0..30 {
+                        for i in 0..30 {
+                            let u = -o.half + (i as f32 + 0.5) / 30.0 * 2.0 * o.half;
+                            let y = (j as f32 + 0.5) / 30.0 * height;
+                            let e = 0.01;
+                            let clear = [(-e, -e), (e, -e), (e, e), (-e, e)]
+                                .iter()
+                                .all(|&(du, dy)| within(&outline, Vec2::new(u + du, y + dy)));
+                            if !clear {
+                                continue;
+                            }
+                            let dir = (p.at(u, y, 0.0) - eye).normalize();
+                            let t = tris
+                                .iter()
+                                .filter_map(|&t| meets(eye, dir, t))
+                                .fold(f32::MAX, f32::min);
+                            assert!(t < f32::MAX, "{s:?}: through ({u}, {y}) nothing");
+                            let d = in_plane(&p, eye + dir * t).z;
+                            assert!(d <= PASSAGE + 1e-3, "{s:?}: ({u}, {y}) sees {d} in");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_toothed_head_is_never_a_pattern() {
         let s = WayStyle {
@@ -1609,22 +2300,59 @@ mod tests {
         }
     }
 
+    /// How much of the arrival's first view (60 degrees up and down, the
+    /// eye `EYE_BACK` behind the start's centre and `eye` up, 320 by 240)
+    /// shows floor within `reach` of the afterglow's light `at`, standing
+    /// before the arch `p` (looking away from it).
+    fn afterglow_in_view(p: &Plane, at: Vec3, eye: f32, reach: f32) -> f32 {
+        let start = p.mid - p.f * 0.5;
+        let ahead = -p.f;
+        let eye = start - ahead * crate::view::EYE_BACK + Vec3::Y * eye;
+        let half = (crate::view::FOV_DEGREES.to_radians() * 0.5).tan();
+        let (w, h) = (320, 240);
+        let mut hit = 0;
+        for j in 0..h {
+            for i in 0..w {
+                let x = ((i as f32 + 0.5) / w as f32 * 2.0 - 1.0) * half * w as f32 / h as f32;
+                let y = (1.0 - (j as f32 + 0.5) / h as f32 * 2.0) * half;
+                let right = ahead.cross(Vec3::Y);
+                let dir = (ahead + right * x + Vec3::Y * y).normalize();
+                if dir.y >= -1e-4 {
+                    continue;
+                }
+                let q = eye + dir * (-eye.y / dir.y);
+                // On the floor of the start's cell or the one ahead.
+                let lateral = (q - start).dot(right).abs();
+                let along = (q - start).dot(ahead);
+                if lateral <= 0.5 && along <= 1.5 && q.distance(at) <= reach {
+                    hit += 1;
+                }
+            }
+        }
+        hit as f32 / (w * h) as f32
+    }
+
     #[test]
-    fn the_afterglow_lies_where_the_first_view_shows_it() {
+    fn the_afterglow_is_in_your_first_view() {
         let p = Plane {
             mid: Vec3::new(0.5, 0.0, 0.0),
             f: Vec3::Z,
             r: Vec3::NEG_X,
         };
-        let o = opening(&crate::depth::way_style(None), false, 0, GridPos::new(0, 0));
-        let mut b = QuadBuilder::default();
-        add_afterglow(&mut b, &p, &o, true, 0.62, SEAL);
-        // Some of it lies on the floor 0.62 to 1.5 ahead of the start's
-        // centre (half a cell from the wall).
-        assert!(
-            b.positions
-                .iter()
-                .any(|v| v[1] < 0.01 && (-v[2] - 0.5) >= 0.6)
-        );
+        // A stage's sealed arch, and a dream's blind one, each from the
+        // eye that arrives before it; the light reaches 1.6 at least
+        // (`level.rs` cuts it no shorter where it would leak).
+        for style in styles() {
+            let o = opening(&style, false, 0, GridPos::new(0, 0));
+            let (at, ahead) = afterglow_at(&p, &o, SEAL);
+            assert!(at.y > 0.2 && at.y < o.height(), "{style:?}");
+            assert!(ahead.dot(p.f) < -0.99, "it shines out of the arch");
+            let seen = afterglow_in_view(&p, at, crate::view::EYE_HEIGHT, 1.6);
+            assert!(seen >= 0.03, "{style:?}: {seen}");
+        }
+        let (o, _) = dream_portal();
+        let (at, _) = afterglow_at(&p, &o, BLIND_GLOW);
+        let seen = afterglow_in_view(&p, at, 0.75, 1.6);
+        assert!(seen >= 0.03, "a dream: {seen}");
     }
 }

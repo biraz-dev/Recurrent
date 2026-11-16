@@ -6,7 +6,7 @@
 //! it planned to the prop kit (`prop_view::Orders`).
 //!
 //! The props hang on the light rig and are staged from the way you walk
-//! (the shortest way from the start to the stairs), not scattered:
+//! (the shortest way from the start to the way on), not scattered:
 //!
 //! - one **signature** arrangement a floor, at one of its lights (each
 //!   stage its own: an offering by a brazier, a bier in candlelight, a far
@@ -303,12 +303,12 @@ pub fn shown() -> bool {
     !std::env::var("ZRPG_PROPS").is_ok_and(|v| v == "0")
 }
 
-/// What the dressing, the rig and the way down put where on a stage floor
+/// What the dressing, the rig and the way on put where on a stage floor
 /// (`level.rs` notes it as it builds them): props keep off all of it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Taken {
     /// Wall faces that are not plain wall: a carved panel or the stage's
-    /// structure surface, vines, the arch over the way down.
+    /// structure surface, vines, the way on's arch.
     pub dressed: Vec<(GridPos, Facing)>,
     /// Those of them that vines hang down.
     pub vines: Vec<(GridPos, Facing)>,
@@ -323,7 +323,7 @@ pub struct Taken {
     pub ceilings: Vec<GridPos>,
     /// Corners a brazier stands in (as `rig::Mount::Corner`).
     pub corners: Vec<(GridPos, Facing)>,
-    /// The stairs' cell and the cell before it.
+    /// The way on's cell and the cell before it.
     pub cells: Vec<GridPos>,
 }
 
@@ -1039,7 +1039,7 @@ struct Planner<'a> {
     room_of: Vec<Option<usize>>,
     /// The rooms left empty.
     empty: Vec<bool>,
-    /// Your way from the start to the stairs, and every view along it:
+    /// Your way from the start to the way on, and every view along it:
     /// each of its cells, facing the way you come into it and the way you
     /// leave it.
     path: Vec<GridPos>,
@@ -1162,7 +1162,7 @@ pub fn plan_floor(floor: &Floor, seed: u64) -> Option<Props> {
     Some(plan(floor, seed, theme, &rig, &bays, &taken))
 }
 
-/// The shortest way from the start to the stairs, both included, keeping
+/// The shortest way from the start to the way on, both included, keeping
 /// straight on where it can.
 pub fn path(floor: &Floor) -> Vec<GridPos> {
     let map = &floor.map;
@@ -1184,7 +1184,7 @@ pub fn path(floor: &Floor) -> Vec<GridPos> {
     out
 }
 
-/// Every view along `path`: each cell but the stairs', facing the way
+/// Every view along `path`: each cell but the way on's, facing the way
 /// you come into it and the way you leave it; at the start, the way the
 /// game turns you.
 pub fn looks(floor: &Floor, path: &[GridPos]) -> Vec<(GridPos, Facing)> {
@@ -1207,7 +1207,7 @@ pub fn crowded(view: &Fullest) -> bool {
     view.standing > VIEW_STANDING || view.hanging > VIEW_HANGING || view.groups > VIEW_GROUPS
 }
 
-/// The fullest view of `pieces`: from every cell but the stairs', every
+/// The fullest view of `pieces`: from every cell but the way on's, every
 /// way, the standing and hanging pieces in sight and the arrangements
 /// they belong to (a crowded view before any that is not).
 pub fn fullest(map: &Map, pieces: &[Piece]) -> Fullest {
@@ -3990,8 +3990,8 @@ pub fn upright_clear(
 
 /// Whether a floor decal about `c`, with half extents `half`, turned by
 /// `yaw`, lies wholly on open floor: every cell it touches is walkable,
-/// holds no panel, vent or damp patch and is not the stairs' or the cell
-/// before them, no fern or brazier stands on it, and no point of it is
+/// holds no panel, vent or damp patch and is not the way on's or the cell
+/// before it, no fern or brazier stands on it, and no point of it is
 /// within [`FLOOR_CLEAR`] of a cell's middle.
 pub fn floor_decal_clear(
     map: &Map,

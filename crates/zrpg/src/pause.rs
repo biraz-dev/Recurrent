@@ -38,7 +38,7 @@ impl Plugin for PausePlugin {
 #[derive(Resource, Default, Debug)]
 pub struct Pause {
     paused: bool,
-    /// Asked for while it couldn't start yet (on the way downstairs).
+    /// Asked for while it couldn't start yet (going through an arch).
     wanted: bool,
 }
 

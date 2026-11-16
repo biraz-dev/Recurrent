@@ -439,7 +439,7 @@ pub enum Motion {
 pub enum Role {
     /// A room's own light: one per room at most.
     Key,
-    /// A light where a long straight sightline ends, or by the way down.
+    /// A light where a long straight sightline ends, or by the way on.
     Focal,
     /// The stage's second light colour: one a floor, off the first view.
     Accent,
@@ -761,7 +761,7 @@ const WINDOW_CONE: Cone = Cone {
 /// the place's torch colour, or the stage's own light again (candle
 /// clusters in the crypt, lanterns down the fallen keep's corridors, lava
 /// vents in the ember deep's), or in the haunted halls a few candles, their
-/// only warmth besides the accent. Where the way down takes one of the
+/// only warmth besides the accent. Where the way on takes one of the
 /// focal lights (its fill is no flame on a wall), a floor may hold more of
 /// them, so the long lines still end on a light; so may the haunted halls,
 /// whose lancets end the halls. Lumens are at the source (see `HAZE_GAIN`).
@@ -839,7 +839,7 @@ pub fn motif(theme: Theme) -> Motif {
                 key: vent,
                 // Torches where the long lines end: the vents light the
                 // floor and the walls' feet, never the wall a corridor
-                // ends on. The way down takes one, so there are more.
+                // ends on. The way on takes one, so there are more.
                 focal: torch(7000.0, 3.0),
                 max_focal: MAX_FOCAL + 2,
                 accent: accent(Crystal, ICE, 1500.0, None),
@@ -1013,8 +1013,8 @@ fn by_prominence(a: &WallFace, b: &WallFace) -> Ordering {
         .then(a.order().cmp(&b.order()))
 }
 
-/// Every wall face a fixture may hang on: not the arch the stairs lead
-/// under, and never a carved panel.
+/// Every wall face a fixture may hang on: not the way on's arch, and
+/// never a carved panel.
 fn wall_faces(map: &Map, stairs: (GridPos, Facing), seed: u64, d: &Dressing) -> Vec<WallFace> {
     let mut faces = Vec::new();
     for p in map.positions().filter(|&p| map.is_walkable(p)) {
@@ -1153,7 +1153,7 @@ impl Rig<'_> {
 
     /// Place `spec` at `cell` and `mount` if `role` has room for another,
     /// the kind fits the mount, nothing stands within `SPACING`, it keeps
-    /// to the stairs' side walls if in their cell (nothing over the pit,
+    /// to the way on's side walls if in its cell (nothing in its opening,
     /// nothing on the arch), it keeps away from the start, and leak control
     /// leaves it enough reach. Returns whether it was placed.
     fn place(&mut self, role: Role, spec: &Spec, cell: GridPos, mount: Mount) -> bool {
@@ -1319,9 +1319,9 @@ fn key_spots(
     }
 }
 
-/// Plan the rig of a stage floor, from its map, stairs (whose arch takes no
-/// fixture), start and first view, the floor's dressing seed and its stage.
-/// In order: the way down, the stage's focal fixture where the first view
+/// Plan the rig of a stage floor, from its map, way on (whose arch takes
+/// no fixture), start and first view, the floor's dressing seed and its stage.
+/// In order: the way on, the stage's focal fixture where the first view
 /// ends, the long corridors (`LIT_CORRIDOR`: a lit end, a lit middle), at
 /// most one key per room, the accent on a shrine or a dead end out of the
 /// first view, more focal fixtures (the motif's most in all) on the walls
@@ -1380,7 +1380,7 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme) -> Vec<Fixture> {
 
     // The first view ends on a light: on the wall that stops the line, or
     // failing that (the arch, rock too thin to keep the light in, or the
-    // way down lit close by) on a wall beside it, or on a side wall of the
+    // way on lit close by) on a wall beside it, or on a side wall of the
     // cell before. Should that wall carry a carved panel, the panel gives
     // way (`level.rs`).
     if let Some(end) = arrival.end {
@@ -1623,8 +1623,8 @@ struct Corridor {
 }
 
 /// Every straight corridor of at least `LIT_CORRIDOR` cells (cells that
-/// are `in_corridor`: walkable and in no room; the stairs' cell is no part
-/// of one), the longest first; ties by place.
+/// are `in_corridor`: walkable and in no room; the way on's cell is no
+/// part of one), the longest first; ties by place.
 fn corridors(map: &Map, stairs: GridPos, in_corridor: impl Fn(GridPos) -> bool) -> Vec<Corridor> {
     let mut runs = Vec::new();
     for axis in [Facing::East, Facing::South] {
@@ -1918,7 +1918,7 @@ mod tests {
 
     /// The first view of a floor looks down the line the game turns you to
     /// at the start (`start_facing`): a light waits at the end of it, on the
-    /// far wall or in the last cell, or right beside it where the way down
+    /// far wall or in the last cell, or right beside it where the way on
     /// is lit there.
     #[test]
     fn first_views_end_on_a_light() {
@@ -2095,7 +2095,7 @@ mod tests {
                     }
                 }
                 // The ember deep's long lines end on torches: more than
-                // the way down's alone.
+                // the way on's alone.
                 Theme::EmberDeep => {
                     ember_floors += 1;
                     ember_torches += rig.iter().filter(|f| f.kind == Kind::WallTorch).count();
