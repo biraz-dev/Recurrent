@@ -20,7 +20,12 @@
 //!
 //! A patchwork is closed behind its walls: `make_patchwork.py` stands a
 //! backing of each room's wall surface behind every wall, so a gap in a
-//! module shows more wall and never the clear colour.
+//! module shows more wall and never the clear colour; under the sky it
+//! rises past the kit's walls to a cornice and a coping.
+//!
+//! Every dream has a shade map ([`shade_map`]): how open to the sky each
+//! spot of its floor is, read by the grade as its materials' occlusion, so
+//! the floor darkens at the foot of every wall and the walls sit into it.
 //!
 //! Crossing from one room of a patchwork into the next, the haze, the sky
 //! colour and the ambient light blend into the new room's ([`thresholds`]).
@@ -263,9 +268,7 @@ pub fn load(
     let floor_materials = (1..=FLOORS.len() as DreamId)
         .map(|id| {
             let (w, h, cells) = cell_table(id);
-            let image = images.add(shade_image(w, h, |x, z| {
-                cells[(z * w + x) as usize] != 255
-            }));
+            let image = images.add(shade_image(w, h, |x, z| cells[(z * w + x) as usize] != 255));
             shaded(&theme_materials, &image, &mut materials)
         })
         .collect();
@@ -603,7 +606,8 @@ fn shade_mesh(m: MeshData, width: i32, height: i32, open: impl Fn(i32, i32) -> b
             }
         })
         .collect();
-    m.into_mesh().with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, uv)
+    m.into_mesh()
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, uv)
 }
 
 /// The paint of the structure (its way on's portal is built of it) of the
@@ -801,6 +805,51 @@ pub fn thresholds(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The floor sits in the walls' shade: darkest at a wall's foot and in
+    /// a corner, open a couple of metres out, a corridor a darker slot than
+    /// the room it leaves; only the map's first texel reads the walls' 1.
+    #[test]
+    fn the_walls_shade_the_floor_at_their_feet() {
+        // A room five cells square with a corridor off its north side.
+        let open = |x: i32, z: i32| {
+            ((1..=5).contains(&x) && (3..=7).contains(&z)) || (x == 3 && (1..=2).contains(&z))
+        };
+        let (w, h) = (7, 9);
+        let map = shade_map(w, h, open);
+        let k = SHADE_TEXELS as f32;
+        let at =
+            |x: f32, z: f32| map[((z * k) as i32 * w * SHADE_TEXELS + (x * k) as i32) as usize];
+        let (middle, foot, corner, corridor) =
+            (at(3.5, 5.5), at(1.1, 5.5), at(1.1, 3.1), at(3.5, 1.5));
+        assert!(middle > 0.9, "the room's middle: {middle}");
+        assert!(foot < 0.45, "a wall's foot: {foot}");
+        assert!(corner <= foot, "a corner {corner}, a foot {foot}");
+        assert!(
+            corridor < middle - 0.3,
+            "the corridor {corridor}, the room {middle}"
+        );
+        assert_eq!(map[0], 1.0);
+        assert!(map[1..].iter().all(|&v| (SHADE_FOOT..0.995).contains(&v)));
+        // Every dream's own map: the first texel is rock, and every cell
+        // beside a wall is darker at the wall than at its middle.
+        for id in 1..=FLOORS.len() as DreamId {
+            let (w, h, cells) = cell_table(id);
+            let open = |x: i32, z: i32| cells[(z * w + x) as usize] != 255;
+            assert!(!open(0, 0), "dream {id}");
+            let map = shade_map(w, h, open);
+            let at =
+                |x: f32, z: f32| map[((z * k) as i32 * w * SHADE_TEXELS + (x * k) as i32) as usize];
+            for z in 1..h - 1 {
+                for x in 1..w - 1 {
+                    if open(x, z) && !open(x - 1, z) {
+                        let (x, z) = (x as f32, z as f32);
+                        assert!(at(x + 0.1, z + 0.5) < at(x + 0.5, z + 0.5), "dream {id}");
+                    }
+                }
+            }
+        }
+    }
 
     /// Dream `id`'s kit meshes, placed (the sanctum's as loaded).
     fn kit_meshes(id: DreamId) -> Vec<MeshData> {
@@ -1014,9 +1063,10 @@ mod tests {
     }
 
     /// The sanctum lands on the game grid: the 15 x 16 cell layout, open
-    /// to the sky (its coffered ceiling, up at 4.26 m, is left out; its
-    /// walls stand over 3 m), its floor slabs' tops at 0, and its lights in
-    /// the cells where the crystals stand.
+    /// to the sky but for the corridor you arrive in (its coffered ceiling,
+    /// up at 4.26 m, is kept over that corridor alone; its walls stand over
+    /// 3 m), its floor slabs' tops at 0, and its lights in the cells where
+    /// the crystals stand.
     #[test]
     fn the_sanctum_lands_on_the_game_grid() {
         let (meshes, mut r) = kit_level::parse(LEVEL, 4, |slot, _| slot);
@@ -1029,7 +1079,15 @@ mod tests {
         });
         assert!(lo.x >= 0.9 && hi.x <= 14.1, "{lo} {hi}");
         assert!(lo.z >= 0.9 && hi.z <= 15.1, "{lo} {hi}");
-        assert!(hi.y > 3.0 * SCALE && hi.y < 4.2 * SCALE, "{hi}");
+        assert!(hi.y > 4.2 * SCALE && hi.y < 4.4 * SCALE, "{hi}");
+        for p in all.iter().filter(|p| p[1] > 4.1 * SCALE) {
+            let (x, z) = (p[0].floor() as i32, p[2].floor() as i32);
+            assert!((6..=8).contains(&x) && z >= 11, "a ceiling over ({x}, {z})");
+        }
+        assert!(
+            all.iter().any(|p| p[1] > 4.1 * SCALE),
+            "no roof over the corridor"
+        );
         // Floor slabs are 0.2 m thick, top at 0.
         assert!((lo.y - (-0.2 * SCALE)).abs() < 0.01, "{lo}");
         let floor = zrpg_core::dream::sanctum();

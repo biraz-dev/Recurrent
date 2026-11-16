@@ -300,7 +300,7 @@ fn fragment(
             let open = pbr_input.diffuse_occlusion.x;
             let free = select(0.45 * smoothstep(0.5, 0.95, open), 0.0, open > 0.995);
             let side = max(high * high, free);
-            let sky_falls = mix(side, 0.4 * open * open, up_facing) * (1.0 - 0.9 * down_facing);
+            let sky_falls = mix(side, 0.32 * open * open, up_facing) * (1.0 - 0.9 * down_facing);
             out.color = vec4<f32>(
                 out.color.rgb + pbr_input.material.base_color.rgb * fog.base_color.rgb * grade.fill.y * sky_falls,
                 out.color.a,

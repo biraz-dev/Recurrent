@@ -32,7 +32,11 @@ How a floor dreams:
    room's own portal at its door.
 2. Open to the sky: the rooms have no ceiling; the game draws a dream
    sky over them (`dream_sky.rs`). The ceilings are still laid for the
-   checks below, where meeting one stands for meeting the sky.
+   checks below, where meeting one stands for meeting the sky. Each room
+   is walled up past its kit's walls in its own surface, to a cornice over
+   them and a coping against the sky (`backing_prims`), so the kits' ragged
+   tops stand in the cornice's shade and every room meets the sky in one
+   straight, built line.
 3. Thresholds: every cell records its theme, so the game can blend haze and
    light as you cross from one to the next.
 4. Strays: now and then one exhibit in a room is from another theme
@@ -106,6 +110,10 @@ CEILING_UNDERSIDE = 3.84
 CEILING_SLAB = 4.0
 # The most a wall may stand into its cell (half the cell less half the lane).
 WALL_FRONT_LIMIT = 0.4
+# A room's lamp hangs this high at most (m), and beside an exhibit taller
+# than it, this far out from the exhibit's middle toward the room's.
+LAMP_HEIGHT = 2.6
+LAMP_OUT = 0.9
 # Exhibits fit a pad this wide and stay under the ceiling.
 PAD = 1.8
 PROP_HEIGHT_LIMIT = 3.6
@@ -193,6 +201,10 @@ SKIES = {
 # The toy world's own arch is a small prop with no passable opening; its
 # showcase uses the timber gate, and so does this.
 PORTAL_SWAP = {"toy_block_arch": "timber_post_beam_gate"}
+# The laboratory's living tissue wall is a ragged curtain of thin folds
+# whose texture runs down them in streaks: under the dream's cornice its
+# rooms are walled in coursed stone, as the rest are.
+WALL_SWAP = {"tissue_wall_2m": "masonry_wall_ashlar"}
 CEILING = "ceiling_coffer_2m"
 # Whether the rooms stand open to the sky: their ceilings are laid for the
 # checks but left out of the floors as written.
@@ -840,51 +852,6 @@ def check_sealed(number, shell, walkable, reach):
                 )
 
 
-def mean_colour(png_path):
-    """The average colour of a PNG (8-bit RGB or RGBA, no interlace), read
-    with zlib so no imaging library is needed."""
-    data = png_path.read_bytes()
-    assert data[:8] == b"\x89PNG\r\n\x1a\n"
-    at, idat, width, height, kind = 8, b"", 0, 0, 2
-    while at < len(data):
-        length, tag = struct.unpack(">I4s", data[at : at + 8])
-        body = data[at + 8 : at + 8 + length]
-        if tag == b"IHDR":
-            width, height, depth, kind, _, _, interlace = struct.unpack(">IIBBBBB", body)
-            assert depth == 8 and kind in (2, 6) and interlace == 0, png_path
-        elif tag == b"IDAT":
-            idat += body
-        at += 12 + length
-    channels = 3 if kind == 2 else 4
-    raw = zlib.decompress(idat)
-    stride = width * channels
-    prev = bytearray(stride)
-    total = [0, 0, 0]
-    for y in range(height):
-        f = raw[y * (stride + 1)]
-        line = bytearray(raw[y * (stride + 1) + 1 : (y + 1) * (stride + 1)])
-        for x in range(stride):
-            a = line[x - channels] if x >= channels else 0
-            b = prev[x]
-            c = prev[x - channels] if x >= channels else 0
-            if f == 1:
-                line[x] = (line[x] + a) & 255
-            elif f == 2:
-                line[x] = (line[x] + b) & 255
-            elif f == 3:
-                line[x] = (line[x] + (a + b) // 2) & 255
-            elif f == 4:
-                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
-                pred = a if pa <= pb and pa <= pc else b if pb <= pc else c
-                line[x] = (line[x] + pred) & 255
-        for x in range(0, stride, channels):
-            for k in range(3):
-                total[k] += line[x + k]
-        prev = line
-    n = width * height
-    return [t / n / 255 for t in total]
-
-
 def srgb_to_linear(c):
     return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
 
@@ -897,7 +864,7 @@ class Theme:
         self.title = recipe["title"]
         self.family = recipe["family"]
         self.floor = recipe["floor"]
-        self.wall = recipe["wall"]
+        self.wall = WALL_SWAP.get(recipe["wall"], recipe["wall"])
         self.portal = PORTAL_SWAP.get(recipe["portal"], recipe["portal"])
         self.props = recipe["props"]
         self.descriptions = {r: b[r]["description"] for r in ROLES}
@@ -908,6 +875,17 @@ class Theme:
         self.wall_setback = max(0.0, -wb["min"][2] - WALL_FRONT_LIMIT)
         self.wall_backed = wb["max"][1] < CEILING_UNDERSIDE
         self.wall_overhangs = wb["min"][0] < -1.0 - 1e-6 or wb["max"][0] > 1.0 + 1e-6
+        # Under the open sky every wall, and the plain wall set behind a
+        # short one, ends inside the cornice and behind its face: a wall
+        # taller than that (the plains' cliff) is laid a little lower.
+        self.wall_squash = 1.0
+        if OPEN_SKY:
+            self.wall_squash = min(1.0, (CORNICE_HIGH - 0.05) / wb["max"][1])
+            for module_id, squash in ((self.wall, self.wall_squash), (BACKER, 1.0)):
+                b = catalog[module_id]["bounds_m"]
+                top = b["max"][1] * squash
+                assert top < CORNICE_HIGH, (theme_id, module_id, "over the cornice")
+            assert WALL_FRONT_LIMIT < CORNICE_OUT, "a wall stands out past the cornice"
         assert catalog[self.portal]["collision"]["clear_openings"], (theme_id, self.portal)
         lin = lambda c: [srgb_to_linear(x) for x in c]  # noqa: E731
         # (The haze and the drain are the sky's: `SKIES`.)
@@ -1068,7 +1046,7 @@ def build_floor(number, themes, lib, catalog, rng):
 
     instances = []
 
-    def place(module_id, pos, yaw, theme, scale=1.0, role="scenery", remap=None):
+    def place(module_id, pos, yaw, theme, scale=1.0, role="scenery", remap=None, squash=1.0):
         assert module_id in catalog or role == "backing", module_id
         if remap is None:
             remap = role_remap(module_id, theme.descriptions)
@@ -1079,6 +1057,7 @@ def build_floor(number, themes, lib, catalog, rng):
                 pos=list(pos),
                 yaw=yaw,
                 scale=scale,
+                squash=squash,
                 theme=theme,
                 role=role,
             )
@@ -1115,7 +1094,7 @@ def build_floor(number, themes, lib, catalog, rng):
             if flanks_opening and t.wall_overhangs:
                 place(BACKER, pos, yaw, t, role="wall", remap={"wall": "wall"})
                 continue
-            place(t.wall, pos, yaw, t, role="wall")
+            place(t.wall, pos, yaw, t, role="wall", squash=t.wall_squash)
             if t.wall_backed:
                 bpos = [pos[i] + out[i] * 0.15 for i in range(3)]
                 place(BACKER, bpos, yaw, t, role="wall", remap={})
@@ -1177,9 +1156,19 @@ def build_floor(number, themes, lib, catalog, rng):
             off = apply(r_, [centre_x, 0, centre_z])
             pos = (2 * x + 1 - off[0] * s, -b["min"][1] * s, 2 * z + 1 - off[2] * s)
             place(module_id, pos, yaw, t, scale=s, role="prop")
-            # One lamp to a room: the dream is the pause between places.
+            # One lamp to a room: the dream is the pause between places. It
+            # hangs over its exhibit, or beside a tall one (never inside it),
+            # leaning out toward the middle of the room, so it lights a pool
+            # of floor and the exhibit's face as well as the wall behind.
             if lit < 1 and b["size"][1] * s > 1.0:
-                glows.append(((2 * x + 1, min(2.6, b["size"][1] * s + 0.4), 2 * z + 1), t.glow, 7000.0))
+                mine = [c for c, k in room_of.items() if k == r]
+                mx = sum(c[0] for c in mine) / len(mine)
+                mz = sum(c[1] for c in mine) / len(mine)
+                ox, oz = mx - x, mz - z
+                n = math.hypot(ox, oz) or 1.0
+                out = LAMP_OUT if b["size"][1] * s > LAMP_HEIGHT - 0.4 else 0.0
+                at = (2 * x + 1 + out * ox / n, min(LAMP_HEIGHT, b["size"][1] * s + 0.4), 2 * z + 1 + out * oz / n)
+                glows.append((at, t.glow, 7000.0))
                 lit += 1
 
     tris = sum(
@@ -1299,7 +1288,8 @@ def build_floor(number, themes, lib, catalog, rng):
     for inst in drawn:
         r_ = rot_y(inst["yaw"])
         s = inst["scale"]
-        cols = [r_[row][col] * s for col in range(3) for row in range(3)]
+        # Column-major; a squashed wall is laid lower (its y column).
+        cols = [r_[row][col] * s * (inst["squash"] if col == 1 else 1.0) for col in range(3) for row in range(3)]
         out += struct.pack("<II12f", inst["lib"], index[inst["theme"].id], *cols, *inst["pos"])
     out += struct.pack("<I", len(glows))
     for pos, rgb, lumens in glows:

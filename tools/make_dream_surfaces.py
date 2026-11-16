@@ -22,7 +22,10 @@ them, so no block is a flat fill (every surface measures 0.06 or more in
 its blocks: median |Laplacian| over the local mean).
 
 The kit's 256 px variants are used (128 px to the metre, as every place is
-drawn): the wall and the ground repeat every 2 m.
+drawn): the wall and the ground repeat every 2 m. Where the kit's paint read
+as a smear in the rooms, the surface is drawn instead (`DRAWN`,
+`dream_masonry.py`): coursed stone, flags, boards and riveted plates, then
+graded the same way.
 
     python3 tools/make_dream_surfaces.py
 
@@ -40,7 +43,31 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import dream_masonry as masonry  # noqa: E402
 from make_patchwork import ASSETS, KIT, POOL, ROLES, SKIES  # noqa: E402
+
+# Surfaces drawn here instead of taken from the kit (`dream_masonry.py`):
+# where the kit's paint, a smooth fine-grained noise, read as a smear in the
+# rooms (its rock, its cracked earth, its ribbed metal, its tiled floors),
+# stone you can count, block by block, flags that differ slab to slab,
+# boards and riveted plates. Each is seeded by its theme and role.
+DRAWN = {
+    "aquatic-living-laboratory": {
+        "wall": lambda seed: masonry.ashlar(seed, course=32, lengths=(44, 80)),
+        "ground": lambda seed: masonry.flags(seed),
+    },
+    "golden-plains": {
+        "wall": lambda seed: masonry.ashlar(seed, course=32, lengths=(56, 104), spread=0.14, pits=5),
+        "ground": lambda seed: masonry.flags(seed, rows=(56, 88), lengths=(64, 128)),
+    },
+    "clockwork": {
+        "wall": lambda seed: masonry.plates(seed),
+        "ground": lambda seed: masonry.flags(seed, rows=(40, 64), lengths=(48, 96)),
+    },
+    "lost-toy-world": {
+        "wall": lambda seed: masonry.boards(seed),
+    },
+}
 
 # Each role's values: the darkest and lightest it is painted (OKLab L),
 # how many steps between, and how much of the kit's own hue it keeps.
@@ -136,9 +163,14 @@ def main():
         d = ASSETS / f"themes/{theme}"
         d.mkdir(parents=True, exist_ok=True)
         for role in ROLES:
-            src = KIT / b[role]["low_memory_basecolor"].replace("_128.png", "_256.png")
-            rgb = np.asarray(Image.open(src).convert("RGB"), dtype=np.float64) / 255
-            rng = np.random.default_rng(zlib.crc32(f"{theme}/{role}".encode()))
+            seed = zlib.crc32(f"{theme}/{role}".encode())
+            drawn = DRAWN.get(theme, {}).get(role)
+            if drawn:
+                rgb = np.repeat(drawn(seed)[..., None], 3, axis=2)
+            else:
+                src = KIT / b[role]["low_memory_basecolor"].replace("_128.png", "_256.png")
+                rgb = np.asarray(Image.open(src).convert("RGB"), dtype=np.float64) / 255
+            rng = np.random.default_rng(seed)
             out = (grade(rgb, SKIES[theme], role, rng) * 255).round().astype(np.uint8)
             Image.fromarray(out, "RGB").save(d / f"{role}.png", optimize=True)
     print(f"{len(POOL)} themes' surfaces graded into their skies")

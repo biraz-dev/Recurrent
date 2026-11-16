@@ -11,7 +11,10 @@
 //! (`tools/make_dream_sky.py`): rings, spokes and a band of signs, small
 //! discs waxing round its rim, rays, and threads of light dripping from it
 //! down behind the walls. It stands in the north, where you face on
-//! arriving, leaning a little toward the way on, and breathes slowly.
+//! arriving, leaning a little toward the way on, rising over the rooms'
+//! copings, and breathes slowly. Its light is the room's one accent, from
+//! across the hue wheel from its sky; its core burns white, the sky round
+//! it takes that light in three flat rings, and thin rays run out from it.
 //!
 //! Each room has its own sky; crossing into the next, the colours ease
 //! into its own as the haze does (`dreamscape::thresholds`). Nothing of
@@ -389,6 +392,27 @@ fn dream_id(run: &Run) -> zrpg_core::dream::DreamId {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every room's wheel burns its one accent: a colour from across the
+    /// hue wheel from its sky's (gold against teal, aqua against red), not
+    /// a paler sky; and a room's lamp burns it too (`make_patchwork.py`).
+    #[test]
+    fn every_wheel_burns_an_accent_against_its_sky() {
+        use bevy::color::{Hsva, Srgba};
+        for (t, theme) in THEMES.iter().enumerate() {
+            let s = sky(t);
+            let hsva = |c: [f32; 3]| Hsva::from(Srgba::rgb(c[0], c[1], c[2]));
+            let (zenith, light) = (hsva(s.zenith), hsva(s.light));
+            let d = (zenith.hue - light.hue).abs();
+            let d = d.min(360.0 - d);
+            assert!(
+                d >= 100.0,
+                "{}: its accent is {d} degrees from its sky",
+                theme.id
+            );
+            assert!(light.saturation >= 0.3, "{}: a pale accent", theme.id);
+        }
+    }
 
     /// Every pool theme has a sky of its own, and every sky glows: its
     /// horizon is paler than its zenith, so the far end of a view is its
