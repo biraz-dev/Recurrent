@@ -123,6 +123,12 @@ const FRAME_INSET: f32 = 0.004;
 /// face, over the arris (`Mouth`), and the room's wall runs on over the
 /// head down to the ring.
 pub(crate) const LAP: f32 = 0.01;
+/// The posts that frame the fallen keep's oak-boarded wall faces as bays:
+/// as high as its corridors' posts stand (where their joists spring), and
+/// none nearer than this to another post on the same wall.
+const BAY_POST: f32 = 0.89;
+const BAY_APART: f32 = 0.25;
+
 /// How deep the ring of a doorway's head is, up from its underside: below
 /// it the frame's own stone, above it the room's wall.
 pub(crate) const RING: f32 = 0.07;
@@ -2012,6 +2018,44 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
                     .extend(NICHE_WICKS.map(|[u, h]| left + r * u + Vec3::Y * h));
             }
         }
+    }
+
+    // The fallen keep's oak-boarded wall faces framed as bays between
+    // posts, as its corridors' walls are: a post on each edge of a face
+    // boarded with oak where the wall runs on flat past it and no post
+    // stands there already, so the boards end against timber and never
+    // butt the slate bare.
+    if theme == Theme::FallenKeep {
+        let mut frames: Vec<Pilaster> = Vec::new();
+        for p in map.positions().filter(|&p| open(p)) {
+            for dir in Facing::ALL {
+                if !rock(p + dir)
+                    || arched(p, dir)
+                    || level::dress_face(map, p, dir, seed, &dressing).kind != 2
+                {
+                    continue;
+                }
+                let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
+                for (side, along) in [(dir.left(), -0.5), (dir.right(), 0.5)] {
+                    if !open(p + side) || !rock(p + side + dir) {
+                        continue;
+                    }
+                    let foot = cell_center(p) + f * 0.5 + r * along;
+                    let taken =
+                        bays.pilasters.iter().chain(&frames).any(|q| {
+                            q.wall == dir && (q.foot - foot).with_y(0.0).length() < BAY_APART
+                        });
+                    if !taken {
+                        frames.push(Pilaster {
+                            foot,
+                            wall: dir,
+                            height: BAY_POST,
+                        });
+                    }
+                }
+            }
+        }
+        bays.pilasters.extend(frames);
     }
 
     // The carved panels, where the dressing carves them (none where a
@@ -5031,14 +5075,67 @@ mod tests {
             entry.0 += 1;
             entry.1 += usize::from(!case.bays.ribs.is_empty());
             entry.2 += case.bays.ribs.len();
-            // A corridor's rib stands on a pilaster at each end.
-            let standing = case
+            // A corridor's rib stands on a pilaster at each end; the only
+            // others are the fallen keep's posts framing its oak-boarded
+            // faces, each on an edge of one.
+            let standing: Vec<&Rib> = case
                 .bays
                 .ribs
                 .iter()
                 .filter(|r| r.weight != Weight::Room)
-                .count();
-            assert_eq!(case.bays.pilasters.len(), standing * 2, "{}", case.name());
+                .collect();
+            let under = |p: &Pilaster| {
+                standing.iter().any(|r| {
+                    [r.from, r.from + grid_dir(r.across)]
+                        .iter()
+                        .any(|f| (*f - p.foot).with_y(0.0).length() < 1e-4)
+                })
+            };
+            let carried = case.bays.pilasters.iter().filter(|p| under(p)).count();
+            assert_eq!(carried, standing.len() * 2, "{}", case.name());
+            let dressing = Dressing::for_theme(case.theme);
+            for p in case.bays.pilasters.iter().filter(|p| !under(p)) {
+                assert_eq!(case.theme, Theme::FallenKeep, "{}: {p:?}", case.name());
+                let (f, r) = (grid_dir(p.wall), grid_dir(p.wall.right()));
+                let boarded = [-0.5f32, 0.5].iter().any(|&s| {
+                    let at = p.foot - f * 0.5 - r * s * 0.5;
+                    let cell = GridPos::new(at.x.floor() as i32, at.z.floor() as i32);
+                    level::dress_face(&case.floor.map, cell, p.wall, case.seed, &dressing).kind == 2
+                });
+                assert!(boarded, "{}: {p:?} frames no oak", case.name());
+            }
+            // And in the keep, every oak-boarded face ends against a post
+            // wherever the wall runs on flat past it.
+            if case.theme == Theme::FallenKeep {
+                let map = &case.floor.map;
+                let ways = &case.bays.ways;
+                let open = |q: GridPos| {
+                    map.is_walkable(q) && q != case.floor.stairs && Some(q) != niche(&case.floor)
+                };
+                for p in map.positions().filter(|&p| open(p)) {
+                    for dir in Facing::ALL {
+                        if map.is_walkable(p + dir)
+                            || ways.iter().any(|w| w.cell == p && w.dir == dir)
+                            || level::dress_face(map, p, dir, case.seed, &dressing).kind != 2
+                        {
+                            continue;
+                        }
+                        let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
+                        for (side, along) in [(dir.left(), -0.5), (dir.right(), 0.5)] {
+                            if !open(p + side) || map.is_walkable(p + side + dir) {
+                                continue;
+                            }
+                            let foot = cell_center(p) + f * 0.5 + r * along;
+                            assert!(
+                                case.bays.pilasters.iter().any(|q| q.wall == dir
+                                    && (q.foot - foot).with_y(0.0).length() < BAY_APART),
+                                "{}: oak at {p:?} {dir:?} ends bare",
+                                case.name()
+                            );
+                        }
+                    }
+                }
+            }
         }
         assert_eq!(ribs.len(), Theme::ALL.len());
         for (theme, (floors, ribbed, total)) in ribs {
