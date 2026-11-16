@@ -2256,6 +2256,23 @@ const ARCH_SEEN: [(f32, f32, f32); 6] = [
     (0.188, 0.250, 2.6),
     (0.183, 0.132, 5.2),
 ];
+/// How light a stage's card is shown against what [`ARCH_SEEN`] and
+/// [`CARD_LIFT`] ask, from near and from far ([`card_shows`]): all of it
+/// but where, measured on screen, a card seen at that stood out of its
+/// place. The crypt's from its arch: its round arch shows the card large,
+/// and seen at its passage's value it was a pale panel a step and more
+/// over the passage round it (its card is painted for its far view, and
+/// the passage's walls in it run dark into its lit turn). The fallen
+/// keep's from down its line: its lit turn stood out of the dim olive
+/// room round it as a lighter, greener panel. By `Theme`.
+const CARD_UNDER: [(f32, f32); 6] = [
+    (0.88, 1.0),
+    (1.0, 1.0),
+    (1.0, 1.0),
+    (1.0, 1.0),
+    (1.0, 1.0),
+    (1.0, 0.85),
+];
 /// A grand arch (into a dream) is this much lighter round its opening,
 /// seen from the cell before its own (a cell further off).
 const GRAND_SEEN: f32 = 1.28;
@@ -2295,6 +2312,12 @@ fn card_value(theme: Theme, grand: bool) -> f32 {
 /// for a grand arch's, seen only from near), and how far off that far view
 /// stands.
 fn card_wants(theme: Theme, grand: bool) -> (f32, f32, f32) {
+    card_wants_lifted(theme, grand, (1.0, 1.0))
+}
+
+/// The same, the card seen `under` (near, far) of that (none for a grand
+/// arch's).
+fn card_wants_lifted(theme: Theme, grand: bool, under: (f32, f32)) -> (f32, f32, f32) {
     let want = |seen: f32, d: f32| {
         // The value that is seen as `seen` from `d` (it rises with value).
         let (mut lo, mut hi) = (0.0, 1.0);
@@ -2314,8 +2337,8 @@ fn card_wants(theme: Theme, grand: bool) -> (f32, f32, f32) {
         return (v, v, far_view);
     }
     (
-        want(near * CARD_LIFT, NEAR_VIEW),
-        want(far * CARD_LIFT, far_view),
+        want(near * CARD_LIFT * under.0, NEAR_VIEW),
+        want(far * CARD_LIFT * under.1, far_view),
         far_view,
     )
 }
@@ -2323,10 +2346,11 @@ fn card_wants(theme: Theme, grand: bool) -> (f32, f32, f32) {
 /// How much of its painted light a stage passage's glimpse shows from near
 /// (its arch's cell) and from its far view, as (distance, share) each:
 /// painted for whichever of the two asks more ([`card_value`]), it shows
-/// from the other only what that asks, so from both it is seen as light as
-/// its passage round it, a little up (painted for its far view, the
-/// crypt's stood a step and more over its passage from its arch: a pale
-/// lit panel). Any other glimpse shows all of it from everywhere.
+/// from each only what that view asks, so from both it is seen as light as
+/// its passage round it, a little up, or as much under it as
+/// [`CARD_UNDER`] sets (painted for its far view, the crypt's stood a step
+/// and more over its passage from its arch: a pale lit panel). Any other
+/// glimpse shows all of it from everywhere.
 fn card_shows(lead: &arch::Lead) -> ((f32, f32), (f32, f32)) {
     let all = ((NEAR_VIEW, 1.0), (NEAR_VIEW + 1.0, 1.0));
     let Some(theme) = lead
@@ -2336,8 +2360,13 @@ fn card_shows(lead: &arch::Lead) -> ((f32, f32), (f32, f32)) {
     else {
         return all;
     };
-    let (near, far, far_view) = card_wants(theme, lead.grand);
-    let painted = textures::srgb_to_linear(near.max(far));
+    let painted = textures::srgb_to_linear(card_value(theme, lead.grand));
+    let under = if lead.grand {
+        (1.0, 1.0)
+    } else {
+        CARD_UNDER[theme as usize]
+    };
+    let (near, far, far_view) = card_wants_lifted(theme, lead.grand, under);
     let share = |v: f32| textures::srgb_to_linear(v) / painted.max(1e-6);
     ((NEAR_VIEW, share(near)), (far_view, share(far)))
 }
@@ -2436,6 +2465,7 @@ fn glimpse_scene(run: &Run, lead: &arch::Lead, told: Option<(u64, u32)>) -> glim
         } else {
             glimpse::GATE_PX
         },
+        vault: passage && depth::way_style(lead.here.theme).form == depth::WayForm::Round,
         // The passage turns, and its light stands, on the side where that
         // place opens out at the line's end (rolled, where it opens both
         // ways or neither).
@@ -4272,6 +4302,7 @@ mod tests {
             lit: false,
             room: false,
             px: glimpse::PX,
+            vault: false,
         }
     }
 
@@ -4332,6 +4363,7 @@ mod tests {
                         lit: true,
                         room: false,
                         px: glimpse::PX,
+                        vault: false,
                     };
                     let texels: Vec<Vec3> = glimpse::paint(&scene)
                         .data
@@ -4494,6 +4526,7 @@ mod tests {
                     lit: true,
                     room,
                     px: glimpse::ROOM_PX,
+                    vault: false,
                 };
                 assert_eq!(glimpse::ROOM_PX, glimpse::PX * 4);
                 let img = glimpse::paint(&scene);
@@ -4546,10 +4579,11 @@ mod tests {
     /// A stage passage's glimpse, painted for whichever of its near and
     /// far views asks more, shows from each just what that view asks: seen
     /// from its arch's cell and from its far view, it is as light as its
-    /// passage round it there, a little up (`CARD_LIFT`), within a
+    /// passage round it there, a little up (`CARD_LIFT`), or as much under
+    /// that as `CARD_UNDER` sets (never more than a fifth), within a
     /// hundredth; it never shows more than it is painted, and all of it
-    /// from one of them. Painted for its far view alone, the crypt's stood
-    /// a fifth over that from its arch.
+    /// from one of them where nothing sets it under. Painted for its far
+    /// view alone, the crypt's stood a fifth over that from its arch.
     #[test]
     fn a_passage_card_is_seen_as_its_passage_from_near_and_far() {
         use zrpg_core::dungeon::Whereabouts;
@@ -4568,11 +4602,18 @@ mod tests {
             let painted = card_value(theme, false);
             let ((near_at, near), (far_at, far)) = card_shows(&lead);
             assert!(near <= 1.0 + 1e-6 && far <= 1.0 + 1e-6, "{theme:?}");
-            assert!((near.max(far) - 1.0).abs() < 1e-6, "{theme:?}");
+            let (near_under, far_under) = CARD_UNDER[theme as usize];
+            assert!(near_under <= 1.0 && far_under <= 1.0 && near_under.min(far_under) > 0.8);
+            if (near_under, far_under) == (1.0, 1.0) {
+                assert!((near.max(far) - 1.0).abs() < 1e-6, "{theme:?}");
+            }
             let (near_seen, far_seen, far_view) = ARCH_SEEN[theme as usize];
             assert_eq!((near_at, far_at), (NEAR_VIEW, far_view));
             let shown = |k: f32| textures::linear_to_srgb(textures::srgb_to_linear(painted) * k);
-            for (k, d, want) in [(near, NEAR_VIEW, near_seen), (far, far_view, far_seen)] {
+            for (k, d, want) in [
+                (near, NEAR_VIEW, near_seen * near_under),
+                (far, far_view, far_seen * far_under),
+            ] {
                 let ratio = card_seen(theme, shown(k), d) / (want * CARD_LIFT);
                 assert!((ratio - 1.0).abs() < 0.01, "{theme:?} from {d}: {ratio:.3}");
             }

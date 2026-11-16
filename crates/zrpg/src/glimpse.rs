@@ -149,6 +149,22 @@ const MOUTH: (f32, f32) = (0.22, 2.8);
 /// Where two faces meet, this much of the light, rising to all of it this
 /// far from the joint.
 const CORNER: (f32, f32) = (0.3, 0.2);
+/// Behind a round arch the passage is vaulted, and its ceiling, which
+/// fills the top of the arch seen from its cell, takes the light in this
+/// many steps, from the first to the second (as a band's), each a like
+/// share of the way down the picture to where its lines run to, all of it
+/// from this share of that way on; a vault keeps this much of its stone's
+/// grain (as a power). Lit by the turn alone, its ceiling was a black lid
+/// cut by the piers' shadows into a jagged band across the arch's top.
+const VAULT: (f32, f32) = (0.04, 0.38);
+const VAULT_STEPS: f32 = 5.0;
+const VAULT_FULL: f32 = 0.75;
+const VAULT_GRAIN: f32 = 0.6;
+/// A vault's mouth is in less shade, and its floor pools less of the light:
+/// seen large from its arch's cell, its walls run lit from the card on,
+/// never a pale floor and turn between two dark slabs.
+const VAULT_MOUTH: f32 = 0.45;
+const VAULT_POOL: f32 = 1.35;
 /// The least light anything takes (the dark, never a hole).
 const AMBIENT: f32 = 0.05;
 /// Ceilings take the light this much less: they lie away from it.
@@ -346,6 +362,9 @@ pub struct Scene {
     pub room: bool,
     /// Its side in texels ([`PX`], or [`GATE_PX`]).
     pub px: u32,
+    /// Behind a round arch (the crypt's), the passage is vaulted: its
+    /// ceiling recedes in soft steps of light ([`VAULT`]).
+    pub vault: bool,
 }
 
 /// What is lit eases into `most` past [`KNEE`] of it, never past it.
@@ -444,6 +463,10 @@ struct Passage {
     side: f32,
     /// How far its middle has moved toward the turn by its end.
     away: f32,
+    /// Vaulted ([`Scene::vault`]), and how far the eye stands before the
+    /// card.
+    vault: bool,
+    back: f32,
 }
 
 /// Which face a ray meets.
@@ -482,6 +505,8 @@ impl Passage {
             len,
             side,
             away,
+            vault: s.vault,
+            back: s.back.max(0.1),
         }
     }
 
@@ -635,13 +660,25 @@ fn light(pass: &Passage, p: Vec3, face: Face, seam: f32) -> f32 {
     let to = at - p;
     let dn = to.length().max(1e-3);
     let near = NEAR * normal.dot(to / dn).max(0.0) / (1.0 + (dn / NEAR_FALL).powi(2));
-    let mouth = MOUTH.0 + (1.0 - MOUTH.0) * smoothstep(p.z / MOUTH.1);
+    let shade = if pass.vault { VAULT_MOUTH } else { MOUTH.0 };
+    let mouth = shade + (1.0 - shade) * smoothstep(p.z / MOUTH.1);
     // Where two faces meet, in shade: the passage's lines, running away.
     let corner = CORNER.0 + (1.0 - CORNER.0) * smoothstep(seam / CORNER.1);
     let fill = FILL * (-d / FILL_FALL).exp();
+    if face == Face::Ceiling && pass.vault {
+        // A vault's ceiling: in steps even down the picture (each a like
+        // share of the way to where its lines run to), from the dark at
+        // the card to lit over the turn; its ribs and the piers' tops cut
+        // no shade into it.
+        let z = p.z.max(0.0);
+        let to = z / (z + pass.back);
+        let t = ((to * VAULT_STEPS).floor() / VAULT_STEPS / VAULT_FULL).min(1.0);
+        return VAULT.0 + (VAULT.1 - VAULT.0) * t;
+    }
     (((key + near + fill) * corner + AMBIENT) * mouth).min(1.2)
         * match face {
             Face::Ceiling => CEILING,
+            Face::Floor if pass.vault => VAULT_POOL,
             Face::Floor => FLOOR_POOL,
             _ => 1.0,
         }
@@ -801,6 +838,11 @@ fn sample(s: &Scene, x: f32, y: f32) -> (Vec3, f32) {
     let dark = tint * (lum(haze) * FOG_DARK.0).min(FOG_DARK.1);
     // What the haze has taken keeps less of it.
     let grain = (1.0 + (grain - 1.0) * (1.0 - fog)).clamp(GRAIN_RANGE.0, GRAIN_RANGE.1);
+    let grain = if face == Face::Ceiling && pass.vault {
+        grain.powf(VAULT_GRAIN)
+    } else {
+        grain
+    };
     (lit.lerp(dark, fog).max(Vec3::ZERO), grain)
 }
 
@@ -835,6 +877,7 @@ mod tests {
             lit: false,
             room: false,
             px: PX,
+            vault: false,
         }
     }
 
@@ -1094,6 +1137,34 @@ mod tests {
                 worst.1
             );
         }
+    }
+
+    /// A vault's ceiling recedes in steps: from the card on its light
+    /// never falls, takes no more than its steps' values, and is never the
+    /// dark, wherever the piers stand.
+    #[test]
+    fn a_vaults_ceiling_recedes_in_steps() {
+        let s = Scene {
+            vault: true,
+            ..scene()
+        };
+        let pass = Passage::of(&s);
+        let mut seen: Vec<f32> = Vec::new();
+        let mut last = 0.0;
+        for k in 0..200 {
+            let z = k as f32 / 200.0 * pass.len;
+            let p = Vec3::new(pass.middle(z), pass.high, z);
+            let l = light(&pass, p, Face::Ceiling, 1.0);
+            assert!(l >= last && l >= VAULT.0 && l <= VAULT.1, "{l} at {z}");
+            last = l;
+            if !seen.iter().any(|v| (v - l).abs() < 1e-6) {
+                seen.push(l);
+            }
+        }
+        assert!(
+            seen.len() > 2 && seen.len() <= VAULT_STEPS as usize + 1,
+            "{seen:?}"
+        );
     }
 
     #[test]
