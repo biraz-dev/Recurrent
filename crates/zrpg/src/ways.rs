@@ -507,6 +507,10 @@ pub(crate) struct WayInto<'a> {
 /// the face lies.
 pub(crate) struct WallLight<'a> {
     pub color: &'a dyn Fn(f32, f32) -> [f32; 4],
+    /// The same light on stone that is kept, free of the place's decay
+    /// (soot, grime): the members'. The arch is the one thing in a place
+    /// that someone tends.
+    pub kept: &'a dyn Fn(f32, f32) -> [f32; 4],
     pub du: f32,
 }
 
@@ -738,7 +742,7 @@ fn frame(
     let m = Mapping {
         surface: s.surface,
         du: light.du,
-        light: light.color,
+        light: light.kept,
     };
     let proud = s.proud;
     let top = o.top;
@@ -2294,6 +2298,7 @@ mod tests {
                 let (mut wall, mut floor, mut m, mut sill, mut glows) = Default::default();
                 let light = WallLight {
                     color: &|_, _| [0.5, 0.5, 0.5, 1.0],
+                    kept: &|_, _| [0.5, 0.5, 0.5, 1.0],
                     du: 0.0,
                 };
                 add_exit(
@@ -2340,6 +2345,7 @@ mod tests {
             let (mut wall, mut floor, mut m, mut sill, mut glows) = Default::default();
             let light = WallLight {
                 color: &|_, _| [0.5, 0.5, 0.5, 1.0],
+                kept: &|_, _| [0.5, 0.5, 0.5, 1.0],
                 du: 0.0,
             };
             add_exit(
@@ -2433,6 +2439,7 @@ mod tests {
         let wall_light = |u: f32, y: f32| [0.2 + 0.5 * u, 0.3 + 0.4 * y, 0.45, 1.0];
         let light = WallLight {
             color: &wall_light,
+            kept: &wall_light,
             du: 0.3,
         };
         let mut walled = 0;
@@ -2513,6 +2520,7 @@ mod tests {
     fn nothing_shows_past_the_card() {
         let light = WallLight {
             color: &|_, _| [0.5, 0.5, 0.5, 1.0],
+            kept: &|_, _| [0.5, 0.5, 0.5, 1.0],
             du: 0.0,
         };
         for s in styles() {
@@ -2786,6 +2794,7 @@ mod tests {
         let wall_light = |u: f32, y: f32| [0.2 + 0.5 * u, 0.3 + 0.4 * y, 0.45, 1.0];
         let light = WallLight {
             color: &wall_light,
+            kept: &wall_light,
             du: 0.3,
         };
         let p = Plane {
@@ -2992,6 +3001,7 @@ mod tests {
     fn every_sill_is_dished_and_polished_where_feet_go() {
         let light = WallLight {
             color: &|_, _| [0.5, 0.5, 0.5, 1.0],
+            kept: &|_, _| [0.5, 0.5, 0.5, 1.0],
             du: 0.0,
         };
         let p = Plane {
@@ -3042,5 +3052,69 @@ mod tests {
             None,
             "a dream's walled-up arch",
         );
+    }
+
+    /// An arch's members take the kept light (the wall's, free of its
+    /// decay), and the wall round them, its spandrels, keeps the decay: a
+    /// sooted, grimed wall round clean stone.
+    #[test]
+    fn the_members_are_kept_and_the_wall_round_them_is_not() {
+        let kept = |u: f32, y: f32| [0.3 + 0.4 * u, 0.4 + 0.3 * y, 0.5, 1.0];
+        // The same wall, sooted and grimed to a tenth of it.
+        let decayed = |u: f32, y: f32| {
+            let k = kept(u, y);
+            [k[0] * 0.1, k[1] * 0.1, k[2] * 0.1, 1.0]
+        };
+        let light = WallLight {
+            color: &decayed,
+            kept: &kept,
+            du: 0.0,
+        };
+        let p = Plane {
+            mid: Vec3::new(3.5, 0.0, 2.0),
+            f: Vec3::NEG_Z,
+            r: Vec3::X,
+        };
+        for s in styles() {
+            for exit in [true, false] {
+                let cell = GridPos::new(3, 2);
+                let o = opening(&s, false, 4, cell);
+                let (mut wall, mut floor, mut m, mut sill, mut glows) = Default::default();
+                let into = WayInto {
+                    wall: &mut wall,
+                    floor: &mut floor,
+                    members: Some(&mut m),
+                    sill: &mut sill,
+                    glows: &mut glows,
+                };
+                if exit {
+                    let lead = Some(LinearRgba::WHITE);
+                    add_exit(into, &p, &o, &s, &light, 4, cell, lead);
+                } else {
+                    add_arrival(into, &p, &o, &s, &light, 4, cell);
+                }
+                assert!(!m.positions.is_empty());
+                for k in 0..m.positions.len() {
+                    let v = in_plane(&p, Vec3::from(m.positions[k]));
+                    let ratio = m.colors[k][1] / kept(v.x + 0.5, v.y)[1];
+                    // A member's shade and step (its underside darkest,
+                    // its foot in contact shade), or its mark's cut: never
+                    // down at the decayed wall's tenth.
+                    assert!(ratio > 0.3, "{s:?}: {ratio} at {v}");
+                }
+                // The spandrels, flush with the wall's face, are the wall's.
+                let mut spandrels = 0;
+                for k in 0..wall.positions.len() {
+                    let v = in_plane(&p, Vec3::from(wall.positions[k]));
+                    let front = Vec3::from(wall.normals[k]).dot(-p.f) > 0.99;
+                    if front && v.z.abs() < 1e-5 {
+                        spandrels += 1;
+                        let want = decayed(v.x + 0.5, v.y)[1];
+                        assert!((wall.colors[k][1] - want).abs() < 1e-5, "{s:?} at {v}");
+                    }
+                }
+                assert!(spandrels > 0, "{s:?}");
+            }
+        }
     }
 }

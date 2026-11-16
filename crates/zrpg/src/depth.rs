@@ -3054,6 +3054,13 @@ impl WallBake<'_, '_> {
     /// stage lights stone in steps, a warm or an ember glow does so in
     /// [`stepped`](Self::stepped) instead.)
     pub(crate) fn light(&self, u: f32, y: f32) -> Vec3 {
+        self.light_of(u, y, false)
+    }
+
+    /// The light at (u, y) as [`light`](Self::light) has it, but `kept`:
+    /// as stone that someone keeps, free of the place's decay (no soot
+    /// over a flame, no grime low down). An arch's members are kept so.
+    pub(crate) fn light_of(&self, u: f32, y: f32, kept: bool) -> Vec3 {
         let shade = self.shade;
         let (f, r) = (grid_dir(self.dir), self.r);
         let q = self.left + r * u + Vec3::Y * y;
@@ -3110,7 +3117,11 @@ impl WallBake<'_, '_> {
         let top = GRIME_TOP.0
             + (GRIME_TOP.1 - GRIME_TOP.0)
                 * roll(shade.seed, cut, SALT_GRIME_EDGE + self.dir as u64);
-        let grimed = grime * (1.0 - smoothstep(0.0, top, y));
+        let grimed = if kept {
+            0.0
+        } else {
+            grime * (1.0 - smoothstep(0.0, top, y))
+        };
         let tint = Vec3::ONE.lerp(Vec3::from(shade.style.grime.1) * GRIME, grimed);
         let light = up
             * end(u, self.ends[0])
@@ -3118,7 +3129,7 @@ impl WallBake<'_, '_> {
             * behind
             * contact
             * shade.door_shade(q, self.dir)
-            * shade.sooted(q);
+            * if kept { 1.0 } else { shade.sooted(q) };
         // A glow in this wall lights the stone round it (nothing at the
         // wall's own ends, so it meets its neighbours), fading smoothly: a
         // cold one brightest at its top, the others low down. Where the
@@ -4353,10 +4364,24 @@ impl<'a> Shade<'a> {
     /// toward `dir` and `y` up it (for what is built flush in it: an
     /// arch's spandrels).
     pub(crate) fn wall_color(&self, p: GridPos, dir: Facing, u: f32, y: f32) -> [f32; 4] {
+        self.wall_color_of(p, dir, u, y, false)
+    }
+
+    /// The colour [`wall_color`](Self::wall_color) bakes, or (`kept`) the
+    /// same stone free of the place's decay ([`WallBake::light_of`]): what
+    /// an arch's members take, the one stone in the place that is kept.
+    pub(crate) fn wall_color_of(
+        &self,
+        p: GridPos,
+        dir: Facing,
+        u: f32,
+        y: f32,
+        kept: bool,
+    ) -> [f32; 4] {
         let bake = self.wall_bake(p, dir);
         let n = -grid_dir(dir);
         let at = bake.left + bake.r * u + Vec3::Y * y;
-        (bake.light(u, y) * bake.stepped(u, y))
+        (bake.light_of(u, y, kept) * bake.stepped(u, y))
             .min(Vec3::splat(BAKE_MOST))
             .extend(1.0 + self.flame_light(at, n))
             .to_array()
@@ -6743,5 +6768,47 @@ mod tests {
             mouths > 200 && heads * 10 > mouths * 9,
             "{heads} heads of {mouths}"
         );
+    }
+
+    /// The arches' stone is kept: the light their members take (the wall's
+    /// own, `Shade::wall_color_of` kept) is the wall's but for the place's
+    /// decay, which the wall round them keeps: no soot over a flame, no
+    /// grime low down. Never darker than the wall's own there, and lighter
+    /// wherever the wall is sooted or grimed.
+    #[test]
+    fn the_arches_stone_is_kept_free_of_decay() {
+        let (mut faces, mut decayed) = (0, 0);
+        for case in cases() {
+            let map = &case.floor.map;
+            let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
+            for way in &case.bays.ways {
+                faces += 1;
+                let bake = shade.wall_bake(way.cell, way.dir);
+                let r = grid_dir(way.dir.right());
+                let mut differs = false;
+                for i in 0..=20 {
+                    for j in 0..=17 {
+                        let (u, y) = (i as f32 * 0.05, j as f32 * 0.05);
+                        let plain = shade.wall_color(way.cell, way.dir, u, y);
+                        let kept = shade.wall_color_of(way.cell, way.dir, u, y, true);
+                        let q = bake.left + r * u + Vec3::Y * y;
+                        let sooted = shade.sooted(q) < 0.99;
+                        for c in 0..3 {
+                            assert!(kept[c] >= plain[c] - 1e-6, "{}: {way:?}", case.name());
+                        }
+                        // Only the decay differs: the flames' lane is the
+                        // wall's.
+                        assert_eq!(kept[3], plain[3]);
+                        if sooted {
+                            assert!(kept[1] > plain[1], "{}: soot on {way:?}", case.name());
+                        }
+                        differs |= kept[1] > plain[1] + 1e-4;
+                    }
+                }
+                decayed += usize::from(differs);
+            }
+        }
+        // The test bites: the place's decay reaches some arches' walls.
+        assert!(faces > 50 && decayed > 0, "{decayed} of {faces}");
     }
 }

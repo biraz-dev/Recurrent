@@ -3266,8 +3266,15 @@ impl LevelGeometry {
                 WALL_TOP_SHADE,
             ),
         }
+        // Its members kept: free of the place's soot and grime, which the
+        // wall round them keeps.
+        let kept = |u: f32, y: f32| match shade {
+            Some(s) => s.wall_color_of(cell, dir, u, y, true),
+            None => flat(u, y),
+        };
         let light = ways::WallLight {
             color: &baked,
+            kept: &kept,
             du: shade.map_or(0.0, |s| s.face_du(cell, dir)),
         };
         let [wall, _, structure, _] = &mut self.walls;
@@ -6279,5 +6286,68 @@ mod tests {
             }
         }
         assert_eq!(seams, SEAMS_KNOWN, "the pictures that meet with a seam");
+    }
+
+    /// The arches are kept: none of the place's dressing or decay (vines,
+    /// ferns, carvings, a recess's candle-lit stone, a sconce, a window, a
+    /// grate, a vent, an inset or a rug) lands on any arch's members, in
+    /// front of its wall within its frame, on any stage floor. (Its props
+    /// keep off the way on's cell, its mouth and the niche you arrive in:
+    /// `props::tests::nothing_stands_on_what_is_taken`; soot and grime
+    /// keep off its stone: `depth::tests::the_arches_stone_is_kept_free_of_decay`.)
+    #[test]
+    fn no_decay_lands_on_an_arch() {
+        let params = zrpg_core::dungeon::GenParams::default();
+        let mut arches = 0;
+        for run in 0..8 {
+            for depth in [3, 8, 13, 18, 23, 28] {
+                let floor = Floor::for_depth(run, depth, &params);
+                let theme = floor.stage.expect("a stage").theme;
+                let seed = rig::floor_seed(run, depth);
+                let rig = rig::plan(&floor, seed, theme);
+                let bays = depth::plan(&floor, seed, theme, &rig);
+                let d = Dressing::for_theme(theme);
+                let geo = LevelGeometry::dress(
+                    &floor.map,
+                    &bays.ways,
+                    seed,
+                    &d,
+                    Some(&rig),
+                    Some(&bays),
+                    Some(LinearRgba::WHITE),
+                );
+                let decay: [(&str, &QuadBuilder); 11] = [
+                    ("vines", &geo.vines),
+                    ("ferns", &geo.ferns),
+                    ("carvings", &geo.walls[3]),
+                    ("candle-lit stone", &geo.candlelit),
+                    ("sconces", &geo.sconces),
+                    ("candelabra", &geo.candelabra),
+                    ("windows", &geo.windows),
+                    ("grates", &geo.grates),
+                    ("vents", &geo.vents),
+                    ("insets", &geo.insets),
+                    ("rugs", &geo.rug_shadows),
+                ];
+                for way in bays.ways.iter().filter(|w| !w.standing) {
+                    arches += 1;
+                    let style = depth::way_style(Some(theme));
+                    let o = ways::opening(&style, way.grand, seed, way.cell);
+                    let (f, r) = (grid_dir(way.dir), grid_dir(way.dir.right()));
+                    let mid = cell_center(way.cell) + f * 0.5;
+                    for (name, b) in decay {
+                        for v in &b.positions {
+                            let w = Vec3::from(*v) - mid;
+                            let (u, y, d) = (w.dot(r), w.y, w.dot(f));
+                            let on = u.abs() < o.hole
+                                && (-0.01..=o.top + 0.01).contains(&y)
+                                && (-(style.proud + 0.05)..-1e-4).contains(&d);
+                            assert!(!on, "{theme:?} run {run} depth {depth}: {name} on {way:?}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(arches >= 80, "{arches}");
     }
 }
