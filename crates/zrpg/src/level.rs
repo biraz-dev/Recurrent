@@ -2630,7 +2630,28 @@ impl LevelGeometry {
                 // baseboards along every wall but an arch's.
                 let has_baseboard = |q: GridPos, d: Facing| way_at(q, d).is_none();
                 let has_crown = |q: GridPos, d: Facing| !way_at(q, d).is_some_and(|w| w.grand);
-                let crown_ends = has_crown(p, dir).then(|| trim_ends(map, p, dir, has_crown));
+                // Where a doorway is built in the room's wall at this end
+                // (this wall the room's, beside the doorway, or the
+                // corridor's, through it), the cornice stops square at the
+                // arris, against the ring of the doorway's head and the wall
+                // run on over it, rather than turning the corner in front of
+                // them (`depth::Mouth`).
+                let doorway = |side: Facing| {
+                    bays.is_some_and(|b| {
+                        b.mouths
+                            .iter()
+                            .any(|m| m.cell == p + side && (m.dir == dir || m.dir == side.back()))
+                    })
+                };
+                let crown_ends = has_crown(p, dir).then(|| {
+                    let mut ends = trim_ends(map, p, dir, has_crown);
+                    for (end, side) in ends.iter_mut().zip([dir.left(), dir.right()]) {
+                        if *end == TrimEnd::Extend && doorway(side) {
+                            *end = TrimEnd::Flush;
+                        }
+                    }
+                    ends
+                });
                 let base_ends =
                     has_baseboard(p, dir).then(|| trim_ends(map, p, dir, has_baseboard));
                 match baked_trims {
@@ -2806,6 +2827,13 @@ impl LevelGeometry {
                 Surface::Dressed => &mut geo.trims,
             };
             bays.build(into, seed);
+            // Over each doorway built in its room's wall, that wall run on
+            // down to the ring of its head.
+            if let Some(shade) = &shade {
+                for m in &bays.mouths {
+                    shade.door_head(&mut geo.walls[0], m);
+                }
+            }
             for &(p, dir) in &bays.votives {
                 geo.add_candelabrum(p, dir);
                 geo.votives.push((p, dir));

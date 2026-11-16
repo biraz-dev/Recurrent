@@ -115,8 +115,17 @@ const RECESS_VIEW: i32 = 4;
 /// hold one (`Style::shrine`).
 const SHRINE_VIEW: i32 = 10;
 /// A doorway's frame, pilasters and all, stands this far inside its
-/// corridor's end, clear of the room's wall.
+/// corridor's end, clear of the room's wall (the fallen keep's timber, whose
+/// posts meet the arris as they are).
 const FRAME_INSET: f32 = 0.004;
+/// Elsewhere a doorway is built in the room's wall: its pilasters' shafts
+/// and the ring of its head stand this far into the room past the wall's
+/// face, over the arris (`Mouth`), and the room's wall runs on over the
+/// head down to the ring.
+pub(crate) const LAP: f32 = 0.01;
+/// How deep the ring of a doorway's head is, up from its underside: below
+/// it the frame's own stone, above it the room's wall.
+pub(crate) const RING: f32 = 0.07;
 /// A plain beam down a tombs corridor (`Form::Lintel`, every other rib):
 /// where its posts carry it, and how far out from the wall its short
 /// haunch rises to the lane's clearance.
@@ -724,9 +733,22 @@ impl Style {
     }
 
     /// How far inside its corridor's end the middle of a doorway's frame
-    /// stands, so that nothing of it passes the room's wall.
+    /// stands: timber so that nothing of it passes the room's wall; stone
+    /// so that its pilasters' shafts (at their widest) lap the room's wall
+    /// by `LAP`, standing over the arris (a capital laps it further, an
+    /// impost block).
     fn frame_inset(&self) -> f32 {
-        (self.thick[0] * 0.5).max(self.pilaster_reach().1) + FRAME_INSET
+        if self.form == Form::Timber {
+            (self.thick[0] * 0.5).max(self.pilaster_reach().1) + FRAME_INSET
+        } else {
+            (self.thick[0] * 0.5).max(self.half[0].max(self.half[1])) - LAP
+        }
+    }
+
+    /// Whether its doorways are built in the room's wall (`Mouth`): every
+    /// stone form's; the keep's timber frames stand as they are.
+    fn builds_mouths(&self) -> bool {
+        self.form != Form::Timber
     }
 }
 
@@ -1038,6 +1060,20 @@ pub struct Post {
     pub dir: Facing,
 }
 
+/// A corridor's mouth on a room (or on another passage), seen from the
+/// room: the room's cell before it, the way from that cell into the
+/// corridor, and the doorway rib framing it (an index into `Bays::ribs`).
+/// The doorway is built in the room's wall: its frame laps the arris by
+/// `LAP`, a ring `RING` deep runs round its head a `LAP` proud, and over
+/// the ring the room's wall runs on to the ceiling (`Shade::door_head`),
+/// its courses and its light those of the wall either side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mouth {
+    pub cell: GridPos,
+    pub dir: Facing,
+    pub rib: usize,
+}
+
 /// Something set into the wall of `cell` toward `dir`, in its middle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Recess {
@@ -1133,6 +1169,8 @@ pub struct Bays {
     pub damp: Vec<GridPos>,
     /// The arches: the way on's and the one you arrive through.
     pub ways: Vec<Way>,
+    /// The corridors' mouths whose doorways are built in the room's wall.
+    pub mouths: Vec<Mouth>,
     /// The walls a candelabrum burns on with no light of its own (the
     /// haunted halls'): the wall of a cell toward a side, its candelabrum
     /// in the middle (`rig::wicks`), the stone round it baked with its
@@ -1371,7 +1409,9 @@ impl Rib {
         style.thick[usize::from(self.weight == Weight::Room)]
     }
 
-    /// The box it fills, from its lowest point to the ceiling.
+    /// The box it fills, from its lowest point to the ceiling (a doorway
+    /// built in its room's wall reaching out to the room's side of it, past
+    /// the wall's face: each way, to keep it simple).
     fn bounds(&self, style: &Style, seed: u64) -> Bounds {
         let low = self
             .profile(style, seed)
@@ -1379,7 +1419,10 @@ impl Rib {
             .map(|p| p.y)
             .fold(WALL_HEIGHT, f32::min);
         let (a, n) = (grid_dir(self.across), self.normal());
-        let t = self.thick(style) * 0.5;
+        let mut t = self.thick(style) * 0.5;
+        if self.weight == Weight::Doorway && style.builds_mouths() {
+            t = t.max(style.frame_inset() + LAP);
+        }
         let (p, q) = (
             self.from - n * t + Vec3::Y * low,
             self.from + a * self.span as f32 + n * t + Vec3::Y * WALL_HEIGHT,
@@ -1513,6 +1556,7 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
                     height: profile[profile.len() - 1].y,
                 });
                 bays.ribs.push(rib);
+                bays.ribs.len() - 1
             };
             let inset = style.frame_inset();
             if style.through_frame
@@ -1527,11 +1571,24 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
                 rib(0, len as f32 * 0.5, Weight::Doorway);
                 continue;
             }
+            // Where the stage builds its doorways in the room's wall, the
+            // mouths they frame.
+            let mut mouths: Vec<Mouth> = Vec::new();
             if opens[0] {
-                rib(0, inset, Weight::Doorway);
+                let rib = rib(0, inset, Weight::Doorway);
+                mouths.push(Mouth {
+                    cell: first + axis.back(),
+                    dir: axis,
+                    rib,
+                });
             }
             if opens[1] {
-                rib(len, -inset, Weight::Doorway);
+                let rib = rib(len, -inset, Weight::Doorway);
+                mouths.push(Mouth {
+                    cell: last + axis,
+                    dir: axis.back(),
+                    rib,
+                });
             }
             // Every `rib_every`th edge, counted from an open end, no nearer
             // than two cells to the other end's frame.
@@ -1542,6 +1599,9 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
                 if near % style.rib_every == 0 && far >= if far_frame { 2 } else { 1 } {
                     rib(i, 0.0, Weight::Corridor);
                 }
+            }
+            if style.builds_mouths() {
+                bays.mouths.extend(mouths);
             }
         }
     }
@@ -2094,8 +2154,14 @@ impl Bays {
         let Some(style) = self.style() else {
             return;
         };
-        for rib in &self.ribs {
-            add_rib(into, rib, &style, seed);
+        for (i, rib) in self.ribs.iter().enumerate() {
+            // A doorway built in its room's wall: which way the room lies.
+            let room = self
+                .mouths
+                .iter()
+                .find(|m| m.rib == i)
+                .map(|m| (cell_center(m.cell) - rib.from).dot(rib.normal()).signum());
+            add_rib(into, rib, &style, seed, room);
         }
         for p in &self.pilasters {
             add_pilaster(into, p, &style, seed);
@@ -2162,33 +2228,72 @@ const RIB_EDGE_BAND: f32 = 0.03;
 const SHAFT: [f32; 4] = [0.4, 0.75, 0.75, 0.5];
 const INNER_FACE: f32 = 0.55;
 
-fn add_rib(into: &mut QuadBuilder, rib: &Rib, style: &Style, seed: u64) {
+/// Build a rib. `room`: it frames a corridor's mouth built in its room's
+/// wall (`Mouth`), the room lying this way along its normal (1 or -1): its
+/// face on that side stands `LAP` past the room wall's face, and is only
+/// the ring of its head (`RING` deep, with its top back to the wall); over
+/// the ring the room's wall runs on (`Shade::door_head`).
+fn add_rib(into: &mut QuadBuilder, rib: &Rib, style: &Style, seed: u64, room: Option<f32>) {
     let pts = rib.profile(style, seed);
     let (a, n) = (grid_dir(rib.across), rib.normal());
     let t = rib.thick(style) * 0.5;
     let at = |s: f32, y: f32, w: f32| rib.from + a * s + n * w + Vec3::Y * y;
     let uv = |along: f32, across: f32| style.surface.uv(along, across);
+    // Where its two faces stand, across its normal.
+    let near = style.frame_inset() + LAP;
+    let (lo, hi) = match room {
+        Some(k) if k < 0.0 => (-near, t),
+        Some(_) => (-t, near),
+        None => (-t, t),
+    };
     for pair in pts.windows(2) {
         let (p, q) = (pair[0], pair[1]);
         face(
             into,
             [
-                at(p.x, p.y, -t),
-                at(q.x, q.y, -t),
-                at(q.x, q.y, t),
-                at(p.x, p.y, t),
+                at(p.x, p.y, lo),
+                at(q.x, q.y, lo),
+                at(q.x, q.y, hi),
+                at(p.x, p.y, hi),
             ],
             [
                 uv(p.x, 0.0),
                 uv(q.x, 0.0),
-                uv(q.x, 2.0 * t),
-                uv(p.x, 2.0 * t),
+                uv(q.x, hi - lo),
+                uv(p.x, hi - lo),
             ],
             [style.rib_soffit; 4],
             Vec3::NEG_Y,
         );
         for side in [-1.0, 1.0] {
             let h = WALL_HEIGHT;
+            let w = if side < 0.0 { lo } else { hi };
+            if room == Some(side) {
+                // The ring of the doorway's head. (Its top, a `LAP` deep
+                // back to the room wall's face, looks up and toward the
+                // corridor's wall: never seen from the floor, so not built.)
+                let top = |y: f32| (y + RING).min(h);
+                let (pt, qt) = (top(p.y), top(q.y));
+                let band = RIB_EDGE * 0.8;
+                face(
+                    into,
+                    [
+                        at(p.x, p.y, w),
+                        at(q.x, q.y, w),
+                        at(q.x, qt, w),
+                        at(p.x, pt, w),
+                    ],
+                    [
+                        uv(p.x, h - p.y),
+                        uv(q.x, h - q.y),
+                        uv(q.x, h - qt),
+                        uv(p.x, h - pt),
+                    ],
+                    [RIB_EDGE, RIB_EDGE, band, band],
+                    n * side,
+                );
+                continue;
+            }
             // The edge's light band, then the rest of the face up to the
             // ceiling.
             let top_of_band = |y: f32| y + RIB_EDGE_BAND.min((h - y) * 0.5);
@@ -2197,10 +2302,10 @@ fn add_rib(into: &mut QuadBuilder, rib: &Rib, style: &Style, seed: u64) {
             face(
                 into,
                 [
-                    at(p.x, p.y, side * t),
-                    at(q.x, q.y, side * t),
-                    at(q.x, qb, side * t),
-                    at(p.x, pb, side * t),
+                    at(p.x, p.y, w),
+                    at(q.x, q.y, w),
+                    at(q.x, qb, w),
+                    at(p.x, pb, w),
                 ],
                 [
                     uv(p.x, h - p.y),
@@ -2213,12 +2318,7 @@ fn add_rib(into: &mut QuadBuilder, rib: &Rib, style: &Style, seed: u64) {
             );
             face(
                 into,
-                [
-                    at(p.x, pb, side * t),
-                    at(q.x, qb, side * t),
-                    at(q.x, h, side * t),
-                    at(p.x, h, side * t),
-                ],
+                [at(p.x, pb, w), at(q.x, qb, w), at(q.x, h, w), at(p.x, h, w)],
                 [uv(p.x, h - pb), uv(q.x, h - qb), uv(q.x, 0.0), uv(p.x, 0.0)],
                 [band, band, RIB_TOP, RIB_TOP],
                 n * side,
@@ -2865,6 +2965,51 @@ pub(crate) struct Shade<'a> {
     /// Whether a warm or an ember glow lights the stone round it in steps
     /// (a stage that `integrates`); elsewhere its light fades smoothly.
     stepped: bool,
+    /// The doorways built in their rooms' walls (`Bays::mouths`), as the
+    /// walls round them read them.
+    doors: Vec<Door>,
+}
+
+/// A doorway built in its room's wall, as that wall's light reads it: the
+/// face it is in (the room's cell, toward the corridor; `left` its left end
+/// on the floor, `r` along it), and the head of its opening there, as (u
+/// across the face, y up it): the top of its ring, from one jamb to the
+/// other. Its jambs stand straight up from the floor at u 0 and 1.
+struct Door {
+    cell: GridPos,
+    dir: Facing,
+    left: Vec3,
+    r: Vec3,
+    head: Vec<Vec2>,
+}
+
+/// How far a doorway's frame darkens the wall round it: as a pilaster does
+/// beside its jambs (`END_REACH`), and only along a hand's breadth over the
+/// ring of its head, which stands no more than `LAP` proud.
+const DOOR_RING_REACH: f32 = 0.04;
+
+impl Door {
+    /// How the wall at (`u`, `y`) in its plane is darkened by the frame:
+    /// beside its jambs as behind a pilaster, over its ring less far.
+    fn shade(&self, u: f32, y: f32) -> f32 {
+        let at = Vec2::new(u, y);
+        let to_segment = |a: Vec2, b: Vec2| {
+            let ab = b - a;
+            let t = ((at - a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+            (at - (a + ab * t)).length()
+        };
+        let (first, last) = (self.head[0], self.head[self.head.len() - 1]);
+        let jambs = to_segment(Vec2::new(first.x, 0.0), first)
+            .min(to_segment(Vec2::new(last.x, 0.0), last));
+        let ring = self
+            .head
+            .windows(2)
+            .map(|w| to_segment(w[0], w[1]))
+            .fold(f32::MAX, f32::min);
+        let k =
+            |d: f32, reach: f32| 1.0 + (BEHIND_PILASTER - 1.0) * (1.0 - smoothstep(0.0, reach, d));
+        k(jambs, END_REACH).min(k(ring, DOOR_RING_REACH))
+    }
 }
 
 /// A window set into its wall: how far its glass lies behind the wall's
@@ -2969,6 +3114,7 @@ impl WallBake<'_, '_> {
             * end(1.0 - u, self.ends[1])
             * behind
             * contact
+            * shade.door_shade(q, self.dir)
             * shade.sooted(q);
         // A glow in this wall lights the stone round it (nothing at the
         // wall's own ends, so it meets its neighbours), fading smoothly: a
@@ -3269,6 +3415,32 @@ impl<'a> Shade<'a> {
                 _ => None,
             })
             .collect();
+        let doors = bays
+            .mouths
+            .iter()
+            .map(|m| {
+                let rib = &bays.ribs[m.rib];
+                let (f, r) = (grid_dir(m.dir), grid_dir(m.dir.right()));
+                let left = cell_center(m.cell) + f * 0.5 - r * 0.5;
+                let a = grid_dir(rib.across);
+                let mut head: Vec<Vec2> = rib
+                    .profile(&style, seed)
+                    .iter()
+                    .map(|p| {
+                        let u = (rib.from + a * p.x - left).dot(r);
+                        Vec2::new(u, (p.y + RING).min(WALL_HEIGHT))
+                    })
+                    .collect();
+                head.sort_by(|p, q| p.x.total_cmp(&q.x));
+                Door {
+                    cell: m.cell,
+                    dir: m.dir,
+                    left,
+                    r,
+                    head,
+                }
+            })
+            .collect();
         Some(Shade {
             map,
             bays,
@@ -3283,7 +3455,81 @@ impl<'a> Shade<'a> {
             pools,
             windows,
             stepped: bays.theme.is_some_and(integrates),
+            doors,
         })
+    }
+
+    /// How the doorways built in the wall plane through `q` (that of a
+    /// face toward `dir`) darken it there: 1 where none is near.
+    fn door_shade(&self, q: Vec3, dir: Facing) -> f32 {
+        let f = grid_dir(dir);
+        self.doors
+            .iter()
+            .filter(|d| d.dir == dir && (q - d.left).dot(f).abs() < 1e-3)
+            .map(|d| d.shade((q - d.left).dot(d.r), q.y))
+            .fold(1.0, f32::min)
+    }
+
+    /// Over a doorway built in its room's wall (`Mouth`), that wall run on
+    /// from the ring of its head to the ceiling, in the room wall's plane:
+    /// its painting where the faces either side would show it, laid on its
+    /// courses as they are, and baked as they are (`WallBake::light`, its
+    /// neighbours' ends at the doorway flush with it), so nothing marks
+    /// where it meets them.
+    pub(crate) fn door_head(&self, into: &mut QuadBuilder, m: &Mouth) {
+        let Some(door) = self
+            .doors
+            .iter()
+            .find(|d| d.cell == m.cell && d.dir == m.dir)
+        else {
+            return;
+        };
+        let du = self.face_du(m.cell, m.dir);
+        // Cut where the walls either side are, so the light falls alike
+        // across the join.
+        let mut up: Vec<f32> = WALL_CUTS_UP.to_vec();
+        for side in [m.dir.left(), m.dir.right()] {
+            let beside = m.cell + side;
+            if self.map.is_walkable(beside) && !self.map.is_walkable(beside + m.dir) {
+                up.extend(self.wall_bake(beside, m.dir).cuts().1);
+            }
+        }
+        up.sort_by(f32::total_cmp);
+        let at = |u: f32, y: f32| door.left + door.r * u + Vec3::Y * y;
+        let color = |u: f32, y: f32| self.wall_color(m.cell, m.dir, u, y);
+        for w in door.head.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let low = a.y.max(b.y);
+            if b.x - a.x < 1e-5 || low >= WALL_HEIGHT - 1e-4 {
+                continue;
+            }
+            let mut rows: Vec<f32> = up
+                .iter()
+                .copied()
+                .filter(|&c| c > low + CUT_APART && c < WALL_HEIGHT - CUT_APART)
+                .collect();
+            rows.dedup_by(|x, y| (*x - *y).abs() < 1e-4);
+            rows.push(WALL_HEIGHT);
+            let mut foot = (a.y, b.y);
+            for top in rows {
+                into.quad_rgba(
+                    [at(a.x, foot.0), at(b.x, foot.1), at(b.x, top), at(a.x, top)],
+                    [
+                        [a.x + du, 1.0 - foot.0],
+                        [b.x + du, 1.0 - foot.1],
+                        [b.x + du, 1.0 - top],
+                        [a.x + du, 1.0 - top],
+                    ],
+                    [
+                        color(a.x, foot.0),
+                        color(b.x, foot.1),
+                        color(b.x, top),
+                        color(a.x, top),
+                    ],
+                );
+                foot = (top, top);
+            }
+        }
     }
 
     /// The hole a window is set into, in the wall of `p` toward `dir`.
@@ -3311,6 +3557,19 @@ impl<'a> Shade<'a> {
     fn bake_of<'s>(&'s self, p: GridPos, dir: Facing, flush: bool) -> WallBake<'s, 'a> {
         let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
         let mut ends = wall_ends(self.map, p, dir);
+        // Where a doorway built in this wall opens beside it, the wall runs
+        // on over the doorway's head: no lit edge, its light blending into
+        // the head's.
+        for (end, side) in ends.iter_mut().zip([dir.left(), dir.right()]) {
+            if *end == End::Edge
+                && self
+                    .doors
+                    .iter()
+                    .any(|d| d.cell == p + side && d.dir == dir)
+            {
+                *end = End::Flush;
+            }
+        }
         if flush {
             ends = [End::Corner; 2];
         }
@@ -4626,11 +4885,25 @@ mod tests {
                 if q.y >= HEAD_ROOM || !map.is_walkable(cell) {
                     continue;
                 }
+                let from_walls = |cell: GridPos| {
+                    Facing::ALL
+                        .into_iter()
+                        .filter(|&d| !map.is_walkable(cell + d))
+                        .map(|d| 0.5 - (q - cell_center(cell)).dot(grid_dir(d)))
+                        .fold(f32::MAX, f32::min)
+                };
+                // A doorway's frame laps its room's wall by a hair (`LAP`,
+                // its capitals a little more): that much of it counts as
+                // standing in its corridor, against the corridor's walls.
                 let from_wall = Facing::ALL
                     .into_iter()
-                    .filter(|&d| !map.is_walkable(cell + d))
-                    .map(|d| 0.5 - (q - cell_center(cell)).dot(grid_dir(d)))
-                    .fold(f32::MAX, f32::min);
+                    .filter(|&d| {
+                        let beyond = cell + d;
+                        map.is_walkable(beyond)
+                            && 0.5 - (q - cell_center(cell)).dot(grid_dir(d)) < 3.0 * LAP
+                    })
+                    .map(|d| from_walls(cell + d))
+                    .fold(from_walls(cell), f32::min);
                 assert!(
                     from_wall <= WALL_REACH + 1e-3,
                     "{}: {p:?} stands {from_wall} from the walls of {cell:?}",
@@ -6364,5 +6637,108 @@ mod tests {
             }
         }
         assert!(pairs > 1000, "{pairs} flush pairs");
+    }
+
+    #[test]
+    fn corridor_mouths_are_doorways_in_the_wall() {
+        // Every stone place builds its corridors' mouths in its rooms'
+        // walls; the keep's timber frames stand as they are. At each, the
+        // frame's pilasters lap the room wall's face (the arris is under
+        // them, never a strip of the corridor's wall beside them), and over
+        // the ring of its head the room's wall runs on to the ceiling in the
+        // wall's own plane: its picture where the faces either side would
+        // show it (V = 1 - y, U on from their cells), never below the ring,
+        // baked as they are, and meeting them with no lit edge between. What
+        // of it is below head room keeps within reach of the corridor's
+        // walls.
+        let (mut mouths, mut heads) = (0, 0);
+        for case in cases().step_by(3) {
+            let style = case.style();
+            if style.form == Form::Timber {
+                assert!(case.bays.mouths.is_empty(), "{}", case.name());
+                continue;
+            }
+            let map = &case.floor.map;
+            let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
+            let half = style.half[0].max(style.half[1]);
+            for m in &case.bays.mouths {
+                let rib = case.bays.ribs[m.rib];
+                assert_eq!(rib.weight, Weight::Doorway, "{}", case.name());
+                assert!(map.is_walkable(m.cell) && map.is_walkable(m.cell + m.dir));
+                let (f, r) = (grid_dir(m.dir), grid_dir(m.dir.right()));
+                let face = (cell_center(m.cell) + f * 0.5).dot(f);
+                for p in case.bays.pilasters.iter().filter(|p| {
+                    (p.foot - rib.from).with_y(0.0).length() < 1e-4
+                        || (p.foot - rib.from - grid_dir(rib.across))
+                            .with_y(0.0)
+                            .length()
+                            < 1e-4
+                }) {
+                    let lap = face - (p.foot.dot(f) - half);
+                    assert!(lap >= 0.005 - 1e-5, "{}: {p:?} laps {lap}", case.name());
+                }
+                let left = cell_center(m.cell) + f * 0.5 - r * 0.5;
+                let du = shade.face_du(m.cell, m.dir);
+                let door = shade
+                    .doors
+                    .iter()
+                    .find(|d| d.cell == m.cell && d.dir == m.dir)
+                    .unwrap();
+                let ring_at = |u: f32| height_at(&door.head, u);
+                let mut head = QuadBuilder::default();
+                shade.door_head(&mut head, m);
+                for ((q, uv), c) in head.positions.iter().zip(&head.uvs).zip(&head.colors) {
+                    let q = Vec3::from(*q);
+                    let u = (q - left).dot(r);
+                    assert!(
+                        (q.dot(f) - face).abs() < 1e-4,
+                        "{}: off the wall",
+                        case.name()
+                    );
+                    assert!((-1e-4..=1.0 + 1e-4).contains(&u), "{}", case.name());
+                    assert!(
+                        (uv[1] - (1.0 - q.y)).abs() < 1e-4 && (uv[0] - u - du).abs() < 1e-4,
+                        "{}: {uv:?} at ({u}, {})",
+                        case.name(),
+                        q.y
+                    );
+                    assert!(q.y >= ring_at(u) - 1e-3, "{}: under the ring", case.name());
+                    let want = shade.wall_color(m.cell, m.dir, u, q.y);
+                    assert!((0..4).all(|k| (want[k] - c[k]).abs() < 1e-5));
+                    if q.y < HEAD_ROOM {
+                        assert!(u.min(1.0 - u) <= WALL_REACH + 1e-3, "{}", case.name());
+                    }
+                }
+                heads += usize::from(!head.is_empty());
+                // Either side, where the room's wall goes on, it meets the
+                // head flush: no lit edge, the same light on the join.
+                for (k, side) in [m.dir.left(), m.dir.right()].into_iter().enumerate() {
+                    let beside = m.cell + side;
+                    if !map.is_walkable(beside) || map.is_walkable(beside + m.dir) {
+                        continue;
+                    }
+                    let bake = shade.wall_bake(beside, m.dir);
+                    assert_eq!(bake.ends[1 - k], End::Flush, "{}", case.name());
+                    let (theirs, mine) = (if k == 0 { 1.0 } else { 0.0 }, k as f32);
+                    for y in [0.9, 0.95, 0.99] {
+                        if y < ring_at(mine) {
+                            continue;
+                        }
+                        let a = shade.wall_color(beside, m.dir, theirs, y);
+                        let b = shade.wall_color(m.cell, m.dir, mine, y);
+                        assert!(
+                            (0..4).all(|i| (a[i] - b[i]).abs() < 1e-4),
+                            "{}: {a:?} against {b:?} at {y}",
+                            case.name()
+                        );
+                    }
+                }
+                mouths += 1;
+            }
+        }
+        assert!(
+            mouths > 200 && heads * 10 > mouths * 9,
+            "{heads} heads of {mouths}"
+        );
     }
 }
