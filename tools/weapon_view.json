@@ -41,7 +41,7 @@
     {"name": "kit_settle", "source": "crates/zrpg/assets/sword.png", "cell": 10, "ms": 50, "note": "the kit's settle (copied, for the previews)"}
    ],
    "attacks": [
-    {"name": "cut", "about": "as sword_moves plays it", "frames": ["cut_windup", "cut_contact", "cut_follow", "cut_drop", "cut_rise", "kit_raise", "kit_settle"]}
+    {"name": "cut", "about": "the set's own poses, for its previews; sword_moves plays the cut with the kit's return between the rise and the raise", "frames": ["cut_windup", "cut_contact", "cut_follow", "cut_drop", "cut_rise", "kit_raise", "kit_settle"]}
    ]
   },
   {
@@ -135,7 +135,7 @@
     {"name": "backhand", "about": "rising backhand, low left to high right, then down to rest", "frames": ["backhand_windup", "backhand_contact", "backhand_follow", {"frame": "kit_draw_back", "ms": 70}, {"frame": "kit_settle", "ms": 70}]},
     {"name": "chop", "about": "overhead chop down the centre, then the kit's low recovery", "frames": [{"frame": "kit_draw_back", "ms": 40}, "chop_raised", "chop_contact", "chop_low", "kit_lowered", "kit_return_low", "kit_raise", {"frame": "kit_settle", "ms": 40}]},
     {"name": "thrust", "about": "thrust into the centre and back", "frames": ["thrust_back", "thrust_out", {"frame": "thrust_back", "ms": 80}, "kit_settle"]},
-    {"name": "cut", "about": "a diagonal cut, high right down through the lower centre to the low left; the wrist rolls the blade down out of the view (the hand still showing), it rises point first, and the kit's own raise and settle bring it to rest", "frames": ["cut_windup", "cut_contact", "cut_follow", "cut_drop", "cut_rise", {"frame": "kit_raise", "ms": 50}, {"frame": "kit_settle", "ms": 50}]}
+    {"name": "cut", "about": "a diagonal cut, high right down through the lower centre to the low left; the wrist rolls the blade down out of the view (the hand still showing), it rises point first, and the kit's own return, raise and settle bring it to rest (the return between the rise and the raise, so the blade climbs in steps)", "frames": ["cut_windup", "cut_contact", {"frame": "cut_follow", "ms": 50}, {"frame": "cut_drop", "ms": 40}, "cut_rise", {"frame": "kit_return_low", "ms": 50}, {"frame": "kit_raise", "ms": 50}, {"frame": "kit_settle", "ms": 50}]}
    ]
   },
   {

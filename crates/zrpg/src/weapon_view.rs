@@ -250,14 +250,16 @@ const THRUST: [(usize, f32); 4] = [(7, 0.09), (8, 0.06), (7, 0.08), (13, 0.06)];
 /// A diagonal cut, high right down through the lower centre to the low
 /// left; the wrist rolls the blade down out of the view, the hand still at
 /// the bottom edge, so the sword is never wholly gone; it rises point first,
-/// and the kit's own raise and settle bring it to rest in the kit's
-/// painting.
-const CUT: [(usize, f32); 7] = [
+/// and the kit's own return, raise and settle bring it to rest in the kit's
+/// painting (the return between the rise and the raise, as the chop has it,
+/// so the blade climbs in steps, not in one jump).
+const CUT: [(usize, f32); 8] = [
     (14, 0.09), // wind-up, the blade upright at the right, no pommel
     (15, 0.06), // contact, down and left through the lower centre
-    (16, 0.06), // follow-through, the point out of the bottom at the left
-    (17, 0.05), // dropped: the blade below the view, the hand at the bottom
-    (18, 0.06), // rising point first, the hand below the view
+    (16, 0.05), // follow-through, the point out of the bottom at the left
+    (17, 0.04), // dropped: the blade below the view, the hand at the bottom
+    (18, 0.05), // rising point first, the hand below the view
+    (11, 0.05), // the kit's return, rising at the right
     (12, 0.05), // the kit's raise
     (13, 0.05), // the kit's settle
 ];
@@ -2569,9 +2571,9 @@ mod tests {
         // to rest (the kit's raise and settle; the rest pose's rise and
         // settle), contact on the set's second pose.
         let frames = |a: &Attack| a.timeline.iter().map(|f| f.0).collect::<Vec<_>>();
-        assert_eq!(frames(cut), [14, 15, 16, 17, 18, 12, 13]);
+        assert_eq!(frames(cut), [14, 15, 16, 17, 18, 11, 12, 13]);
         assert_eq!(frames(cross), [11, 12, 13, 14, 15, 9, 10]);
-        for (attack, contact, total) in [(cut, 0.09, 0.42), (cross, 0.09, 0.44)] {
+        for (attack, contact, total) in [(cut, 0.09, 0.44), (cross, 0.09, 0.44)] {
             assert_eq!(attack.timeline[attack.contact].0, attack.timeline[1].0);
             assert!(
                 (attack.contact_at() - contact).abs() < 1e-6,
