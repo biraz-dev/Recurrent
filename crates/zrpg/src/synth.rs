@@ -619,6 +619,27 @@ pub fn draught(seed: u64) -> Vec<f32> {
     swell(seed, 1.2, 180.0, 1400.0, 0.25)
 }
 
+/// The one note every arch sounds as you go through it, the same in every
+/// place, under the place's own pitched draught: a low soft tone, an
+/// octave over the hum of an arch's air where it stands.
+pub const THRESHOLD_HZ: f32 = 110.0;
+
+/// The threshold's note: one low tone, a breath of its octave and fifth
+/// over it, swelling in and dying away slowly. No voice, no melody.
+pub fn threshold(_seed: u64) -> Vec<f32> {
+    let len = 2.2;
+    let f = THRESHOLD_HZ;
+    let mut buf = tones(len, &[(f, 1.0), (f * 2.0, 0.22), (f * 3.0, 0.06)]);
+    let n = buf.len() as f32;
+    for (i, x) in buf.iter_mut().enumerate() {
+        let t = i as f32 / n * len;
+        let rise = (t / 0.45).min(1.0);
+        let fall = (-(t - 0.45).max(0.0) / 0.6).exp();
+        *x *= rise * rise * (3.0 - 2.0 * rise) * fall;
+    }
+    finish(buf)
+}
+
 /// An arch breathing where it stands, looped: air over a low steady tone,
 /// slowly stirring, dull.
 pub fn arch_air(seed: u64) -> Vec<f32> {
@@ -2284,6 +2305,7 @@ pub fn all() -> Vec<(&'static str, Vec<f32>)> {
         ("through", through(14)),
         ("draught", draught(15)),
         ("arch_air", arch_air(17)),
+        ("threshold", threshold(45)),
         ("crackle", crackle(16)),
         ("level_up", level_up(17)),
         ("perk", perk(18)),
