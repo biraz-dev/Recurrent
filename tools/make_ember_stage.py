@@ -13,16 +13,22 @@ at 128 texels a metre as a painter places it.
 The walls are columnar basalt (`drums`): upright columns a sixth to a
 fifth of a metre wide, each broken across into drums a tenth to a quarter
 of a metre tall, the cracks leaning and never level with the next
-column's, so the rock reads drum by drum as blocks you can count and
-never as laid courses. A column is one value, its drums a tone either
-side; each drum is drawn as a block (its top arris lit in runs, its foot
-in shade, a near-black joint two texels wide all round) and shows two of
-the column's faces, the one turned to the light a tone up with a lit
-arris between. Vesicles (gas holes, a dark texel or two with a lit lower
-lip) and spalls pit the faces. Ash rises from the floor in stepped
-drifts; soot darkens the tops. Overhead the same columns end on, a
-honeycomb of their cut ends (`honeycomb`). Underfoot the crust's plates,
-flat and hard-edged, each its own value, ash packed into their joints.
+column's, so the rock reads drum by drum and never as laid courses. A
+column is one value, its drums a tone either side; the long joints
+between the columns are near-black and two texels wide, but where two
+drums of one column meet there is only a hairline crack (`hairline_cracks`:
+the drum above run down in its foot's shade over one texel of black, the
+lit arris of the drum below under it), so the wall reads as columns of
+cracked rock stood side by side, never a grid of blocks in mortar. Each
+column shows two faces, the one turned to the light a tone up, the one
+turned away two down, a line of light on the arris between: prisms.
+Vesicles (gas holes, a dark texel or two with a lit lower lip) and
+spalls pit the faces. Ash rises from the floor in stepped drifts; soot
+darkens the tops. Overhead the same columns end on, a honeycomb of their
+cut ends (`honeycomb`), some standing proud and a few fallen away to
+black sockets. Underfoot the crust's plates, flat and hard-edged, each
+its own value, worn and pitted, ash packed into their joints. The
+members' blocks crack across as the columns do.
 
 Colour. One ramp of twelve (`BASALT`): near-black joints with a cold cast,
 a neutral dark grey through the middle, an ash-grey at the top, nearly
@@ -172,7 +178,9 @@ def shaded(s: rock.Rubble, swell: float, relief: float, planes: float) -> np.nda
     return tone
 
 
-def drums(w: int, h: int, seed: int, widths: tuple[int, ...], drum: tuple[int, int], values: tuple[tuple[int, float], ...]) -> rock.Rubble:
+def drums(
+    w: int, h: int, seed: int, widths: tuple[int, ...], drum: tuple[int, int], values: tuple[tuple[int, float], ...], hairline: bool = False
+) -> rock.Rubble:
     """A sheet `w` x `h` of basalt columns stood upright and broken across
     into drums (wrapping both ways): the columns `widths` texels across
     from the left, a joint at the left edge of each, their edges wandering
@@ -230,14 +238,57 @@ def drums(w: int, h: int, seed: int, widths: tuple[int, ...], drum: tuple[int, i
         x0, x1 = edges[k], edges[k + 1]
         ridge = x0 + max(3, int(round((x1 - x0) * rng.uniform(0.28, 0.4))))
         facet[x0 + 1 : ridge] = 1
-        facet[ridge] = 2
-        facet[x1 - max(3, int(round((x1 - x0) * 0.26))) : x1] = -1
+        # (A wall's columns stand as prisms: their arris a line of light,
+        # the face turned away a step further into shade.)
+        facet[ridge] = 3 if hairline else 2
+        facet[x1 - max(3, int(round((x1 - x0) * 0.26))) : x1] = -2 if hairline else -1
     stone = ~s.joint
     top = stone & (np.roll(s.id, 1, 0) != s.id)
     s.tone = np.where(stone & ~top, s.tone + facet[None, :].astype(np.int64), s.tone)
     s.tone = np.clip(s.tone, 0, TOP)
+    if hairline:
+        hairline_cracks(s, col, np.array([st_col(s, i, col) for i in range(len(s.stones))]), rng)
     rock._marks(s, pits=0.9, chips=0.45, cracks=0.18)
     return s
+
+
+def st_col(s: rock.Rubble, i: int, col: np.ndarray) -> int:
+    xs_ = np.nonzero(s.id == i)[1]
+    return int(np.bincount(col[xs_]).argmax()) if len(xs_) else -1
+
+
+def hairline_cracks(s: rock.Rubble, col: np.ndarray, stone_col: np.ndarray, rng: np.random.Generator) -> None:
+    """Where two drums of one column meet, a hairline crack, never a
+    mortar joint: the drum above runs down over the joint in its foot's
+    shade, and one texel of near-black crack is left under it, closed
+    here and there, with the drum below's lit arris right beneath. Only
+    the long joints between the columns stay wide and black, so the wall
+    reads as columns of cracked rock stood side by side, not as a grid of
+    blocks laid in mortar."""
+    h, w = s.h, s.w
+    above = np.full((h, w), -1)
+    below = np.full((h, w), -1)
+    for k in (3, 2, 1):
+        up = np.roll(s.id, k, 0)
+        down = np.roll(s.id, -k, 0)
+        above = np.where(s.joint & (up >= 0), up, above)
+        below = np.where(s.joint & (down >= 0), down, below)
+    col_of = lambda ids: np.where(ids >= 0, stone_col[np.maximum(ids, 0)], -2)  # noqa: E731
+    cross = s.joint & (above >= 0) & (below >= 0) & (above != below) & (col_of(above) == col_of(below))
+    # Not beside a column's long joint: its corners stay a joint's black.
+    side = np.roll(s.joint & ~cross, 1, 1) | np.roll(s.joint & ~cross, -1, 1)
+    cross &= ~(side & (col_of(above) != col[None, :]))
+    crack = cross & ~np.roll(cross, -1, 0)
+    closed = rock.noise(rng, h, w, 6) < -0.55
+    foot = np.zeros((h, w), dtype=np.int64)
+    for k in (1, 2, 3):
+        t = np.roll(s.tone, k, 0)
+        foot = np.where((foot == 0) & ~np.roll(s.joint, k, 0), t, foot)
+    over = cross & ~crack
+    s.tone = np.where(over, np.maximum(foot - 1, 2), s.tone)
+    s.tone = np.where(crack, np.where(closed, np.maximum(foot - 2, 2), 1), s.tone)
+    s.id = np.where(over | (crack & closed), above, s.id)
+    s.joint = s.joint & ~(over | (crack & closed))
 
 
 def vesicles(rng: np.random.Generator, tone: np.ndarray, joint: np.ndarray, rate: float) -> None:
@@ -310,7 +361,7 @@ def wall_sheet() -> rock.Rubble:
     rock and never courses."""
     widths = tuple(x for cell in COLUMN_WIDTHS for x in cell)
     assert all(sum(c) == PX for c in COLUMN_WIDTHS)
-    s = drums(WALL_CELLS * PX, PX, 6101, widths, (13, 32), WALL_VALUES)
+    s = drums(WALL_CELLS * PX, PX, 6101, widths, (13, 32), WALL_VALUES, hairline=True)
     rng = np.random.default_rng(6103)
     spalls(rng, s.tone, s.joint, 10, (3, 6))
     vesicles(rng, s.tone, s.joint, 0.8)
@@ -418,7 +469,9 @@ def ground() -> np.ndarray:
         layout="random",
     )
     s.tone = shaded(s, swell=1.6, relief=1.4, planes=0.7)
-    rock._marks(s, pits=1.4, chips=0.6, cracks=0.5)
+    # Worn and pitted, so a plate seen close underfoot is still rock you
+    # can count marks on, never a smooth fill.
+    rock._marks(s, pits=2.8, chips=0.9, cracks=0.95)
     px = coloured(s.tone)
     rng = np.random.default_rng(6209)
     # Ash packed into the joints, and lying thin over a few plates.
@@ -427,7 +480,7 @@ def ground() -> np.ndarray:
     drift = np.clip((rock.noise(rng, n, n, 48) - 0.5) * 1.2, 0, 1)
     drift = np.where(s.joint, 0, drift)
     px = rock.stepped(px, drift, ASH, (0.1, 0.18))
-    return rock.grit(px, rock.grit_field(6211, n, n), amount=0.14, specks=0.012)
+    return rock.grit(px, rock.grit_field(6211, n, n), amount=0.2, specks=0.02)
 
 
 def honeycomb() -> np.ndarray:
@@ -474,12 +527,23 @@ def honeycomb() -> np.ndarray:
     upper_left = (ddx * 0.55 + ddy * 0.8) < 0
     tone = np.where(ring & upper_left, tone + 1, tone)
     tone = np.where(ring & ~upper_left, tone - 1, tone)
+    # Not every end is cut level: some stand proud of the rest, lit round
+    # their rim, and a few have fallen away to leave a black socket with
+    # its lower lip caught by the light from below, so the roof reads as
+    # broken rock overhead and never as one even plane of tiles.
+    pick = rng.random(len(seeds))
+    proud = (pick < 0.16)[owner] & ~joint
+    socket = (pick > 0.94)[owner] & ~joint
+    tone = np.where(proud, tone + 1, tone)
+    tone = np.where(proud & ring & upper_left, tone + 1, tone)
+    deep = edge - 1.0
+    tone = np.where(socket, np.where(deep < 2.0, np.where(upper_left, 1, 3), 0), tone)
     tone = np.where(joint, np.where(edge < 0.4, 0, 1), tone)
-    vesicles(rng, tone, joint, 0.9)
+    vesicles(rng, tone, joint | socket, 0.9)
     px = coloured(np.clip(tone, 0, TOP))
     soot = np.clip((rock.noise(rng, n, n, 64) - 0.2) * 1.4, 0, 1)
-    px = rock.stepped(px, np.where(joint, 0, soot), None, (0.16, 0.3))
-    return rock.grit(px, rock.grit_field(6313, n, n), amount=0.12, specks=0.008)
+    px = rock.stepped(px, np.where(joint | socket, 0, soot), None, (0.16, 0.3))
+    return rock.grit(px, rock.grit_field(6313, n, n), amount=0.16, specks=0.012)
 
 
 # The band of the broken basalt the members show (its bottom V): a course
@@ -496,18 +560,19 @@ def blocks() -> np.ndarray:
     it; a joint at V 0.5 (`MEMBER_BAND`), the edge a member's faces start
     from."""
     n = 2 * PX
+    courses = (26, 50, 52, 52, 52, 24)
     s = rock.rubble(
         n,
         n,
         6401,
-        (26, 50, 52, 52, 52, 24),
+        courses,
         44,
         80,
         ((3, 0.18), (4, 0.26), (5, 0.26), (6, 0.2), (7, 0.1)),
         bed_wander=0.4,
         end_wander=0.8,
         radius=(1.0, 2.0),
-        joint=(1.2, 1.7),
+        joint=(0.9, 1.3),
         rag=0.4,
         swell=1.0,
         relief=1.0,
@@ -515,9 +580,20 @@ def blocks() -> np.ndarray:
         split=0.0,
     )
     s.tone = shaded(s, swell=3.0, relief=2.2, planes=0.55)
+    # Where two blocks of one course meet (a post's drums, one on the
+    # next), a hairline crack as in the walls' columns, never a mortar
+    # joint: a post is a column of the walls' rock cracked across, not a
+    # stack of masonry. Drawn in the walls' way, on the sheet turned so
+    # its courses stand as the walls' columns do.
+    edges = np.concatenate([[0], np.cumsum(courses)])
+    course = np.searchsorted(edges, np.arange(n), side="right") - 1
+    t = rock.Rubble(n, n, 6405)
+    t.id, t.depth, t.tone, t.joint, t.stones = s.id.T.copy(), s.depth.T.copy(), s.tone.T.copy(), s.joint.T.copy(), s.stones
+    hairline_cracks(t, course, np.array([st_col(t, i, course) for i in range(len(t.stones))]), np.random.default_rng(6407))
+    s.id, s.tone, s.joint = t.id.T.copy(), t.tone.T.copy(), t.joint.T.copy()
     rock._marks(s, pits=0.9, chips=0.5, cracks=0.3)
-    vesicles(np.random.default_rng(6403), s.tone, s.joint, 0.6)
-    return rock.grit(coloured(np.clip(s.tone, 0, TOP)), rock.grit_field(6401, n, n), amount=0.12, specks=0.008)
+    vesicles(np.random.default_rng(6403), s.tone, s.joint, 0.9)
+    return rock.grit(coloured(np.clip(s.tone, 0, TOP)), rock.grit_field(6401, n, n), amount=0.26, specks=0.016)
 
 
 # The seam rising through a metre of the wall (`detail.png`): its runs.
