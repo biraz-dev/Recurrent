@@ -60,7 +60,10 @@
 //! (`loot`). And after everything, the first two of the run's dreams whose
 //! way on leads into a stage (each a different one), its way on seen from
 //! its cell and from as far down its line as four cells
-//! (`dream-way-1-near`, `dream-way-1-far`, then `-2-`).
+//! (`dream-way-1-near`, `dream-way-1-far`, then `-2-`). (Before those
+//! come each stage's corridor mouth on a room, a doorway built in the
+//! room's wall, seen from the room (`mouth`); the haunted halls', whose
+//! doorways were built in their walls later, come after everything.)
 //!
 //! `--only a,b` visits just the views whose names contain one of those
 //! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
@@ -664,8 +667,13 @@ fn views(seed: u64) -> Vec<View> {
     }
     // A corridor's mouth on a room, a doorway built in the room's wall,
     // seen face on from the room a cell back (`mouth`), where the stage
-    // builds them.
+    // builds them (the haunted halls', built in their walls later, come
+    // last of all, so every earlier picture keeps its number).
+    let later = |floor: &Floor| floor.stage.is_some_and(|s| s.theme == Theme::Haunted);
     for (name, _, floor) in &stages {
+        if later(floor) {
+            continue;
+        }
         if let Some(view) = facing_a_mouth(name, seed, out.len(), floor) {
             out.push(view);
         }
@@ -712,6 +720,13 @@ fn views(seed: u64) -> Vec<View> {
                 leads_to: Some(depth + 1),
                 ..View::new(format!("{name}-{end}"), floor.clone(), at, floor.stairs_dir)
             });
+        }
+    }
+    // After everything, the haunted halls' corridor mouths (`mouth`).
+    for (name, _, floor) in stages.iter().filter(|(_, _, f)| later(f)) {
+        if let Some(view) = facing_a_mouth(name, seed, out.len(), floor) {
+            let leads_to = real_depth(seed, &view.floor).map(|d| d + 1);
+            out.push(View { leads_to, ..view });
         }
     }
     out
