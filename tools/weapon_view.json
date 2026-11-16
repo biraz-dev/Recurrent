@@ -1,5 +1,5 @@
 {
- "about": "First-person weapon overlays, made by tools/make_weapon_view.py from paintings in art/generated/ (each with its prompt, references and model in the JSON beside it). Frames are listed in atlas order; frame 0 is the weapon at rest. ms and contact are proposals for the game's tables, which are in crates/zrpg/src/weapon_view.rs (SWORD, SCEPTER, BOW: a (frame, seconds) timeline per attack, on its own sheet, with its contact step). The sword's backhand, chop and thrust and the bow's shot play these timings as they are; the scepter holds its follow-through and recovery a little longer (it is heavy, and its next swing comes 0.75 s after the last).",
+ "about": "First-person weapon overlays, made by tools/make_weapon_view.py from paintings in art/generated/ (each with its prompt, references and model in the JSON beside it). Frames are listed in atlas order; frame 0 is the weapon at rest. ms and contact are proposals for the game's tables, which are in crates/zrpg/src/weapon_view.rs (SWORD, SCEPTER, BOW: a (frame, seconds) timeline per attack, on its own sheet, with its contact step). A pose set an outside agent delivered already reduced to 320 x 240 (sword_cut) is registered and reduced in an entry of its own, on its own palette, and the sheet that plays it copies its cells, so adding it leaves the sheet's other frames exactly as they were. The sword's backhand, chop, thrust and cut and the bow's shot play these timings as they are; the scepter holds its follow-through and recovery a little longer (it is heavy, and its next swing comes 0.75 s after the last).",
  "screen": [320, 240],
  "columns": 4,
  "alpha_cut": 0.5,
@@ -26,6 +26,24 @@
   "cooldown_ms": 500
  },
  "weapons": [
+  {
+   "name": "sword_cut",
+   "atlas": "art/generated/sword-cut-v2/sword-cut-v2-poses.png",
+   "about": "The sword's diagonal cut, v2 (art/generated/sword-cut-v2/, from an outside agent: six poses already reduced to 320 x 240 as pixel art, so registered here with nudges only, then given their own palette with the kit's hand and sleeve). sword_moves copies cells 1-5 of this atlas (frames 14-18 there); its idle and its last two frames are the kit's own, here for the previews only. Registration (in 320 x 240 screen pixels, measured on the largest patch of skin and on the steel): drawn at scale 1, the swing's hand patch is 49-51 px across (the kit's 46-53 in its swing, 50.6 at rest) and 1180-1240 px in area (the kit's 1085 at rest, 1188 at contact; the sword's other cuts 935-1219); the blade is 6.7-7.4 px broad (the kit's 7.4); and the painted settle's fist-to-point reach is 168 px to the kit rest's 166.5, so the blade's length matches. The whole set is nudged [15, 12]: right, so the contact's sleeve (cut off 14 px short of the frame's right edge where the outside agent sliced its sheet) runs off the edge; down, halfway to where the painted settle would meet the kit's rest (its fist 23 px higher), keeping the contact's point on the screen. Two poses differ: the drop is not lowered ([15, 0]), so its 30 rows of hand stay in view and the sword is never gone for a frame; the rise is set 20 px further right ([35, 12]), its blade coming up from where the kit's raise has its hand (the prompt asked for the hand at 83% across, the painting has the blade's root at 65-76%).",
+   "frames": [
+    {"name": "idle", "source": "crates/zrpg/assets/sword.png", "cell": 0, "note": "the kit's rest pose (copied, for the previews)"},
+    {"name": "cut_windup", "source": "art/generated/sword-cut-v2/sword-cut-v2-windup.png", "nudge": [15, 12], "ms": 90, "note": "drawn back high at the right, the blade upright, the pommel hidden in the fist"},
+    {"name": "cut_contact", "source": "art/generated/sword-cut-v2/sword-cut-v2-contact.png", "nudge": [15, 12], "ms": 60, "contact": true, "note": "the blade cutting down and left through the lower centre, the point near the bottom edge"},
+    {"name": "cut_follow", "source": "art/generated/sword-cut-v2/sword-cut-v2-follow.png", "nudge": [15, 12], "ms": 60, "note": "carried on down to the left, the fist low of centre, the point out of the bottom"},
+    {"name": "cut_drop", "source": "art/generated/sword-cut-v2/sword-cut-v2-drop.png", "nudge": [15, 0], "ms": 50, "note": "the wrist rolled down: the blade below the view, the back of the hand and the sleeve still at the bottom edge (not lowered with the rest of the set, so the hand stays in view)"},
+    {"name": "cut_rise", "source": "art/generated/sword-cut-v2/sword-cut-v2-rise.png", "nudge": [35, 12], "ms": 60, "note": "the blade rising point first out of the bottom, the hand below the view; set right of the others, its blade coming up where the kit's raise has its hand"},
+    {"name": "kit_raise", "source": "crates/zrpg/assets/sword.png", "cell": 9, "ms": 50, "note": "the kit's raise (copied, for the previews)"},
+    {"name": "kit_settle", "source": "crates/zrpg/assets/sword.png", "cell": 10, "ms": 50, "note": "the kit's settle (copied, for the previews)"}
+   ],
+   "attacks": [
+    {"name": "cut", "about": "as sword_moves plays it", "frames": ["cut_windup", "cut_contact", "cut_follow", "cut_drop", "cut_rise", "kit_raise", "kit_settle"]}
+   ]
+  },
   {
    "name": "mace",
    "atlas": "crates/zrpg/assets/weapons/mace.png",
@@ -60,6 +78,7 @@
    "atlas": "crates/zrpg/assets/weapons/sword_moves.png",
    "about": "More cuts for the sword in crates/zrpg/assets/sword.png (unchanged), to vary its one broad swing. The kit's own rest, draw-back and recovery frames are copied in exactly (the same pixels as sword.png, soft edges and all) so each attack plays from this one sheet.",
    "not_used": {
+    "art/generated/sword-cut-v2/sword-cut-v2-settle.png": "the kit's own raise and settle (frames 12, 13) end the cut instead, so it comes to rest in the kit's painting: at the set's registration this settle's fist sits 6 px right of and 14 px above the kit's rest, the blade about 5 degrees more upright, the hand patch 18% larger in area (51.7 px across to 50.6) and the blade 22% broader (9.1 px to 7.4); played as the last frame it would pop into the rest pose",
     "art/generated/sword-chop-b/sword-chop-b-20261114-031050-1.png": "replaced by sword-chop-b-2: the fist rose as the blow landed, the blade hung straight down below it at full length (no grip bends that far: a dagger plunge, not a chop), the sleeve was about twice as long as the kit's longest, and the pommel was a flat dome",
     "art/generated/sword-chop-c/sword-chop-c-20261114-031051-1.png": "replaced by sword-chop-c-2: its pommel was a brown, ridged knob of leather or wood, not the kit's steel ball, so the sword would change pommel in mid-swing",
     "art/generated/sword-thrust-a/sword-thrust-a-20261114-031240-1.png": "replaced by sword-thrust-a-2: the fist sat where it rests, so the thrust had no real draw-back"
@@ -78,12 +97,18 @@
     {"name": "kit_lowered", "source": "crates/zrpg/assets/sword.png", "cell": 7, "ms": 50, "note": "the kit's lowered reset, below the view"},
     {"name": "kit_return_low", "source": "crates/zrpg/assets/sword.png", "cell": 8, "ms": 60, "note": "the kit's return, rising at the right"},
     {"name": "kit_raise", "source": "crates/zrpg/assets/sword.png", "cell": 9, "ms": 50},
-    {"name": "kit_settle", "source": "crates/zrpg/assets/sword.png", "cell": 10, "ms": 60}
+    {"name": "kit_settle", "source": "crates/zrpg/assets/sword.png", "cell": 10, "ms": 60},
+    {"name": "cut_windup", "source": "art/generated/sword-cut-v2/sword-cut-v2-poses.png", "cell": 1, "ms": 90, "note": "drawn back high at the right, the blade upright, the pommel hidden in the fist"},
+    {"name": "cut_contact", "source": "art/generated/sword-cut-v2/sword-cut-v2-poses.png", "cell": 2, "ms": 60, "contact": true, "note": "the blade cutting down and left through the lower centre, the point near the bottom edge"},
+    {"name": "cut_follow", "source": "art/generated/sword-cut-v2/sword-cut-v2-poses.png", "cell": 3, "ms": 60, "note": "carried on down to the left, the fist low of centre, the point out of the bottom"},
+    {"name": "cut_drop", "source": "art/generated/sword-cut-v2/sword-cut-v2-poses.png", "cell": 4, "ms": 50, "note": "the wrist rolled down: the blade below the view, the back of the hand and the sleeve still at the bottom edge (not lowered with the rest of the set, so the hand stays in view)"},
+    {"name": "cut_rise", "source": "art/generated/sword-cut-v2/sword-cut-v2-poses.png", "cell": 5, "ms": 60, "note": "the blade rising point first out of the bottom, the hand below the view; set right of the others, its blade coming up where the kit's raise has its hand"}
    ],
    "attacks": [
     {"name": "backhand", "about": "rising backhand, low left to high right, then down to rest", "frames": ["backhand_windup", "backhand_contact", "backhand_follow", {"frame": "kit_draw_back", "ms": 70}, {"frame": "kit_settle", "ms": 70}]},
     {"name": "chop", "about": "overhead chop down the centre, then the kit's low recovery", "frames": [{"frame": "kit_draw_back", "ms": 40}, "chop_raised", "chop_contact", "chop_low", "kit_lowered", "kit_return_low", "kit_raise", {"frame": "kit_settle", "ms": 40}]},
-    {"name": "thrust", "about": "thrust into the centre and back", "frames": ["thrust_back", "thrust_out", {"frame": "thrust_back", "ms": 80}, "kit_settle"]}
+    {"name": "thrust", "about": "thrust into the centre and back", "frames": ["thrust_back", "thrust_out", {"frame": "thrust_back", "ms": 80}, "kit_settle"]},
+    {"name": "cut", "about": "a diagonal cut, high right down through the lower centre to the low left; the wrist rolls the blade down out of the view (the hand still showing), it rises point first, and the kit's own raise and settle bring it to rest", "frames": ["cut_windup", "cut_contact", "cut_follow", "cut_drop", "cut_rise", {"frame": "kit_raise", "ms": 50}, {"frame": "kit_settle", "ms": 50}]}
    ]
   },
   {

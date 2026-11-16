@@ -12,7 +12,9 @@
 //! frames from its action (the press); it ends after the last take.
 //! `--only a,b` plays just the takes whose names contain one of those.
 //! `--seed N` (default 5) picks the run (how the stage is dressed, and the
-//! sequence of attacks). `ZRPG_WINDOW=WxH` sets the window's size: at
+//! sequence of attacks). `--stage NAME` (default crypt; e.g. tombs) picks
+//! the stage the takes not set in a named place are played in.
+//! `ZRPG_WINDOW=WxH` sets the window's size: at
 //! 320x240 a picture is the canvas, pixel for pixel.
 
 use bevy::prelude::*;
@@ -87,6 +89,12 @@ fn main() {
     let seed: u64 = arg("--seed").and_then(|s| s.parse().ok()).unwrap_or(5);
     let only: Option<Vec<String>> =
         arg("--only").map(|list| list.split(',').map(str::to_owned).collect());
+    let theme = arg("--stage").map_or(Theme::Crypt, |name| {
+        Theme::ALL
+            .into_iter()
+            .find(|t| format!("{t:?}").eq_ignore_ascii_case(&name))
+            .unwrap_or_else(|| panic!("no stage {name:?}: one of {:?}", Theme::ALL))
+    });
     if std::env::var("ZRPG_SEED").is_err() {
         // Safety: nothing else is running yet.
         unsafe { std::env::set_var("ZRPG_SEED", seed.to_string()) };
@@ -96,7 +104,7 @@ fn main() {
     app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
         std::time::Duration::from_secs_f64(1.0 / FPS as f64),
     ));
-    let takes = takes(seed)
+    let takes = takes(seed, theme)
         .into_iter()
         .filter(|t| {
             only.as_ref()
@@ -165,8 +173,10 @@ fn holding(mut take: Take, weapon: &Weapon) -> Take {
     take
 }
 
-fn takes(seed: u64) -> Vec<Take> {
-    let crypt = stage(seed, Theme::Crypt);
+/// The takes, those not in a named place on the first floor of the stage
+/// `theme`.
+fn takes(seed: u64, theme: Theme) -> Vec<Take> {
+    let crypt = stage(seed, theme);
     let ruins = zrpg_core::ruins::floor();
     let dream = zrpg_core::dream::floor(4);
     let mut out = Vec::new();
@@ -233,7 +243,12 @@ fn takes(seed: u64) -> Vec<Take> {
     ));
     out.push(take("bow-shot", &crypt, Action::Shoot, (-2, 40, 1)));
     // Each weapon at rest and mid-swing (its last attack) in three places.
-    for (place, floor) in [("crypt", &crypt), ("ruins", &ruins), ("dream", &dream)] {
+    let here = format!("{theme:?}").to_lowercase();
+    for (place, floor) in [
+        (here.as_str(), &crypt),
+        ("ruins", &ruins),
+        ("dream", &dream),
+    ] {
         for weapon in &WEAPONS {
             out.push(holding(
                 take(

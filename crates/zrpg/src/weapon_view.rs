@@ -21,9 +21,9 @@
 //! painting's edge ([`PAD`]), so a frame moved in or up still has its arm
 //! reaching the canvas's edge.
 //!
-//! The sword has four attacks (the kit's forehand, a rising backhand, an
-//! overhead chop and a thrust), the gilded scepter two (a smash and a
-//! sweep). Each swing plays the next of a sequence seeded by the run, never
+//! The sword has five attacks (the kit's forehand, a rising backhand, an
+//! overhead chop, a thrust and a diagonal cut), the gilded scepter two (a smash
+//! and a sweep). Each swing plays the next of a sequence seeded by the run, never
 //! the same one twice running. The psionic blade swings the sword's cuts in
 //! violet light, with the sword or the scepter in hand.
 //!
@@ -229,7 +229,9 @@ const FOREHAND: [(usize, f32); 11] = [
 
 /// The sword's other cuts, on `weapons/sword_moves.png`, with the timings
 /// `tools/weapon_view.json` gives them: frames 1-3 the backhand, 4-6 the
-/// chop, 7-8 the thrust, and 9-13 the kit's own draw-back and recovery.
+/// chop, 7-8 the thrust, 9-13 the kit's own draw-back and recovery, and
+/// 14-18 the diagonal cut (cells 1-5 of
+/// `art/generated/sword-cut-v2/sword-cut-v2-poses.png`).
 /// A rising backhand, low left to high right, then down to rest.
 const BACKHAND: [(usize, f32); 5] = [(1, 0.09), (2, 0.04), (3, 0.06), (9, 0.07), (13, 0.07)];
 /// An overhead chop down the centre, then the kit's low recovery.
@@ -245,10 +247,24 @@ const CHOP: [(usize, f32); 8] = [
 ];
 /// A thrust into the centre and back.
 const THRUST: [(usize, f32); 4] = [(7, 0.09), (8, 0.06), (7, 0.08), (13, 0.06)];
+/// A diagonal cut, high right down through the lower centre to the low
+/// left; the wrist rolls the blade down out of the view, the hand still at
+/// the bottom edge, so the sword is never wholly gone; it rises point first,
+/// and the kit's own raise and settle bring it to rest in the kit's
+/// painting.
+const CUT: [(usize, f32); 7] = [
+    (14, 0.09), // wind-up, the blade upright at the right, no pommel
+    (15, 0.06), // contact, down and left through the lower centre
+    (16, 0.06), // follow-through, the point out of the bottom at the left
+    (17, 0.05), // dropped: the blade below the view, the hand at the bottom
+    (18, 0.06), // rising point first, the hand below the view
+    (12, 0.05), // the kit's raise
+    (13, 0.05), // the kit's settle
+];
 
 /// The sword: the kit's twelve overlays in a 4 x 3 sheet (from
 /// `art/kits/first-person-sword-v02`, copied by `tools/make_sword.py`),
-/// frame 0 held at rest, and three more cuts; each sheet also in violet
+/// frame 0 held at rest, and four more cuts; each sheet also in violet
 /// light for the psionic blade (made by `tools/make_spell_art.py`).
 pub const SWORD: Weapon = Weapon {
     name: "sword",
@@ -262,7 +278,7 @@ pub const SWORD: Weapon = Weapon {
         Sheet {
             png: include_bytes!("../assets/weapons/sword_moves.png"),
             psionic: Some(include_bytes!("../assets/weapons/sword_moves_psionic.png")),
-            grid: (4, 4),
+            grid: (4, 5),
         },
     ],
     idle: 0,
@@ -292,6 +308,12 @@ pub const SWORD: Weapon = Weapon {
             name: "thrust",
             sheet: 1,
             timeline: &THRUST,
+            contact: 1,
+        },
+        Attack {
+            name: "cut",
+            sheet: 1,
+            timeline: &CUT,
             contact: 1,
         },
     ],
@@ -2496,6 +2518,73 @@ mod tests {
         // Every gauntlet blow lands on the sword's beat, the heavy too.
         for attack in GAUNTLETS.attacks {
             assert!((attack.contact_at() - 0.1).abs() < 1e-6, "{}", attack.name);
+        }
+    }
+
+    #[test]
+    fn the_swords_cuts_keep_the_manifests_rules() {
+        // tools/weapon_view.json: contact shows 80 to 110 ms in, and every
+        // attack is over by 450 ms.
+        for attack in SWORD.attacks {
+            let (contact, total) = (attack.contact_at(), attack.duration());
+            assert!(
+                (0.08 - 1e-6..=0.11 + 1e-6).contains(&contact),
+                "{}: contact at {contact}",
+                attack.name
+            );
+            assert!(total <= 0.45 + 1e-6, "{}: over at {total}", attack.name);
+        }
+        let cut = SWORD
+            .attacks
+            .iter()
+            .find(|a| a.name == "cut")
+            .expect("the diagonal cut");
+        // The poses of the set, in order, then the kit's own raise and
+        // settle, contact on the set's second pose.
+        let frames = |a: &Attack| a.timeline.iter().map(|f| f.0).collect::<Vec<_>>();
+        assert_eq!(frames(cut), [14, 15, 16, 17, 18, 12, 13]);
+        assert_eq!(cut.timeline[cut.contact].0, 15);
+        assert!((cut.contact_at() - 0.09).abs() < 1e-6);
+        assert!((cut.duration() - 0.42).abs() < 1e-6);
+        // Every frame an attack plays is a cell of its sheet as the atlas
+        // lays it out, in steel (and in violet, if made), and painted, but
+        // for the empty frame below the view (the kit's lowered reset): the
+        // cut never shows a blank frame, its lowest pose (the sword dropped)
+        // keeps the hand at the bottom edge.
+        {
+            let (weapon, empty) = (&SWORD, [7, 10]);
+            for attack in weapon.attacks {
+                let sheet = weapon.sheets[attack.sheet];
+                let lowered = empty[attack.sheet];
+                for png in [Some(sheet.png), sheet.psionic].into_iter().flatten() {
+                    let image = textures::embedded(png);
+                    assert_eq!(
+                        (image.width(), image.height()),
+                        (sheet.grid.0 * FRAME.x, sheet.grid.1 * FRAME.y),
+                        "{} {}: the sheet is not its grid",
+                        weapon.name,
+                        attack.name
+                    );
+                    let data = image.data.as_ref().expect("pixels");
+                    let width = image.width() as usize;
+                    for &(frame, _) in attack.timeline {
+                        let (x0, y0) = (
+                            (frame as u32 % sheet.grid.0 * FRAME.x) as usize,
+                            (frame as u32 / sheet.grid.0 * FRAME.y) as usize,
+                        );
+                        let solid = (y0..y0 + FRAME.y as usize)
+                            .flat_map(|y| (x0..x0 + FRAME.x as usize).map(move |x| y * width + x))
+                            .filter(|&i| data[i * 4 + 3] >= SOLID)
+                            .count();
+                        let what = format!("{} {} frame {frame}", weapon.name, attack.name);
+                        if frame == lowered {
+                            assert!(solid < 50, "{what}: {solid} px");
+                        } else {
+                            assert!(solid > 500, "{what}: {solid} px");
+                        }
+                    }
+                }
+            }
         }
     }
 
