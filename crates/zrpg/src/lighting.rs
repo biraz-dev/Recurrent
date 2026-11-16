@@ -230,9 +230,25 @@ pub(crate) fn threshold_breath() -> Breath {
 }
 
 /// The glimpse through an arch breathes with its light
-/// ([`THRESHOLD_BREATH`]).
+/// ([`THRESHOLD_BREATH`]). It stands at `at` (its middle), and shows
+/// `near.1` of its painted light from `near.0` off and nearer, `far.1` of
+/// it from `far.0` off and further, easing between (`level.rs`: so it is
+/// seen as light as the passage round it from its arch's cell and from
+/// down its line alike).
 #[derive(Component)]
-pub(crate) struct ThresholdCard;
+pub(crate) struct ThresholdCard {
+    pub(crate) at: Vec3,
+    pub(crate) near: (f32, f32),
+    pub(crate) far: (f32, f32),
+}
+
+impl ThresholdCard {
+    /// The share of its painted light it shows from `d` off.
+    pub(crate) fn shows(&self, d: f32) -> f32 {
+        let t = ((d - self.near.0) / (self.far.0 - self.near.0).max(1e-3)).clamp(0.0, 1.0);
+        self.near.1 + (self.far.1 - self.near.1) * t * t * (3.0 - 2.0 * t)
+    }
+}
 
 /// How a breathing kind of fixture breathes: (breaths a second, depth).
 fn breath_of(kind: Kind) -> (f32, f32) {
@@ -1440,7 +1456,8 @@ fn breathe(
     time: Res<Time>,
     mut points: Query<(&Breath, &mut PointLight)>,
     mut spots: Query<(&Breath, &mut SpotLight)>,
-    cards: Query<&MeshMaterial3d<StandardMaterial>, With<ThresholdCard>>,
+    cams: Query<&GlobalTransform, With<PlayerCamera>>,
+    cards: Query<(&ThresholdCard, &MeshMaterial3d<StandardMaterial>)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let t = time.elapsed_secs();
@@ -1451,8 +1468,10 @@ fn breathe(
         light.intensity = b.lumens * b.factor(t);
     }
     let k = threshold_breath().factor(t);
-    for card in &cards {
-        if let Some(mut m) = materials.get_mut(&card.0) {
+    let eye = cams.single().map(|c| c.translation()).ok();
+    for (card, material) in &cards {
+        let k = k * eye.map_or(1.0, |e| card.shows(e.distance(card.at)));
+        if let Some(mut m) = materials.get_mut(&material.0) {
             m.base_color = Color::linear_rgb(k, k, k);
         }
     }

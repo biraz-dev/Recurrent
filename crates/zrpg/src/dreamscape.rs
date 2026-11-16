@@ -427,10 +427,12 @@ pub fn theme_at(id: DreamId, cell: GridPos) -> usize {
 
 /// The paint of the structure (its way on's portal is built of it) of the
 /// room `cell` is in, in patchwork dream `id`, and that room's pool theme;
-/// and the material a picture standing in that room wears: lit as the
-/// room's own structure is, by its light and with its look, its paint
-/// carrying nothing of its own (`level.rs`, the glimpse in its way on). It
-/// throws back no sheen of your torch: it is a way on, not a pane.
+/// and the material a picture standing in that room wears (`level.rs`, the
+/// glimpse in its way on): the room's light is baked into its paint, so it
+/// is drawn unlit, and no light of the scene falls on it (your torch
+/// least of all: you glide right up to it, and a torch at the eye burned it
+/// to a pale wash), but it takes the room's look with distance as the
+/// room's own structure does: its drain, its dark and its haze.
 pub(crate) fn room_structure(id: DreamId, cell: GridPos) -> (&'static [u8], usize) {
     let theme = theme_at(id, cell);
     (THEMES[theme].textures[STRUCTURE], theme)
@@ -439,9 +441,8 @@ pub(crate) fn room_structure(id: DreamId, cell: GridPos) -> (&'static [u8], usiz
 pub(crate) fn room_picture(theme: usize, image: Handle<Image>) -> GradedMaterial {
     theme_look(theme).graded(StandardMaterial {
         base_color_texture: Some(image),
-        perceptual_roughness: 1.0,
-        metallic: 0.0,
-        reflectance: 0.0,
+        unlit: true,
+        fog_enabled: true,
         ..default()
     })
 }

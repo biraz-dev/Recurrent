@@ -32,9 +32,18 @@
 //! the way on's light, greyer than that light, the next place's stone only
 //! a slight shift. In a gate standing free it is painted in where it
 //! leads's colour; but in a dream room's portal, which stands in the
-//! room's own light, it is lit by that light as the portal round it is, and
-//! painted in that portal's stone, a step under it. A gate's card has twice
-//! the texels: you walk right up to it.
+//! room's own light, it is painted in that portal's stone, under it, with
+//! the room's light baked in, and drawn unlit in the room's look, so no
+//! torch burns it as you glide up to it. A gate's card has twice the
+//! texels, a dream room's four times: you walk right up to it.
+//!
+//! It is painted with the stone's own grain: where a texel of the card
+//! covers several of the stone's it keeps the one it meets, and the
+//! stone's joints and mottling are laid on after the light has eased into
+//! its ceiling, so the lit turn is as gritty as the stone round the arch,
+//! never a smooth painted block. Where its texels are few, each is the mean
+//! of four rays through it, so the edges where faces meet are drawn, never
+//! a staircase of whole texels.
 //!
 //! [`paint`] is pure: the same scene, the same picture.
 
@@ -47,6 +56,9 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 /// (its texels no larger than the room's stone round it there).
 pub const PX: u32 = 64;
 pub const GATE_PX: u32 = 128;
+/// A dream room's way on, which you glide right up to until it fills the
+/// view: its texels no larger there than the canvas's pixels are.
+pub const ROOM_PX: u32 = 256;
 /// How many texels a unit of the next place's stone covers.
 const TEXELS: f32 = 128.0;
 /// The passage runs on this far (at least, and at most) before its end.
@@ -89,7 +101,12 @@ const LAMP_HIGH: f32 = 0.6;
 const LAMP_BACK: f32 = 0.55;
 /// It is no point: it spreads this far across and along, so the corner's
 /// shadow comes in soft, never a hard edge splitting the picture.
-const LAMP_SPREAD: (f32, f32) = (0.35, 0.6);
+const LAMP_SPREAD: (f32, f32) = (0.25, 0.55);
+/// How many points of it a face looks for: no two of them in one line
+/// across or along (each the next across, this many on along, round), so
+/// as the corner hides them they go one by one.
+const LAMP_POINTS: u32 = 9;
+const LAMP_SHUFFLE: u32 = 4;
 /// The floor takes the light pooling on it (as a lantern's pool lies on
 /// the flags under it, the brightest broad mass), whichever way it falls,
 /// and this much more of all of it: a lit floor running off to the turn
@@ -142,7 +159,19 @@ const MID_STONE: f32 = 0.45;
 const STONE_RANGE: (f32, f32) = (0.4, 1.3);
 /// How much of its grain a stone keeps against its mean (as a power): the
 /// light's shape, not a busy stone's speckle, leads at this size.
-const GRAIN: f32 = 0.6;
+const GRAIN: f32 = 0.8;
+/// The stone's paint against its mean, joints and grain together, keeps
+/// within these on the picture (what is lit eases to the ceiling over it).
+const GRAIN_RANGE: (f32, f32) = (0.3, 1.25);
+/// Where a texel of the card covers more than one of the stone's, it keeps
+/// the grain of the one it meets (as this power of it against the stone
+/// about it): the place's own grain at the card's own texel, as the stone
+/// round the arch has it at its, never a smooth painted block. A texel
+/// under this share of what is about it is a joint (the paint keeps those);
+/// none stands more than this over it.
+const FINE_GRAIN: f32 = 1.0;
+const JOINT: f32 = 0.7;
+const SPECK: f32 = 1.4;
 /// How much of its own colour a stone keeps under the light (a slight
 /// shift: the light's colour leads); as paint in its passage, less still,
 /// and in a dream room's portal, less again (that room's stone leads).
@@ -166,7 +195,7 @@ const LIT_CHROMA: f32 = 1.3;
 /// under the light (whose colour is the light's alone, before the place's
 /// grade drains it): measured on screen, a card in the light's full colour
 /// stood twice as coloured as the stone round it, a hue of its own.
-const PASSAGE_CHROMA: f32 = 0.75;
+const PASSAGE_CHROMA: f32 = 0.9;
 /// A dream's light, deepened, so its wash comes through this place's drain.
 const DREAM_TINT: f32 = 1.6;
 /// Nothing on it passes its `value` by more than this (four steps); what
@@ -252,6 +281,18 @@ impl Paint {
         sum / (k * k) as f32
     }
 
+    /// The stone's grain at (s, t): the texel there against the mean of
+    /// the `k` by `k` about it; a joint (much darker than what is about it)
+    /// is left to the paint, and nothing stands out of it as a point.
+    fn grain(&self, s: f32, t: f32, k: i32) -> f32 {
+        let around = lum(self.area(s, t, k.max(2)));
+        if around <= 1e-4 {
+            return 1.0;
+        }
+        let g = lum(self.at(s, t)) / around;
+        if g < JOINT { 1.0 } else { g.min(SPECK) }
+    }
+
     /// The same, its thin dark joints closed (the lightest texel of the
     /// three by three about it): a floor seen far off and low through a
     /// gate, whose joints would otherwise read as the treads of a stair.
@@ -322,16 +363,24 @@ fn shoulder(c: Vec3, most: f32) -> Vec3 {
 /// nothing).
 pub fn paint(scene: &Scene) -> Image {
     let px = scene.px.max(1);
-    let raw: Vec<Vec3> = (0..px)
+    let raw: Vec<(Vec3, f32)> = (0..px)
         .flat_map(|j| (0..px).map(move |i| (i, j)))
-        .map(|(i, j)| texel(scene, i, j))
+        .map(|(i, j)| shade(scene, i, j))
         .collect();
     // Through the opening it is, on the mean, exactly `value`, whatever the
     // stone and the light it was painted from; what is lit in it eases to
-    // a few steps over that, and nothing passes them.
+    // a few steps over that, and nothing passes them. Its grain is laid on
+    // after the light has eased, so the lit turn keeps it too.
     let most = (scene.value * MOST_OVER).min(1.0);
-    let scaled = |k: f32| -> Vec<Vec3> { raw.iter().map(|&c| shoulder(c * k, most)).collect() };
-    let first = scene.value / opening_value(scene, &raw).max(1e-4);
+    let scaled = |k: f32| -> Vec<Vec3> {
+        raw.iter()
+            .map(|&(c, g)| {
+                let c = shoulder(c * k, most / GRAIN_RANGE.1) * g;
+                c * (most / c.max_element().max(most))
+            })
+            .collect()
+    };
+    let first = scene.value / opening_value(scene, &scaled(1.0)).max(1e-4);
     let (mut lo, mut hi) = (first, first * 1000.0);
     for _ in 0..24 {
         let mid = (lo + hi) * 0.5;
@@ -365,14 +414,11 @@ pub fn paint(scene: &Scene) -> Image {
 /// How light a picture is through its opening (what the frame round the
 /// card leaves to be seen): the mean of its texels' largest channel there.
 pub fn opening_value(scene: &Scene, texels: &[Vec3]) -> f32 {
-    let (half_card, mid) = scene.card;
     let px = scene.px.max(1);
     let (mut sum, mut n) = (0.0, 0);
     for (k, c) in texels.iter().enumerate() {
         let (i, j) = (k as u32 % px, k as u32 / px);
-        let u = -half_card + (i as f32 + 0.5) / px as f32 * 2.0 * half_card;
-        let y = mid + half_card - (j as f32 + 0.5) / px as f32 * 2.0 * half_card;
-        if u.abs() <= scene.half && (0.0..=scene.height).contains(&y) {
+        if in_opening(scene, i as f32 + 0.5, j as f32 + 0.5) {
             sum += c.max_element();
             n += 1;
         }
@@ -409,6 +455,18 @@ enum Face {
     Wall(f32),
     /// The wall you face at the passage's end.
     End,
+}
+
+impl Face {
+    /// Which way it faces, into the passage.
+    fn normal(self) -> Vec3 {
+        match self {
+            Face::Floor => Vec3::Y,
+            Face::Ceiling => Vec3::NEG_Y,
+            Face::Wall(n) => Vec3::new(n, 0.0, 0.0),
+            Face::End => Vec3::NEG_Z,
+        }
+    }
 }
 
 impl Passage {
@@ -475,7 +533,9 @@ impl Passage {
         let wall = if toward < 0.0 {
             away
         } else if open {
-            self.half + TURN - toward
+            // The way on round the corner, or the corner itself (where its
+            // wall stops, its shade fades, never cut off).
+            (self.half + TURN - toward).min((toward - self.half).hypot(p.z - self.turn()))
         } else {
             self.half - self.pier(p.z, self.side) - toward
         };
@@ -513,6 +573,32 @@ impl Passage {
         from + dir * t
     }
 
+    /// The light round the corner: its middle.
+    fn lamp(&self) -> Vec3 {
+        Vec3::new(
+            self.middle(self.len) + self.side * (self.half + TURN * LAMP_IN),
+            self.high * LAMP_HIGH,
+            self.len - LAMP_BACK,
+        )
+    }
+
+    /// How much of the light round the corner `p` (on a face turned
+    /// `normal`) sees: it spreads across and along, so the corner's shadow
+    /// has a soft edge.
+    fn seen(&self, p: Vec3, normal: Vec3) -> f32 {
+        let (lamp, off) = (self.lamp(), p + normal * 0.01);
+        let n = LAMP_POINTS;
+        let at = |k: u32| (k as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+        (0..n)
+            .filter(|&k| {
+                let (a, b) = (at(k), at(k * LAMP_SHUFFLE % n));
+                let across = a * LAMP_SPREAD.0 * self.side;
+                self.sees(off, lamp + Vec3::new(across, 0.0, b * LAMP_SPREAD.1))
+            })
+            .count() as f32
+            / n as f32
+    }
+
     /// Whether the light at `lamp` reaches `p`: nothing of the passage
     /// stands between.
     fn sees(&self, p: Vec3, lamp: Vec3) -> bool {
@@ -520,64 +606,16 @@ impl Passage {
     }
 }
 
-/// One texel's display colour (sRGB), before it is scaled to its value.
-fn texel(s: &Scene, i: u32, j: u32) -> Vec3 {
-    let (half_card, mid) = s.card;
-    let px = s.px.max(1);
-    // The card point: u across, y up, at the card (d = 0 here).
-    let u = -half_card + (i as f32 + 0.5) / px as f32 * 2.0 * half_card;
-    let y = mid + half_card - (j as f32 + 0.5) / px as f32 * 2.0 * half_card;
-    let eye = Vec3::new(0.0, s.eye, -s.back);
-    let dir = (Vec3::new(u, y, 0.0) - eye).normalize();
-    let pass = Passage::of(s);
-    // From the card on (a texel outside the opening shows the passage's
-    // mouth, which the frame hides).
-    let at_card = Vec3::new(
-        u.clamp(-pass.half + 1e-3, pass.half - 1e-3),
-        y.clamp(1e-3, pass.high - 1e-3),
-        1e-3,
-    );
-    let p = pass.hit(at_card, dir);
-    let (face, seam) = pass.face(p, dir);
-    // How many of the stone's texels a texel of the card covers there.
-    let k = (2.0 * half_card / px as f32 * eye.distance(p) / s.back.max(0.1) * TEXELS * FILTER)
-        .round()
-        .clamp(1.0, 6.0) as i32;
-    let (paint, mean, normal) = match face {
-        Face::Floor if p.z > CLOSED_FROM => (s.ground.closed(p.x, p.z), s.ground.mean, Vec3::Y),
-        Face::Floor => (s.ground.area(p.x, p.z, k), s.ground.mean, Vec3::Y),
-        Face::Ceiling => (s.ceiling.area(p.x, p.z, k), s.ceiling.mean, Vec3::NEG_Y),
-        Face::Wall(n) => (
-            s.wall.area(p.z, 1.0 - p.y, k),
-            s.wall.mean,
-            Vec3::new(n, 0.0, 0.0),
-        ),
-        Face::End => (
-            s.wall.area(p.x + 0.5, 1.0 - p.y, k),
-            s.wall.mean,
-            Vec3::NEG_Z,
-        ),
-    };
+/// How much light falls on `p`, on `face` of the passage, `seam` from the
+/// next face along (1: a band's whole light).
+fn light(pass: &Passage, p: Vec3, face: Face, seam: f32) -> f32 {
+    let normal = face.normal();
     // The light round the corner, in bands, brightest where it falls and
     // facing it; the corner shades what it cannot see, but for what the
     // lit turn throws back.
     let side = pass.side;
-    let lamp = Vec3::new(
-        pass.middle(pass.len) + side * (pass.half + TURN * LAMP_IN),
-        pass.high * LAMP_HIGH,
-        pass.len - LAMP_BACK,
-    );
-    let off = p + normal * 0.01;
-    // How much of the lamp `p` sees: it spreads across and along, so the
-    // corner's shadow has a soft edge.
-    let seen = (0..9)
-        .filter(|k| {
-            let (a, b) = ((k % 3) as f32 - 1.0, (k / 3) as f32 - 1.0);
-            let at = lamp + Vec3::new(a * LAMP_SPREAD.0, 0.0, b * LAMP_SPREAD.1);
-            pass.sees(off, at)
-        })
-        .count() as f32
-        / 9.0;
+    let lamp = pass.lamp();
+    let seen = pass.seen(p, normal);
     let d = p.distance(lamp);
     let band = BANDS
         .iter()
@@ -601,12 +639,122 @@ fn texel(s: &Scene, i: u32, j: u32) -> Vec3 {
     // Where two faces meet, in shade: the passage's lines, running away.
     let corner = CORNER.0 + (1.0 - CORNER.0) * smoothstep(seam / CORNER.1);
     let fill = FILL * (-d / FILL_FALL).exp();
-    let light = (((key + near + fill) * corner + AMBIENT) * mouth).min(1.2)
+    (((key + near + fill) * corner + AMBIENT) * mouth).min(1.2)
         * match face {
             Face::Ceiling => CEILING,
             Face::Floor => FLOOR_POOL,
             _ => 1.0,
-        };
+        }
+}
+
+/// One texel's display colour (sRGB), its grain laid on, before it is
+/// scaled to its value.
+#[cfg(test)]
+fn texel(s: &Scene, i: u32, j: u32) -> Vec3 {
+    let (c, g) = shade(s, i, j);
+    c * g
+}
+
+/// One texel's display colour (sRGB) before it is scaled to its value, and
+/// its grain (as a share of that colour). Its light is taken as the mean of
+/// a few rays through it where its texels are few (so where a face meets
+/// the next, or the light's band its neighbour, the edge is drawn, never
+/// a staircase of whole texels); its grain from the one ray through its
+/// middle: the stone as it lies there, texel by texel.
+fn shade(s: &Scene, i: u32, j: u32) -> (Vec3, f32) {
+    let px = s.px.max(1);
+    let middle = sample(s, i as f32 + 0.5, j as f32 + 0.5);
+    let n = (GATE_PX / px).max(1);
+    if n == 1 {
+        return middle;
+    }
+    let grain = middle.1;
+    let mut sum = Vec3::ZERO;
+    for b in 0..n {
+        for a in 0..n {
+            let at = |k: u32, o: u32| k as f32 + (o as f32 + 0.5) / n as f32;
+            sum += sample(s, at(i, a), at(j, b)).0;
+        }
+    }
+    (sum / (n * n) as f32, grain)
+}
+
+/// Where the ray through the card at texel coordinates (x, y) (from its
+/// top left) meets the passage: the point, the face it lies on, and how far
+/// that lies from the next face along.
+struct Ray {
+    p: Vec3,
+    face: Face,
+    seam: f32,
+}
+
+fn ray(s: &Scene, pass: &Passage, x: f32, y: f32) -> Ray {
+    let (half_card, mid) = s.card;
+    let px = s.px.max(1) as f32;
+    // The card point: u across, y up, at the card (d = 0 here).
+    let u = -half_card + x / px * 2.0 * half_card;
+    let y = mid + half_card - y / px * 2.0 * half_card;
+    let eye = Vec3::new(0.0, s.eye, -s.back);
+    let dir = (Vec3::new(u, y, 0.0) - eye).normalize();
+    // From the card on (a texel outside the opening shows the passage's
+    // mouth, which the frame hides).
+    let at_card = Vec3::new(
+        u.clamp(-pass.half + 1e-3, pass.half - 1e-3),
+        y.clamp(1e-3, pass.high - 1e-3),
+        1e-3,
+    );
+    let p = pass.hit(at_card, dir);
+    let (face, seam) = pass.face(p, dir);
+    Ray { p, face, seam }
+}
+
+/// Whether the card at texel coordinates (x, y) lies in the opening (what
+/// the frame round it leaves to be seen).
+fn in_opening(s: &Scene, x: f32, y: f32) -> bool {
+    let (half_card, mid) = s.card;
+    let px = s.px.max(1) as f32;
+    let u = -half_card + x / px * 2.0 * half_card;
+    let y = mid + half_card - y / px * 2.0 * half_card;
+    u.abs() <= s.half && (0.0..=s.height).contains(&y)
+}
+
+/// The colour (sRGB) seen through the card at texel coordinates (x, y)
+/// (from its top left), before it is scaled to its value, and the grain of
+/// the stone there.
+fn sample(s: &Scene, x: f32, y: f32) -> (Vec3, f32) {
+    let (half_card, _) = s.card;
+    let px = s.px.max(1);
+    let eye = Vec3::new(0.0, s.eye, -s.back);
+    let pass = Passage::of(s);
+    let Ray { p, face, seam } = ray(s, &pass, x, y);
+    // How many of the stone's texels a texel of the card covers there.
+    let k = (2.0 * half_card / px as f32 * eye.distance(p) / s.back.max(0.1) * TEXELS * FILTER)
+        .round()
+        .clamp(1.0, 6.0) as i32;
+    let (stone, (a, b)) = match face {
+        Face::Floor => (&s.ground, (p.x, p.z)),
+        Face::Ceiling => (&s.ceiling, (p.x, p.z)),
+        Face::Wall(_) => (&s.wall, (p.z, 1.0 - p.y)),
+        Face::End => (&s.wall, (p.x + 0.5, 1.0 - p.y)),
+    };
+    let closed = face == Face::Floor && p.z > CLOSED_FROM;
+    let (paint, mean) = if closed {
+        (stone.closed(a, b), stone.mean)
+    } else {
+        (stone.area(a, b, k), stone.mean)
+    };
+    // The stone's own grain, texel by texel, where a texel of the card
+    // covers more than one of it (nearer, the paint holds it already): the
+    // texel it meets against what is about it. Its joints are left to the
+    // paint (on a floor seen far off and low, closed).
+    let grain = if closed {
+        stone.grain(a, b, 3)
+    } else if k > 1 {
+        stone.grain(a, b, k)
+    } else {
+        1.0
+    };
+    let light = light(&pass, p, face, seam);
     // Every surface in the light's colour, its own stone's only a slight
     // shift; a darker stone takes less of it.
     let tint = if s.lit {
@@ -626,8 +774,10 @@ fn texel(s: &Scene, i: u32, j: u32) -> Vec3 {
         STONE_HUE
     };
     let hue = Vec3::ONE.lerp(paint / l, shift);
-    let stone = (mean / MID_STONE).clamp(STONE_RANGE.0, STONE_RANGE.1)
-        * (l / mean.max(0.02)).powf(GRAIN).clamp(0.3, 2.0);
+    let stone = (mean / MID_STONE).clamp(STONE_RANGE.0, STONE_RANGE.1);
+    // Its joints, its mottling and its grain, laid on after the light (so
+    // what is lit keeps them, never a smooth plateau).
+    let grain = (l / mean.max(0.02)).powf(GRAIN) * grain.powf(FINE_GRAIN);
     let chroma = if s.room {
         1.0
     } else if s.lit {
@@ -649,7 +799,9 @@ fn texel(s: &Scene, i: u32, j: u32) -> Vec3 {
         s.fog
     };
     let dark = tint * (lum(haze) * FOG_DARK.0).min(FOG_DARK.1);
-    lit.lerp(dark, fog).max(Vec3::ZERO)
+    // What the haze has taken keeps less of it.
+    let grain = (1.0 + (grain - 1.0) * (1.0 - fog)).clamp(GRAIN_RANGE.0, GRAIN_RANGE.1);
+    (lit.lerp(dark, fog).max(Vec3::ZERO), grain)
 }
 
 #[cfg(test)]
@@ -794,23 +946,11 @@ mod tests {
     /// the opening (the rest the frame hides).
     fn faces(s: &Scene) -> Vec<(Face, bool)> {
         let pass = Passage::of(s);
-        let (half_card, mid) = s.card;
-        let px = s.px;
-        (0..px)
-            .flat_map(|j| (0..px).map(move |i| (i, j)))
+        (0..s.px)
+            .flat_map(|j| (0..s.px).map(move |i| (i, j)))
             .map(|(i, j)| {
-                let u = -half_card + (i as f32 + 0.5) / px as f32 * 2.0 * half_card;
-                let y = mid + half_card - (j as f32 + 0.5) / px as f32 * 2.0 * half_card;
-                let eye = Vec3::new(0.0, s.eye, -s.back);
-                let dir = (Vec3::new(u, y, 0.0) - eye).normalize();
-                let at = Vec3::new(
-                    u.clamp(-pass.half + 1e-3, pass.half - 1e-3),
-                    y.clamp(1e-3, pass.high - 1e-3),
-                    1e-3,
-                );
-                let p = pass.hit(at, dir);
-                let open = u.abs() <= s.half && (0.0..=s.height).contains(&y);
-                (pass.face(p, dir).0, open)
+                let (x, y) = (i as f32 + 0.5, j as f32 + 0.5);
+                (ray(s, &pass, x, y).face, in_opening(s, x, y))
             })
             .collect()
     }
@@ -899,33 +1039,60 @@ mod tests {
         }
     }
 
-    /// The corner's shadow comes in soft: on any one face, through the
-    /// opening, no texel stands more than a band's step (and a little)
-    /// from the one beside it (the light's bands are hard, and nothing
-    /// harder).
+    /// The corner's shade and shadow come in soft. Across the floor at the
+    /// passage's turn, where the corner throws its shadow (some of that
+    /// floor sees none of the light round the corner, some all of it) and
+    /// the wall beside it stops, the light a fiftieth of a cell from any
+    /// point never stands more than a band's step (and a little) over its
+    /// light: the light's bands are hard, and nothing harder. The shade
+    /// along the wall's foot cut off where the wall stopped drew a hard
+    /// edge there, lit two and a half times its neighbour.
     #[test]
     fn a_glimpse_has_no_hard_shadow_edge() {
         let band = BANDS[0].1 / BANDS[1].1 * 1.2;
+        let apart = 0.02;
         for side in [1.0, -1.0] {
             let s = Scene { side, ..scene() };
-            let all = texels(&s);
-            let faces = faces(&s);
-            for j in 0..PX {
-                for i in 0..PX - 1 {
-                    let (a, b) = ((j * PX + i) as usize, (j * PX + i + 1) as usize);
-                    let (fa, fb) = (faces[a], faces[b]);
-                    if !(fa.1 && fb.1) || fa.0 != fb.0 {
+            let pass = Passage::of(&s);
+            let (across, along) = (pass.half * 2.0 + TURN, OPEN + 1.5);
+            let at = |i: i32, j: i32| {
+                let z = pass.turn() - 1.5 + j as f32 * apart;
+                let x = pass.middle(z) + side * (-pass.half + i as f32 * apart);
+                Vec3::new(x, 0.0, z)
+            };
+            let on = |p: Vec3| pass.inside(p + Vec3::Y * 0.01);
+            let lit = |p: Vec3| light(&pass, p, Face::Floor, pass.face(p, Vec3::Z).1);
+            let cells: Vec<(i32, i32)> = (0..=(across / apart) as i32)
+                .flat_map(|i| (0..=(along / apart) as i32).map(move |j| (i, j)))
+                .filter(|&(i, j)| on(at(i, j)))
+                .collect();
+            let seen: Vec<f32> = cells
+                .iter()
+                .map(|&(i, j)| pass.seen(at(i, j), Vec3::Y))
+                .collect();
+            assert!(
+                seen.contains(&0.0) && seen.contains(&1.0),
+                "side {side}: the corner throws no shadow on the floor"
+            );
+            let mut worst = (1.0, at(0, 0));
+            for &(i, j) in &cells {
+                for (a, b) in [(i + 1, j), (i, j + 1)] {
+                    if !on(at(a, b)) {
                         continue;
                     }
-                    let (va, vb) = (all[a].max_element(), all[b].max_element());
-                    let jump = va.max(vb) / va.min(vb).max(1e-3);
-                    assert!(
-                        jump <= band || va.max(vb) < 0.02,
-                        "side {side}: {jump:.2} at {i}, {j} on {:?}",
-                        fa.0
-                    );
+                    let (u, v) = (lit(at(i, j)), lit(at(a, b)));
+                    let jump = u.max(v) / u.min(v).max(1e-4);
+                    if jump > worst.0 {
+                        worst = (jump, at(i, j));
+                    }
                 }
             }
+            assert!(
+                worst.0 <= band,
+                "side {side}: the light jumps {:.2} at {}",
+                worst.0,
+                worst.1
+            );
         }
     }
 
