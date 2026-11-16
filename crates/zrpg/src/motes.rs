@@ -143,11 +143,13 @@ impl Air {
                 twinkle: 0.0,
                 wisps: false,
             },
+            // A few embers rising: sparse and small, so a speck reads as a
+            // spark off the fires, never as noise over the dark.
             (_, Some(Theme::EmberDeep)) => Air {
-                count: 44,
-                color: [2.6, 1.0, 0.3],
+                count: 14,
+                color: [2.0, 0.75, 0.22],
                 opacity: 1.0,
-                size: 0.028,
+                size: 0.022,
                 flow: Vec3::new(0.0, 0.22, 0.0),
                 wander: 0.12,
                 twinkle: 6.0,

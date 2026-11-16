@@ -560,26 +560,30 @@ impl Look {
             },
             // Black basalt lit from below by its lava: the vents and the
             // seams are the one hot colour, and what they light turns red
-            // and orange; the fill is a dim, cold violet, so the rock the
-            // fire does not reach is black stone column by column, its
-            // shade turning cold as it darkens (warm against cool). The
+            // and orange; the fill is a cold blue, so the rock the fire
+            // does not reach is dark stone drum by drum, its shade turning
+            // cold as it darkens (warm against cool). The
             // haze is a smoky maroon-black, darker than the unlit rock, so
             // a passage's far end is lost in smoke and a torch there still
             // shows its colour.
             Theme::EmberDeep => Air {
                 sky: [0.055, 0.03, 0.035],
-                density: 0.15,
-                ambient: [0.74, 0.75, 0.84],
-                brightness: 46.0,
-                torch: [1.0, 0.55, 0.28],
-                shade: [0.84, 0.88, 1.22, 0.5],
-                key: [1.2, 0.92, 0.65, 0.4],
+                density: 0.12,
+                // A cold fill, blue rather than violet (red light over
+                // violet turned the lit basalt rose), strong enough that
+                // the rock no fire reaches still shows drum by drum.
+                ambient: [0.66, 0.74, 0.9],
+                brightness: 110.0,
+                // Its fires burn an ember orange.
+                torch: [1.0, 0.56, 0.24],
+                shade: [0.86, 0.9, 1.14, 0.5],
+                key: [1.2, 0.98, 0.66, 0.4],
                 drain: [1.1, 0.8, 0.8],
                 drained: DRAINED,
                 // A low torch: the walls at your shoulders stay basalt in
                 // the dark, the lit rock is what the lava and the far
                 // torches reach.
-                hand: (2200.0, 3.6),
+                hand: (3200.0, 4.0),
                 hood: HOODED,
                 // Its light is laid in steps, three to a halving, dithered
                 // where two meet: a vent's pool on the plates is rings of
@@ -590,9 +594,9 @@ impl Look {
                 // its light, turned toward the cold of the shade: a dark
                 // frame of basalt round the lit middle of the view.
                 frame: Frame {
-                    keep: 0.72,
+                    keep: 0.7,
                     hue: 0.55,
-                    most: 0.18,
+                    most: 0.17,
                     reach: (0.4, 1.3),
                     members: false,
                 },

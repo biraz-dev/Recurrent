@@ -95,6 +95,10 @@ pub const MIDDLE_HALF: f32 = 0.2;
 /// this: between the lanes of a room, where nothing walks, a beam's
 /// pendants come down this far at most.
 pub const HEAD_ROOM: f32 = 0.84;
+/// The Ember deep's beams over the lane: their soffit, from the lane's
+/// edge to its middle, just over the clearance (its creatures' headroom is
+/// taken from it, `enemies::Headroom::stage`).
+const COLUMNAR_SOFFIT: f32 = CLEAR_MIDDLE + 0.004;
 /// The most of a creature's height a rib may hide below the ceiling: a
 /// pixel of the 240 the view is tall, two cells off.
 pub const HIDDEN_MOST: f32 = 0.012;
@@ -207,6 +211,10 @@ pub(crate) enum WayForm {
     Pointed,
     Lintel,
     Rough,
+    /// A head of basalt teeth (`ways::opening` still draws one), which no
+    /// place's ribs take now: the Ember deep's arches are rough, built of
+    /// its squared basalt, since its teeth read as broken modules.
+    #[cfg_attr(not(test), allow(dead_code))]
     Jagged,
     Timber,
 }
@@ -240,18 +248,12 @@ pub(crate) fn way_style(theme: Option<Theme>) -> WayStyle {
             Form::Round => WayForm::Round,
             Form::Pointed => WayForm::Pointed,
             Form::Lintel => WayForm::Lintel,
-            Form::Rough => WayForm::Rough,
-            Form::Jagged => WayForm::Jagged,
+            // Its way on is cut through the rock and ringed with its
+            // squared basalt, as the rough rock's is.
+            Form::Rough | Form::Columnar => WayForm::Rough,
             Form::Timber => WayForm::Timber,
         },
-        // The Ember deep's way on is cut from its wall's own columns, as it
-        // always was: its members' columns laid along a toothed head would
-        // put the arch's mark on other texels than the face under it.
-        surface: if theme == Theme::EmberDeep {
-            Surface::Wall
-        } else {
-            s.surface
-        },
+        surface: s.surface,
         proud: s.proud[0].max(s.proud[1]).clamp(0.06, 0.1),
         capital: s.capital,
     }
@@ -317,8 +319,9 @@ enum Form {
     Lintel,
     /// Rough rock, uneven, sagging to the walls.
     Rough,
-    /// Basalt teeth: long fangs by the walls.
-    Jagged,
+    /// Squared basalt: at each wall a corbel of drums steps out in two
+    /// flat steps to carry a beam of blocks over the lane.
+    Columnar,
 }
 
 /// What is set into a wall.
@@ -427,7 +430,9 @@ pub fn has_trims(theme: Theme) -> bool {
 pub fn panel_form(theme: Theme) -> PanelForm {
     match theme {
         _ if !integrates(theme) => PanelForm::Off,
-        Theme::FallenKeep => PanelForm::Flush,
+        // The Ember deep's seam is a metre of its wall with lava rising
+        // through it, its drums running on into the walls beside it.
+        Theme::FallenKeep | Theme::EmberDeep => PanelForm::Flush,
         _ => PanelForm::Recessed,
     }
 }
@@ -956,31 +961,32 @@ fn style(theme: Theme) -> Style {
             rib_every: 3,
             through_frame: true,
         },
-        // Black columnar basalt: teeth across the ceiling on short
-        // columns, fissures with embers in them, ash low on the walls. Its
-        // members are its columns laid along them (`Surface::Dressed`,
-        // tools/make_ember_stage.py's structure). Its own walls, plates and
-        // honeycomb overhead, two cells each before they repeat. Its light
-        // rises from below: each vent bakes its heat into the plates round
-        // it and the feet of the walls beside it (`fires`), and lays a pool
-        // on the floor in the place's steps (`pool`), so the way reads as
-        // lit stepping stones with black rock between.
+        // Black columnar basalt, broken into drums: beams of its squared
+        // blocks across the passages, carried on stepped corbels of drums
+        // over plumb posts of drums stood one on another, so a member is
+        // the walls' own rock cut square, never a tooth stuck on them. Its members are those
+        // blocks (`Surface::Dressed`, tools/make_ember_stage.py's
+        // structure). No fissures cut into its walls (a lit slot read as
+        // a cutout): its lava rises through the rock itself, a seam drawn
+        // into a wall's drums (its carved panel, laid flush) that lights
+        // the drums round it. Its own walls (four metres), plates and
+        // honeycomb overhead (two cells each) before they repeat. Its
+        // light rises from below: each vent bakes its heat into the
+        // plates round it and the feet of the walls beside it (`fires`),
+        // and lays a pool on the floor in the place's steps (`pool`).
         Theme::EmberDeep => Style {
-            form: Form::Jagged,
+            form: Form::Columnar,
             surface: Surface::Dressed,
-            thick: [0.15, 0.12],
-            proud: [0.1, 0.06],
-            half: [0.1, 0.07],
+            thick: [0.2, 0.15],
+            // Drums stood plumb, as wide as a wall's columns are: a post
+            // that tapered stair-stepped down its edge at the game's size.
+            proud: [0.09, 0.09],
+            half: [0.11, 0.11],
             capital: false,
-            post: 0.1,
-            post_taper: 0.6,
-            // Shallow: the embers lie just inside the rock's face, so a
-            // fissure shows as a red streak from along its wall too.
+            post: 0.11,
+            post_taper: 1.0,
             recess: RecessKind::Fissure,
-            recesses: MAX_RECESSES,
-            // Its head a little under the others' (0.78): the glow's outer
-            // step over it then stays clear of the wall's top edge, which a
-            // wall that bakes its fires would otherwise lose.
+            recesses: 0,
             recess_size: [0.11, 0.06, 0.76, 0.05],
             shrine: None,
             glow: (1.0, Glow::Ember),
@@ -988,9 +994,12 @@ fn style(theme: Theme) -> Style {
             lancet_spill: 0.0,
             grime: (0.5, [0.62, 0.56, 0.55]),
             damp: 0.0,
-            ceiling: 0.6,
+            // Its honeycomb overhead is baked nearly as light as the walls'
+            // tops: the columns' ends read cell by cell over the view, a
+            // built ceiling, never a black band.
+            ceiling: 0.85,
             paintings: Paintings {
-                wall: 2,
+                wall: 4,
                 ground: 2,
                 ceiling: 2,
                 by_place: false,
@@ -1287,7 +1296,7 @@ impl Rib {
             Form::Pointed => (if room { 0.72 } else { 0.66 }, 0.86),
             Form::Lintel => (if room { 0.8 } else { 0.72 }, 0.885),
             Form::Rough => (if room { 0.78 } else { 0.68 }, 0.885),
-            Form::Jagged => (if room { 0.7 } else { 0.6 }, 0.87),
+            Form::Columnar => (if room { 0.76 } else { 0.68 }, 0.88),
         };
         // The underside over half a cell: from one of its sides, where a
         // wall stands (`at_wall`) or the beam's next cell begins, to its
@@ -1360,6 +1369,18 @@ impl Rib {
                     ],
                     0.992,
                 ),
+                // Two steps of a corbel, each a drum's flat underside, then
+                // the beam's soffit over the lane, a little over the
+                // clearance from the lane's edge on (`Headroom::stage`).
+                Form::Columnar => vec![
+                    (0.0, up(0.0)),
+                    (0.055, up(0.0)),
+                    (0.06, up(0.48)),
+                    (0.12, up(0.48)),
+                    (0.125, up(0.84)),
+                    (WALL_REACH, COLUMNAR_SOFFIT),
+                    (0.5, COLUMNAR_SOFFIT),
+                ],
                 // Rock that sags to the walls, never the same twice.
                 Form::Rough => [0.0, 0.07, 0.135, WALL_REACH, LANE_HALF, 0.4, 0.5]
                     .into_iter()
@@ -1376,38 +1397,6 @@ impl Rib {
                         (d, y.min(0.993))
                     })
                     .collect(),
-                // Teeth: long fangs by the walls, a ragged edge over the
-                // lane.
-                Form::Jagged => {
-                    let fangs: &[(f32, f32)] = match (at_wall, room) {
-                        (true, false) => &[
-                            (0.0, 0.0),
-                            (0.045, 0.62),
-                            (0.09, 0.19),
-                            (0.135, 0.84),
-                            (0.17, 0.6),
-                        ],
-                        (true, true) => &[(0.0, 0.0), (0.05, 0.63), (0.1, 0.22), (0.15, 0.85)],
-                        (false, _) => &[(0.0, 0.0), (0.06, 0.85), (0.12, 0.4)],
-                    };
-                    let mut pts: Vec<(f32, f32)> = fangs
-                        .iter()
-                        .enumerate()
-                        .map(|(i, &(d, t))| {
-                            let y = up(t) + jitter(8 * n + i) * 0.03;
-                            (d, if at_wall { y } else { y.max(HEAD_ROOM + 0.005) })
-                        })
-                        .collect();
-                    // Over the lane a tooth only ever comes shorter.
-                    let low = |i: usize| CLEAR_MIDDLE + 0.002 + jitter(8 * n + i).abs() * 0.012;
-                    pts.extend([
-                        (WALL_REACH, low(5)),
-                        (LANE_HALF, 0.994),
-                        (0.4, low(6)),
-                        (0.5, 0.994),
-                    ]);
-                    pts
-                }
             }
         };
         // One cell after another, each from its near side to its middle and
@@ -4949,6 +4938,39 @@ mod tests {
     }
 
     #[test]
+    fn the_ember_deeps_members_are_its_rock_squared() {
+        // The Ember deep's members are its basalt cut square, never teeth:
+        // plumb posts of drums, beams on corbels that step out from the
+        // wall in two flat steps, the way on ringed in its basalt; and it
+        // cuts no slot into its walls, its lava a seam drawn into a wall's
+        // drums and laid flush, so the drums run on into the walls beside.
+        let s = style(Theme::EmberDeep);
+        assert_eq!(s.form, Form::Columnar);
+        assert_eq!((s.proud[0], s.half[0]), (s.proud[1], s.half[1]));
+        assert_eq!(s.post_taper, 1.0);
+        assert_eq!(s.recesses, 0);
+        assert_eq!(panel_form(Theme::EmberDeep), PanelForm::Flush);
+        let way = way_style(Some(Theme::EmberDeep));
+        assert_eq!((way.form, way.surface), (WayForm::Rough, Surface::Dressed));
+        for case in cases().filter(|c| c.theme == Theme::EmberDeep).take(3) {
+            for rib in case
+                .bays
+                .ribs
+                .iter()
+                .filter(|r| r.weight == Weight::Corridor)
+            {
+                let pts = rib.profile(&s, case.seed);
+                // Two flat steps by each wall, under the lane's clearance.
+                let flats = pts
+                    .windows(2)
+                    .filter(|w| (w[1].y - w[0].y).abs() < 1e-4 && w[1].y < CLEAR_MIDDLE - 0.05)
+                    .count();
+                assert!(flats >= 4, "{}: {flats} flat steps", case.name());
+            }
+        }
+    }
+
+    #[test]
     fn every_stage_gets_its_ribs() {
         let mut ribs: HashMap<Theme, (usize, usize, usize)> = HashMap::new();
         for case in cases() {
@@ -5727,8 +5749,17 @@ mod tests {
                     by_place: true,
                     ..Paintings::CELL
                 },
-                Theme::Crypt | Theme::Tombs | Theme::Catacombs | Theme::EmberDeep => Paintings {
+                Theme::Crypt | Theme::Tombs | Theme::Catacombs => Paintings {
                     wall: 2,
+                    ground: 2,
+                    ceiling: 2,
+                    by_place: false,
+                    steps: 2,
+                },
+                // Four metres of the Ember deep's columns, so its vein of
+                // lava comes round no oftener.
+                Theme::EmberDeep => Paintings {
+                    wall: 4,
                     ground: 2,
                     ceiling: 2,
                     by_place: false,
@@ -5884,14 +5915,11 @@ mod tests {
         // burial shelves and in some of the catacombs', and nowhere else.
         for theme in Theme::ALL {
             let glows = glowing.get(&theme).copied().unwrap_or(0) > 0;
+            // (The Ember deep cuts none: its lava rises through its rock,
+            // a seam drawn into a wall's drums, never a lit slot.)
             let should = matches!(
                 theme,
-                Theme::Haunted
-                    | Theme::FallenKeep
-                    | Theme::EmberDeep
-                    | Theme::Tombs
-                    | Theme::Crypt
-                    | Theme::Catacombs
+                Theme::Haunted | Theme::FallenKeep | Theme::Tombs | Theme::Crypt | Theme::Catacombs
             );
             assert_eq!(glows, should, "{theme:?}");
         }
@@ -6633,7 +6661,18 @@ mod tests {
                 }
             }
         }
-        assert!(steps > 20, "{steps} glowing recesses lit in steps");
+        // Only the stages that integrate and cut warm or ember glows into
+        // their walls light them in steps: none does now (the Ember deep's
+        // lava is drawn into its rock, a seam lit in steps in the drawing).
+        let stepping = Theme::ALL.into_iter().any(|t| {
+            let s = style(t);
+            integrates(t) && s.recesses > 0 && matches!(s.glow.1, Glow::Warm | Glow::Ember)
+        });
+        if stepping {
+            assert!(steps > 20, "{steps} glowing recesses lit in steps");
+        } else {
+            assert_eq!(steps, 0);
+        }
         assert!(smooth > 5, "{smooth} glowing recesses lit smoothly");
     }
 

@@ -187,9 +187,10 @@ impl Dressing {
             // a patch of another colour on it).
             Theme::Tombs => kit(0.2, 0.0, 0.0, 0.03, 0.02, 0.16),
             // Hot, cracked depths: bare, many fires, a seam of lava rising
-            // through a wall here and there; no faces of its members' basalt
+            // through a wall here and there (laid flush, its drums running
+            // on into the walls beside it); no faces of its members' basalt
             // (a wall is its columns, end to end).
-            Theme::EmberDeep => kit(0.12, 0.0, 0.0, 0.0, 0.0, 0.18),
+            Theme::EmberDeep => kit(0.18, 0.0, 0.0, 0.0, 0.0, 0.18),
             // Cold gothic halls, swept and still: crimson damask hung on
             // the walls and laid as rugs, a blind arcade here and there,
             // lancet windows, and nothing green (red cloth is the one
@@ -492,14 +493,16 @@ const STYLES: [SkinStyle; 6] = [
         ceiling: Role::Wall,
         stairs: Role::Ground,
         gain: Gains {
-            wall: 3.8,
-            ground: 3.4,
-            structure: 3.2,
-            detail: 3.8,
-            inset: 3.4,
-            trim: 3.2,
-            ceiling: 3.8,
-            stairs: 3.4,
+            wall: 4.9,
+            ground: 4.4,
+            structure: 4.2,
+            detail: 4.9,
+            inset: 4.4,
+            trim: 4.2,
+            // The honeycomb is drawn darker than the walls (soot, and the
+            // shade of each column's end): lifted, it reads cell by cell.
+            ceiling: 6.4,
+            stairs: 4.4,
         },
         roughness: [0.9, 0.85, 0.9, 0.85],
         saturation: [1.0; 4],
@@ -1057,7 +1060,7 @@ fn classic_skin(
 /// How hot a lava vent's cracks burn at their cores (linear, per channel,
 /// over the paint): past white in red and green, so after tonemapping the
 /// core shows yellow, most of a crack orange and its edges red...
-const VENT_HOT: [f32; 3] = [4.0, 2.6, 0.3];
+const VENT_HOT: [f32; 3] = [4.0, 2.1, 0.25];
 /// ...while the crust between them keeps this much of its paint, in the
 /// colour of the ember deep's own paving: dark rock.
 const VENT_CRUST: f32 = 0.3;
@@ -1335,7 +1338,9 @@ fn kit_skin(
         [(0, true), (1, true), (3, false)]
             .map(|(i, repeat)| images.add(lava_mask(kit.textures[i], repeat)))
     });
-    let glow_of = |role: Role| -> (LinearRgba, Option<Handle<Image>>) {
+    // A mask glows only on the painting it was made from: a ceiling of
+    // the stage's own, though it takes the wall's role, has no lava in it.
+    let glow_of = |role: Role, image: &Handle<Image>| -> (LinearRgba, Option<Handle<Image>>) {
         let k = style.lava_glow;
         let slot = match role {
             Role::Wall => 0,
@@ -1344,8 +1349,10 @@ fn kit_skin(
             Role::Structure => return (LinearRgba::BLACK, None),
         };
         match &lava {
-            Some(masks) => (LinearRgba::rgb(k, k, k), Some(masks[slot].clone())),
-            None => (LinearRgba::BLACK, None),
+            Some(masks) if *image == tex[role as usize] => {
+                (LinearRgba::rgb(k, k, k), Some(masks[slot].clone()))
+            }
+            _ => (LinearRgba::BLACK, None),
         }
     };
     // `glow` is the colour a surface glows by its own texture (black: not
@@ -1354,7 +1361,7 @@ fn kit_skin(
         |image: &Handle<Image>, role: Role, gain: f32, glow: LinearRgba, uv: Affine2| {
             let mut look = look.clone();
             look.set_saturation(style.saturation[role as usize]);
-            let (lava_glow, mask) = glow_of(role);
+            let (lava_glow, mask) = glow_of(role, image);
             let (glow, emissive_texture) = match mask {
                 Some(mask) if glow == LinearRgba::BLACK => (lava_glow, Some(mask)),
                 _ => (glow, (glow != LinearRgba::BLACK).then(|| image.clone())),
@@ -6070,8 +6077,24 @@ mod tests {
         for theme in integrated() {
             let (kit, style) = (&KITS[theme as usize], &STYLES[theme as usize]);
             let g = &style.gain;
+            // Lava drawn into a painting is light, not paint (`lava_mask`
+            // makes it glow): the piece's hue is its rock's, the hot texels
+            // left out.
             let of = |r: Role, gain: f32| {
-                let piece = Piece::of(kit.textures[r as usize], gain);
+                let png = kit.textures[r as usize];
+                let piece = if style.lava_glow > 0.0 {
+                    Piece::from_colors(
+                        texels(png)
+                            .1
+                            .iter()
+                            .map(|c| Vec3::from_array(*c))
+                            .filter(|&c| vent_crack(c) == 0.0)
+                            .map(|c| c.map(srgb_to_linear) * gain)
+                            .collect(),
+                    )
+                } else {
+                    Piece::of(png, gain)
+                };
                 (piece.mean(), style.saturation[r as usize])
             };
             let wall = of(Role::Wall, g.wall);
@@ -6704,9 +6727,11 @@ mod tests {
     #[test]
     fn only_the_ember_deeps_lava_glows() {
         // The Ember deep's lava is the one hot colour drawn in its rock
-        // (tools/make_ember_stage.py): its seam panel glows by it, and
-        // nothing in its walls, plates, honeycomb or members is hot enough
-        // to (`lava_mask`); no other stage's paintings glow at all.
+        // (tools/make_ember_stage.py): its seam panel glows by it, and a
+        // vein of it low in one metre of its four of wall, the drums round
+        // each lit by it; nothing in its plates, honeycomb or members is
+        // hot enough to (`lava_mask`), and the wall's vein is small, the
+        // accent kept rare. No other stage's paintings glow at all.
         let hot = |png: &[u8]| {
             texels(png)
                 .1
@@ -6717,15 +6742,17 @@ mod tests {
         let kit = &KITS[Theme::EmberDeep as usize];
         let ceiling = kit.ceiling.expect("the Ember deep draws its honeycomb");
         for (what, png) in [
-            ("wall", kit.textures[0]),
             ("ground", kit.textures[1]),
             ("structure", kit.textures[2]),
             ("ceiling", ceiling),
         ] {
             assert_eq!(hot(png), 0, "{what}: hot texels");
         }
+        let (vein, all) = (hot(kit.textures[0]), texels(kit.textures[0]).1.len());
+        assert!(vein > 0, "the wall's vein glows");
+        assert!(vein * 50 < all, "{vein} of the wall's {all} texels glow");
         let seam = hot(kit.textures[3]);
-        assert!(seam > 200, "the seam glows: {seam} hot texels");
+        assert!(seam > 4 * vein, "the seam glows: {seam} hot texels");
         for theme in Theme::ALL {
             let glow = STYLES[theme as usize].lava_glow;
             assert_eq!(glow > 0.0, theme == Theme::EmberDeep, "{theme:?}");

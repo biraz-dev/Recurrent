@@ -846,26 +846,24 @@ pub fn motif(theme: Theme) -> Motif {
             fill_corridors_only: false,
         },
         Theme::EmberDeep => {
-            // Light from below: each vent a strong red-orange pool on the
-            // plates round it, reaching the feet of the walls beside it.
-            let vent = spec(LavaVent, Color::srgb(1.0, 0.35, 0.08), 9000.0, 2.6, None);
+            // Light from below: each vent a strong orange pool on the
+            // plates round it, reaching the walls beside it, the place's
+            // one hot colour where it burns.
+            let vent = spec(LavaVent, Color::srgb(1.0, 0.44, 0.12), 13000.0, 3.0, None);
             Motif {
                 key: vent,
-                // Torches where the long lines end: the vents light the
-                // floor and the walls' feet, never the wall a corridor
-                // ends on. The way on takes one, so there are more.
-                focal: torch(7000.0, 3.0),
+                // Fires where the long lines end: the wall a passage ends
+                // on is the lit thing you walk toward, its drums lit block
+                // by block. The way on takes one, so there are more.
+                focal: torch(14000.0, 3.8),
                 max_focal: MAX_FOCAL + 2,
                 accent: accent(Crystal, ICE, 1500.0, None),
-                // Smaller vents down the corridors: red light from below, a
-                // band of it every few cells.
-                fill: Some(Spec {
-                    lumens: 6000.0,
-                    range: 2.3,
-                    ..vent
-                }),
-                max_fill: 4,
-                fill_corridors_only: true,
+                // Many fires: torches down the passages and in the rooms,
+                // each a pool on its wall and the plates below it, with
+                // black rock between.
+                fill: Some(torch(7000.0, 3.3)),
+                max_fill: MAX_LIGHTS,
+                fill_corridors_only: false,
             }
         }
         Theme::Haunted => Motif {
