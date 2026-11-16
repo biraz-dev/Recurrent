@@ -14,12 +14,21 @@
 //! pixels, as at 320 x 240: an odd count puts a pixel's centre on the line,
 //! and wherever the world has a seam down a corridor's middle (the ruins'
 //! sky does) that pixel shows it, a bright line from the vanishing point.
+//!
+//! There are two canvases. The world draws into one; the other holds still
+//! the last picture of the area a crossing left behind, while the next area
+//! draws into the first and the held picture dithers away over it, pixel by
+//! pixel ([`Dissolve`]). Each crossing between areas swaps them.
 
-use bevy::camera::RenderTarget;
+use bevy::asset::embedded_asset;
+use bevy::camera::{CameraUpdateSystems, RenderTarget};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureFormat};
+use bevy::render::render_resource::{AsBindGroup, Extent3d, ShaderType, TextureFormat};
+use bevy::shader::ShaderRef;
 use bevy::window::PrimaryWindow;
+
+use crate::view::{PlayerCamera, ScreenFade};
 
 /// The canvas the art was made for: the narrowest there is, and the
 /// height every other canvas keeps near.
@@ -127,21 +136,80 @@ pub(crate) fn every_canvas() -> Vec<Canvas> {
 #[derive(Resource)]
 pub struct LowResTarget(pub Handle<Image>);
 
+/// The other canvas: the last picture of the area a crossing left behind,
+/// held still while it dithers away over the next.
+#[derive(Resource)]
+pub struct HeldCanvas(pub Handle<Image>);
+
 #[derive(Component)]
 struct Upscaled;
+
+/// The held picture over the canvas, dithering away (`dissolve.wgsl`): it
+/// keeps a canvas pixel where the ordered matrix has not yet taken it.
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct Dissolve {
+    #[uniform(0)]
+    look: DissolveLook,
+    #[texture(1)]
+    #[sampler(2)]
+    held: Handle<Image>,
+}
+
+#[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
+struct DissolveLook {
+    /// The next place's colour (linear), and how far the held picture's
+    /// pixels lean toward it (alpha).
+    tint: Vec4,
+    /// How many of the matrix's 16 places keep the held picture (x).
+    level: Vec4,
+}
+
+impl UiMaterial for Dissolve {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://zrpg/dissolve.wgsl".into()
+    }
+}
+
+/// The layer the held picture is drawn on: over the world, the weapon and
+/// the HUD, under the map and every screen that holds the game.
+#[derive(Component)]
+pub(crate) struct DissolveLayer;
+const DISSOLVE_Z: i32 = 4;
+
+/// How many of the 4 x 4 matrix's places keep the held picture when
+/// `amount` of it is left (0 none, 1 all of it): the dither's own steps.
+pub(crate) fn dissolve_level(amount: f32) -> u32 {
+    (amount.clamp(0.0, 1.0) * 16.0).round() as u32
+}
+
+/// The ordered matrix's value at canvas pixel (`x`, `y`), worked out as
+/// `dissolve.wgsl` does: `textures::BAYER` without a table.
+#[cfg(test)]
+fn bayer(x: u32, y: u32) -> u32 {
+    let (x, y) = (x & 3, y & 3);
+    let xy = x ^ y;
+    ((xy & 1) << 3) | ((y & 1) << 2) | (xy & 2) | ((y & 2) >> 1)
+}
 
 pub struct ScreenPlugin;
 
 impl Plugin for ScreenPlugin {
     fn build(&self, app: &mut App) {
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
-        let image = Image::new_target_texture(WIDTH, HEIGHT, TextureFormat::Rgba8UnormSrgb, None);
-        let handle = images.add(image);
+        let canvas =
+            || Image::new_target_texture(WIDTH, HEIGHT, TextureFormat::Rgba8UnormSrgb, None);
+        let handle = images.add(canvas());
+        let held = images.add(canvas());
+        embedded_asset!(app, "dissolve.wgsl");
         app.insert_resource(LowResTarget(handle))
+            .insert_resource(HeldCanvas(held))
+            .add_plugins(UiMaterialPlugin::<Dissolve>::default())
             .init_resource::<Canvas>()
             .add_systems(Startup, spawn_presenter)
+            .add_systems(PostStartup, spawn_dissolve)
             .add_systems(PreUpdate, follow_window)
-            .add_systems(PostUpdate, fit_to_window);
+            .add_systems(PostUpdate, fit_to_window)
+            .add_systems(PostUpdate, present_dissolve.before(CameraUpdateSystems));
         #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         app.add_systems(Update, toggle_fullscreen);
     }
@@ -160,6 +228,81 @@ fn spawn_presenter(mut commands: Commands, target: Res<LowResTarget>) {
     commands.spawn((Sprite::from_image(target.0.clone()), Upscaled));
 }
 
+/// The held picture's layer, from the start (with nothing held), so its
+/// drawing is ready before the first crossing.
+fn spawn_dissolve(
+    mut commands: Commands,
+    cams: Query<Entity, With<PlayerCamera>>,
+    held: Res<HeldCanvas>,
+    mut materials: ResMut<Assets<Dissolve>>,
+) {
+    let Ok(cam) = cams.single() else {
+        return;
+    };
+    let material = materials.add(Dissolve {
+        look: DissolveLook::default(),
+        held: held.0.clone(),
+    });
+    commands.spawn((
+        DissolveLayer,
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            ..default()
+        },
+        MaterialNode(material),
+        GlobalZIndex(DISSOLVE_Z),
+        UiTargetCamera(cam),
+    ));
+}
+
+/// A crossing has swapped the canvases (`ScreenFade::swaps` moved on): the
+/// world draws into the other one from now on, and the one it drew into
+/// holds its last picture. Then the held picture over the canvas, as much
+/// of it as is left.
+#[allow(clippy::too_many_arguments)]
+fn present_dissolve(
+    fade: Res<ScreenFade>,
+    mut seen: Local<Option<u32>>,
+    mut target: ResMut<LowResTarget>,
+    mut held: ResMut<HeldCanvas>,
+    mut cams: Query<&mut RenderTarget>,
+    mut shown: Query<&mut Sprite, With<Upscaled>>,
+    layers: Query<&MaterialNode<Dissolve>, With<DissolveLayer>>,
+    mut materials: ResMut<Assets<Dissolve>>,
+) {
+    let seen = seen.get_or_insert(fade.swaps);
+    if *seen != fade.swaps {
+        *seen = fade.swaps;
+        std::mem::swap(&mut target.0, &mut held.0);
+        for mut to in &mut cams {
+            if let RenderTarget::Image(image) = to.as_mut()
+                && image.handle == held.0
+            {
+                image.handle = target.0.clone();
+            }
+        }
+        for mut sprite in &mut shown {
+            sprite.image = target.0.clone();
+        }
+    }
+    let tint = fade.tint.to_linear();
+    let look = DissolveLook {
+        tint: Vec4::new(tint.red, tint.green, tint.blue, tint.alpha),
+        level: Vec4::new(dissolve_level(fade.dissolve) as f32, 0.0, 0.0, 0.0),
+    };
+    for layer in &layers {
+        let stale = materials
+            .get(&layer.0)
+            .is_some_and(|m| m.look != look || m.held != held.0);
+        if stale && let Some(mut m) = materials.get_mut(&layer.0) {
+            m.look = look;
+            m.held = held.0.clone();
+        }
+    }
+}
+
 /// Render-target settings for the world camera.
 pub fn world_target(target: &LowResTarget) -> RenderTarget {
     target.0.clone().into()
@@ -170,6 +313,7 @@ pub fn world_target(target: &LowResTarget) -> RenderTarget {
 fn follow_window(
     windows: Query<&Window, With<PrimaryWindow>>,
     target: Res<LowResTarget>,
+    held: Res<HeldCanvas>,
     mut canvas: ResMut<Canvas>,
     mut images: ResMut<Assets<Image>>,
 ) {
@@ -180,14 +324,18 @@ fn follow_window(
     if *canvas == next {
         return;
     }
-    if (canvas.width, canvas.height) != (next.width, next.height)
-        && let Some(mut image) = images.get_mut(&target.0)
-    {
-        image.resize(Extent3d {
-            width: next.width,
-            height: next.height,
-            depth_or_array_layers: 1,
-        });
+    // Both canvases (a picture held mid-crossing is lost, for the rest of
+    // its dither: a window is seldom resized in those few frames).
+    if (canvas.width, canvas.height) != (next.width, next.height) {
+        for handle in [&target.0, &held.0] {
+            if let Some(mut image) = images.get_mut(handle) {
+                image.resize(Extent3d {
+                    width: next.width,
+                    height: next.height,
+                    depth_or_array_layers: 1,
+                });
+            }
+        }
     }
     info!(
         "canvas {}x{} at {}x for a {}x{} window",
@@ -371,6 +519,79 @@ mod tests {
             let c = Canvas::for_window(w, h);
             assert!(has(c.width, c.height), "{w}x{h}: {c:?}");
         }
+    }
+
+    #[test]
+    fn the_dissolve_dithers_by_the_arts_own_matrix() {
+        for (y, row) in crate::textures::BAYER.iter().enumerate() {
+            for (x, &b) in row.iter().enumerate() {
+                assert_eq!(bayer(x as u32, y as u32), b as u32, "{x},{y}");
+                assert_eq!(bayer(x as u32 + 4, y as u32 + 8), b as u32);
+            }
+        }
+        // All of the held picture, none, and every step between.
+        assert_eq!(dissolve_level(1.0), 16);
+        assert_eq!(dissolve_level(0.0), 0);
+        let steps: std::collections::BTreeSet<u32> = (0..=160)
+            .map(|i| dissolve_level(i as f32 / 160.0))
+            .collect();
+        assert_eq!(steps.len(), 17);
+    }
+
+    #[test]
+    fn a_crossing_holds_the_canvas_last_drawn_and_draws_on_into_the_other() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>()
+            .init_resource::<Assets<Dissolve>>()
+            .init_resource::<ScreenFade>()
+            .add_systems(Update, present_dissolve);
+        let world = app.world_mut();
+        let mut images = world.resource_mut::<Assets<Image>>();
+        let (a, b) = (images.add(Image::default()), images.add(Image::default()));
+        let material = world.resource_mut::<Assets<Dissolve>>().add(Dissolve {
+            look: DissolveLook::default(),
+            held: b.clone(),
+        });
+        world.insert_resource(LowResTarget(a.clone()));
+        world.insert_resource(HeldCanvas(b.clone()));
+        let cam = world.spawn(RenderTarget::from(a.clone())).id();
+        let shown = world.spawn((Sprite::from_image(a.clone()), Upscaled)).id();
+        world.spawn((MaterialNode(material.clone()), DissolveLayer));
+        let drawn_into = |app: &App| match app.world().get::<RenderTarget>(cam) {
+            Some(RenderTarget::Image(i)) => i.handle.clone(),
+            _ => panic!("not drawing into a canvas"),
+        };
+        let look = |app: &App| {
+            let m = app.world().resource::<Assets<Dissolve>>();
+            let m = m.get(&material).unwrap();
+            (m.look.level.x, m.held.clone())
+        };
+
+        app.update();
+        assert_eq!(drawn_into(&app), a);
+        assert_eq!(look(&app).0, 0.0, "nothing held over a plain frame");
+        // The frame a crossing goes through: the world draws on into the
+        // other canvas, the one it drew into last is held whole over it,
+        // and the window shows the new one beneath it.
+        let mut fade = app.world_mut().resource_mut::<ScreenFade>();
+        fade.swaps = 1;
+        fade.dissolve = 1.0;
+        app.update();
+        assert_eq!(drawn_into(&app), b);
+        assert_eq!(app.world().resource::<HeldCanvas>().0, a);
+        assert_eq!(app.world().resource::<LowResTarget>().0, b);
+        assert_eq!(app.world().get::<Sprite>(shown).unwrap().image, b);
+        assert_eq!(look(&app), (16.0, a.clone()));
+        // Dithering away; the next crossing swaps back.
+        app.world_mut().resource_mut::<ScreenFade>().dissolve = 0.5;
+        app.update();
+        assert_eq!(look(&app), (8.0, a.clone()));
+        let mut fade = app.world_mut().resource_mut::<ScreenFade>();
+        fade.swaps = 2;
+        fade.dissolve = 1.0;
+        app.update();
+        assert_eq!(drawn_into(&app), a);
+        assert_eq!(look(&app), (16.0, b.clone()));
     }
 
     #[test]

@@ -643,8 +643,8 @@ fn toggle_mute(
 // entered and let go when the next is, so only one is held (and, while two
 // cross, what of the last is still sounding).
 
-/// Seconds to cross from one place's bed to the next. (The screen dithers
-/// through the next place's colour and back meanwhile, under its name.)
+/// Seconds to cross from one place's bed to the next. (The old place's
+/// last picture dissolves into the new one meanwhile, under its name.)
 const CROSSFADE: f32 = 1.5;
 /// Seconds for the beds to fall silent on a pause, or to duck under a screen
 /// that holds the world, and to come back.

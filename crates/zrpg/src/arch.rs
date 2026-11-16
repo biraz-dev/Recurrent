@@ -6,12 +6,13 @@
 //! built (`ways.rs`) and how the walk through it is animated (`view.rs`):
 //!
 //! - [`lead`]: where this floor's way on leads, and how the passage is
-//!   paced ([`Grade`]): briskly within one place, with a beat into a new
-//!   one;
+//!   paced ([`Grade`]): briskly within one place, a touch slower into a
+//!   new one;
 //! - [`way_light`]: the colour an arch burns, the colour of where it
 //!   leads, read from the places' live lights;
-//! - [`field`]: the one flat colour the picture dithers through on the
-//!   way, a fixed table set apart by hue, depth of colour and value.
+//! - [`field`]: a place's one flat colour, a fixed table set apart by hue,
+//!   depth of colour and value: a run's start dithers in out of it, and a
+//!   crossing's dissolve leans toward the next place's mid-way.
 //!
 //! [`lead`] is pure, so a crossing never waits on the level being built.
 
@@ -19,9 +20,9 @@ use bevy::prelude::*;
 use zrpg_core::dungeon::{Whereabouts, whereabouts};
 use zrpg_core::{Game, Place, Theme};
 
-/// How a walk through an arch is paced: the glide into the arch (while the
-/// picture dithers away into the field), a beat at rest before it, and how
-/// long the next area takes to dither in.
+/// How a walk through an arch is paced: the glide into the arch, a beat at
+/// rest before it, and how long the area left behind takes to dissolve
+/// away into the next (once the next is up).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Grade {
     pub glide: f32,
@@ -35,11 +36,12 @@ pub const WITHIN: Grade = Grade {
     beat: 0.0,
     out: 0.25,
 };
-/// Into a new place: the step eases to rest, a beat, a slower glide.
+/// Into a new place: the step eases to rest, then a slower glide and a
+/// longer dissolve; from the press to the new place clear, about 0.8 s.
 pub const BETWEEN: Grade = Grade {
-    glide: 0.6,
-    beat: 0.12,
-    out: 0.6,
+    glide: 0.35,
+    beat: 0.0,
+    out: 0.4,
 };
 /// A run's start, or a resume: the place dithers in out of its own colour.
 pub const START: Grade = Grade {
@@ -47,7 +49,9 @@ pub const START: Grade = Grade {
     beat: 0.0,
     out: 0.4,
 };
-/// The field stays solid at least this long, while the next area is built.
+/// An arrival holds (the field solid at a start, the last picture of the
+/// area left behind whole after a crossing) at least this long, while the
+/// area is built and the renderer finds out what it needs to draw it.
 pub const HOLD_SECS: f32 = 0.05;
 /// A frame advances the glide and the dither by no more than this, so a
 /// slow device never plays a crossing in slow motion...
@@ -60,8 +64,8 @@ pub const HOLD_CLAMP: f32 = 1.0 / 30.0;
 /// clock instead (a frame counts for no more than this), so a slow renderer
 /// shows the place within a few frames rather than sitting on its colour.
 pub const START_CLAMP: f32 = 0.5;
-/// The field holds solid until the area is built and the renderer can draw
-/// it, but never longer than this.
+/// An arrival holds until the area is built and the renderer can draw it,
+/// but never longer than this.
 pub const MOST_HELD: f32 = 3.0;
 /// How far into the arch the glide takes the eye: into a built passage, or
 /// up to a standing arch (a gate, a portal, a ring), short of its picture.
@@ -231,16 +235,16 @@ pub fn afterglow_strength(since: f32) -> f32 {
     }
 }
 
-/// Its clock runs from when the field begins to clear (`fade`, the
-/// picture's dither: 1 is solid), so its steps show as the area comes into
-/// view, not under the field.
+/// Its clock runs from when the area begins to come into view (`fade`: no
+/// longer all field, nor all the picture left behind), so its steps show as
+/// the area comes into view, not under what covers it.
 fn afterglow(
     time: Res<Time>,
     fade: Option<Res<crate::view::ScreenFade>>,
     mut glows: Query<(&mut Afterglow, &mut Visibility)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let clearing = fade.is_none_or(|f| f.amount < 1.0);
+    let clearing = fade.is_none_or(|f| f.amount < 1.0 && f.dissolve < 1.0);
     for (mut g, mut shown) in &mut glows {
         if g.since > 0.0 || clearing {
             g.since += time.delta_secs().min(FRAME_CLAMP);

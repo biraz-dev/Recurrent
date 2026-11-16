@@ -112,7 +112,9 @@ pub fn toggle(
 
 /// The bot's turn to decide, before anything answers presses.
 pub fn think(auto: Res<AutoMode>, hold: crate::Hold, run: Res<Run>, mut bot: ResMut<Bot>) {
-    let playing = auto.0 && !hold.holds_the_game() && run.player.is_alive();
+    // Come through an arch, it waits for the new area to be in view (its
+    // residents wait too: `Game::still`), so it never strikes first unseen.
+    let playing = auto.0 && !hold.holds_the_game() && run.player.is_alive() && !run.still;
     let next = if playing {
         zrpg_core::auto::next_command(&run)
     } else {
@@ -175,6 +177,43 @@ mod tests {
 
     fn seen(app: &bevy::app::App) -> &[Event] {
         &app.world().resource::<Seen>().0
+    }
+
+    #[test]
+    fn the_bot_waits_for_a_new_area_to_come_into_view() {
+        // Through an arch, a creature in reach: while the area is still
+        // coming into view the bot does nothing (it never strikes first
+        // at what it cannot see yet); once in view it plays.
+        let mut g = corridor();
+        g.player.pos = g.floor.stairs;
+        g.player.facing = g.floor.stairs_dir;
+        let mut app = auto_app(g);
+        let mut frames = 0;
+        while app.world().resource::<Run>().depth == 1 {
+            testing::frame(&mut app, &[]);
+            frames += 1;
+            assert!(frames < 300, "never went through");
+        }
+        let mut run = app.world_mut().resource_mut::<Run>();
+        let ahead = run.player.pos + run.player.facing;
+        run.enemies = vec![Enemy::of_kind(9, ahead, EnemyKind::Undead)];
+        let from = seen(&app).len();
+        while app.world().resource::<Run>().still {
+            testing::frame(&mut app, &[]);
+            if app.world().resource::<Run>().still {
+                assert_eq!(*app.world().resource::<Bot>(), Bot(None));
+            }
+            frames += 1;
+            assert!(frames < 600, "never came into view");
+        }
+        assert!(
+            !seen(&app)[from..]
+                .iter()
+                .any(|e| matches!(e, Event::Swung { .. } | Event::SpellCast { .. })),
+            "struck before the area was in view"
+        );
+        testing::run_for(&mut app, &[], 0.5);
+        assert!(app.world().resource::<Bot>().0.is_some() || seen(&app).len() > from);
     }
 
     #[test]

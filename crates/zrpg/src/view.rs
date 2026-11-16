@@ -13,9 +13,15 @@
 //! The way on is walked into: a forward step into its cell, made toward its
 //! arch, glides on into the arch; so does a press on while standing in the
 //! cell facing it. Backing, strafing or turning in never takes you through.
-//! As the eye glides in, level, the picture dithers away into one flat
-//! colour (`arch::field`); behind it the next area is built, and it
-//! dithers in out of the same colour (`arch::Grade` paces both).
+//! The eye glides in, level; at the end of the glide the next area is
+//! built, and the world dissolves into it: the last picture of the area
+//! left behind holds still over the new one (as long as the new one takes
+//! to be drawable) and dithers away pixel by pixel (`screen::Dissolve`),
+//! never through a flat colour (`arch::Grade` paces the glide and the
+//! dissolve). Its residents hold still until it is in view
+//! (`Game::settle`). A run's start and a resume dither in out of the
+//! place's own colour (`arch::field`). Near the way on, the next area is
+//! made ahead (`Game::prepare_next`), so the step through is quick.
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
@@ -85,12 +91,20 @@ impl Plugin for ViewPlugin {
 pub struct PlayerCamera;
 
 /// How far the picture has dithered into a flat colour (0 = clear, 1 =
-/// solid), going through an arch or coming into an area; and, once through
-/// an arch, seconds since the field began to clear (for the place's name).
+/// solid), coming into a run's first area or a resumed one; how much of the
+/// last picture of the area a crossing left behind still lies over the new
+/// one (`dissolve`, 1 all of it), and the colour of where it led, its alpha
+/// how far the held picture leans toward it (`tint`); how many crossings
+/// have swapped the canvases (`swaps`: each change holds the picture last
+/// drawn, see `screen.rs`); and, once through an arch, seconds since the
+/// dissolve began to clear (for the place's name).
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct ScreenFade {
     pub amount: f32,
     pub color: Color,
+    pub dissolve: f32,
+    pub tint: Color,
+    pub swaps: u32,
     pub announce: Option<f32>,
 }
 
@@ -99,18 +113,25 @@ impl Default for ScreenFade {
         ScreenFade {
             amount: 0.0,
             color: Color::BLACK,
+            dissolve: 0.0,
+            tint: Color::NONE,
+            swaps: 0,
             announce: None,
         }
     }
 }
 
+/// How far the held picture leans toward the next place's colour, at most
+/// (mid-way through its dissolve).
+const TINT_MOST: f32 = 0.12;
+
 /// A walk through an arch under way: seconds since it began, its pace,
-/// the colour it dithers into, how far it glides, and how far it has got.
+/// the colour of where it leads, how far it glides, and how far it has got.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Crossing {
     since: f32,
     grade: Grade,
-    field: Color,
+    tint: Color,
     reach: f32,
     /// The speed it glides in at (a held walk's, within a place).
     u0: f32,
@@ -118,11 +139,12 @@ struct Crossing {
     applied: bool,
 }
 
-/// How this area came into view: dithering in over `out` seconds out of
-/// `field`, whether its name is announced, and whether it was come into
-/// through an arch (a crossing's dither keeps its pace on a slow device; a
-/// start's or a resume's clears on the clock, so a slow renderer never sits
-/// on a blank field for long).
+/// How this area came into view, over `out` seconds: come into through an
+/// arch (`through`), the area left behind dissolving away into it, leaning
+/// toward `field` mid-way, and keeping its pace on a slow device; or, at a
+/// start or a resume, dithering in out of `field`, clearing on the clock
+/// so a slow renderer never sits on a blank field for long. And whether
+/// its name is announced.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Arrival {
     out: f32,
@@ -223,6 +245,9 @@ pub(crate) struct Animator {
     held_for: f32,
     /// Which run/floor `rest` belongs to; a mismatch snaps the camera.
     synced_to: (u64, u32),
+    /// Crossings that have swapped the canvases (`ScreenFade::swaps`),
+    /// kept across the snap.
+    swaps: u32,
 }
 
 impl Animator {
@@ -248,6 +273,7 @@ impl Animator {
             arrived_for: -arch::HOLD_SECS,
             held_for: 0.0,
             synced_to,
+            swaps: 0,
         }
     }
 
@@ -331,17 +357,42 @@ impl Animator {
         }
     }
 
-    /// How far the picture has dithered into a field, and which: the
-    /// larger of a crossing's dithering away and an arrival's dithering in.
+    /// How much of this area's coming into view is left: 1 not yet begun
+    /// (held), 0 done.
+    fn arriving_left(&self) -> f32 {
+        (1.0 - self.arrived_for / self.arrival.out.max(1e-3)).clamp(0.0, 1.0)
+    }
+
+    /// How far the picture has dithered into a field, and which: only a
+    /// start's or a resume's, dithering in. A crossing never shows one.
     fn fade(&self) -> (f32, Color) {
-        let out = self.crossing.map_or(0.0, |c| {
-            ((c.since - c.grade.beat) / c.grade.glide.max(1e-3)).clamp(0.0, 1.0)
-        });
-        let arrive = (1.0 - self.arrived_for / self.arrival.out.max(1e-3)).clamp(0.0, 1.0);
-        match self.crossing {
-            Some(c) if out >= arrive => (out, c.field),
-            _ => (arrive, self.arrival.field),
-        }
+        let amount = if self.arrival.through {
+            0.0
+        } else {
+            self.arriving_left()
+        };
+        (amount, self.arrival.field)
+    }
+
+    /// How much of the last picture of the area left behind lies over this
+    /// one, and the colour of where the crossing led (its alpha how far the
+    /// picture leans toward it): all of it from the frame the crossing goes
+    /// through, held while the new area is not yet up, then dithering away.
+    fn dissolve(&self) -> (f32, Color) {
+        let (left, toward) = match self.crossing {
+            Some(c) if c.applied => (1.0, c.tint),
+            _ if self.arrival.through => (self.arriving_left(), self.arrival.field),
+            _ => return (0.0, Color::NONE),
+        };
+        let lean = TINT_MOST * 4.0 * left * (1.0 - left);
+        (left, toward.with_alpha(lean))
+    }
+
+    /// Whether the area is wholly in view: no crossing under way, and its
+    /// coming into view through an arch done (a start's dither does not
+    /// count: there the residents never held still).
+    fn in_view(&self) -> bool {
+        self.crossing.is_none() && (!self.arrival.through || self.arriving_left() <= 0.0)
     }
 
     /// Seconds since the field began to clear on an area come into through
@@ -608,9 +659,13 @@ pub(crate) fn drive_player(
                 announce: h.announce,
                 through: true,
             });
+        let swaps = anim.swaps;
         *anim = Animator::arriving(&run, arrival);
+        anim.swaps = swaps;
+        hold_residents(&anim, &mut run);
         return;
     }
+    hold_residents(&anim, &mut run);
     if !run.player.is_alive() {
         anim.crossing = None;
         return;
@@ -619,6 +674,11 @@ pub(crate) fn drive_player(
         anim.queued = None;
         anim.attack_buffer = 0.0;
         return;
+    }
+
+    // Near the way on, the next area is made ahead.
+    if near_the_way_on(&run) && !run.next_is_prepared() {
+        run.prepare_next();
     }
 
     anim.elapsed += dt;
@@ -751,6 +811,26 @@ pub(crate) fn drive_player(
     publish(&mut buf, &mut writer);
 }
 
+/// A new area's residents hold still until it is wholly in view, then
+/// settle (`Game::settle`: a moment's grace before they notice you).
+fn hold_residents(anim: &Animator, run: &mut Game) {
+    if !run.still {
+        return;
+    }
+    if anim.in_view() {
+        run.settle();
+        debug!("floor {} in view: its residents may stir", run.depth);
+    } else {
+        run.keep_still();
+    }
+}
+
+/// In the way-on cell, or a step from it: the next area should be ready.
+fn near_the_way_on(game: &Game) -> bool {
+    let (at, way) = (game.player.pos, game.floor.stairs);
+    (at.x - way.x).abs() + (at.y - way.y).abs() <= 1
+}
+
 /// Gone through the arch into the floor `run` is on now: say so, for its
 /// afterglow (`arch::Arrived::through`).
 fn came_through(anim: &Animator, run: &Game, arrived: Option<ResMut<arch::Arrived>>) {
@@ -773,12 +853,13 @@ fn begin_crossing(
     crossings: &mut MessageWriter<CrossingBegan>,
 ) {
     run.begin_crossing();
+    run.prepare_next();
     anim.queued = None;
     anim.attack_buffer = 0.0;
     anim.crossing = Some(Crossing {
         since: 0.0,
         grade: lead.grade,
-        field: arch::field(lead.next),
+        tint: arch::field(lead.next),
         reach: lead.reach,
         u0,
         gliding: false,
@@ -790,11 +871,11 @@ fn begin_crossing(
     });
 }
 
-/// A frame of the walk through the arch: the beat, the glide in (the
-/// picture dithering away meanwhile, never faster than `FRAME_CLAMP` a
-/// frame), then through, once, handing the crossing's colour on to the
-/// next area. Should the rules not let it through, the field clears again
-/// where it is.
+/// A frame of the walk through the arch: the beat (if any), the glide in
+/// (never faster than `FRAME_CLAMP` a frame), then through, once: the
+/// canvases swap, so the last picture of this area holds over the next,
+/// and the crossing's colour and pace are handed on to it. Should the
+/// rules not let it through, it stays where it is.
 fn cross(anim: &mut Animator, run: &mut Game, dt: f32, buf: &mut Vec<Event>) {
     let Some(mut c) = anim.crossing else {
         return;
@@ -826,25 +907,17 @@ fn cross(anim: &mut Animator, run: &mut Game, dt: f32, buf: &mut Vec<Event>) {
             .iter()
             .any(|e| matches!(e, Event::Descended { .. }));
         if through {
+            anim.swaps = anim.swaps.wrapping_add(1);
             anim.handoff = Some(Handoff {
                 floor: (run.run_seed, run.depth),
                 out: c.grade.out,
-                field: c.field,
+                field: c.tint,
                 announce: c.grade == arch::BETWEEN,
             });
         } else {
-            // Nowhere to go: the field clears where it is, and blows land
-            // again.
+            // Nowhere to go: it stays where it is, and blows land again.
             run.crossing = false;
             anim.crossing = None;
-            anim.arrival = Arrival {
-                out: c.grade.out,
-                field: c.field,
-                announce: false,
-                through: true,
-            };
-            anim.arrived_for = -arch::HOLD_SECS;
-            anim.held_for = 0.0;
             let rest = Pose::at(run.player.pos, run.player.facing);
             anim.rest = rest;
             anim.motion = Motion::Idle;
@@ -1009,14 +1082,18 @@ fn animate_camera(
         // Wade down into water and climb stairs smoothly, never in a jump.
         t.translation.y += ground.at(anim.pose().pos);
         let (amount, color) = anim.fade();
+        let (dissolve, tint) = anim.dissolve();
         *fade = ScreenFade {
             amount,
             color,
+            dissolve,
+            tint,
+            swaps: anim.swaps,
             announce: anim.announce(),
         };
         // A tool holding the walk through the arch part way: the eye that
-        // far into its glide, the picture that far dithered into where it
-        // leads.
+        // far into its glide (the picture as it is: a dissolve comes only
+        // with the next area).
         let Some(k) = held.as_ref().and_then(|h| h.0) else {
             continue;
         };
@@ -1024,11 +1101,6 @@ fn animate_camera(
             let lead = arch::lead(&run, told.as_ref().and_then(|t| t.0));
             let k = k.clamp(0.0, 1.0);
             t.translation += grid_dir(run.floor.stairs_dir) * lead.reach * ease(k);
-            *fade = ScreenFade {
-                amount: k,
-                color: arch::field(lead.next),
-                announce: None,
-            };
         }
     }
 }
@@ -1048,6 +1120,16 @@ pub(crate) fn fade_now(world: &mut World) -> (f32, Color) {
     cams.single(world)
         .map(|a| a.fade())
         .unwrap_or((0.0, Color::NONE))
+}
+
+/// How much of the picture left behind lies over the test camera's, and
+/// how many crossings have swapped the canvases.
+#[cfg(test)]
+pub(crate) fn dissolve_now(world: &mut World) -> (f32, u32) {
+    let mut cams = world.query_filtered::<&Animator, With<PlayerCamera>>();
+    cams.single(world)
+        .map(|a| (a.dissolve().0, a.swaps))
+        .unwrap_or((0.0, 0))
 }
 
 /// Where the test camera's eye is, at the eye's own height.
@@ -1542,33 +1624,163 @@ mod tests {
         assert_eq!(through, 1);
     }
 
-    #[test]
-    fn the_fade_passes_through_the_crossings_colour_and_clears() {
-        let g = testing::corridor(6);
-        let lead = arch::lead(&g, None);
-        let want = arch::field(lead.next);
-        let (app, _, fades) = walk_through(g);
-        assert_eq!(depth(&app), 2);
-        // Past the start's own dither in, every frame with any field shows
-        // the crossing's.
-        let clear = fades.iter().position(|f| f.0 == 0.0).unwrap();
-        let solid = clear
-            + fades[clear..]
-                .iter()
-                .position(|f| f.0 >= 1.0)
-                .expect("solid");
-        let began = clear + fades[clear..].iter().position(|f| f.0 > 0.0).unwrap();
-        for f in &fades[began..solid] {
-            assert_eq!(f.1, want);
+    /// A frame of a crossing as the screen shows it.
+    #[derive(Clone, Copy, Debug)]
+    struct Shown {
+        depth: u32,
+        field: f32,
+        dissolve: f32,
+        swaps: u32,
+        prepared: bool,
+    }
+
+    fn shown(app: &mut App) -> Shown {
+        let (field, _) = fade_now(app.world_mut());
+        let (dissolve, swaps) = dissolve_now(app.world_mut());
+        let run = app.world().resource::<Run>();
+        Shown {
+            depth: run.depth,
+            field,
+            dissolve,
+            swaps,
+            prepared: run.next_is_prepared(),
         }
-        for f in &fades[solid..] {
-            if f.0 > 0.0 {
-                assert_eq!(f.1, want);
+    }
+
+    /// Settle in, then stand in the way on facing its arch and press on,
+    /// recording every frame of `dt` seconds from the press until the next
+    /// area is clear (and `after` seconds more).
+    fn cross(g: Game, dt: f32, after: f32) -> (App, Vec<Shown>) {
+        let mut g = g;
+        g.player.pos = g.floor.stairs;
+        g.player.facing = g.floor.stairs_dir;
+        let mut app = testing::app(g);
+        testing::run_for(&mut app, &[], 1.0);
+        let from = depth(&app);
+        let mut frames = vec![];
+        let mut held = [Action::Forward].as_slice();
+        loop {
+            testing::frame_of(&mut app, held, dt);
+            held = &[];
+            let f = shown(&mut app);
+            frames.push(f);
+            if f.depth != from && f.field == 0.0 && f.dissolve == 0.0 {
+                break;
             }
+            assert!(frames.len() < 600, "never cleared");
         }
-        // And clear within a second of arriving.
-        let clear = fades[solid..].iter().position(|f| f.0 == 0.0).unwrap();
-        assert!(clear as f32 * testing::DT < 1.0, "{clear} frames");
+        for _ in 0..(after / dt).round() as usize {
+            testing::frame_of(&mut app, &[], dt);
+            frames.push(shown(&mut app));
+        }
+        (app, frames)
+    }
+
+    #[test]
+    fn a_crossing_dissolves_world_to_world_never_through_a_field() {
+        for g in [testing::corridor(6), stage_corridor(6)] {
+            let between = arch::lead(&g, None).between();
+            let from = g.depth;
+            let (_, frames) = cross(g, testing::DT, 1.0);
+            // Never a flat colour: no field, from the press to well after.
+            assert!(frames.iter().all(|f| f.field == 0.0), "between {between}");
+            // The canvases swap once, on the very frame the next area comes:
+            // the picture held is the last drawn of the area left behind,
+            // all of it, and the next area was made ahead of the step.
+            let swap = frames.iter().position(|f| f.swaps == 1).expect("swapped");
+            assert!(frames.iter().all(|f| f.swaps <= 1));
+            assert_eq!(frames[swap].depth, from + 1);
+            assert_eq!(frames[swap - 1].depth, from);
+            assert!(frames[swap - 1].prepared, "made ahead");
+            assert_eq!(frames[swap].dissolve, 1.0);
+            assert!(frames[..swap].iter().all(|f| f.dissolve == 0.0));
+            // Then it only ever thins, to nothing.
+            for w in frames[swap..].windows(2) {
+                assert!(w[1].dissolve <= w[0].dissolve, "between {between}");
+            }
+            assert_eq!(frames.last().unwrap().dissolve, 0.0);
+        }
+    }
+
+    #[test]
+    fn a_crossing_is_clear_within_a_second_and_a_dozen_slow_frames() {
+        for (g, most) in [(testing::corridor(6), 0.9), (stage_corridor(6), 0.6)] {
+            let between = arch::lead(&g, None).between();
+            // From the press to the next area clear, at 60 frames a second.
+            let (_, frames) = cross(g.clone(), testing::DT, 0.0);
+            let secs = frames.len() as f32 * testing::DT;
+            assert!(secs <= most, "between {between}: {secs} s");
+            // At a frame a second (software WebGL), a bounded few frames,
+            // each a step of the dissolve's dither, none skipped through.
+            let (_, frames) = cross(g, 1.0, 0.0);
+            assert!(
+                frames.len() <= 12,
+                "between {between}: {} frames",
+                frames.len()
+            );
+            let swap = frames.iter().position(|f| f.swaps == 1).unwrap();
+            assert!(
+                frames.len() - swap >= 4,
+                "between {between}: dissolved at once"
+            );
+        }
+    }
+
+    #[test]
+    fn nothing_in_the_next_area_acts_until_it_is_clear_and_a_moment_after() {
+        use zrpg_core::Enemy;
+        let acts = |e: &Event| {
+            matches!(
+                e,
+                Event::EnemyNoticed { .. }
+                    | Event::EnemyMoved { .. }
+                    | Event::EnemyWindUp { .. }
+                    | Event::EnemyStruck { .. }
+            )
+        };
+        for strike in [false, true] {
+            let mut app = testing::app(testing::corridor(6));
+            let mut frames = 0;
+            while depth(&app) == 1 {
+                testing::frame(&mut app, &[Action::Forward]);
+                frames += 1;
+                assert!(frames < 300, "never went through");
+            }
+            // A resident awake-able and right in front of where you arrive.
+            let mut run = app.world_mut().resource_mut::<Run>();
+            let ahead = run.player.pos + run.player.facing;
+            assert!(run.floor.map.is_walkable(ahead));
+            run.enemies = vec![Enemy::new(9, ahead)];
+            let seen = app.world().resource::<Seen>().0.len();
+            let (mut clear, mut upto) = (None, None);
+            for i in 0..600 {
+                testing::frame(&mut app, &[]);
+                let (field, _) = fade_now(app.world_mut());
+                let (dissolve, _) = dissolve_now(app.world_mut());
+                if clear.is_none() && field == 0.0 && dissolve == 0.0 {
+                    clear = Some(i);
+                    if strike {
+                        upto = Some(app.world().resource::<Seen>().0.len());
+                        testing::press(&mut app, &[Action::Attack]);
+                        break;
+                    }
+                }
+                if clear.is_some_and(|c| i - c >= 50) {
+                    break;
+                }
+            }
+            assert!(clear.is_some(), "never cleared");
+            let all = &app.world().resource::<Seen>().0;
+            let after: Vec<Event> = all[seen..upto.unwrap_or(all.len())].to_vec();
+            assert!(
+                !after.iter().any(acts),
+                "strike {strike}: acted before the grace was out: {after:?}"
+            );
+            // The grace runs out (or a strike ends it): now it comes on.
+            testing::run_for(&mut app, &[], if strike { 0.1 } else { 0.3 });
+            let later = &app.world().resource::<Seen>().0[seen..];
+            assert!(later.iter().any(acts), "strike {strike}: never woke");
+        }
     }
 
     #[test]
@@ -1599,7 +1811,7 @@ mod tests {
     /// Seconds of frames until the picture is clear.
     fn until_clear(app: &mut App) -> f32 {
         let mut t = 0.0;
-        while fade_now(app.world_mut()).0 > 0.0 {
+        while fade_now(app.world_mut()).0 > 0.0 || dissolve_now(app.world_mut()).0 > 0.0 {
             testing::frame(app, &[]);
             t += testing::DT;
             assert!(t < 5.0, "never clears");
@@ -1613,9 +1825,9 @@ mod tests {
         let mut app = testing::app(testing::corridor(6));
         assert!(fade_now(app.world_mut()).0 >= 1.0);
         assert!(until_clear(&mut app) < 1.0);
-        // Through an arch, into a new place and within one: solid through
-        // the hold however long the frame the area was built in, then clear
-        // within a second.
+        // Through an arch, into a new place and within one: the picture
+        // left behind held whole through the hold however long the frame
+        // the area was built in, then clear within a second.
         for g in [testing::corridor(6), stage_corridor(6)] {
             let between = arch::lead(&g, None).between();
             let mut app = testing::app(g);
@@ -1628,8 +1840,8 @@ mod tests {
             }
             testing::frame_of(&mut app, &[], 0.5);
             assert!(
-                fade_now(app.world_mut()).0 >= 1.0,
-                "between {between}: the long frame cleared the field"
+                dissolve_now(app.world_mut()).0 >= 1.0,
+                "between {between}: the long frame cleared the picture held"
             );
             assert!(until_clear(&mut app) < 1.0, "between {between}");
         }
@@ -1669,7 +1881,8 @@ mod tests {
                 "a start sat on its colour for {frames} slow frames"
             );
         }
-        // ...while a walk through an arch keeps its pace, frame by frame.
+        // ...while a walk through an arch keeps its pace, frame by frame,
+        // and never shows a field.
         let mut through = Animator::new(Pose::default(), (0, 1));
         through.arrival = Arrival {
             out: arch::BETWEEN.out,
@@ -1678,13 +1891,14 @@ mod tests {
             through: true,
         };
         let mut frames = 0;
-        while through.fade().0 > 0.0 {
+        while through.dissolve().0 > 0.0 {
+            assert_eq!(through.fade().0, 0.0);
             through.advance_arrival(1.0, true);
             frames += 1;
         }
         assert!(
-            frames > 6,
-            "a crossing skipped through its dither in {frames} frames"
+            frames > 4,
+            "a crossing skipped through its dissolve in {frames} frames"
         );
     }
 
