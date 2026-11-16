@@ -1253,7 +1253,9 @@ const BLIND_RECESS: [f32; 2] = [0.4, 0.55];
 /// And darker still where it meets its reveals, within this of them, to
 /// this share.
 const BLIND_EDGE: (f32, f32) = (0.1, 0.7);
-const BLIND_SILL_HIGH: f32 = 0.004;
+/// The sill stands this high: clear of the floor's own edge under the
+/// opening, which showed through a sill laid flush as a thin pale line.
+const BLIND_SILL_HIGH: f32 = 0.02;
 
 /// The face of the wall behind where you arrive on `floor`, where its
 /// blind arch stands (if it has one): `u` across as you face it, `d` in.
