@@ -581,9 +581,10 @@ impl Look {
                 drain: [1.1, 0.8, 0.8],
                 drained: DRAINED,
                 // A low torch: the walls at your shoulders stay basalt in
-                // the dark, the lit rock is what the lava and the far
-                // torches reach.
-                hand: (3200.0, 4.0),
+                // the cold fill (a stronger one turned the wall before you
+                // one rose), the lit rock is what the lava and the far
+                // torches reach: warm light against cool rock.
+                hand: (2300.0, 4.0),
                 hood: HOODED,
                 // Its light is laid in steps, three to a halving, dithered
                 // where two meet: a vent's pool on the plates is rings of

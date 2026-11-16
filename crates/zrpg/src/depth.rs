@@ -610,6 +610,12 @@ struct Style {
     /// the stone and the flags round them, beside its candles (0: they
     /// bake nothing; `flame_bake` must be on).
     fires: f32,
+    /// How much of `FLAME_HEAT` a seam of lava rising through a wall (the
+    /// stage's panel, where its dressing lays it flush: the Ember deep's)
+    /// bakes into the plates at its foot and the rock beside it, and the
+    /// share of a brazier's pool it lays on the floor before it (0: a
+    /// panel lights nothing round it).
+    seam_heat: (f32, f32),
     /// How much light its braziers bake into the flags round them, far
     /// past their flames' own reach (`POOL_REACH`): the brazier's cell
     /// brightest, the next ring of cells less and the one after less
@@ -916,6 +922,7 @@ fn style(theme: Theme) -> Style {
             niche_candles: false,
             grate_spill: 0.0,
             fires: 0.0,
+            seam_heat: (0.0, 0.0),
             pool: 0.0,
             lantern_pool: 0.0,
             rib_every: 2,
@@ -962,6 +969,7 @@ fn style(theme: Theme) -> Style {
             niche_candles: false,
             grate_spill: 0.0,
             fires: 1.2,
+            seam_heat: (0.0, 0.0),
             // Each lantern lays a pool on the flags under it, the cell it
             // hangs over brightest, in the steps of the place's light: the
             // one clear bright mass in a view of dark rock.
@@ -1029,6 +1037,7 @@ fn style(theme: Theme) -> Style {
             niche_candles: false,
             grate_spill: 0.0,
             fires: 1.4,
+            seam_heat: (0.0, 0.0),
             pool: TOMBS_POOL,
             lantern_pool: 0.0,
             rib_every: 3,
@@ -1091,6 +1100,11 @@ fn style(theme: Theme) -> Style {
             niche_candles: false,
             grate_spill: 0.0,
             fires: 1.2,
+            // Its seams of lava light what they rise beside: the plates at
+            // their foot and the drums either side warm in steps, and a
+            // small pool lies on the floor before them, so a seam is a
+            // light in the rock, never a picture on it.
+            seam_heat: (SEAM_HEAT, SEAM_POOL),
             pool: EMBER_POOL,
             lantern_pool: 0.0,
             rib_every: 2,
@@ -1136,6 +1150,7 @@ fn style(theme: Theme) -> Style {
             niche_candles: true,
             grate_spill: 0.6,
             fires: 0.0,
+            seam_heat: (0.0, 0.0),
             pool: 0.0,
             lantern_pool: 0.0,
             rib_every: 2,
@@ -1170,6 +1185,7 @@ fn style(theme: Theme) -> Style {
             niche_candles: false,
             grate_spill: 0.0,
             fires: 0.0,
+            seam_heat: (0.0, 0.0),
             pool: 0.0,
             lantern_pool: 0.0,
             rib_every: 2,
@@ -3197,8 +3213,24 @@ const LANTERN_BAKE: f32 = 2.0;
 /// 0.154, which a vent's at 0.124 nearly met: two faces side by side then
 /// cut a hair apart).
 const VENT_HEAT_ABOVE: f32 = 0.1;
+/// A seam of lava's heat (`Style::seam_heat`): baked from this far out of
+/// its wall and this high over the floor (low: its lava burns hottest at
+/// its foot), and the share of a brazier's pool it lays before it, from
+/// this far out.
+const SEAM_HEAT: f32 = 1.6;
+const SEAM_POOL: f32 = 0.75;
+const SEAM_OUT: f32 = 0.14;
+const SEAM_UP: f32 = 0.16;
+const SEAM_POOL_OUT: f32 = 0.3;
 const POOL_HALF: f32 = 1.0;
 const POOL_REACH: f32 = 2.6;
+
+/// The foot of the seam of lava in the wall of `p` toward `dir` (the
+/// middle of its face, where `tools/make_ember_stage.py` draws its
+/// `SEAM`), `out` off the wall.
+fn seam_foot(p: GridPos, dir: Facing, out: f32) -> Vec3 {
+    cell_center(p) + grid_dir(dir) * (0.5 - out)
+}
 
 /// A brazier's pool `d` from it, as a share of its heart's light
 /// (`Style::pool`): half of it `POOL_HALF` off, nothing past `POOL_REACH`.
@@ -3688,6 +3720,22 @@ impl<'a> Shade<'a> {
                 _ => None,
             })
             .collect();
+        // The walls a seam of lava rises through, where the stage bakes
+        // their heat (`Style::seam_heat`).
+        let seams: Vec<(GridPos, Facing)> = match bays.theme {
+            Some(theme) if style.seam_heat.0 > 0.0 => {
+                let dressing = Dressing::for_theme(theme);
+                map.positions()
+                    .filter(|&p| map.is_walkable(p))
+                    .flat_map(|p| Facing::ALL.into_iter().map(move |dir| (p, dir)))
+                    .filter(|&(p, dir)| {
+                        !map.is_walkable(p + dir)
+                            && level::dress_face(map, p, dir, seed, &dressing).panel
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
         let flames = if style.flame_bake > 0.0 {
             let rig_flames = rig.iter().filter_map(|f| match f.kind {
                 Kind::Candelabrum => Some((f.anchor(), 1.0)),
@@ -3731,10 +3779,17 @@ impl<'a> Shade<'a> {
                     r.stubs().first().map(|&(foot, tall)| (foot, tall, heat))
                 })
                 .map(|(foot, tall, heat)| (foot + Vec3::Y * (tall + 0.03), heat));
+            let seams = seams.iter().map(|&(p, dir)| {
+                (
+                    seam_foot(p, dir, SEAM_OUT) + Vec3::Y * SEAM_UP,
+                    style.seam_heat.0,
+                )
+            });
             rig_flames
                 .chain(votives)
                 .chain(niches)
                 .chain(offerings)
+                .chain(seams)
                 .collect()
         } else {
             Vec::new()
@@ -3759,6 +3814,12 @@ impl<'a> Shade<'a> {
                     .filter(|r| r.shrine && style.pool > 0.0)
                     .map(|r| (r.shelf().with_y(0.0), SHRINE_POOL)),
             )
+            .chain(seams.iter().filter(|_| style.pool > 0.0).map(|&(p, dir)| {
+                (
+                    seam_foot(p, dir, SEAM_POOL_OUT).with_y(0.0),
+                    style.seam_heat.1,
+                )
+            }))
             .collect();
         let windows = rig
             .iter()
@@ -6718,8 +6779,14 @@ mod tests {
                 let at = f.anchor().with_y(0.0);
                 let near = shade.pool_light(at);
                 assert!(near >= 1.0, "{}: {near}", case.name());
-                let far = shade.pool_light(at + Vec3::X * (POOL_REACH + 0.5));
-                assert!(far < near, "{}: {far} past {near}", case.name());
+                // (Unless another pool lies there: a seam's, or a vent's.)
+                let past = at + Vec3::X * (POOL_REACH + 0.5);
+                let far = shade.pool_light(past);
+                let alone = !shade
+                    .pools
+                    .iter()
+                    .any(|&(q, _)| (q - past).length() < POOL_REACH && (q - at).length() > 0.01);
+                assert!(!alone || far < near, "{}: {far} past {near}", case.name());
                 for dir in Facing::ALL {
                     if map.is_walkable(f.cell + dir) {
                         continue;
@@ -6734,6 +6801,54 @@ mod tests {
             }
         }
         assert!(seen > 0, "no vent beside a wall");
+    }
+
+    #[test]
+    fn the_ember_deeps_seams_light_the_rock_round_them() {
+        // A seam of lava rising through a wall (the Ember deep's panel)
+        // bakes its heat into the wall beside it, hottest low, and lays a
+        // pool on the plates before it that is gone a few cells out: a light
+        // in the rock, not a picture on it. No other stage's panels light
+        // anything.
+        for theme in Theme::ALL {
+            assert_eq!(
+                style(theme).seam_heat.0 > 0.0,
+                theme == Theme::EmberDeep,
+                "{theme:?}"
+            );
+        }
+        let mut seen = 0;
+        for case in cases().filter(|c| c.theme == Theme::EmberDeep) {
+            let map = &case.floor.map;
+            let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
+            let dressing = Dressing::for_theme(case.theme);
+            for p in map.positions().filter(|&p| map.is_walkable(p)) {
+                for dir in Facing::ALL {
+                    if map.is_walkable(p + dir)
+                        || !level::dress_face(map, p, dir, case.seed, &dressing).panel
+                    {
+                        continue;
+                    }
+                    let n = -grid_dir(dir);
+                    let wall = cell_center(p) + grid_dir(dir) * 0.5;
+                    let foot = shade.flame_light(wall + Vec3::Y * 0.12, n);
+                    let top = shade.flame_light(wall + Vec3::Y * 0.95, n);
+                    assert!(foot > top && foot > 0.0, "{}: {foot} {top}", case.name());
+                    let before = seam_foot(p, dir, SEAM_POOL_OUT).with_y(0.0);
+                    let near = shade.pool_light(before);
+                    // (Unless another pool lies there: a seam's, or a vent's.)
+                    let past = before - grid_dir(dir) * (POOL_REACH + 0.2);
+                    let gone = shade.pool_light(past);
+                    let alone = !shade.pools.iter().any(|&(q, _)| {
+                        (q - past).length() < POOL_REACH && (q - before).length() > 0.01
+                    });
+                    assert!(near > 0.0, "{}: {near}", case.name());
+                    assert!(!alone || near > gone, "{}: {near} {gone}", case.name());
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 10, "{seen} seams");
     }
 
     #[test]
