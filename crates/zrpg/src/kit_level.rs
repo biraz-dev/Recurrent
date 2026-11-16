@@ -127,31 +127,92 @@ fn read_placement(r: &mut Reader) -> (Mat3, Vec3) {
     (Mat3::from_cols_slice(&m[..9]), Vec3::from_slice(&m[9..]))
 }
 
+/// How a primitive is baked. The kits' own way (the default) keeps each
+/// module's UVs and its bevels; masonry laid as one wall (the ruins') can
+/// ask for more.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Bake {
+    /// The module's chamfers where it meets its neighbours are squared
+    /// off: every coordinate within [`FLUSH_SNAP`] of a [`FLUSH_GRID`]
+    /// line (in the kit's metres, before placing) moves onto it, so
+    /// collinear walls, stacked courses and paving slabs meet flush, with
+    /// no dark groove between them. The painting draws the joints.
+    pub flush: bool,
+    /// Texture coordinates from where each vertex stands in the world
+    /// (game units) instead of the module's own: an upright face takes U
+    /// along the wall (read left to right as you face it) and V down from
+    /// the top of the painting, `size.y` tall, its last row at the ground;
+    /// a face turned up or down takes X and Z. One painting `size` across
+    /// covers every module, so courses run on from one to the next and
+    /// round corners, and the same stones never stand side by side.
+    pub world_uv: Option<Vec2>,
+    /// Added to U on an upright face, so parallel runs of wall do not
+    /// show the same stones at the same place.
+    pub u_offset: f32,
+}
+
+/// The grid [`Bake::flush`] squares chamfers off onto, and how near a
+/// coordinate must lie to move (the kits' chamfers are 0.014 to 0.02 m).
+pub const FLUSH_GRID: f32 = 0.1;
+pub const FLUSH_SNAP: f32 = 0.022;
+
+fn flushed(p: Vec3) -> Vec3 {
+    let snap = |c: f32| {
+        let line = (c / FLUSH_GRID).round() * FLUSH_GRID;
+        if (c - line).abs() <= FLUSH_SNAP {
+            line
+        } else {
+            c
+        }
+    };
+    Vec3::new(snap(p.x), snap(p.y), snap(p.z))
+}
+
+/// The world-space texture coordinates of a vertex at `p` (game units)
+/// with normal `n`, for a painting `size` across ([`Bake::world_uv`]).
+pub fn world_uv(p: Vec3, n: Vec3, size: Vec2, u_offset: f32) -> [f32; 2] {
+    if n.y.abs() >= 0.7 {
+        return [p.x / size.x, p.z / size.x];
+    }
+    // As you face the wall, its right is the normal turned a quarter
+    // clockwise seen from above.
+    let u = if n.x.abs() > n.z.abs() {
+        -p.z * n.x.signum()
+    } else {
+        p.x * n.z.signum()
+    };
+    [(u + u_offset) / size.x, 1.0 - p.y / size.y]
+}
+
 impl Module {
     /// Bake this module, placed by `linear` and `translation`, into the
-    /// meshes `pick(slot)` chooses.
+    /// meshes `pick(slot)` chooses, each primitive as `how(slot)` says.
     fn bake(
         &self,
         linear: Mat3,
         translation: Vec3,
         out: &mut [MeshData],
         pick: impl Fn(usize) -> usize,
+        how: impl Fn(usize) -> Bake,
     ) {
         let normal_matrix = linear.inverse().transpose();
         // A mirroring transform would turn faces inside out.
         let flip = linear.determinant() < 0.0;
         for prim in &self.0 {
             let mesh = &mut out[pick(prim.slot)];
+            let bake = how(prim.slot);
             let base = mesh.positions.len() as u32;
             for ((p, n), uv) in prim.positions.iter().zip(&prim.normals).zip(&prim.uvs) {
-                let world = (linear * Vec3::from_array(*p) + translation) * SCALE;
+                let local = Vec3::from_array(*p);
+                let local = if bake.flush { flushed(local) } else { local };
+                let world = (linear * local + translation) * SCALE;
+                let normal = (normal_matrix * Vec3::from_array(*n)).normalize();
                 mesh.positions.push(world.to_array());
-                mesh.normals.push(
-                    (normal_matrix * Vec3::from_array(*n))
-                        .normalize()
-                        .to_array(),
-                );
-                mesh.uvs.push(*uv);
+                mesh.normals.push(normal.to_array());
+                mesh.uvs.push(match bake.world_uv {
+                    Some(size) => world_uv(world, normal, size, bake.u_offset),
+                    None => *uv,
+                });
             }
             for tri in prim.indices.chunks_exact(3) {
                 let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| base + i as u32);
@@ -170,6 +231,32 @@ pub fn parse(
     meshes: usize,
     pick: impl Fn(usize, u32) -> usize,
 ) -> (Vec<MeshData>, Reader<'_>) {
+    parse_placed(
+        bytes,
+        meshes,
+        |slot, i, _| pick(slot, i),
+        |_, _| Bake::default(),
+    )
+}
+
+/// One placed instance, as [`parse_placed`] shows it to its caller: its
+/// module, and its linear part and translation in the kit's metres.
+#[derive(Clone, Copy, Debug)]
+pub struct Placed {
+    pub module: usize,
+    pub linear: Mat3,
+    pub translation: Vec3,
+}
+
+/// [`parse`], where the caller sees each instance's placement (`pick(slot,
+/// instance, placed)`) and says how each of its primitives is baked
+/// (`how(slot, placed)`, [`Bake`]).
+pub fn parse_placed(
+    bytes: &[u8],
+    meshes: usize,
+    pick: impl Fn(usize, u32, &Placed) -> usize,
+    how: impl Fn(usize, &Placed) -> Bake,
+) -> (Vec<MeshData>, Reader<'_>) {
     let mut r = Reader { bytes, at: 0 };
     assert_eq!(r.take(4), b"ZRL1", "level.bin header");
     let modules = read_modules(&mut r);
@@ -177,7 +264,18 @@ pub fn parse(
     for i in 0..r.u32() {
         let module = r.u32() as usize;
         let (linear, translation) = read_placement(&mut r);
-        modules[module].bake(linear, translation, &mut out, |slot| pick(slot, i));
+        let placed = Placed {
+            module,
+            linear,
+            translation,
+        };
+        modules[module].bake(
+            linear,
+            translation,
+            &mut out,
+            |slot| pick(slot, i, &placed),
+            |slot| how(slot, &placed),
+        );
     }
     (out, r)
 }
@@ -210,7 +308,13 @@ impl Library {
             let module = r.u32() as usize;
             let theme = r.u32() as usize;
             let (linear, translation) = read_placement(&mut r);
-            self.0[module].bake(linear, translation, &mut out, |slot| theme * 4 + slot);
+            self.0[module].bake(
+                linear,
+                translation,
+                &mut out,
+                |slot| theme * 4 + slot,
+                |_| Bake::default(),
+            );
         }
         (out, r)
     }
@@ -220,5 +324,52 @@ impl Library {
 impl Reader<'_> {
     pub fn bytes(&mut self, n: usize) -> &[u8] {
         self.take(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A painting in world space reads left to right as you face the wall,
+    /// whichever way it faces, with its last row at the ground; a face
+    /// turned up or down takes X and Z.
+    #[test]
+    fn world_uv_reads_as_you_face_the_wall() {
+        let size = Vec2::new(4.0, 2.0);
+        // Facing each wall, a step to your right is a step on in U.
+        for n in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
+            let right = Vec3::Y.cross(n);
+            let at = Vec3::new(3.0, 0.0, 5.0);
+            let [u0, v0] = world_uv(at, n, size, 0.0);
+            let [u1, _] = world_uv(at + right * 0.4, n, size, 0.0);
+            assert!((u1 - u0 - 0.1).abs() < 1e-5, "{n}: {u0} -> {u1}");
+            assert_eq!(v0, 1.0, "{n}: the foot is the last row");
+            let [_, v] = world_uv(at + Vec3::Y * 2.0, n, size, 0.0);
+            assert!(v.abs() < 1e-6, "{n}: the top is the first row");
+        }
+        assert_eq!(
+            world_uv(Vec3::new(1.0, 0.0, 3.0), Vec3::Y, size, 0.7),
+            [0.25, 0.75]
+        );
+        // An offset moves the painting along the wall.
+        let [u, _] = world_uv(Vec3::ZERO, Vec3::Z, size, 1.0);
+        assert_eq!(u, 0.25);
+    }
+
+    /// The kits' chamfers (0.014 to 0.02 m) square off onto the grid; the
+    /// columns' broad bevels (0.025 m) and everything else stay.
+    #[test]
+    fn flush_squares_off_only_the_chamfers() {
+        assert_eq!(
+            flushed(Vec3::new(0.982, 0.979, -0.182)),
+            Vec3::new(1.0, 1.0, -0.2)
+        );
+        assert_eq!(
+            flushed(Vec3::new(-0.986, -0.014, 0.017)),
+            Vec3::new(-1.0, 0.0, 0.0)
+        );
+        let kept = Vec3::new(0.325, 3.625, -0.475);
+        assert_eq!(flushed(kept), kept);
     }
 }
