@@ -560,18 +560,26 @@ const CANDELABRUM_FRONT: f32 = 40.0 / 56.0;
 const CANDELABRUM_OUT: f32 = 0.125;
 const CANDELABRUM_LIT: [f32; 2] = [1.2, 5.0];
 
+/// The two datums every stage's walls are laid to: the cornice's soffit
+/// (where the wall meets the cornice) and the skirting's top (where it meets
+/// the skirting). A coursed wall's courses are brought to them
+/// (`depth::coursing`): its top bed is the soffit, and nothing between the
+/// skirting and its lowest bed is a sliver.
+pub(crate) const CORNICE_SOFFIT: f32 = 0.86;
+pub(crate) const SKIRTING_TOP: f32 = 0.085;
+
 /// Trim profiles, as (distance out from the wall, height) from the bottom up:
 /// a chamfered skirting block where wall meets floor...
 const BASEBOARD: [Vec2; 4] = [
     Vec2::new(0.035, 0.0),
     Vec2::new(0.035, 0.065),
-    Vec2::new(0.02, 0.085),
-    Vec2::new(0.0, 0.085),
+    Vec2::new(0.02, SKIRTING_TOP),
+    Vec2::new(0.0, SKIRTING_TOP),
 ];
 /// ...and a stepped cornice with a cove where wall meets ceiling.
 pub(crate) const CROWN: [Vec2; 5] = [
-    Vec2::new(0.0, 0.86),
-    Vec2::new(0.022, 0.86),
+    Vec2::new(0.0, CORNICE_SOFFIT),
+    Vec2::new(0.022, CORNICE_SOFFIT),
     Vec2::new(0.022, 0.9),
     Vec2::new(0.05, 0.95),
     Vec2::new(0.05, 1.0),
@@ -608,24 +616,24 @@ const SKIRTING: TrimLight = TrimLight {
         Vec2::new(0.035, 0.0),
         Vec2::new(0.035, TRIM_LINE),
         Vec2::new(0.035, 0.065),
-        Vec2::new(0.02, 0.085),
-        Vec2::new(0.0, 0.085),
+        Vec2::new(0.02, SKIRTING_TOP),
+        Vec2::new(0.0, SKIRTING_TOP),
     ],
-    beside: 0.085 + TRIM_BESIDE,
+    beside: SKIRTING_TOP + TRIM_BESIDE,
     light: &[[TRIM_CONTACT, 1.0], [1.0, 1.0], [1.0, 1.0], [0.92, 0.7]],
 };
 /// The cornice: its soffit (in its own shade, darkest at the wall), lower
 /// face, cove, upper face, and its contact line with the ceiling.
 const CORNICE: TrimLight = TrimLight {
     profile: &[
-        Vec2::new(0.0, 0.86),
-        Vec2::new(0.022, 0.86),
+        Vec2::new(0.0, CORNICE_SOFFIT),
+        Vec2::new(0.022, CORNICE_SOFFIT),
         Vec2::new(0.022, 0.9),
         Vec2::new(0.05, 0.95),
         Vec2::new(0.05, 1.0 - TRIM_LINE),
         Vec2::new(0.05, 1.0),
     ],
-    beside: 0.86 - TRIM_BESIDE,
+    beside: CORNICE_SOFFIT - TRIM_BESIDE,
     light: &[
         [0.45, 0.6],
         [1.0, 1.0],
@@ -1226,6 +1234,12 @@ fn kit_skin(
         kit.id
     );
     let per_cell = |slot: usize| Affine2::from_scale(cells[slot].recip());
+    // What is laid on the wall's courses (its own painting, and a picture
+    // drawn on them) is lifted so its top bed meets the cornice's soffit
+    // (`depth::coursing`); only in the material, so every vertex still maps
+    // its height straight to its picture.
+    let lift = depth::coursing(Some(theme)).lift_uv();
+    let coursed = |slot: usize| lift * per_cell(slot);
     // The haunted halls' own pictures besides their kit's four.
     let haunted = theme == Theme::Haunted;
     let sconce = sconce.material(true, &look, materials);
@@ -1265,7 +1279,7 @@ fn kit_skin(
         };
     let (g, plain, dark) = (&style.gain, Affine2::IDENTITY, LinearRgba::BLACK);
     let grey = |k: f32| LinearRgba::rgb(k, k, k);
-    let wall = surface(&tex[0], Role::Wall, g.wall, dark, per_cell(0));
+    let wall = surface(&tex[0], Role::Wall, g.wall, dark, coursed(0));
     // The place's own lights barely reach inside such a recess: what
     // shows there is the candle's.
     let candlelit = surface(
@@ -1273,7 +1287,7 @@ fn kit_skin(
         Role::Wall,
         g.wall * CANDLELIT_FILL,
         grey(CANDLELIT),
-        per_cell(0),
+        coursed(0),
     );
     let ground = surface(
         &tex[1],
@@ -1283,7 +1297,9 @@ fn kit_skin(
         per_cell(1),
     );
     let structure = surface(&tex[2], Role::Structure, g.structure, dark, plain);
-    let detail = surface(&tex[3], Role::Detail, g.detail, dark, plain);
+    // A panel laid whole on a wall face is drawn on its courses (the
+    // crypt's ledger, the tombs' carving), lifted with them.
+    let detail = surface(&tex[3], Role::Detail, g.detail, dark, lift);
     let integrates = depth::integrates(theme);
     // What is set into the floor: the detail panel (`Dressing::inset_part`
     // may show a part of it), or the haunted halls' damask lying flat as a
@@ -1306,7 +1322,7 @@ fn kit_skin(
     // The haunted halls' second wall.
     let wall2 = haunted.then(|| {
         let image = images.add(textures::drawn_kit_image(stage_kits::HAUNTED_WALL2, true));
-        surface(&image, Role::Wall, g.wall, dark, plain)
+        surface(&image, Role::Wall, g.wall, dark, lift)
     });
     // Trims read one band of a texture: V = band - (distance along the
     // profile), so the band sits where the trim's own V would be 0.5.
@@ -2806,7 +2822,28 @@ impl LevelGeometry {
                 // baseboards along every wall but an arch's.
                 let has_baseboard = |q: GridPos, d: Facing| way_at(q, d).is_none();
                 let has_crown = |q: GridPos, d: Facing| !way_at(q, d).is_some_and(|w| w.grand);
-                let crown_ends = has_crown(p, dir).then(|| trim_ends(map, p, dir, has_crown));
+                // Where a doorway is built in the room's wall at this end
+                // (this wall the room's, beside the doorway, or the
+                // corridor's, through it), the cornice stops square at the
+                // arris, against the ring of the doorway's head and the wall
+                // run on over it, rather than turning the corner in front of
+                // them (`depth::Mouth`).
+                let doorway = |side: Facing| {
+                    bays.is_some_and(|b| {
+                        b.mouths
+                            .iter()
+                            .any(|m| m.cell == p + side && (m.dir == dir || m.dir == side.back()))
+                    })
+                };
+                let crown_ends = has_crown(p, dir).then(|| {
+                    let mut ends = trim_ends(map, p, dir, has_crown);
+                    for (end, side) in ends.iter_mut().zip([dir.left(), dir.right()]) {
+                        if *end == TrimEnd::Extend && doorway(side) {
+                            *end = TrimEnd::Flush;
+                        }
+                    }
+                    ends
+                });
                 let base_ends =
                     has_baseboard(p, dir).then(|| trim_ends(map, p, dir, has_baseboard));
                 match baked_trims {
@@ -2982,6 +3019,13 @@ impl LevelGeometry {
                 Surface::Dressed => &mut geo.trims,
             };
             bays.build(into, seed);
+            // Over each doorway built in its room's wall, that wall run on
+            // down to the ring of its head.
+            if let Some(shade) = &shade {
+                for m in &bays.mouths {
+                    shade.door_head(&mut geo.walls[0], m);
+                }
+            }
             for &(p, dir) in &bays.votives {
                 geo.add_candelabrum(p, dir);
                 geo.votives.push((p, dir));
@@ -6114,5 +6158,126 @@ mod tests {
             }
             assert!(windows > 0, "{theme:?}: no windows");
         }
+    }
+
+    /// A picture's texels as linear-free colours in 0..1, and its width.
+    fn texels(png: &[u8]) -> (usize, Vec<[f32; 3]>) {
+        let image = textures::embedded(png);
+        let w = image.width() as usize;
+        let data = image.data.expect("decoded image has data");
+        (
+            w,
+            data.chunks_exact(4)
+                .map(|p| [p[0], p[1], p[2]].map(|c| c as f32 / 255.0))
+                .collect(),
+        )
+    }
+
+    /// How far apart column `a` of one picture and column `b` of another
+    /// are, on average over their rows and channels.
+    fn column_gap(
+        (wa, pa): &(usize, Vec<[f32; 3]>),
+        a: usize,
+        (wb, pb): &(usize, Vec<[f32; 3]>),
+        b: usize,
+    ) -> f32 {
+        let rows = pa.len() / wa;
+        (0..rows)
+            .map(|y| {
+                let (x, z) = (pa[y * wa + a], pb[y * wb + b]);
+                (0..3).map(|c| (x[c] - z[c]).abs()).sum::<f32>() / 3.0
+            })
+            .sum::<f32>()
+            / rows as f32
+    }
+
+    /// A picture's own step from one column to the next, on average.
+    fn column_step(pic: &(usize, Vec<[f32; 3]>)) -> f32 {
+        let w = pic.0;
+        (0..w - 1)
+            .map(|x| column_gap(pic, x, pic, x + 1))
+            .sum::<f32>()
+            / (w - 1) as f32
+    }
+
+    /// A seam no more marked than the picture's own grain.
+    const SEAM_MOST: f32 = 1.25;
+
+    #[test]
+    fn wall_paintings_wrap() {
+        // Every stage's wall painting runs on from its last column into its
+        // first as from any column into the next: the courses and the
+        // stones' tones carry across every cell edge where the painting
+        // starts again.
+        let mut walls: Vec<(String, &[u8])> = KITS
+            .iter()
+            .map(|k| (k.id.to_owned(), k.textures[0]))
+            .collect();
+        walls.push((
+            "gothic-night-castle wall2".to_owned(),
+            stage_kits::HAUNTED_WALL2,
+        ));
+        for (id, png) in walls {
+            let pic = texels(png);
+            let w = pic.0;
+            let seam = column_gap(&pic, w - 1, &pic, 0);
+            let step = column_step(&pic);
+            assert!(
+                seam <= SEAM_MOST * step,
+                "{id}: its edge is {:.2} its step",
+                seam / step
+            );
+        }
+    }
+
+    /// The pairs of pictures that can meet at a flush edge and do not yet
+    /// share their edges (the places' own variants and panels): a ratchet,
+    /// the list shrinks as each is drawn to its wall's edge.
+    const SEAMS_KNOWN: &[(Theme, &str)] = &[
+        (Theme::Crypt, "detail"),
+        (Theme::Tombs, "detail"),
+        (Theme::EmberDeep, "structure"),
+        (Theme::Haunted, "wall2"),
+        (Theme::Haunted, "structure"),
+        (Theme::FallenKeep, "structure"),
+        (Theme::FallenKeep, "detail"),
+    ];
+
+    #[test]
+    fn wall_pictures_share_their_edges() {
+        // A face laid whole beside a plain one (a stage's second wall, its
+        // structure faces, its carved panels where they are not set in) meets
+        // the wall's painting at whichever cell of it the plain face shows:
+        // there, each way, the seam is no more marked than the grain.
+        let mut seams: Vec<(Theme, &str)> = Vec::new();
+        for theme in Theme::ALL {
+            let (kit, d) = (&KITS[theme as usize], Dressing::for_theme(theme));
+            let wall = texels(kit.textures[0]);
+            let mut faces: Vec<(&str, &[u8])> = Vec::new();
+            if theme == Theme::Haunted {
+                faces.push(("wall2", stage_kits::HAUNTED_WALL2));
+            }
+            if d.cracked > 0.0 {
+                faces.push(("structure", kit.textures[2]));
+            }
+            if d.carved > 0.0 && depth::panel_form(theme) != PanelForm::Recessed {
+                faces.push(("detail", kit.textures[3]));
+            }
+            let (ww, wall_step) = (wall.0, column_step(&wall));
+            for (what, png) in faces {
+                let face = texels(png);
+                let (fw, face_step) = (face.0, column_step(&face));
+                let meets = (0..ww / 128).all(|k| {
+                    let cell = k * 128;
+                    let into = column_gap(&wall, cell + fw - 1, &face, 0);
+                    let out = column_gap(&face, fw - 1, &wall, cell);
+                    into <= SEAM_MOST * wall_step && out <= SEAM_MOST * face_step
+                });
+                if !meets {
+                    seams.push((theme, what));
+                }
+            }
+        }
+        assert_eq!(seams, SEAMS_KNOWN, "the pictures that meet with a seam");
     }
 }
