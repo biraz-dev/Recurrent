@@ -391,8 +391,9 @@ impl Look {
             members: bool,
         }
         const SMOOTH: (f32, f32) = (0.0, 0.0);
-        // The catacombs' torch flame, sRGB: a warm, slightly deep gold.
-        const CATACOMBS_TORCH: [f32; 3] = [1.0, 0.8, 0.54];
+        // The catacombs' torch flame, sRGB: a warm, deep amber, so the
+        // rock it lights turns warm against the slate of its shade.
+        const CATACOMBS_TORCH: [f32; 3] = [1.0, 0.74, 0.45];
         const HOODED: ((f32, f32), (f32, f32)) = (HOOD, HOOD_SPILL);
         const NO_FRAME: Frame = Frame {
             keep: 1.0,

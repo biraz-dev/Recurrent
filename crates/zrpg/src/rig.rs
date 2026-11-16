@@ -806,7 +806,7 @@ pub fn motif(theme: Theme) -> Motif {
             // each, the rubble round it lit stone by stone, dark between.
             key: spec(
                 CeilingLantern,
-                Color::srgb(1.0, 0.79, 0.47),
+                Color::srgb(1.0, 0.75, 0.42),
                 15000.0,
                 2.6,
                 Some(LANTERN_CONE),
