@@ -1502,7 +1502,6 @@ fn rebuild_level(
     mut orders: ResMut<Orders>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut plain: ResMut<Assets<StandardMaterial>>,
-    mut graded: ResMut<Assets<GradedMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut built_for: Local<Option<arch::ArchLeadsTo>>,
     mut arrived: Option<ResMut<arch::Arrived>>,
@@ -1693,33 +1692,7 @@ fn rebuild_level(
     let card = (!geo.card.is_empty()).then(|| {
         let scene = glimpse_scene(&run, &lead, told.0);
         let image = images.add(textures::kit_image_of(glimpse::paint(&scene), false));
-        if scene.lit {
-            // At the back of a passage: its paint takes the passage's own
-            // light and grade, as the stone round it does.
-            let mut look = Look::of(&run.floor);
-            let (roughness, reflect) = match lead.here.theme {
-                Some(theme) => {
-                    look.set_saturation(wall_saturation(theme));
-                    let style = &STYLES[theme as usize];
-                    (style.roughness[Role::Wall as usize], reflectance(theme))
-                }
-                None => (0.9, 0.25),
-            };
-            Card::Lit(graded.add(look.graded(StandardMaterial {
-                base_color_texture: Some(image),
-                perceptual_roughness: roughness,
-                metallic: 0.0,
-                reflectance: reflect,
-                ..default()
-            })))
-        } else {
-            Card::Plain(plain.add(StandardMaterial {
-                base_color_texture: Some(image),
-                unlit: true,
-                fog_enabled: true,
-                ..default()
-            }))
-        }
+        plain.add(card_material(image))
     });
     // The afterglow burns as this place's own lights do: as its way on's
     // arch light, or a dream's middle light.
@@ -1816,22 +1789,12 @@ fn rebuild_level(
                 }
             }
             // The glimpse: a view on, with nothing burning on it.
-            match card {
-                Some(Card::Lit(card)) => {
-                    parent.spawn((
-                        Mesh3d(meshes.add(geo.card.into_mesh())),
-                        MeshMaterial3d(card),
-                        bevy::light::NotShadowCaster,
-                    ));
-                }
-                Some(Card::Plain(card)) => {
-                    parent.spawn((
-                        Mesh3d(meshes.add(geo.card.into_mesh())),
-                        MeshMaterial3d(card),
-                        bevy::light::NotShadowCaster,
-                    ));
-                }
-                None => {}
+            if let Some(card) = card {
+                parent.spawn((
+                    Mesh3d(meshes.add(geo.card.into_mesh())),
+                    MeshMaterial3d(card),
+                    bevy::light::NotShadowCaster,
+                ));
             }
             if let (Some(from), Some((at, ahead))) = (came_from, geo.afterglow) {
                 let c = arch::way_light(from);
@@ -1920,11 +1883,18 @@ fn rebuild_level(
         });
 }
 
-/// The glimpse's material: lit at the back of a passage, as its stone is;
-/// plain light in a gate standing free.
-enum Card {
-    Lit(Handle<GradedMaterial>),
-    Plain(Handle<StandardMaterial>),
+/// The glimpse's material: its light baked in (`glimpse.rs`), so it is
+/// drawn unlit, and it takes only this place's fog, as the light coming
+/// through the arch would. No light of the scene falls on it, so it keeps
+/// its value at every distance (a card lit by the passage's light fell to
+/// half its passage's value from down the line).
+fn card_material(image: Handle<Image>) -> StandardMaterial {
+    StandardMaterial {
+        base_color_texture: Some(image),
+        unlit: true,
+        fog_enabled: true,
+        ..default()
+    }
 }
 
 /// The afterglow of the place you came from burns this share of this
@@ -2092,19 +2062,90 @@ fn glimpse_light(next: zrpg_core::dungeon::Whereabouts) -> Vec3 {
     c / c.max_element().max(1e-6)
 }
 
-/// A passage's glimpse, as paint lit by the passage's own light: its colour
-/// (sRGB, largest channel 1), this place's stone's under the way on's
-/// light, and the value its light reaches, this place's stone's a step up.
+/// A passage's glimpse: its colour (sRGB, largest channel 1), this place's
+/// stone's under the way on's light, and how light it is painted through
+/// its opening ([`card_value`]).
 fn passage_card(
     here: zrpg_core::dungeon::Whereabouts,
     next: zrpg_core::dungeon::Whereabouts,
+    grand: bool,
 ) -> (Vec3, f32) {
     let stone = glimpse_paints(here).0;
     let w = arch::way_light(next);
     let c = stone.colour.map(textures::srgb_to_linear) * Vec3::new(w.red, w.green, w.blue);
     // Painted as the card's texels are, in sRGB.
     let c = (c / c.max_element().max(1e-6)).map(textures::linear_to_srgb);
-    (c, stone_value(&stone) * CARD_LIFT * CARD_FACING)
+    let value = match here.theme {
+        Some(theme) => card_value(theme, grand),
+        None => stone_value(&stone) * CARD_LIFT,
+    };
+    (c, value)
+}
+
+/// How light each stage's passage is round its arch's opening, on screen
+/// (the mean HSV value of a ring round the opening, a third of its width
+/// wide), from the cell before the arch and from as far down its line as
+/// the far view stands; and how far off that view's card is, as the fog
+/// takes it (its value from there against its value from near, through
+/// [`card_seen`]). Measured on the lookbook's arch views (seed 5, 960 by
+/// 720); the card lights nothing, so the ring holds whatever the card is.
+/// By `Theme`.
+const ARCH_SEEN: [(f32, f32, f32); 6] = [
+    (0.235, 0.240, 4.0),
+    (0.187, 0.151, 5.0),
+    (0.163, 0.206, 4.7),
+    (0.221, 0.168, 6.1),
+    (0.188, 0.250, 2.6),
+    (0.183, 0.132, 5.2),
+];
+/// A grand arch (into a dream) is this much lighter round its opening,
+/// seen from the cell before its own (a cell further off).
+const GRAND_SEEN: f32 = 1.28;
+/// How far the card stands from the eye in the cell before the arch.
+const NEAR_VIEW: f32 = 0.5 + crate::view::EYE_BACK + ways::PASSAGE;
+
+/// How light a card painted `value` (sRGB, a grey) is on screen from `d`
+/// away in `theme`'s stage: drawn unlit ([`card_material`]), so only the
+/// stage's fog falls on it, then the camera's tonemapping (Reinhard, on
+/// luminance).
+fn card_seen(theme: Theme, value: f32, d: f32) -> f32 {
+    let look = Look::stage(theme);
+    let haze = match look.fog {
+        bevy::pbr::FogFalloff::ExponentialSquared { density } => {
+            1.0 - (-(density * d).powi(2)).exp()
+        }
+        bevy::pbr::FogFalloff::Exponential { density } => 1.0 - (-density * d).exp(),
+        _ => 0.0,
+    };
+    let fog = look.fog_color().to_linear().luminance();
+    let lin = textures::srgb_to_linear(value) * (1.0 - haze) + fog * haze;
+    textures::linear_to_srgb(lin / (1.0 + lin))
+}
+
+/// How light a stage's card is painted through its opening: as light as
+/// its passage round it is seen, a little up ([`CARD_LIFT`]), from near
+/// and from far, whichever asks more; the fog (all that falls on it) takes
+/// its toll from far. So from down the line it is never the dark slab a
+/// card lit by the passage's own light was, and from its arch never a lamp.
+fn card_value(theme: Theme, grand: bool) -> f32 {
+    let want = |seen: f32, d: f32| {
+        // The value that is seen as `seen` from `d` (it rises with value).
+        let (mut lo, mut hi) = (0.0, 1.0);
+        for _ in 0..24 {
+            let mid = (lo + hi) * 0.5;
+            if card_seen(theme, mid, d) < seen {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        hi
+    };
+    let (near, far, far_view) = ARCH_SEEN[theme as usize];
+    if grand {
+        return want(near * GRAND_SEEN * CARD_LIFT, NEAR_VIEW + 1.0);
+    }
+    want(near * CARD_LIFT, NEAR_VIEW).max(want(far * CARD_LIFT, far_view))
 }
 
 /// How light a stone's paint is: the mean of its texels' largest channel,
@@ -2152,14 +2193,13 @@ fn glimpse_scene(run: &Run, lead: &arch::Lead, told: Option<(u64, u32)>) -> glim
         (0.32, 1.25, 1.5 + crate::view::EYE_BACK, 0.75)
     };
     let card = (half.max(height * 0.5) + 0.02, height * 0.5);
-    // At the back of a passage, the card is paint lit by the passage's own
-    // light: in the colour of this place's stone under the way on's light
-    // (where it leads's), as light as its stone a step up where its light
-    // falls. A gate standing free shows plain light, in where it leads's
-    // colour.
+    // At the back of a passage, the card is in the colour of this place's
+    // stone under the way on's light (where it leads's), as light as the
+    // passage round it is seen, a little up. A gate standing free shows
+    // plain light, in where it leads's colour.
     let lit = lead.reach >= arch::REACH_PASSAGE;
     let (light, value) = if lit {
-        passage_card(lead.here, lead.next)
+        passage_card(lead.here, lead.next, lead.grand)
     } else {
         (glimpse_light(lead.next), GATE_CARD)
     };
@@ -2199,13 +2239,10 @@ fn glimpse_scene(run: &Run, lead: &arch::Lead, told: Option<(u64, u32)>) -> glim
     }
 }
 
-/// A passage's glimpse is as light as its stone, a step up (a third of a
-/// halving), where its light falls; a gate's, standing free, this light.
-/// It faces the way on's light square on, where the passage's walls take
-/// it at a glance: its paint is this much darker for it, so on screen it
-/// sits as its passage's stone does, a step up.
-const CARD_LIFT: f32 = 1.26;
-const CARD_FACING: f32 = 0.5;
+/// A passage's glimpse is as light as what is seen round it, this much up
+/// (a passage out of a stage: [`card_value`]; else its stone); a gate's,
+/// standing free, this light.
+const CARD_LIFT: f32 = 1.04;
 const GATE_CARD: f32 = 0.45;
 
 const FLOOR_BRIGHTNESS: f32 = 1.0;
@@ -3974,18 +4011,20 @@ mod tests {
         }
     }
 
-    /// A passage's glimpse sits in its passage as the light coming through
-    /// it, neither a hole nor a lamp: where its light falls (its lightest
-    /// twentieth, by its largest channel) its paint is as light as the
-    /// passage's own stone, or a step lighter (a step: a third of a halving,
-    /// as the places' light falls), never darker and never more than two
-    /// steps; and it is in the
-    /// colour of the passage's stone under the same light, within 20
-    /// degrees of hue. Both are lit by the way on's light, so on screen it
-    /// keeps that place in its passage, whatever the place's light.
+    /// A passage's glimpse holds its value as drawn, from near and from
+    /// far: its material is unlit and takes only the fog (no light of the
+    /// scene falls off on it with distance), and its paint through the
+    /// opening, through that fog and the camera's tonemapping, is seen at
+    /// least as light as its passage round it (`ARCH_SEEN`, measured on
+    /// screen) from the cell before the arch and from down its line, and
+    /// never more than two steps (a step: a third of a halving) over it
+    /// from either. It is in the colour of the passage's stone under the
+    /// same light, within 20 degrees of hue.
     #[test]
-    fn a_passage_card_sits_within_a_step_of_its_passage() {
+    fn a_passage_card_holds_its_value_near_and_far() {
         use zrpg_core::dungeon::Whereabouts;
+        let material = card_material(Handle::default());
+        assert!(material.unlit && material.fog_enabled);
         let hue = |c: Vec3| {
             let lab = textures::oklab(c);
             lab.z.atan2(lab.y).to_degrees()
@@ -4004,8 +4043,9 @@ mod tests {
             let here = stage(theme);
             let o = ways::opening(&depth::way_style(Some(theme)), false, 0, GridPos::new(0, 0));
             let stone = glimpse_paints(here).0;
-            for &next in nexts.iter().filter(|&&n| n != here) {
-                let (light, value) = passage_card(here, next);
+            let (near, far, far_view) = ARCH_SEEN[theme as usize];
+            for &next in nexts.iter() {
+                let (light, value) = passage_card(here, next, false);
                 let (wall, ground, ceiling, fog, haze, glows) = glimpse_paints(next);
                 let height = o.passage_height();
                 for (len, side) in [(1u8, 1.0), (5, -1.0)] {
@@ -4033,11 +4073,14 @@ mod tests {
                         .chunks(4)
                         .map(|p| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) / 255.0)
                         .collect();
-                    let ratio = glimpse::lit_value(&texels) / (stone_value(&stone) * CARD_FACING);
-                    assert!(
-                        (1.0..=step * step).contains(&ratio),
-                        "{theme:?} to {next:?}: its light at {ratio:.2} of its passage's stone"
-                    );
+                    let painted = glimpse::opening_value(&scene, &texels);
+                    for (seen, d, view) in [(near, NEAR_VIEW, "near"), (far, far_view, "far")] {
+                        let ratio = card_seen(theme, painted, d) / seen;
+                        assert!(
+                            (1.0..=step * step).contains(&ratio),
+                            "{theme:?} to {next:?}, {view} ({d} off): seen at {ratio:.2} of its passage"
+                        );
+                    }
                     let mut order = texels.clone();
                     order.sort_by(|a, b| a.max_element().total_cmp(&b.max_element()));
                     let top = &order[order.len() * 19 / 20..];
@@ -4055,6 +4098,25 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// The fog is all that falls on a card with distance, and it only ever
+    /// closes in: from further off a card is never seen lighter, and from
+    /// as far as its far view it keeps most of its value.
+    #[test]
+    fn a_card_falls_off_only_with_the_fog() {
+        for &theme in Theme::ALL.iter() {
+            let v = card_value(theme, false);
+            let mut last = f32::MAX;
+            for d in [NEAR_VIEW, 3.0, 4.5, 6.0, 8.0] {
+                let seen = card_seen(theme, v, d);
+                assert!(seen <= last + 1e-5, "{theme:?}: lighter from {d}");
+                last = seen;
+            }
+            let far = ARCH_SEEN[theme as usize].2;
+            let kept = card_seen(theme, v, far) / card_seen(theme, v, NEAR_VIEW);
+            assert!(kept > 0.6, "{theme:?}: {kept:.2} of it kept from {far}");
         }
     }
 
