@@ -1143,26 +1143,18 @@ fn passage(
     }
 }
 
-/// The sill across an opening, where the floor passes through.
-fn sill(into: &mut QuadBuilder, p: &Plane, o: &Opening) {
+/// The sill across an opening, where the floor passes through, worn by
+/// every crossing (`lit`: the light from beyond falls along its back).
+fn sill(into: &mut QuadBuilder, p: &Plane, o: &Opening, lit: bool) {
     let (h, y) = (o.half, SILL_HEIGHT);
     let (d0, d1) = (-SILL_DEPTH * 0.5, SILL_DEPTH * 0.5);
-    face(
+    worn_sill(
         into,
-        [
-            p.at(-h, y, d0),
-            p.at(h, y, d0),
-            p.at(h, y, d1),
-            p.at(-h, y, d1),
-        ],
-        [
-            [0.0, 0.0],
-            [2.0 * h, 0.0],
-            [2.0 * h, SILL_DEPTH],
-            [0.0, SILL_DEPTH],
-        ],
-        [grey(0.85); 4],
-        Vec3::Y,
+        p,
+        (h, d0, d1, y),
+        SILL_LIGHT,
+        &|u, d| [u + h, d - d0],
+        lit,
     );
     face(
         into,
@@ -1176,6 +1168,79 @@ fn sill(into: &mut QuadBuilder, p: &Plane, o: &Opening) {
         [grey(0.5); 4],
         -p.f,
     );
+}
+
+/// A sill's stone, as laid.
+const SILL_LIGHT: f32 = 0.85;
+/// Worn by countless crossings: hollowed this deep in its middle, where
+/// feet go (falling off toward its ends and its edges), and polished a
+/// little lighter there, by this share; along its back, the light from
+/// beyond catches it in a thin line, this wide and this much lighter
+/// (most in the worn middle).
+pub(crate) const SILL_DISH: f32 = 0.007;
+pub(crate) const SILL_POLISH: f32 = 0.22;
+pub(crate) const SILL_LINE: (f32, f32) = (0.012, 0.3);
+/// Across the sill, and front to back, it is laid in this many strips.
+const SILL_STRIPS: (usize, usize) = (10, 4);
+
+/// How worn a sill is at `a` across it and `b` front to back (both -1 to
+/// 1 from its middle): 1 in its middle, 0 at its ends and edges.
+pub(crate) fn sill_wear(a: f32, b: f32) -> f32 {
+    let across = (1.0 - (a / 0.85).powi(2)).max(0.0);
+    let along = (1.0 - b * b).max(0.0);
+    across * along
+}
+
+/// A worn sill's top: `half` across, from `d0` to `d1` deep, `y` high at
+/// its unworn ends, its stone `light`, `uv` its texture at (u, d); `lit`
+/// where the light from beyond catches its back edge.
+fn worn_sill(
+    into: &mut QuadBuilder,
+    p: &Plane,
+    (half, d0, d1, y): (f32, f32, f32, f32),
+    light: f32,
+    uv: &dyn Fn(f32, f32) -> [f32; 2],
+    lit: bool,
+) {
+    let (nu, nd) = SILL_STRIPS;
+    let mut ds: Vec<f32> = (0..=nd)
+        .map(|j| d0 + (d1 - d0) * j as f32 / nd as f32)
+        .collect();
+    // The line of light along its back.
+    if lit {
+        ds.insert(nd, d1 - SILL_LINE.0);
+    }
+    let at = |u: f32, d: f32| {
+        let (a, b) = (u / half, (d - (d0 + d1) * 0.5) / ((d1 - d0) * 0.5));
+        let wear = sill_wear(a, b);
+        let line = if lit && d >= d1 - SILL_LINE.0 - 1e-5 {
+            1.0 + SILL_LINE.1 * (0.5 + 0.5 * sill_wear(a, 0.0))
+        } else {
+            1.0
+        };
+        (
+            p.at(u, y - SILL_DISH * wear, d),
+            grey(light * (1.0 + SILL_POLISH * wear) * line),
+        )
+    };
+    for i in 0..nu {
+        let (u0, u1) = (
+            -half + 2.0 * half * i as f32 / nu as f32,
+            -half + 2.0 * half * (i + 1) as f32 / nu as f32,
+        );
+        for pair in ds.windows(2) {
+            let (e0, e1) = (pair[0], pair[1]);
+            let pts = [(u0, e0), (u1, e0), (u1, e1), (u0, e1)];
+            let made = pts.map(|(u, d)| at(u, d));
+            face(
+                into,
+                made.map(|m| m.0),
+                pts.map(|(u, d)| uv(u, d)),
+                made.map(|m| m.1),
+                Vec3::Y,
+            );
+        }
+    }
 }
 
 /// The card plane the glimpse stands in, and the square it covers (half
@@ -1215,7 +1280,7 @@ pub(crate) fn add_exit(
         }
     }
     passage(wall, floor, p, o, PASSAGE, light, PASSAGE_LIGHT);
-    sill(sill_into, p, o);
+    sill(sill_into, p, o, true);
     // A grand arch's key block glows on its underside, inside the lit
     // opening, in the light of where it leads (no glow on the face of the
     // stone, which takes the light as the wall round it does).
@@ -1288,7 +1353,7 @@ pub(crate) fn add_arrival(
             -p.f,
         );
     }
-    sill(sill_into, p, o);
+    sill(sill_into, p, o, false);
 }
 
 /// The afterglow of the place you came from, as you arrive: a light in
@@ -1999,22 +2064,14 @@ pub(crate) fn add_blind(
         );
     }
     let foot = |x: f32, d: f32| uv(Vec2::new(x, -(BLIND_SEAL - d)));
-    face(
+    // Its sill worn as every arch's is; no light from beyond falls on it.
+    worn_sill(
         seal,
-        [
-            p.at(-o.half, BLIND_SILL_HIGH, -BLIND_OUT),
-            p.at(o.half, BLIND_SILL_HIGH, -BLIND_OUT),
-            p.at(o.half, BLIND_SILL_HIGH, BLIND_SEAL),
-            p.at(-o.half, BLIND_SILL_HIGH, BLIND_SEAL),
-        ],
-        [
-            foot(-o.half, -BLIND_OUT),
-            foot(o.half, -BLIND_OUT),
-            foot(o.half, BLIND_SEAL),
-            foot(-o.half, BLIND_SEAL),
-        ],
-        [grey(BLIND_SILL); 4],
-        Vec3::Y,
+        p,
+        (o.half, -BLIND_OUT, BLIND_SEAL, BLIND_SILL_HIGH),
+        BLIND_SILL,
+        &foot,
+        false,
     );
 }
 
@@ -2881,5 +2938,109 @@ mod tests {
         let quads = mark_quads(&m, &gate, -GATE_DEPTH * 0.5 - MARK_LIFT);
         let want = cells(mark_texels(false).iter().map(|(c, _)| *c));
         assert_eq!(shape_of(&quads, mark_centre(&o)), want);
+    }
+
+    /// A sill's top as built: each vertex (u across, y up, d in) and its
+    /// light.
+    type SillTop = Vec<(Vec3, f32)>;
+
+    /// Check a worn sill's top: `half` across, `high` at its unworn ends;
+    /// its back edge `back` lighter than its front (or alike).
+    fn worn(top: &SillTop, half: f32, high: f32, back: Option<f32>, what: &str) {
+        assert!(!top.is_empty(), "{what}");
+        let low = top.iter().map(|(v, _)| v.y).fold(f32::MAX, f32::min);
+        assert!(low > 0.0, "{what}: worn through to the floor");
+        let dish = high - low;
+        assert!(
+            (dish - SILL_DISH).abs() < SILL_DISH * 0.15,
+            "{what}: {dish}"
+        );
+        for (v, _) in top.iter().filter(|(v, _)| v.x.abs() > half - 1e-4) {
+            assert!((v.y - high).abs() < 1e-5, "{what}: its ends unworn, {v}");
+        }
+        // The deepest wear is in the middle, and the stone lightest there.
+        let deepest = top.iter().min_by(|a, b| a.0.y.total_cmp(&b.0.y)).unwrap();
+        assert!(deepest.0.x.abs() < half * 0.25, "{what}: {}", deepest.0);
+        let light = |keep: &dyn Fn(&Vec3) -> bool, most: bool| {
+            let it = top.iter().filter(|(v, _)| keep(v)).map(|e| e.1);
+            if most {
+                it.fold(0.0, f32::max)
+            } else {
+                it.fold(f32::MAX, f32::min)
+            }
+        };
+        let ends = light(&|v| v.x.abs() > half - 1e-4, false);
+        let middle = light(&|v| v.x.abs() < half * 0.25, true);
+        assert!(middle >= ends * (1.0 + SILL_POLISH * 0.8), "{what}");
+        // Its back edge against its front, at its middle.
+        let (front, rear) = top.iter().fold((f32::MAX, f32::MIN), |(a, b), (v, _)| {
+            (a.min(v.z), b.max(v.z))
+        });
+        let edge = |d: f32| light(&|v| (v.z - d).abs() < 1e-4 && v.x.abs() < 1e-4, true);
+        match back {
+            Some(more) => assert!(edge(rear) >= edge(front) * (1.0 + more), "{what}"),
+            None => assert!((edge(rear) - edge(front)).abs() < 1e-5, "{what}"),
+        }
+    }
+
+    /// Every way on's and arrival's sill is worn by countless crossings:
+    /// dished in its middle where feet go and polished a little lighter
+    /// there, still clear of the floor; a way on's catches a thin line of
+    /// the light from beyond along its back, a sealed one's none. A dream's
+    /// walled-up arch's sill is worn too.
+    #[test]
+    fn every_sill_is_dished_and_polished_where_feet_go() {
+        let light = WallLight {
+            color: &|_, _| [0.5, 0.5, 0.5, 1.0],
+            du: 0.0,
+        };
+        let p = Plane {
+            mid: Vec3::new(3.5, 0.0, 2.0),
+            f: Vec3::NEG_Z,
+            r: Vec3::X,
+        };
+        let tops = |b: &QuadBuilder| -> SillTop {
+            (0..b.positions.len())
+                .filter(|&k| Vec3::from(b.normals[k]).y > 0.9)
+                .map(|k| (in_plane(&p, Vec3::from(b.positions[k])), b.colors[k][0]))
+                .collect()
+        };
+        for s in styles() {
+            for exit in [true, false] {
+                let cell = GridPos::new(3, 2);
+                let o = opening(&s, false, 2, cell);
+                let (mut wall, mut floor, mut m, mut sill, mut glows) = Default::default();
+                let into = WayInto {
+                    wall: &mut wall,
+                    floor: &mut floor,
+                    members: Some(&mut m),
+                    sill: &mut sill,
+                    glows: &mut glows,
+                };
+                if exit {
+                    let lead = Some(LinearRgba::WHITE);
+                    add_exit(into, &p, &o, &s, &light, 2, cell, lead);
+                } else {
+                    add_arrival(into, &p, &o, &s, &light, 2, cell);
+                }
+                let what = format!("{s:?} exit {exit}");
+                let back = exit.then_some(SILL_LINE.1 * 0.9);
+                worn(&tops(&sill), o.half, SILL_HEIGHT, back, &what);
+            }
+        }
+        let (o, s) = dream_portal();
+        let (mut m, mut seal) = Default::default();
+        add_blind(&mut m, &mut seal, &p, &o, &s, None);
+        let top: SillTop = tops(&seal)
+            .into_iter()
+            .filter(|(v, _)| v.y < BLIND_SILL_HIGH + 1e-4 && v.y > 0.0)
+            .collect();
+        worn(
+            &top,
+            o.half,
+            BLIND_SILL_HIGH,
+            None,
+            "a dream's walled-up arch",
+        );
     }
 }
