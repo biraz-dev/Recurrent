@@ -1,0 +1,55 @@
+{
+  "name": "sword-cut-v1",
+  "design": "Steel short sword, plain dark guard and round pommel; bare tan right hand and charcoal wool sleeve. Upper-left light and painted pixel grain.",
+  "frames": [
+    {
+      "name": "idle",
+      "source": "idle.png",
+      "note": "Fist 80% across, 85% down; tip 56%,42%."
+    },
+    {
+      "name": "windup",
+      "source": "windup.png",
+      "note": "Fist 85%,68%; tip 76%,12%.",
+      "ms": 80
+    },
+    {
+      "name": "contact",
+      "source": "contact.png",
+      "note": "Fist 70%,77%; tip 25%,57%; strike through lower centre.",
+      "ms": 60,
+      "contact": true
+    },
+    {
+      "name": "follow",
+      "source": "follow.png",
+      "note": "Fist 48%,85%; tip 8%,69%; leftward follow-through.",
+      "ms": 70
+    },
+    {
+      "name": "recover",
+      "source": "recover.png",
+      "note": "Low horizontal recovery, fist near 75%,94%; tip near 40%,85%.",
+      "ms": 70
+    },
+    {
+      "name": "settle",
+      "source": "settle.png",
+      "note": "Fist near 80%,85%; tip near 56%,42%; return to idle.",
+      "ms": 100
+    }
+  ],
+  "attacks": [
+    {
+      "name": "diagonal-cut",
+      "about": "Fast right-to-left cut; contact starts at 80 ms; total 380 ms.",
+      "frames": [
+        "windup",
+        "contact",
+        "follow",
+        "recover",
+        "settle"
+      ]
+    }
+  ]
+}
