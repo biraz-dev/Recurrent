@@ -33,8 +33,9 @@
 #else
 #import bevy_pbr::{
     forward_io::{VertexOutput, FragmentOutput},
+    mesh_view_bindings::{fog, globals},
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
-    pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT,
+    pbr_types::{STANDARD_MATERIAL_FLAGS_UNLIT_BIT, STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT},
 }
 #endif
 
@@ -78,10 +79,17 @@ struct DepthGrade {
     // How far the dark frame nearest the eye (`tint.w`) reaches: darkest
     // nearer than x, gone from y on. Each place that frames its view has
     // its own: in the haunted halls the walls of the cell you stand in and
-    // half the next are its dark near plane. z, w: spare.
+    // half the next are its dark near plane. z: the haze laid in this many
+    // steps (0: Bevy's own smooth haze), on surfaces that leave Bevy's off.
+    // w: how much a slow wave of light rolling across the floors lifts
+    // them at its crest (0: none, as everywhere but the dreams).
     reach: vec4<f32>,
     // A prop drawn as a card: x how much of the light on its card's own
     // face it keeps where its rounded sides turn from that light (0: none).
+    // y: how much light an open sky (the haze's colour) lets fall on a
+    // room open to it (0: none, as everywhere but the dreams); z: how high
+    // its walls stand, so their tops take the most and their feet the
+    // least. w: spare.
     fill: vec4<f32>,
 }
 
@@ -277,6 +285,38 @@ fn fragment(
         let baked = max(in.color.a - 1.0, 0.0) * grade.ink.yzw;
         out.color = vec4<f32>(out.color.rgb + pbr_input.material.base_color.rgb * baked, out.color.a);
 #endif
+        // Under an open sky (`fill.y`), its light falls on the room: the
+        // floor takes it as much as the walls round it leave open (the
+        // dream's shade map, `dreamscape::shade_map`, read as the
+        // material's occlusion), a wall more toward its top, its foot
+        // little, so the walls sit into the floor in their own shade; what
+        // stands free in the open (its sides read the map too, under 1)
+        // takes some on every side; the underside of a course almost none.
+        // A wall reads exactly 1 (no occlusion: the map's first texel).
+        if (grade.fill.y > 0.0) {
+            let up_facing = clamp(in.world_normal.y, 0.0, 1.0);
+            let down_facing = clamp(-in.world_normal.y, 0.0, 1.0);
+            let high = clamp(in.world_position.y / max(grade.fill.z, 1e-3), 0.0, 1.0);
+            let open = pbr_input.diffuse_occlusion.x;
+            let free = select(0.45 * smoothstep(0.5, 0.95, open), 0.0, open > 0.995);
+            let side = max(high * high, free);
+            let sky_falls = mix(side, 0.32 * open * open, up_facing) * (1.0 - 0.9 * down_facing);
+            out.color = vec4<f32>(
+                out.color.rgb + pbr_input.material.base_color.rgb * fog.base_color.rgb * grade.fill.y * sky_falls,
+                out.color.a,
+            );
+        }
+        // In the dreams, slow waves of light roll across the floors
+        // (`reach.w`): long crests a few cells apart, some seconds a wave,
+        // lifting what faces up as they pass; the steps below lay them in
+        // bands like any light.
+        if (grade.reach.w > 0.0) {
+            let up_facing = smoothstep(0.5, 0.9, in.world_normal.y);
+            let along = dot(in.world_position.xz, vec2<f32>(0.6, 0.8));
+            let crest = pow(0.5 + 0.5 * sin(along * 1.1 - globals.time * 0.7), 6.0);
+            let open = pbr_input.diffuse_occlusion.x;
+            out.color = vec4<f32>(out.color.rgb * (1.0 + grade.reach.w * crest * up_facing * open), out.color.a);
+        }
         // How lit this pixel is, against its own paint: albedo and baked
         // shading cancel out, so dark paint is never taken for shadow.
         let paint = max(dot(pbr_input.material.base_color.rgb, weights), 1e-3);
@@ -348,6 +388,18 @@ fn fragment(
     // Mist lies ahead of you, never around you.
     if (grade.air.y > 0.0) {
         out.color = vec4<f32>(out.color.rgb, out.color.a * smoothstep(grade.air.x, grade.air.y, d));
+    }
+
+    // The haze in steps (`reach.z` of them), on a surface that leaves
+    // Bevy's smooth haze off: the dream rooms'. It thickens between the
+    // view's linear haze start and end in flat bands, a quarter of each
+    // dithered into the next, so far walls fall back plane by plane into
+    // the glow, as a painter lays distance, never an airbrushed ramp.
+    if (grade.reach.z > 0.0 && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT) == 0u) {
+        let haze = clamp((d - fog.be.x) / max(fog.be.y - fog.be.x, 1e-3), 0.0, 1.0) * grade.reach.z;
+        let up = smoothstep(0.75, 1.0, fract(haze));
+        let band = min(floor(haze) + step(bayer4(in.position.xy), up), grade.reach.z);
+        out.color = vec4<f32>(mix(out.color.rgb, fog.base_color.rgb, band / grade.reach.z), out.color.a);
     }
 
     // Fog, alpha handling and in-shader tonemapping, as in the standard shader.

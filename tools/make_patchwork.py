@@ -30,13 +30,20 @@ How a floor dreams:
 1. Rooms from different kits, through ordinary doors: a chain of rooms, each
    from a theme unlike its neighbours, joined by short corridors with each
    room's own portal at its door.
-2. Thresholds: every cell records its theme, so the game can blend haze and
+2. Open to the sky: the rooms have no ceiling; the game draws a dream
+   sky over them (`dream_sky.rs`). The ceilings are still laid for the
+   checks below, where meeting one stands for meeting the sky. Each room
+   is walled up past its kit's walls in its own surface, to a cornice over
+   them and a coping against the sky (`backing_prims`), so the kits' ragged
+   tops stand in the cornice's shade and every room meets the sky in one
+   straight, built line.
+3. Thresholds: every cell records its theme, so the game can blend haze and
    light as you cross from one to the next.
-3. Strays: now and then one exhibit in a room is from another theme
+4. Strays: now and then one exhibit in a room is from another theme
    entirely, with its own materials.
-4. A room that repeats: on longer floors, a room you passed comes back
+5. A room that repeats: on longer floors, a room you passed comes back
    later, the same, but with one thing changed.
-5. A different dream each run: FLOORS floors are built, all validated; the
+6. A different dream each run: FLOORS floors are built, all validated; the
    game picks among them by the run's seed.
 
 The kit's contract (common/spec/COLLISION_AND_IMPORT.md) is kept as in
@@ -103,6 +110,10 @@ CEILING_UNDERSIDE = 3.84
 CEILING_SLAB = 4.0
 # The most a wall may stand into its cell (half the cell less half the lane).
 WALL_FRONT_LIMIT = 0.4
+# A room's lamp hangs this high at most (m), and beside an exhibit taller
+# than it, this far out from the exhibit's middle toward the room's.
+LAMP_HEIGHT = 2.6
+LAMP_OUT = 0.9
 # Exhibits fit a pad this wide and stay under the ceiling.
 PAD = 1.8
 PROP_HEIGHT_LIMIT = 3.6
@@ -121,6 +132,20 @@ STRETCH_LIMIT = 4.0
 # the ceiling's slab, closed over and under (`backing_prims`): whatever gap
 # a module leaves shows more wall, never the clear colour behind the world.
 BACKING_GAP = 0.02
+# Under the open sky the backing is built up past the kit's walls into one
+# wall of the room's own surface (`backing_prims`): a cornice stands out
+# over the kit's walls, in front of every one of them (`WALL_FRONT_LIMIT`)
+# and just over the tallest, so whatever ragged top a module has stands
+# under it in its shade; over the cornice the wall rises, set back, to a
+# coping that meets the sky in one straight, lit line. (m: how far the
+# cornice stands into the room from the wall line, its underside and top;
+# the wall's top; how far the coping stands out from the wall, how tall.)
+CORNICE_OUT = 0.45
+CORNICE_LOW = 3.9
+CORNICE_HIGH = 4.25
+WALL_TOP = 4.8
+COPING_OUT = 0.12
+COPING_TALL = 0.22
 # Where the eye is in a dream (m; atmosphere.rs), and the rays `check_sealed`
 # sends out from it: this many around, at each of these pitches (degrees;
 # the view is 60 degrees tall).
@@ -153,10 +178,37 @@ POOL = [
     "tavern-inn",
     "crypt-catacombs",
 ]
+# Each theme's sky (`dream_sky.rs`), as it shows (sRGB): overhead, at the
+# horizon (the rooms' haze: distance glows), and the light of the wheel in
+# it. A wash of saturated colour falling to a pale glow, each room its own;
+# the wheel's light is the room's one accent, across the wheel of hues from
+# its sky (gold against teal, violet or blue; a cool aqua against red).
+# The rooms' surfaces are graded into it (`make_dream_surfaces.py`).
+SKIES = {
+    "mindglass-sanctum": ([0.20, 0.09, 0.34], [0.80, 0.66, 0.84], [1.0, 0.76, 0.36]),
+    "tatami-house": ([0.46, 0.17, 0.24], [0.94, 0.80, 0.68], [0.60, 0.95, 0.82]),
+    "sunflower-sanctuary": ([0.13, 0.20, 0.52], [0.96, 0.86, 0.58], [1.0, 0.80, 0.30]),
+    "lost-toy-world": ([0.62, 0.10, 0.22], [0.98, 0.72, 0.66], [0.52, 0.92, 1.0]),
+    "clockwork": ([0.07, 0.08, 0.24], [0.76, 0.64, 0.48], [1.0, 0.68, 0.30]),
+    "enchanted-forest": ([0.05, 0.22, 0.24], [0.74, 0.86, 0.70], [1.0, 0.84, 0.46]),
+    "embroidered-world": ([0.10, 0.11, 0.44], [0.80, 0.82, 0.94], [1.0, 0.80, 0.40]),
+    "aquatic-living-laboratory": ([0.04, 0.24, 0.30], [0.72, 0.92, 0.88], [1.0, 0.74, 0.30]),
+    "alabaster-temple": ([0.62, 0.40, 0.26], [0.97, 0.92, 0.84], [0.52, 0.88, 0.96]),
+    "golden-plains": ([0.66, 0.15, 0.10], [1.0, 0.80, 0.62], [0.58, 0.88, 1.0]),
+    "tavern-inn": ([0.30, 0.10, 0.24], [0.94, 0.70, 0.44], [0.66, 0.88, 1.0]),
+    "crypt-catacombs": ([0.10, 0.10, 0.16], [0.76, 0.74, 0.74], [1.0, 0.84, 0.52]),
+}
 # The toy world's own arch is a small prop with no passable opening; its
 # showcase uses the timber gate, and so does this.
 PORTAL_SWAP = {"toy_block_arch": "timber_post_beam_gate"}
+# The laboratory's living tissue wall is a ragged curtain of thin folds
+# whose texture runs down them in streaks: under the dream's cornice its
+# rooms are walled in coursed stone, as the rest are.
+WALL_SWAP = {"tissue_wall_2m": "masonry_wall_ashlar"}
 CEILING = "ceiling_coffer_2m"
+# Whether the rooms stand open to the sky: their ceilings are laid for the
+# checks but left out of the floors as written.
+OPEN_SKY = True
 BACKER = "masonry_wall_2x4"
 
 # Room templates: rows of cells, '.' walkable, 'p' an exhibit pad (blocked,
@@ -513,23 +565,75 @@ def wall_line(x, z, dx, dz):
     return (2 * x + 1 + dx, 0, 2 * z + 1 + dz)
 
 
-def backing_prims(depth, end_left, end_right, cap_left, cap_right, step_left, step_right):
+def course_quads(w0, w1, y0, y1, u0, u1, caps):
+    """A course standing out from a wall, in its wall's space (as
+    `backing_prims`): its face at `w0` (toward the room), back to `w1`,
+    from `y0` to `y1`, along from `u0` to `u1`; its face, its underside,
+    its top, and an end at each side `caps` says (left, right)."""
+    quads = [
+        ([(u1, y0, w0), (u0, y0, w0), (u0, y1, w0), (u1, y1, w0)], (0, 0, -1)),
+        ([(u0, y0, w0), (u1, y0, w0), (u1, y0, w1), (u0, y0, w1)], (0, -1, 0)),
+        ([(u1, y1, w0), (u0, y1, w0), (u0, y1, w1), (u1, y1, w1)], (0, 1, 0)),
+    ]
+    if caps[0]:
+        quads.append(([(u0, y0, w0), (u0, y0, w1), (u0, y1, w1), (u0, y1, w0)], (-1, 0, 0)))
+    if caps[1]:
+        quads.append(([(u1, y0, w1), (u1, y0, w0), (u1, y1, w0), (u1, y1, w1)], (1, 0, 0)))
+    return quads
+
+
+def course_end(end, depth, ns, out, back):
+    """How far a course standing `out` in front of the wall line and back
+    to `back` runs on past its piece's end (`end`, as `backing_prims`
+    takes it): flush along a straight wall; round a corner, the north or
+    south wall's course covers the corner and the east or west wall's
+    stops at it, so none overlap."""
+    if end == 0:
+        return 0.0
+    if end > 0:  # a room's inside corner: the wall beside turns toward it
+        return depth if ns else -out
+    return out if ns else -back  # the wall turns in, beside an opening
+
+
+def backing_prims(depth, end_left, end_right, cap_left, cap_right, step_left, step_right, ns=0.0):
     """A backing piece, in its wall's space (x along it, -1 to 1; y up; z
     away from the room, the wall line at 0): the backing at `depth`, from
-    the floor to the ceiling's slab, run on (or cut short) at each end
-    by `end_*`; the strips over and under, from the wall line back to it,
-    run on by `cap_*`; and at an end where the backing next to it stands
-    shallower (at depth `step_*`), the step between them. Every face turns
-    toward the room. The strip under takes the room's ground; the rest, its
-    wall."""
-    h = CEILING_SLAB
+    the floor up, run on (or cut short) at each end by `end_*`; the strip
+    under, from the wall line back to it, run on by `cap_*`; and at an end
+    where the backing next to it stands shallower (at depth `step_*`), the
+    step between them. Every face turns toward the room. The strip under
+    takes the room's ground; the rest, its wall.
+
+    Under a ceiling (`OPEN_SKY` off) the backing stops at the ceiling's
+    slab with a strip over to the wall line; open to the sky it rises to
+    `WALL_TOP`, with a cornice over the kit's walls and a coping on top
+    (`course_quads`), their corners as `course_end` says (`ns`: whether
+    the wall runs east to west, as a north or south wall does)."""
+    h = WALL_TOP if OPEN_SKY else CEILING_SLAB
     x0, x1 = -1 - end_left, 1 + end_right
     c0, c1 = -1 - cap_left, 1 + cap_right
     # Corners counter-clockwise as seen from the room, and the normal.
-    wall = [
-        ([(x1, 0, depth), (x0, 0, depth), (x0, h, depth), (x1, h, depth)], (0, 0, -1)),
-        ([(c0, h, 0), (c1, h, 0), (c1, h, depth), (c0, h, depth)], (0, -1, 0)),
-    ]
+    wall = [([(x1, 0, depth), (x0, 0, depth), (x0, h, depth), (x1, h, depth)], (0, 0, -1))]
+    if OPEN_SKY:
+        caps = (end_left != 0, end_right != 0)
+        k0 = -1 - course_end(end_left, depth, ns, CORNICE_OUT, depth)
+        k1 = 1 + course_end(end_right, depth, ns, CORNICE_OUT, depth)
+        wall += course_quads(-CORNICE_OUT, depth, CORNICE_LOW, CORNICE_HIGH, k0, k1, caps)
+        # The coping's ends: as the backing's, but the east or west wall's
+        # stops short of the north or south wall's coping.
+        q = COPING_OUT
+
+        def coping_end(end):
+            if end > 0:
+                return end if ns else end - q
+            if end < 0:
+                return end + q if ns else end
+            return 0.0
+
+        u0, u1 = -1 - coping_end(end_left), 1 + coping_end(end_right)
+        wall += course_quads(depth - q, depth, h - COPING_TALL, h, u0, u1, caps)
+    else:
+        wall.append(([(c0, h, 0), (c1, h, 0), (c1, h, depth), (c0, h, depth)], (0, -1, 0)))
     if step_left is not None:
         wall.append(([(-1, 0, depth), (-1, 0, step_left), (-1, h, step_left), (-1, h, depth)], (1, 0, 0)))
     if step_right is not None:
@@ -612,7 +716,7 @@ def backing_pieces(open_cells, cell_theme):
                     ends.append(depth)
                     caps.append(0.0 if dx else depth)
                     steps.append(None)
-            pieces.append(((x, z), (dx, dz), theme, (depth, *ends, *caps, *steps)))
+            pieces.append(((x, z), (dx, dz), theme, (depth, *ends, *caps, *steps, float(dz != 0))))
     return pieces
 
 
@@ -624,7 +728,7 @@ def check_backing(number, pieces, open_cells):
     eps = 1e-6
     count = {}
     segments, strips = [], []
-    for (x, z), (dx, dz), _, (depth, e0, e1, c0, c1, s0, s1) in pieces:
+    for (x, z), (dx, dz), _, (depth, e0, e1, c0, c1, s0, s1, _ns) in pieces:
         ox, _, oz = wall_line(x, z, dx, dz)
         rx, rz = WALL_RIGHT[(dx, dz)]
 
@@ -748,51 +852,6 @@ def check_sealed(number, shell, walkable, reach):
                 )
 
 
-def mean_colour(png_path):
-    """The average colour of a PNG (8-bit RGB or RGBA, no interlace), read
-    with zlib so no imaging library is needed."""
-    data = png_path.read_bytes()
-    assert data[:8] == b"\x89PNG\r\n\x1a\n"
-    at, idat, width, height, kind = 8, b"", 0, 0, 2
-    while at < len(data):
-        length, tag = struct.unpack(">I4s", data[at : at + 8])
-        body = data[at + 8 : at + 8 + length]
-        if tag == b"IHDR":
-            width, height, depth, kind, _, _, interlace = struct.unpack(">IIBBBBB", body)
-            assert depth == 8 and kind in (2, 6) and interlace == 0, png_path
-        elif tag == b"IDAT":
-            idat += body
-        at += 12 + length
-    channels = 3 if kind == 2 else 4
-    raw = zlib.decompress(idat)
-    stride = width * channels
-    prev = bytearray(stride)
-    total = [0, 0, 0]
-    for y in range(height):
-        f = raw[y * (stride + 1)]
-        line = bytearray(raw[y * (stride + 1) + 1 : (y + 1) * (stride + 1)])
-        for x in range(stride):
-            a = line[x - channels] if x >= channels else 0
-            b = prev[x]
-            c = prev[x - channels] if x >= channels else 0
-            if f == 1:
-                line[x] = (line[x] + a) & 255
-            elif f == 2:
-                line[x] = (line[x] + b) & 255
-            elif f == 3:
-                line[x] = (line[x] + (a + b) // 2) & 255
-            elif f == 4:
-                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
-                pred = a if pa <= pb and pa <= pc else b if pb <= pc else c
-                line[x] = (line[x] + pred) & 255
-        for x in range(0, stride, channels):
-            for k in range(3):
-                total[k] += line[x + k]
-        prev = line
-    n = width * height
-    return [t / n / 255 for t in total]
-
-
 def srgb_to_linear(c):
     return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
 
@@ -805,7 +864,7 @@ class Theme:
         self.title = recipe["title"]
         self.family = recipe["family"]
         self.floor = recipe["floor"]
-        self.wall = recipe["wall"]
+        self.wall = WALL_SWAP.get(recipe["wall"], recipe["wall"])
         self.portal = PORTAL_SWAP.get(recipe["portal"], recipe["portal"])
         self.props = recipe["props"]
         self.descriptions = {r: b[r]["description"] for r in ROLES}
@@ -816,20 +875,24 @@ class Theme:
         self.wall_setback = max(0.0, -wb["min"][2] - WALL_FRONT_LIMIT)
         self.wall_backed = wb["max"][1] < CEILING_UNDERSIDE
         self.wall_overhangs = wb["min"][0] < -1.0 - 1e-6 or wb["max"][0] > 1.0 + 1e-6
+        # Under the open sky every wall, and the plain wall set behind a
+        # short one, ends inside the cornice and behind its face: a wall
+        # taller than that (the plains' cliff) is laid a little lower.
+        self.wall_squash = 1.0
+        if OPEN_SKY:
+            self.wall_squash = min(1.0, (CORNICE_HIGH - 0.05) / wb["max"][1])
+            for module_id, squash in ((self.wall, self.wall_squash), (BACKER, 1.0)):
+                b = catalog[module_id]["bounds_m"]
+                top = b["max"][1] * squash
+                assert top < CORNICE_HIGH, (theme_id, module_id, "over the cornice")
+            assert WALL_FRONT_LIMIT < CORNICE_OUT, "a wall stands out past the cornice"
         assert catalog[self.portal]["collision"]["clear_openings"], (theme_id, self.portal)
-        wall = mean_colour(self.textures["wall"])
-        detail = mean_colour(self.textures["detail"])
         lin = lambda c: [srgb_to_linear(x) for x in c]  # noqa: E731
-        # The haze: the walls' own colour, deep in shadow.
-        self.fog = [min(1.0, x * 0.22 + 0.01) for x in wall]
-        # Distance drains colour toward the walls' hue.
-        w = lin(wall)
-        mid = sum(w) / 3 or 1.0
-        self.tint = [min(1.25, max(0.75, x / mid)) for x in w]
-        # Exhibit light: the detail colour, brightened and saturated.
-        d = lin(detail)
-        top = max(d) or 1.0
-        self.glow = [0.35 + 0.65 * (x / top) ** 1.5 for x in d]
+        # (The haze and the drain are the sky's: `SKIES`.)
+        # A room's one lamp burns its accent, the wheel's light in its sky
+        # (`SKIES`), so the lamp and the wheel are one light.
+        accent = lin(SKIES[theme_id][2])
+        self.glow = [x / (max(accent) or 1.0) for x in accent]
 
 
 def make_floor(rng, themes, number):
@@ -983,7 +1046,7 @@ def build_floor(number, themes, lib, catalog, rng):
 
     instances = []
 
-    def place(module_id, pos, yaw, theme, scale=1.0, role="scenery", remap=None):
+    def place(module_id, pos, yaw, theme, scale=1.0, role="scenery", remap=None, squash=1.0):
         assert module_id in catalog or role == "backing", module_id
         if remap is None:
             remap = role_remap(module_id, theme.descriptions)
@@ -994,6 +1057,7 @@ def build_floor(number, themes, lib, catalog, rng):
                 pos=list(pos),
                 yaw=yaw,
                 scale=scale,
+                squash=squash,
                 theme=theme,
                 role=role,
             )
@@ -1030,7 +1094,7 @@ def build_floor(number, themes, lib, catalog, rng):
             if flanks_opening and t.wall_overhangs:
                 place(BACKER, pos, yaw, t, role="wall", remap={"wall": "wall"})
                 continue
-            place(t.wall, pos, yaw, t, role="wall")
+            place(t.wall, pos, yaw, t, role="wall", squash=t.wall_squash)
             if t.wall_backed:
                 bpos = [pos[i] + out[i] * 0.15 for i in range(3)]
                 place(BACKER, bpos, yaw, t, role="wall", remap={})
@@ -1092,8 +1156,20 @@ def build_floor(number, themes, lib, catalog, rng):
             off = apply(r_, [centre_x, 0, centre_z])
             pos = (2 * x + 1 - off[0] * s, -b["min"][1] * s, 2 * z + 1 - off[2] * s)
             place(module_id, pos, yaw, t, scale=s, role="prop")
+            # Two lamps to a room at most: the dream is the pause between
+            # places. Each hangs over its exhibit, or beside a tall one
+            # (never inside it), leaning out toward the middle of the room,
+            # so it lights a pool of floor and the exhibit's face as well as
+            # the wall behind.
             if lit < 2 and b["size"][1] * s > 1.0:
-                glows.append(((2 * x + 1, min(2.6, b["size"][1] * s + 0.4), 2 * z + 1), t.glow, 4200.0))
+                mine = [c for c, k in room_of.items() if k == r]
+                mx = sum(c[0] for c in mine) / len(mine)
+                mz = sum(c[1] for c in mine) / len(mine)
+                ox, oz = mx - x, mz - z
+                n = math.hypot(ox, oz) or 1.0
+                out = LAMP_OUT if b["size"][1] * s > LAMP_HEIGHT - 0.4 else 0.0
+                at = (2 * x + 1 + out * ox / n, min(LAMP_HEIGHT, b["size"][1] * s + 0.4), 2 * z + 1 + out * oz / n)
+                glows.append((at, t.glow, 5600.0))
                 lit += 1
 
     tris = sum(
@@ -1205,11 +1281,16 @@ def build_floor(number, themes, lib, catalog, rng):
     # --- The renderer's floor ---------------------------------------------
     index = {t.id: k for k, t in enumerate(themes)}
     out = bytearray(b"ZRV1")
-    out += struct.pack("<I", len(instances))
-    for inst in instances:
+    # The rooms stand open to the dream's sky (`dream_sky.rs`): the coffered
+    # ceilings close the world for `check_sealed` (a ray that meets one would
+    # meet the sky there) but are not drawn.
+    drawn = [i for i in instances if not (OPEN_SKY and i["role"] == "ceiling")]
+    out += struct.pack("<I", len(drawn))
+    for inst in drawn:
         r_ = rot_y(inst["yaw"])
         s = inst["scale"]
-        cols = [r_[row][col] * s for col in range(3) for row in range(3)]
+        # Column-major; a squashed wall is laid lower (its y column).
+        cols = [r_[row][col] * s * (inst["squash"] if col == 1 else 1.0) for col in range(3) for row in range(3)]
         out += struct.pack("<II12f", inst["lib"], index[inst["theme"].id], *cols, *inst["pos"])
     out += struct.pack("<I", len(glows))
     for pos, rgb, lumens in glows:
@@ -1263,11 +1344,8 @@ def main():
             except OverBudget as e:
                 print(f"floor {n:02d}: {e.args[0]} triangles, over budget; drawing again")
     size = lib.write(ASSETS / "patchwork/modules.bin")
-    for t in themes:
-        d = ASSETS / f"themes/{t.id}"
-        d.mkdir(parents=True, exist_ok=True)
-        for role in ROLES:
-            shutil.copyfile(t.textures[role], d / f"{role}.png")
+    # The themes' textures, graded into their skies.
+    subprocess.run([sys.executable, str(ROOT / "tools/make_dream_surfaces.py")], check=True)
 
     # Generated Rust: the pool for the renderer, the maps for the core.
     f3 = lambda v: "[" + ", ".join(f"{x:.4f}" for x in v) + "]"  # noqa: E731
@@ -1276,15 +1354,16 @@ def main():
         "//! do not edit.",
         "",
         "/// One theme in the pool: its four role textures (wall, ground,",
-        "/// structure, detail) and the look of its rooms, derived from them.",
+        "/// structure, detail), graded into its sky, and its sky.",
         "pub struct DreamTheme {",
         "    pub id: &'static str,",
         "    pub textures: [&'static [u8]; 4],",
-        "    /// Haze colour (sRGB) and the colour distance drains toward. (Its",
-        "    /// ambient light comes from its concept: palettes.rs; its exhibits'",
-        "    /// light is in each floor.)",
+        "    /// Its sky as it shows (sRGB): overhead, at the horizon (its haze),",
+        "    /// and the light of the wheel in it (`dream_sky.rs`).",
+        "    pub sky: [[f32; 3]; 3],",
+        "    /// Its haze (sRGB): the horizon's glow, for what pictures it from",
+        "    /// elsewhere (a glimpse through the arch into it).",
         "    pub fog: [f32; 3],",
-        "    pub tint: [f32; 3],",
         "}",
         "",
         f"pub const THEMES: [DreamTheme; {len(themes)}] = [",
@@ -1297,8 +1376,8 @@ def main():
             "    DreamTheme {",
             f"        id: {rust_str(t.id)},",
             f"        textures: [{tex}],",
-            f"        fog: {f3(t.fog)},",
-            f"        tint: {f3(t.tint)},",
+            f"        sky: [{', '.join(f3(c) for c in SKIES[t.id])}],",
+            f"        fog: {f3(SKIES[t.id][1])},",
             "    },",
         ]
     src += [

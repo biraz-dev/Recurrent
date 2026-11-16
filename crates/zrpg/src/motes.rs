@@ -92,27 +92,26 @@ impl Air {
             wisps: false,
         };
         match (place, theme) {
-            // Slow violet sparkles hanging in the sanctum's dusk.
+            // A few slow, dim sparkles hanging in the dream's air: never
+            // enough to read as noise on the frame.
             (Place::Dream(_), _) => Air {
-                count: 30,
-                color: [1.1, 0.75, 1.6],
-                opacity: 0.75,
+                count: 10,
+                color: [0.95, 0.85, 1.05],
+                opacity: 0.5,
                 size: 0.016,
                 flow: Vec3::new(0.0, 0.02, 0.0),
                 wander: 0.05,
                 twinkle: 1.2,
                 wisps: false,
             },
-            // A little dust drifting on the warm air: dull gold, never a
-            // white pixel; it shows where the sun catches it.
             (Place::Ruins, _) => Air {
-                count: 16,
-                color: [0.9, 0.7, 0.42],
-                opacity: 0.55,
+                count: 40,
+                color: [1.2, 1.15, 1.0],
+                opacity: 0.8,
                 size: 0.018,
                 flow: Vec3::new(0.06, 0.01, 0.03),
                 wander: 0.07,
-                twinkle: 1.0,
+                twinkle: 2.0,
                 wisps: false,
             },
             // Gilded dust: a few dull gold specks turning slowly, never
