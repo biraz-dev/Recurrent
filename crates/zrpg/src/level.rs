@@ -121,7 +121,19 @@ pub struct Dressing {
     /// What lies in the floor is a rug (the haunted halls' damask), laid a
     /// little askew, not a panel set square into the floor.
     rugs: bool,
+    /// The wall that ends a straight view of at least this many cells
+    /// takes the stage's panel (`END_VIEW_PANEL` of them), where no torch
+    /// might hang, so a long view ends on it (the Ember deep's lava welling
+    /// through its rock: a lit thing to walk toward); 0: none do.
+    panels_end_views: i32,
 }
+
+/// The Ember deep's lit ends: a wall that ends a straight view this long.
+const LIT_END_VIEW: i32 = 4;
+
+/// The share of the walls ending a long view (`Dressing::panels_end_views`)
+/// that take a panel.
+const END_VIEW_PANEL: f32 = 0.75;
 
 /// The crypt's grave slab: where its panel picture (`detail.png`, a cell of
 /// the wall with a ledger stone set into its middle three courses, drawn by
@@ -145,6 +157,7 @@ impl Dressing {
         panels_mid_wall: false,
         lancets: false,
         rugs: false,
+        panels_end_views: 0,
     };
 
     /// A stage's mix, for its painted kit: carved stands for the kit's
@@ -164,6 +177,7 @@ impl Dressing {
             panels_mid_wall: true,
             lancets: false,
             rugs: false,
+            panels_end_views: 0,
         };
         match theme {
             // Burial vaults of dressed limestone: a ledger stone set into a
@@ -186,11 +200,16 @@ impl Dressing {
             // terracotta floor (a slab of the walls' sandstone there was
             // a patch of another colour on it).
             Theme::Tombs => kit(0.2, 0.0, 0.0, 0.03, 0.02, 0.16),
-            // Hot, cracked depths: bare, many fires, a seam of lava rising
-            // through a wall here and there (laid flush, its drums running
-            // on into the walls beside it); no faces of its members' basalt
-            // (a wall is its columns, end to end).
-            Theme::EmberDeep => kit(0.18, 0.0, 0.0, 0.0, 0.0, 0.18),
+            // Hot, cracked depths: bare, many fires, lava welling up
+            // through the joints of a wall here and there (laid flush, its
+            // drums running on into the walls beside it), and most of the
+            // walls that end a long view: a passage ends on the rock lit
+            // from within. No faces of its members' basalt (a wall is its
+            // columns, end to end).
+            Theme::EmberDeep => Dressing {
+                panels_end_views: LIT_END_VIEW,
+                ..kit(0.18, 0.0, 0.0, 0.0, 0.0, 0.18)
+            },
             // Cold gothic halls, swept and still: crimson damask hung on
             // the walls and laid as rugs, a blind arcade here and there,
             // lancet windows, and nothing green (red cloth is the one
@@ -481,8 +500,8 @@ const STYLES: [SkinStyle; 6] = [
         drawn: Drawn::All,
     },
     // EmberDeep: black columnar basalt, a crust of basalt plates
-    // underfoot with ash drifted over them, the columns' ends overhead in
-    // a honeycomb, the members its columns laid along them; all drawn
+    // underfoot with ash drifted over them, the flow's roof overhead in
+    // long broken slabs, the members its columns laid along them; all drawn
     // for it (tools/make_ember_stage.py), nearly unsaturated, so the red
     // light carries the place. Its carved panel is a cell of the wall with
     // a seam of lava rising through it, the one hot colour drawn in the
@@ -498,9 +517,12 @@ const STYLES: [SkinStyle; 6] = [
             structure: 4.2,
             detail: 4.9,
             inset: 4.4,
-            trim: 4.2,
-            // The honeycomb is drawn darker than the walls (soot, and the
-            // shade of each column's end): lifted, it reads cell by cell.
+            // (It runs no trims; the band they would read is held to
+            // the walls' lightness all the same.)
+            trim: 4.0,
+            // The roof is drawn darker than the walls (soot, and the shade
+            // where one slab tucks over the next): lifted, it reads slab by
+            // slab near a fire and falls away into the dark between.
             ceiling: 6.4,
             stairs: 4.4,
         },
@@ -2786,9 +2808,17 @@ pub(crate) fn dress_face(
         _ => 0,
     };
     let t = torch_roll(seed, p, dir);
+    // A wall that ends a long view takes the panel (`panels_end_views`),
+    // where no torch might hang, wherever along the wall it stands.
+    let ends_view = d.panels_end_views > 0
+        && t >= d.torch
+        && roll(seed, p, salt + 80) < END_VIEW_PANEL
+        && view_onto(map, p, dir) >= d.panels_end_views;
     // A kit's panel needs a whole stretch of wall, and never sits where a
     // torch might hang; the torches stay where they were.
-    if d.panels_mid_wall && kind == 3 && (!mid_wall(map, p, dir) || t < d.torch) {
+    if ends_view {
+        kind = 3;
+    } else if d.panels_mid_wall && kind == 3 && (!mid_wall(map, p, dir) || t < d.torch) {
         kind = 0;
     }
     DressedFace {
@@ -2797,6 +2827,28 @@ pub(crate) fn dress_face(
         torch: (t < d.torch).then_some(t),
     }
 }
+
+/// How many open cells in a straight line look at the wall of `p` toward
+/// `dir`, `p` among them, where the line runs down a passage: none, unless
+/// `LANE_CELLS` of them or more have rock on both sides (a wall across a
+/// room is seen from all over it, and not as the end of a view; one seen
+/// through a doorway from the room beyond is).
+fn view_onto(map: &Map, p: GridPos, dir: Facing) -> i32 {
+    let back = dir.back();
+    let lane = |q: GridPos| !map.is_walkable(q + dir.left()) && !map.is_walkable(q + dir.right());
+    let (mut n, mut lanes) = (1, lane(p) as i32);
+    let mut q = p;
+    while map.is_walkable(q + back) && map.can_step(q, back) && n < 64 {
+        q = q + back;
+        n += 1;
+        lanes += lane(q) as i32;
+    }
+    if lanes >= LANE_CELLS { n } else { 0 }
+}
+
+/// A view down at least this many cells of passage is a long one
+/// (`view_onto`).
+const LANE_CELLS: i32 = 1;
 
 /// Whether a fixture of the light rig `rig` hangs on the wall of `p` toward
 /// `dir`: a carved panel gives way to it, and no vine grows over it.
@@ -4849,7 +4901,11 @@ mod tests {
                     Surface::Timber => g.walls[2].positions.len(),
                     Surface::Dressed => g.trims.positions.len(),
                 };
-                assert!(count(&geo) > count(&plain), "{theme:?}: no bays built");
+                // (The Ember deep's caverns are spanned by nothing:
+                // `depth::spans_rooms`.)
+                if depth::spans_rooms(theme) {
+                    assert!(count(&geo) > count(&plain), "{theme:?}: no bays built");
+                }
                 assert!(geo.ceilings.positions.len() > plain.ceilings.positions.len() * 9);
                 // The rig's lights are the same with and without them.
                 assert_eq!(geo.fixtures, plain.fixtures);
@@ -4867,7 +4923,11 @@ mod tests {
                 assert!(vined(&geo) <= vined(&plain));
                 assert!(geo.ferns.positions.len() <= plain.ferns.positions.len());
             }
-            assert!(ribbed > 0, "{theme:?}: a room of ten cells has beams");
+            assert_eq!(
+                ribbed > 0,
+                depth::spans_rooms(theme),
+                "{theme:?}: a room of ten cells has beams where its stage spans its rooms"
+            );
         }
     }
 
@@ -4963,6 +5023,47 @@ mod tests {
         let geo =
             LevelGeometry::dress_map(&floor.map, Facing::North, seed, &d, Some(&rig), Some(&bays));
         (rig, geo)
+    }
+
+    #[test]
+    fn the_ember_deeps_long_views_end_on_its_lava() {
+        // Most walls that end a straight view of `LIT_END_VIEW` cells or
+        // more take the Ember deep's panel (its lava welling up through
+        // the rock's joints): a lit thing to walk toward. Never where a
+        // torch might hang, and no other stage's dressing does it.
+        for theme in Theme::ALL {
+            let d = Dressing::for_theme(theme);
+            assert_eq!(
+                d.panels_end_views > 0,
+                theme == Theme::EmberDeep,
+                "{theme:?}"
+            );
+        }
+        let d = Dressing::for_theme(Theme::EmberDeep);
+        let (mut ends, mut lit) = (0, 0);
+        for seed in 0..12u64 {
+            let map =
+                zrpg_core::dungeon::generate(seed, &zrpg_core::dungeon::GenParams::default()).map;
+            for p in map.positions().filter(|&p| map.is_walkable(p)) {
+                for dir in Facing::ALL.into_iter().filter(|&f| !map.is_walkable(p + f)) {
+                    let face = dress_face(&map, p, dir, seed, &d);
+                    if face.torch.is_some() {
+                        assert!(!face.panel || view_onto(&map, p, dir) < LIT_END_VIEW);
+                        continue;
+                    }
+                    if view_onto(&map, p, dir) >= LIT_END_VIEW {
+                        ends += 1;
+                        lit += face.panel as usize;
+                    }
+                }
+            }
+        }
+        assert!(ends > 50, "{ends} long views");
+        let share = lit as f32 / ends as f32;
+        assert!(
+            (0.6..0.9).contains(&share),
+            "{lit} of {ends} long views end on lava"
+        );
     }
 
     #[test]
@@ -5616,7 +5717,8 @@ mod tests {
                     bays.damp.is_empty(),
                     "{theme:?}: damp patches"
                 );
-                // Panels only on a whole stretch of wall.
+                // Panels only on a whole stretch of wall, or on one that
+                // ends a long view where the stage sets them there.
                 let panel_faces: Vec<(GridPos, Facing)> = geo.walls[3]
                     .positions
                     .chunks(4)
@@ -5627,6 +5729,9 @@ mod tests {
                     })
                     .collect();
                 for &(p, dir) in &panel_faces {
+                    if d.panels_end_views > 0 && view_onto(&map, p, dir) >= d.panels_end_views {
+                        continue;
+                    }
                     assert_eq!(trim_ends(&map, p, dir, |_, _| true), [TrimEnd::Flush; 2]);
                 }
                 panels += panel_faces.len();
@@ -6729,7 +6834,7 @@ mod tests {
         // The Ember deep's lava is the one hot colour drawn in its rock
         // (tools/make_ember_stage.py): its seam panel glows by it, and a
         // vein of it low in one metre of its four of wall, the drums round
-        // each lit by it; nothing in its plates, honeycomb or members is
+        // each lit by it; nothing in its plates, roof or members is
         // hot enough to (`lava_mask`), and the wall's vein is small, the
         // accent kept rare. No other stage's paintings glow at all.
         let hot = |png: &[u8]| {
@@ -6740,7 +6845,7 @@ mod tests {
                 .count()
         };
         let kit = &KITS[Theme::EmberDeep as usize];
-        let ceiling = kit.ceiling.expect("the Ember deep draws its honeycomb");
+        let ceiling = kit.ceiling.expect("the Ember deep draws its roof");
         for (what, png) in [
             ("ground", kit.textures[1]),
             ("structure", kit.textures[2]),

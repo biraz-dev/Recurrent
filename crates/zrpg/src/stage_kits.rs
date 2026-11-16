@@ -157,11 +157,18 @@ mod tests {
     /// luminance, over texels with no joint-dark texel (its darkest twelfth
     /// and a half) in the 3 x 3 round them.
     fn grain(png: &[u8]) -> f32 {
+        grain_by(png, 1)
+    }
+
+    /// [`grain`], for a texture drawn `step` texels to each of its own
+    /// (set down `step` by `step`): measured on one texel of each.
+    fn grain_by(png: &[u8], step: usize) -> f32 {
         let colors = crate::textures::opaque_colors(png);
-        let side = (colors.len() as f32).sqrt().round() as usize;
-        assert_eq!(side * side, colors.len(), "a square, opaque texture");
-        let l: Vec<f32> = colors
-            .iter()
+        let full = (colors.len() as f32).sqrt().round() as usize;
+        assert_eq!(full * full, colors.len(), "a square, opaque texture");
+        let side = full / step;
+        let l: Vec<f32> = (0..side * side)
+            .map(|i| colors[(i / side) * step * full + (i % side) * step])
             .map(|c| c.dot(bevy::math::Vec3::new(0.2126, 0.7152, 0.0722)))
             .collect();
         let at = |x: usize, y: usize, dx: isize, dy: isize| {
@@ -216,23 +223,25 @@ mod tests {
 
     #[test]
     fn the_ember_deeps_basalt_carries_the_owners_grain() {
-        // The Ember deep's plates, honeycomb and members' basalt are drawn
+        // The Ember deep's plates, roof and members' basalt are drawn
         // with the owner's grain (`tools/make_ember_stage.py`), inside
         // their plates and drums; its wall is four metres of columns.
         let kit = &KITS[Theme::EmberDeep as usize];
-        let ceiling = kit.ceiling.expect("the Ember deep draws its honeycomb");
+        let ceiling = kit.ceiling.expect("the Ember deep draws its roof");
         let wall = crate::textures::embedded(kit.textures[0]);
         assert_eq!(
             (wall.width(), wall.height()),
             (512, 128),
             "four metres of wall"
         );
-        for (what, png) in [
-            ("ground", kit.textures[1]),
-            ("ceiling", ceiling),
-            ("structure", kit.textures[2]),
+        // Its members' basalt is drawn at the walls' texels, set down two
+        // by two.
+        for (what, png, step) in [
+            ("ground", kit.textures[1], 1),
+            ("ceiling", ceiling, 1),
+            ("structure", kit.textures[2], 2),
         ] {
-            let g = grain(png);
+            let g = grain_by(png, step);
             assert!(g >= 0.6, "{what}: {g:.3}");
         }
     }

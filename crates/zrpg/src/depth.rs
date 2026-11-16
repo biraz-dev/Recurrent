@@ -99,6 +99,12 @@ pub const HEAD_ROOM: f32 = 0.84;
 /// edge to its middle, just over the clearance (its creatures' headroom is
 /// taken from it, `enemies::Headroom::stage`).
 const COLUMNAR_SOFFIT: f32 = CLEAR_MIDDLE + 0.004;
+/// An Ember deep doorway's lintel: where it bears on its jambs, how far
+/// out from the wall it bears, and where the chamfer cut back from there
+/// meets its soffit.
+const COLUMNAR_DOOR: f32 = 0.84;
+const COLUMNAR_BEARING: f32 = 0.035;
+const COLUMNAR_CHAMFER: f32 = 0.12;
 /// The most of a creature's height a rib may hide below the ceiling: a
 /// pixel of the 240 the view is tall, two cells off.
 pub const HIDDEN_MOST: f32 = 0.012;
@@ -422,7 +428,7 @@ pub fn bakes_trims(theme: Theme) -> bool {
 /// the shade of the joint (`FLOOR_CONTACT`, the walls' baked tops), never a
 /// moulded band of another stone between them. Nor does the Ember deep:
 /// its basalt columns stand on the crust with ash drifted at their feet,
-/// and their ends run on into the honeycomb overhead.
+/// and run up into the flow's roof overhead.
 pub fn has_trims(theme: Theme) -> bool {
     !matches!(theme, Theme::Catacombs | Theme::EmberDeep)
 }
@@ -581,6 +587,11 @@ struct Style {
     /// module stamped down the view; one frame through the wall's depth
     /// is a doorway built in it, with the coursed wall either side.
     through_frame: bool,
+    /// Whether its rooms are spanned by beams (every stage's but the Ember
+    /// deep's: its rooms are caverns, the rock overhead unbroken, and a
+    /// beam along a room's edge seen at a slant read as a pipe laid across
+    /// the view).
+    room_beams: bool,
 }
 
 /// How a stage lays its wall, ground and ceiling paintings: how many cells
@@ -789,6 +800,11 @@ impl Style {
     }
 }
 
+/// Whether a stage spans its rooms with beams (`Style::room_beams`).
+pub(crate) fn spans_rooms(theme: Theme) -> bool {
+    style(theme).room_beams
+}
+
 /// How a stage lays its paintings ([`Paintings`]).
 pub(crate) fn paintings(theme: Theme) -> Paintings {
     style(theme).paintings
@@ -849,6 +865,7 @@ fn style(theme: Theme) -> Style {
             lantern_pool: 0.0,
             rib_every: 2,
             through_frame: false,
+            room_beams: true,
         },
         // Rubble-lined rock: rough ribs on lumps of it, rough burial
         // shelves (a stub of candle left in some, a small lit place in the
@@ -897,6 +914,7 @@ fn style(theme: Theme) -> Style {
             lantern_pool: 1.0,
             rib_every: 2,
             through_frame: false,
+            room_beams: true,
         },
         // Sandstone: heavy lintels on battered piers, offering niches,
         // half of them lit from within; sand-dark low on the walls. Its
@@ -960,27 +978,34 @@ fn style(theme: Theme) -> Style {
             lantern_pool: 0.0,
             rib_every: 3,
             through_frame: true,
+            room_beams: true,
         },
-        // Black columnar basalt, broken into drums: beams of its squared
-        // blocks across the passages, carried on stepped corbels of drums
-        // over plumb posts of drums stood one on another, so a member is
-        // the walls' own rock cut square, never a tooth stuck on them. Its members are those
-        // blocks (`Surface::Dressed`, tools/make_ember_stage.py's
-        // structure). No fissures cut into its walls (a lit slot read as
-        // a cutout): its lava rises through the rock itself, a seam drawn
-        // into a wall's drums (its carved panel, laid flush) that lights
-        // the drums round it. Its own walls (four metres), plates and
-        // honeycomb overhead (two cells each) before they repeat. Its
-        // light rises from below: each vent bakes its heat into the
-        // plates round it and the feet of the walls beside it (`fires`),
-        // and lays a pool on the floor in the place's steps (`pool`).
+        // Black columnar basalt, broken into drums: plain beams of its
+        // squared blocks across the passages, laid over plumb posts of
+        // drums stood one on another (post and lintel), so a member is the
+        // walls' own rock cut square at the walls' grain, never a tooth
+        // stuck on them. Its members are those blocks (`Surface::Dressed`,
+        // tools/make_ember_stage.py's structure). Its rooms are caverns,
+        // no beams across them. No fissures cut into its walls (a lit slot
+        // read as a cutout): its lava wells up through the rock's own
+        // joints (its carved panel, laid flush, on most of the walls that
+        // end a long view: `level::Dressing`), lighting the drums round
+        // it. Its own walls, plates and roof overhead run four metres
+        // before they repeat. Its light rises from below: each vent bakes
+        // its heat into the plates round it and the feet of the walls
+        // beside it (`fires`), and lays a pool on the floor in the place's
+        // steps (`pool`).
         Theme::EmberDeep => Style {
             form: Form::Columnar,
             surface: Surface::Dressed,
             thick: [0.2, 0.15],
             // Drums stood plumb, as wide as a wall's columns are: a post
             // that tapered stair-stepped down its edge at the game's size.
-            proud: [0.09, 0.09],
+            // Standing as far out of the wall as a column of it does, no
+            // further: what hangs from the rock beside the lane hangs
+            // clear of it (`props::HANG_CLEAR`), now that the posts run up
+            // to the beams.
+            proud: [0.055, 0.055],
             half: [0.11, 0.11],
             capital: false,
             post: 0.11,
@@ -994,14 +1019,16 @@ fn style(theme: Theme) -> Style {
             lancet_spill: 0.0,
             grime: (0.5, [0.62, 0.56, 0.55]),
             damp: 0.0,
-            // Its honeycomb overhead is baked nearly as light as the walls'
-            // tops: the columns' ends read cell by cell over the view, a
-            // built ceiling, never a black band.
-            ceiling: 0.85,
+            // The flow's roof overhead is baked darker than the walls'
+            // tops (the light comes from below): its slabs read near a
+            // fire and fall away into the dark between, never a lit grid.
+            ceiling: 0.62,
+            // Four metres of each before they repeat: no plate or slab is
+            // seen twice in a view.
             paintings: Paintings {
                 wall: 4,
-                ground: 2,
-                ceiling: 2,
+                ground: 4,
+                ceiling: 4,
                 by_place: false,
                 steps: 2,
             },
@@ -1015,6 +1042,7 @@ fn style(theme: Theme) -> Style {
             lantern_pool: 0.0,
             rib_every: 2,
             through_frame: false,
+            room_beams: false,
         },
         // Silver-blue ashlar: pointed ribs on tall pilasters, built of the
         // walls' own stone in drums and voussoirs, barred grates with the
@@ -1059,6 +1087,7 @@ fn style(theme: Theme) -> Style {
             lantern_pool: 0.0,
             rib_every: 2,
             through_frame: false,
+            room_beams: true,
         },
         // Slate and oak: joists on posts with knee braces, barred cells.
         Theme::FallenKeep => Style {
@@ -1092,6 +1121,7 @@ fn style(theme: Theme) -> Style {
             lantern_pool: 0.0,
             rib_every: 2,
             through_frame: false,
+            room_beams: true,
         },
     }
 }
@@ -1369,16 +1399,25 @@ impl Rib {
                     ],
                     0.992,
                 ),
-                // Two steps of a corbel, each a drum's flat underside, then
-                // the beam's soffit over the lane, a little over the
-                // clearance from the lane's edge on (`Headroom::stage`).
+                // A doorway's head: the lintel bears on its jambs and is cut
+                // back from them in one short chamfer, the room's wall
+                // carried down over it.
+                Form::Columnar if self.weight == Weight::Doorway => vec![
+                    (0.0, COLUMNAR_DOOR),
+                    (COLUMNAR_BEARING, COLUMNAR_DOOR),
+                    (COLUMNAR_CHAMFER, COLUMNAR_SOFFIT),
+                    (0.5, COLUMNAR_SOFFIT),
+                ],
+                // Post and lintel down a passage: a beam of squared basalt
+                // laid over the posts' drums with a short haunch, its
+                // soffit a little over the clearance (`Headroom::stage`),
+                // and no corbels (stepped blocks at the head of a post,
+                // seen close, read as slabs jutting from the rock; a long
+                // chamfer cut back from the post, as a brace laid across
+                // the view).
                 Form::Columnar => vec![
-                    (0.0, up(0.0)),
-                    (0.055, up(0.0)),
-                    (0.06, up(0.48)),
-                    (0.12, up(0.48)),
-                    (0.125, up(0.84)),
-                    (WALL_REACH, COLUMNAR_SOFFIT),
+                    (0.0, spring.max(PLAIN_SPRING)),
+                    (PLAIN_HAUNCH, COLUMNAR_SOFFIT),
                     (0.5, COLUMNAR_SOFFIT),
                 ],
                 // Rock that sags to the walls, never the same twice.
@@ -1666,7 +1705,8 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
     }
 
     // Rooms: beams across the shorter way, every second line, wherever the
-    // line runs from wall to wall; posts in the corners.
+    // line runs from wall to wall (where the stage spans its rooms); posts
+    // in the corners.
     let rooms = rig::rooms(map);
     for room in &rooms {
         let in_room = |p: GridPos| p != stairs && room.contains(&p);
@@ -1680,7 +1720,12 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
         // Beams run east across a room that is longer north to south; in
         // a room whose doorways stop every beam that way, the other way.
         let east = w < h || (w == h && roll(seed, room[0], SALT_ROOM_AXIS) < 0.5);
-        for east in [east, !east] {
+        let axes = if style.room_beams {
+            vec![east, !east]
+        } else {
+            Vec::new()
+        };
+        for east in axes {
             let (across, long, wide) = if east {
                 (Facing::East, h, w)
             } else {
@@ -5738,7 +5783,8 @@ mod tests {
         // its place on the floor: a floor's UVs are its place (its material
         // shows a cell's worth of the painting per unit), and a step shows
         // as much of it as a cell of floor does. The crypt's, the tombs',
-        // the catacombs' and the Ember deep's paintings are two cells each, stepped through
+        // the catacombs' paintings are two cells each (the Ember deep's
+        // four), stepped through
         // from cell to cell, their steps showing all of their flags'
         // painting; every other stage's are a cell's.
         for theme in Theme::ALL {
@@ -5757,11 +5803,12 @@ mod tests {
                     steps: 2,
                 },
                 // Four metres of the Ember deep's columns, so its vein of
-                // lava comes round no oftener.
+                // lava comes round no oftener, and of its plates and its
+                // roof, so no plate or slab is seen twice in a view.
                 Theme::EmberDeep => Paintings {
                     wall: 4,
-                    ground: 2,
-                    ceiling: 2,
+                    ground: 4,
+                    ceiling: 4,
                     by_place: false,
                     steps: 2,
                 },
@@ -6892,6 +6939,37 @@ mod tests {
             }
         }
         assert!(pairs > 1000, "{pairs} flush pairs");
+    }
+
+    #[test]
+    fn the_ember_deeps_posts_leave_room_for_what_hangs_by_its_walls() {
+        // Its posts run up to the beams (post and lintel, no corbels), so
+        // they stand out of the wall no further than what hangs from the
+        // rock beside the lane keeps off it (`props::HANG_CLEAR`); its
+        // rooms are caverns, no beam across them.
+        let s = style(Theme::EmberDeep);
+        assert!(s.pilaster_reach().0 < crate::props::HANG_CLEAR);
+        assert!(!s.room_beams);
+        assert!(
+            Theme::ALL
+                .into_iter()
+                .filter(|&t| t != Theme::EmberDeep)
+                .all(spans_rooms)
+        );
+        let rib = Rib {
+            from: Vec3::ZERO,
+            across: Facing::East,
+            span: 1,
+            weight: Weight::Corridor,
+        };
+        let pts = rib.profile(&s, 1);
+        // A beam over its posts down a passage: no step under it on the
+        // way out from the wall but its one short haunch.
+        assert!(pts[0].y >= PLAIN_SPRING - 1e-4, "{pts:?}");
+        assert!(
+            pts[1].x <= PLAIN_HAUNCH + 1e-4 && pts[1].y >= CLEAR_MIDDLE,
+            "{pts:?}"
+        );
     }
 
     #[test]

@@ -567,23 +567,23 @@ impl Look {
             // a passage's far end is lost in smoke and a torch there still
             // shows its colour.
             Theme::EmberDeep => Air {
-                sky: [0.055, 0.03, 0.035],
+                sky: [0.045, 0.028, 0.045],
                 density: 0.12,
                 // A cold fill, blue rather than violet (red light over
                 // violet turned the lit basalt rose), strong enough that
                 // the rock no fire reaches still shows drum by drum.
-                ambient: [0.66, 0.74, 0.9],
-                brightness: 110.0,
+                ambient: [0.86, 0.74, 0.7],
+                brightness: 85.0,
                 // Its fires burn an ember orange.
                 torch: [1.0, 0.56, 0.24],
-                shade: [0.86, 0.9, 1.14, 0.5],
+                shade: [1.04, 0.86, 0.86, 0.5],
                 key: [1.2, 0.98, 0.66, 0.4],
-                drain: [1.1, 0.8, 0.8],
+                drain: [0.96, 0.82, 0.94],
                 drained: DRAINED,
                 // A low torch: the walls at your shoulders stay basalt in
                 // the dark, the lit rock is what the lava and the far
                 // torches reach.
-                hand: (3200.0, 4.0),
+                hand: (2000.0, 3.6),
                 hood: HOODED,
                 // Its light is laid in steps, three to a halving, dithered
                 // where two meet: a vent's pool on the plates is rings of
@@ -594,10 +594,10 @@ impl Look {
                 // its light, turned toward the cold of the shade: a dark
                 // frame of basalt round the lit middle of the view.
                 frame: Frame {
-                    keep: 0.7,
-                    hue: 0.55,
-                    most: 0.17,
-                    reach: (0.4, 1.3),
+                    keep: 0.38,
+                    hue: 0.4,
+                    most: 0.08,
+                    reach: (0.5, 1.5),
                     members: false,
                 },
                 // Its darks fall toward black: a joint in the fill goes to
