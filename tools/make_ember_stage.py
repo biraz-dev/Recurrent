@@ -902,21 +902,21 @@ def vent() -> np.ndarray:
     out = coloured(s.tone)
     heat = np.zeros((n, n))
     # The pool: molten in the middle, its rim ragged.
-    rim = 22 + rock.noise(rng, n, n, 10) * 6
+    rim = 28 + rock.noise(rng, n, n, 10) * 6
     # How hot each texel burns, as the vent shader reads it (`vent_crack`:
     # its red over its blue, 0.5 of red is the full heat): most of the melt
     # orange, only its heart and a vein or two through it yellow, the
     # cracks out through the crust red, cooling as they go.
-    melt = np.clip((rim - d) / 6, 0, 1) * 0.66
+    melt = np.clip((rim - d) / 5, 0, 1) * 0.74
     veins = (np.abs(rock.noise(rng, n, n, 7)) < 0.06) & (d < rim - 5)
-    heart = np.clip((6 + rock.noise(rng, n, n, 4) * 2 - d) / 3, 0, 1)
+    heart = np.clip((10 + rock.noise(rng, n, n, 4) * 3 - d) / 3, 0, 1)
     heat = np.maximum(heat, np.maximum(melt, np.maximum(heart, np.where(veins, 0.92, 0))))
     reach = 60 + rock.noise(rng, n, n, 24) * 10
     spokes = np.cos(ang * 7 + rock.noise(rng, n, n, 16) * 2.5) > 0.1
     burning = s.joint & (d < reach) & (spokes | (d < 36))
     heat = np.maximum(heat, np.where(burning, np.clip(0.95 - d / reach * 0.75, 0.22, 0.62), 0))
     # A few plates still floating in the pool, dark on the melt.
-    floating = (~s.joint) & (d < 17) & (rock.noise(rng, n, n, 6) > 0.25)
+    floating = (~s.joint) & (d < 24) & (d > 9) & (rock.noise(rng, n, n, 6) > 0.35)
     heat = np.where(floating, 0.0, heat)
     lava = heat > 0
     red = np.clip(heat * 0.5, 0, 1)
