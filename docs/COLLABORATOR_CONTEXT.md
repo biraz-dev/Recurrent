@@ -100,6 +100,28 @@ change is judged against:
 | `tools/` | the converters and their JSON manifests |
 | `docs/` | this file, `ATTACK_ASSETS.md`, platform and toolchain notes |
 
+## Engineering notes (for anyone touching or reasoning about code)
+
+- **Stack:** Rust 1.97 (pinned in `rust-toolchain.toml`, edition 2024) and
+  Bevy 0.19 with only the features the game uses (no glTF, no animation
+  system, no post-processing stack).
+- **Three crates:** `zrpg_core` holds every game rule (`no_std` with `alloc`,
+  no dependencies, no Bevy); `zrpg` is the Bevy front end, which sends
+  commands into the core each frame, ticks it and animates the events it
+  returns; `zrpg_android` is the Android entry point. Gameplay never touches
+  rendering, and rendering never decides gameplay.
+- **Rendering:** the world draws into a small target near 320 x 240 that is
+  scaled up with nearest sampling. Light is deliberately stepped; contact
+  shade is baked into the meshes (no shadow maps); haze is fog.
+- **Hard limits** (the browser build runs on WebGL2, including on phones): few
+  real-time lights per floor, no new shader stages, small uniform budgets.
+  Art should get its richness from painting, not from effects.
+- **Everything is embedded** in the build; nothing is loaded from disk at run
+  time, so asset size matters (sprite sheets are stored as indexed PNGs).
+- **Deterministic:** every floor, its dressing and its lights come from the
+  run seed, so the same seed always gives the same pictures. That is what makes
+  before/after judging possible.
+
 ## Working alongside the main development
 
 - Development happens continuously on the branch `ccr-0aac5f81-70amxp`, which
