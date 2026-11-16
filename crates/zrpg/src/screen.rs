@@ -170,11 +170,14 @@ impl UiMaterial for Dissolve {
     }
 }
 
-/// The layer the held picture is drawn on: over the world, the weapon and
-/// the HUD, under the map and every screen that holds the game.
+/// The layer the held picture is drawn on: over the world, the weapon in
+/// hand (`weapon_view.rs`, -4 and -3) and the vignette (`hud.rs`, -2), all
+/// of which it holds too; under the HUD's gauges, its banner, the map and
+/// every screen that holds the game, which draw crisp over it (the held
+/// picture has them in the same places, so they never seem to change).
 #[derive(Component)]
 pub(crate) struct DissolveLayer;
-const DISSOLVE_Z: i32 = 4;
+const DISSOLVE_Z: i32 = -1;
 
 /// How many of the 4 x 4 matrix's places keep the held picture when
 /// `amount` of it is left (0 none, 1 all of it): the dither's own steps.
@@ -271,11 +274,23 @@ fn present_dissolve(
     mut shown: Query<&mut Sprite, With<Upscaled>>,
     layers: Query<&MaterialNode<Dissolve>, With<DissolveLayer>>,
     mut materials: ResMut<Assets<Dissolve>>,
+    canvas: Res<Canvas>,
+    mut images: ResMut<Assets<Image>>,
 ) {
     let seen = seen.get_or_insert(fade.swaps);
     if *seen != fade.swaps {
         *seen = fade.swaps;
         std::mem::swap(&mut target.0, &mut held.0);
+        // The canvas drawn into now may have been held through a resize.
+        if let Some(mut image) = images.get_mut(&target.0)
+            && (image.width(), image.height()) != (canvas.width, canvas.height)
+        {
+            image.resize(Extent3d {
+                width: canvas.width,
+                height: canvas.height,
+                depth_or_array_layers: 1,
+            });
+        }
         for mut to in &mut cams {
             if let RenderTarget::Image(image) = to.as_mut()
                 && image.handle == held.0
@@ -314,6 +329,7 @@ fn follow_window(
     windows: Query<&Window, With<PrimaryWindow>>,
     target: Res<LowResTarget>,
     held: Res<HeldCanvas>,
+    fade: Option<Res<ScreenFade>>,
     mut canvas: ResMut<Canvas>,
     mut images: ResMut<Assets<Image>>,
 ) {
@@ -324,10 +340,17 @@ fn follow_window(
     if *canvas == next {
         return;
     }
-    // Both canvases (a picture held mid-crossing is lost, for the rest of
-    // its dither: a window is seldom resized in those few frames).
+    // Both canvases; but a picture held mid-crossing stays as it is, at
+    // its old size (the dissolve stretches it over the new canvas), and is
+    // made the new size when the next crossing draws into it.
+    let holding = fade.is_some_and(|f| f.dissolve > 0.0);
     if (canvas.width, canvas.height) != (next.width, next.height) {
-        for handle in [&target.0, &held.0] {
+        let handles = if holding {
+            vec![&target.0]
+        } else {
+            vec![&target.0, &held.0]
+        };
+        for handle in handles {
             if let Some(mut image) = images.get_mut(handle) {
                 image.resize(Extent3d {
                     width: next.width,
@@ -544,6 +567,7 @@ mod tests {
         app.init_resource::<Assets<Image>>()
             .init_resource::<Assets<Dissolve>>()
             .init_resource::<ScreenFade>()
+            .init_resource::<Canvas>()
             .add_systems(Update, present_dissolve);
         let world = app.world_mut();
         let mut images = world.resource_mut::<Assets<Image>>();
@@ -582,6 +606,16 @@ mod tests {
         assert_eq!(app.world().resource::<LowResTarget>().0, b);
         assert_eq!(app.world().get::<Sprite>(shown).unwrap().image, b);
         assert_eq!(look(&app), (16.0, a.clone()));
+        // The canvas drawn into now is the canvas's size (it may have been
+        // held through a resize at another).
+        let canvas = *app.world().resource::<Canvas>();
+        let size = app
+            .world()
+            .resource::<Assets<Image>>()
+            .get(&b)
+            .unwrap()
+            .size();
+        assert_eq!(size, UVec2::new(canvas.width, canvas.height));
         // Dithering away; the next crossing swaps back.
         app.world_mut().resource_mut::<ScreenFade>().dissolve = 0.5;
         app.update();

@@ -35,7 +35,8 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     if f32(bayer(vec2<u32>(pixel))) >= dissolve.level.x {
         discard;
     }
-    let size = vec2<f32>(textureDimensions(frozen));
-    let old = textureSampleLevel(frozen, frozen_sampler, (pixel + vec2<f32>(0.5)) / size, 0.0);
+    // By where on the layer, not by pixel: a picture held through a resize
+    // is still the whole picture, stretched over the new canvas.
+    let old = textureSampleLevel(frozen, frozen_sampler, in.uv, 0.0);
     return vec4<f32>(mix(old.rgb, dissolve.tint.rgb, dissolve.tint.a), 1.0);
 }
