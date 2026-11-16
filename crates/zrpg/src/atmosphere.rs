@@ -217,9 +217,11 @@ impl Look {
     /// Sunlit sandstone under an open sky: the far court fades into a
     /// warm, pale haze (the painted sky's horizon, `ruins.rs`) that glows
     /// toward the sun. Warm against cool: what the sun lights takes a warm
-    /// key, and the shade, filled only by the blue sky, turns violet as it
-    /// darkens instead of going to mud, so the roofed corridor reads as a
-    /// cool dark frame round a sunlit court. The light is laid in steps
+    /// key, and the shade, filled by the sky and by the sun thrown back off
+    /// the sandstone, stays a warm umber, a band or two darker than the
+    /// sunlit stone: sandstone in shadow, never the grey of a dungeon. The
+    /// roofed corridor is a dark frame round the sun that falls through its
+    /// broken roof and round the sunlit court beyond. The light is laid in steps
     /// meeting in the dither, as in the dungeons, so a shadow's edge on the
     /// stone is a few hard bands, not an airbrushed blur. No torch in
     /// daylight.
@@ -228,22 +230,25 @@ impl Look {
         fog: FogFalloff::ExponentialSquared { density: 0.035 },
         grade: DepthGradeUniform {
             params: Vec4::new(5.0, 22.0, 0.45, 0.9),
-            tint: Vec4::new(1.04, 1.0, 0.92, 1.0),
+            // Stone within a step or so of the eye keeps under half its light: the
+            // walls and the roof at your shoulders are a dark frame round
+            // the lit middle of the view.
+            tint: Vec4::new(1.04, 1.0, 0.92, 0.4),
             dream: Vec4::ZERO,
             surface: Vec4::new(0.9, 0.3, 1.5, 0.0),
-            shade: Vec4::new(0.9, 0.87, 1.14, 0.42),
+            shade: Vec4::new(1.07, 0.95, 0.8, 0.4),
             key: Vec4::new(1.08, 1.0, 0.86, 0.35),
             air: Vec4::ZERO,
-            light: Vec4::new(3.0, 0.5, 0.0, 0.0),
+            light: Vec4::new(3.0, 0.5, 0.25, 0.0),
             ink: Vec4::ZERO,
-            reach: Vec4::ZERO,
+            reach: Vec4::new(0.3, 1.6, 0.0, 0.0),
             fill: Vec4::ZERO,
         },
-        // The blue sky fills the shade, and the warm stone bounces its own
-        // colour into it: the roofed corridor and the walls turned from the
-        // sun go violet-brown, a band darker than the sunlit court.
-        ambient_color: Color::srgb(0.7, 0.69, 0.92),
-        ambient_brightness: 56.0,
+        // The sky and the sunlit stone fill the shade between them: a warm
+        // grey that the split tone turns to umber, a band darker than the
+        // sunlit court, darker still under the corridor's roof.
+        ambient_color: Color::srgb(0.84, 0.8, 0.8),
+        ambient_brightness: 38.0,
         view_distance: 32.0,
         // The kit's proposed 1.5 m.
         eye_height: 1.5 * crate::ruins::SCALE,
@@ -1200,13 +1205,22 @@ mod tests {
         }
         assert_eq!(crypt.ink, Vec4::ZERO);
         // The ruins step their sunlight too (a shadow's edge in a few hard
-        // bands), but frame nothing and ink nothing: daylight fills them.
+        // bands) and ink nothing: daylight fills them. They frame their
+        // view with the stone at your shoulders in shade, but only within
+        // the cell you stand in, so a wall you face a cell or more off
+        // keeps all its light, and with no limit on the light it shows:
+        // where the sun reaches it, it is lit.
         let ruins = Look::RUINS.grade;
         assert!((2.0..=4.0).contains(&ruins.light.x), "{}", ruins.light.x);
         assert!(ruins.light.y > 0.0 && ruins.light.y < 1.0);
         assert_eq!(ruins.light.w, 0.0);
         assert_eq!(ruins.ink, Vec4::ZERO);
-        assert_eq!(ruins.tint.w, 1.0);
+        assert!((0.3..1.0).contains(&ruins.tint.w), "{}", ruins.tint.w);
+        assert!(
+            0.0 < ruins.reach.x && ruins.reach.x < ruins.reach.y && ruins.reach.y < 1.7,
+            "{:?}",
+            ruins.reach
+        );
         let mut others = vec![Look::DUNGEON, Look::SANCTUM, Look::DREAM];
         others.extend(
             Theme::ALL
