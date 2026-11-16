@@ -1086,7 +1086,7 @@ fn style(theme: Theme) -> Style {
             // Its honeycomb overhead is baked nearly as light as the walls'
             // tops: the columns' ends read cell by cell over the view, a
             // built ceiling, never a black band.
-            ceiling: 0.85,
+            ceiling: 0.72,
             paintings: Paintings {
                 wall: 4,
                 ground: 2,
