@@ -10,52 +10,55 @@ walls, and here and there a seam still molten. A "metre" here is the
 game's unit, a wall's height and a cell's breadth; every surface is drawn
 at 128 texels a metre as a painter places it.
 
-The walls are columnar basalt (`columns`): upright columns a fifth to a
-tenth of the wall wide, each showing three of its faces, the one turned
-to the light a tone or two over the one facing out, the one turned away
-two under, with lit arrises where they meet; each column stacked in
-drums, a tone darker at each drum's foot; the columns are cracked across
-every so often (a dark crack,
-the stone under it chipped and lit along its top, the stone over it in
-shade), the joints between them near black, wide where a column has
-spalled. Vesicles (gas holes, a dark texel or two with a lit lower lip)
-pit the faces. Ash rises from the floor in stepped drifts; soot darkens
-the tops. Overhead the same columns end on, a honeycomb of their cut
-ends (`honeycomb`). Underfoot the crust's plates, flat and each its own
-value, ash lying over them in drifts and packed into their joints.
+The walls are columnar basalt (`drums`): upright columns a sixth to a
+fifth of a metre wide, each broken across into drums a tenth to a quarter
+of a metre tall, the cracks leaning and never level with the next
+column's, so the rock reads drum by drum as blocks you can count and
+never as laid courses. A column is one value, its drums a tone either
+side; each drum is drawn as a block (its top arris lit in runs, its foot
+in shade, a near-black joint two texels wide all round) and shows two of
+the column's faces, the one turned to the light a tone up with a lit
+arris between. Vesicles (gas holes, a dark texel or two with a lit lower
+lip) and spalls pit the faces. Ash rises from the floor in stepped
+drifts; soot darkens the tops. Overhead the same columns end on, a
+honeycomb of their cut ends (`honeycomb`). Underfoot the crust's plates,
+flat and hard-edged, each its own value, ash packed into their joints.
 
 Colour. One ramp of twelve (`BASALT`): near-black joints with a cold cast,
 a neutral dark grey through the middle, an ash-grey at the top, nearly
 unsaturated throughout, so the red light carries the place. The one hot
-colour is the lava (`LAVA`), drawn only in the fissure let into a wall
-(`detail.png`); the game makes those texels glow (`level.rs`,
-`lava_mask`) and nothing else in the rock is hot enough to.
+colour is the lava (`LAVA`): a seam rising through a metre of the wall
+(`detail.png`, laid flush in the game) and a small vein low in one metre
+of the wall's four, each with the rock round it lit by it in two rings a
+step apart (`heat_halo`); the game makes the red in those texels glow
+(`level.rs`, `lava_mask`) and nothing else in the rock is hot enough to.
 
 Every surface then takes the rock's grain (`grit`, shared with the
 catacombs' tool: each texel a little lighter or darker than the next, pale
 grains and dark pits), so the stone reads gritty and hand-placed at the
 game's size, never smooth. Nothing is filtered or scaled; every texture
-wraps on itself. It writes, under
+wraps on itself, and every metre of the wall meets every other on the
+same joint. It writes, under
 crates/zrpg/assets/stages/volcanic-wildlands/:
 
-    wall.png       256 x 128   columnar basalt, two metres of it: columns
-                               a fifth to a tenth of a metre wide, three
-                               faces and two lit arrises, cracked into
-                               drums, vesicles, ash drifted low, soot high
-    ground.png     256 x 256   the crust: plates of basalt a quarter to
-                               two fifths of a metre, flat, each its own value, ash
-                               in drifts over them and packed in the joints
+    wall.png       512 x 128   columnar basalt, four metres of it, a joint
+                               on every metre's edge: columns broken into
+                               drums, two faces and a lit arris, vesicles,
+                               ash drifted low, soot high, a vein of lava
+                               low in its third metre
+    ground.png     256 x 256   the crust: plates of basalt a third to half
+                               a metre, flat and hard-edged, each its own
+                               value, ash packed in the joints
     ceiling.png    256 x 256   the columns' ends overhead: a honeycomb of
                                cut ends a sixth of a metre across, soot
                                lying in broad dabs
-    structure.png  256 x 256   the columns again, laid along the members
-                               (the teeth and their columns, the arch's
-                               ring, a lantern's cage), at twice the
-                               walls' texels, a joint at V 0.5
-    detail.png     128 x 128   a cell of the wall with a seam of lava
-                               rising through it: the columns split along a
-                               ragged fissure, molten at its core, the rock
-                               at its lips scorched red
+    structure.png  256 x 256   the drums squared into blocks for the
+                               members (the beams, their corbels and
+                               posts, the arch's ring, a lantern's cage),
+                               at twice the walls' texels, a joint at V 0.5
+    detail.png     128 x 128   the wall's first metre with a seam of lava
+                               rising through it: branching, molten at its
+                               core, the drums round it lit in two rings
     arch.png       128 x 128   the stairs' arch: the wall, its doorway
                                ringed by columns laid radially
     vent.png       128 x 128   a lava vent from above: a molten pool with
@@ -120,103 +123,121 @@ def coloured(tone: np.ndarray) -> np.ndarray:
     return BASALT[np.clip(np.asarray(tone).astype(np.int64), 0, TOP)]
 
 
-def columns(w: int, h: int, seed: int, wide: tuple[int, int], cracks: tuple[int, int], values: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:
-    """A sheet `w` x `h` of upright basalt columns (wrapping both ways):
-    each `wide` texels across, cracked across every `cracks` texels, its
-    value a tone in `values`. Returns the tones and where the joints are."""
-    rng = np.random.default_rng(seed)
-    # The columns' left edges, wrapping.
-    for _ in range(2000):
-        xs_ = [0]
-        while xs_[-1] < w:
-            xs_.append(xs_[-1] + int(rng.integers(wide[0], wide[1] + 1)))
-        if wide[0] <= w - xs_[-2] <= wide[1]:
-            xs_[-1] = w
-            break
-    else:
-        raise RuntimeError("no columns fit")
-    edges = xs_
-    tone = np.zeros((h, w), dtype=np.int64)
-    joint = np.zeros((h, w), dtype=bool)
-    ys = np.arange(h)
-    rag = rock.noise(rng, h, w, 3)
-    field = rock.noise(rng, h, w, 9) * 0.9 + rock.noise(rng, h, w, 4) * 0.45
-    plane = np.select([field > 0.7, field > -0.7], [1, 0], -1)
-    last = None
-    for c in range(len(edges) - 1):
-        x0, x1 = edges[c], edges[c + 1]
-        cw = x1 - x0
-        for _ in range(3):
-            base = int(rng.integers(values[0], values[1] + 1))
-            if base != last:
-                break
-        last = base
-        # Three of its faces show: the one turned to the light, the one
-        # facing out and the one turned away, two arrises between them.
-        ridge = x0 + max(1, int(round(cw * rng.uniform(0.2, 0.34))))
-        ridge2 = x0 + int(round(cw * rng.uniform(0.6, 0.76)))
-        # The cracks across it: where (from its top) and how they lean.
-        cuts = []
-        y = int(rng.integers(0, cracks[1]))
-        start = y
-        while True:
-            cuts.append((y, rng.uniform(-0.22, 0.22)))
-            y += int(rng.integers(cracks[0], cracks[1] + 1))
-            if y >= start + h - cracks[0] // 2:
-                break
-        # Each segment between two cracks: a value of its own, near the
-        # column's.
-        seg_tone = [base + int(rng.choice([-1, 0, 0, 0, 1])) for _ in cuts]
-        for x in range(x0, x1):
-            u = x - x0
-            # Which segment each row is in, along this column of texels.
-            line = np.array([(cy + lean * (u - cw / 2)) for cy, lean in cuts])
-            rel = (ys[:, None] - line[None, :]) % h  # rows below each crack
-            seg = np.argmin(rel, axis=1)
-            below = rel[np.arange(h), seg]
-            t = np.array(seg_tone)[seg]
-            # The face to the light (left) a tone or two up, the one facing
-            # out as it is, the one turned away two down; the arris
-            # between the first two lit, the second a tone up.
-            if x < ridge:
-                t = t + 1 + (u <= 1)
-            elif x == ridge:
-                t = t + 3
-            elif x < ridge2:
-                t = t
-            elif x == ridge2:
-                t = t + 1
-            else:
-                t = t - 2 - (x >= x1 - 2)
-            # Under a crack the stone is chipped and lit along its top;
-            # over the next one it falls into shade.
-            above = np.array([(line[(s + 1) % len(line)] - ys[i]) % h for i, s in enumerate(seg)])
-            t = np.where(below == 1, t + 3, t)
-            t = np.where((below == 2) & (u < cw - 2), t + 1, t)
-            t = np.where(above <= 1.0, t - 1, t)
-            # Each drum of the column a low pillow: the foot of it a tone
-            # darker, so a column reads as stacked drums, never a plank.
-            seglen = (line[(seg + 1) % len(line)] - line[seg]) % h
-            t = np.where((below > 2) & (above > 1.0) & (above < seglen * 0.28), t - 1, t)
-            # The face broken into a few flat planes, a tone apart.
-            t = t + plane[:, x]
-            crack = below < 1
-            tone[:, x] = t
-            joint[:, x] = crack
-        # The joint between this column and the next: a texel or two of
-        # near black, ragged.
-        for x in (x1 - 1,):
-            tone[:, x % w] = np.where(rag[:, x % w] > 0.3, 1, 0)
-            joint[:, x % w] = True
-        # Where the column's edge has spalled the joint is wider.
-        wider = rag[:, x0 % w] > 0.2
-        tone[wider, x0 % w] = 1
-        joint[wider, x0 % w] = True
-        wider2 = rag[:, (x1 - 2) % w] > 0.6
-        tone[wider2, (x1 - 2) % w] = 1
-        joint[wider2, (x1 - 2) % w] = True
-    tone = np.where(joint & (tone > 1), 1, tone)
-    return tone, joint
+def shaded(s: rock.Rubble, swell: float, relief: float, planes: float) -> np.ndarray:
+    """The tones of a sheet of stones laid out in `s` (which stone each
+    texel is in, how deep inside it), drawn as the catacombs' rubble is
+    (`make_catacombs_stage.rubble`): each stone a low pillow lit from the
+    upper left, its face in a few flat planes, its top arris caught by the
+    light in runs two and three tones up, its left end a tone up, its foot
+    two down and its right end one down; the joints near black."""
+    rng = s.rng
+    h, w = s.h, s.w
+    s.joint = s.id < 0
+    hgt = np.clip(s.depth / swell, 0, 1)
+    hgt = 1 - (1 - hgt) ** 2
+    lump = rock.noise(rng, h, w, 9) * 0.35 + rock.noise(rng, h, w, 4) * 0.15
+    hgt = np.where(s.joint, -0.4, hgt * relief + lump * relief * 0.5)
+    hx = (np.roll(hgt, -1, 1) - np.roll(hgt, 1, 1)) / 2
+    hy = (np.roll(hgt, -1, 0) - np.roll(hgt, 1, 0)) / 2
+    lx, ly, lz = -0.42, -0.72, 0.55
+    norm = np.sqrt(hx * hx + hy * hy + 1)
+    lit = (-hx * lx - hy * ly + lz) / norm - lz
+    base = np.array([st["tone"] for st in s.stones])[np.maximum(s.id, 0)]
+    face = rock.noise(rng, h, w, 10) * 0.9 + rock.noise(rng, h, w, 5) * 0.4
+    plane = np.select([face > 0.75, face > 0.05 - (1 - planes), face > -0.7], [1, 0, -1], -2)
+    shade = np.clip(np.round(lit * 4.0), -2, 2)
+    tone = base + plane + shade
+
+    def other(dy: int, dx: int) -> np.ndarray:
+        return np.roll(np.roll(s.id, dy, 0), dx, 1) != s.id
+
+    stone = ~s.joint
+    runs = rock.noise(rng, h, w, 4) > -0.25
+    top_e = stone & other(1, 0)
+    top2 = stone & ~top_e & np.roll(top_e, 1, 0) & (rock.noise(rng, h, w, 5) > -0.2)
+    foot = stone & other(-1, 0)
+    left_e = stone & other(0, 1) & ~top_e
+    right_e = stone & other(0, -1) & ~top_e
+    edge = np.zeros((h, w))
+    edge = np.where(right_e, -1, edge)
+    edge = np.where(foot, -2, edge)
+    edge = np.where(left_e, 1, edge)
+    edge = np.where(top2, np.maximum(edge, 1), edge)
+    edge = np.where(top_e, np.where(runs, 3, 2), edge)
+    tone = np.where(edge != 0, base + plane * (edge > 0) + edge, tone)
+    near = sum(np.roll(np.roll(s.joint, dy, 0), dx, 1).astype(int) for dy in (-1, 0, 1) for dx in (-1, 0, 1))
+    tone = np.where(s.joint, np.where(near >= 9, 0, 1), tone)
+    tone = np.clip(tone, 0, TOP).astype(np.int64)
+    tone[stone] = np.maximum(tone[stone], 2)
+    return tone
+
+
+def drums(w: int, h: int, seed: int, widths: tuple[int, ...], drum: tuple[int, int], values: tuple[tuple[int, float], ...]) -> rock.Rubble:
+    """A sheet `w` x `h` of basalt columns stood upright and broken across
+    into drums (wrapping both ways): the columns `widths` texels across
+    from the left, a joint at the left edge of each, their edges wandering
+    as rock does; each column cracked into drums `drum` texels tall, its
+    cracks leaning and never level with its neighbours' (the rock cracked
+    as it cooled, never laid in courses). A column is one value from
+    `values`, its drums a tone either side of it; each drum is drawn as a
+    block (its top arris lit, its foot in shade, a near-black joint two
+    texels wide all round) and shows two of the column's faces, the one
+    turned to the light a tone up with a lit arris between, the one turned
+    away a tone down: prisms of rock, not dressed blocks."""
+    # Laid as courses on its side: a course is a column, a stone a drum.
+    laid = rock.rubble(
+        h,
+        w,
+        seed,
+        widths,
+        drum[0],
+        drum[1],
+        values,
+        bed_wander=1.5,
+        end_wander=2.6,
+        radius=(1.0, 2.5),
+        joint=(0.85, 1.25),
+        rag=0.5,
+        swell=1.0,
+        relief=1.0,
+        split=0.0,
+        spall=0.6,
+        clear=5,
+    )
+    rng = np.random.default_rng(seed + 2)
+    s = rock.Rubble(w, h, seed + 1)
+    s.id = laid.id.T.copy()
+    s.depth = laid.depth.T.copy()
+    edges = np.concatenate([[0], np.cumsum(widths)])
+    col = np.searchsorted(edges, np.arange(w), side="right") - 1
+    tones = np.array([v for v, _ in values])
+    shares = np.array([p for _, p in values], dtype=float)
+    shares /= shares.sum()
+    col_tone = rng.choice(tones, size=len(widths), p=shares)
+    for k in range(1, len(widths)):
+        if col_tone[k] == col_tone[k - 1]:
+            col_tone[k] = int(np.clip(col_tone[k] + rng.choice([-1, 1]), tones.min(), tones.max()))
+    stones = []
+    for i, st in enumerate(laid.stones):
+        xs_ = np.nonzero(s.id == i)[1]
+        c = int(np.bincount(col[xs_]).argmax()) if len(xs_) else 0
+        stones.append({**st, "tone": int(col_tone[c] + rng.choice([-1, 0, 0, 0, 1]))})
+    s.stones = stones
+    s.tone = shaded(s, swell=2.2, relief=2.0, planes=0.55)
+    # The column's two faces and the arris between them.
+    facet = np.zeros(w)
+    for k in range(len(widths)):
+        x0, x1 = edges[k], edges[k + 1]
+        ridge = x0 + max(3, int(round((x1 - x0) * rng.uniform(0.28, 0.4))))
+        facet[x0 + 1 : ridge] = 1
+        facet[ridge] = 2
+        facet[x1 - max(3, int(round((x1 - x0) * 0.26))) : x1] = -1
+    stone = ~s.joint
+    top = stone & (np.roll(s.id, 1, 0) != s.id)
+    s.tone = np.where(stone & ~top, s.tone + facet[None, :].astype(np.int64), s.tone)
+    s.tone = np.clip(s.tone, 0, TOP)
+    rock._marks(s, pits=0.9, chips=0.45, cracks=0.18)
+    return s
 
 
 def vesicles(rng: np.random.Generator, tone: np.ndarray, joint: np.ndarray, rate: float) -> None:
@@ -269,54 +290,143 @@ def weathered(px: np.ndarray, seed: int, ash_from: float = 0.8, soot_to: float =
     return rock.stepped(out, np.clip(soot, 0, 1), None, (0.1, 0.18))
 
 
-def wall_tones() -> tuple[np.ndarray, np.ndarray]:
-    tone, joint = columns(2 * PX, PX, 6101, (13, 26), (10, 30), (3, 7))
+# The wall's columns from the left of each metre (a joint on every
+# metre's edge, so any metre of it, the seam's among them, stands beside
+# any other), and its drums' values: dark basalt, a few drums lighter
+# where the rock is fresher, so a wall reads drum by drum.
+WALL_CELLS = 4
+COLUMN_WIDTHS = (
+    (21, 17, 26, 19, 24, 21),
+    (18, 25, 20, 16, 27, 22),
+    (24, 19, 17, 28, 21, 19),
+    (20, 23, 18, 25, 17, 25),
+)
+WALL_VALUES = ((3, 0.16), (4, 0.26), (5, 0.26), (6, 0.2), (7, 0.12))
+
+
+def wall_sheet() -> rock.Rubble:
+    """Four metres of columnar basalt, each column broken into drums a
+    tenth to a quarter of a metre tall: blocks you can count, cracked
+    rock and never courses."""
+    widths = tuple(x for cell in COLUMN_WIDTHS for x in cell)
+    assert all(sum(c) == PX for c in COLUMN_WIDTHS)
+    s = drums(WALL_CELLS * PX, PX, 6101, widths, (13, 32), WALL_VALUES)
     rng = np.random.default_rng(6103)
-    spalls(rng, tone, joint, 9, (3, 6))
-    vesicles(rng, tone, joint, 1.2)
-    # The sheet's edge falls inside a column's face, not on a joint: the
-    # wall wraps with no seam (a joint at the edge read as a seam).
-    tone, joint = np.roll(tone, WRAP_SHIFT, axis=1), np.roll(joint, WRAP_SHIFT, axis=1)
-    return np.clip(tone, 0, TOP), joint
+    spalls(rng, s.tone, s.joint, 10, (3, 6))
+    vesicles(rng, s.tone, s.joint, 0.8)
+    s.tone = np.clip(s.tone, 0, TOP)
+    # Every metre's edge the same joint, two texels either side of it, so
+    # any metre stands beside any other (the seam's beside its wall).
+    w = WALL_CELLS * PX
+    for k in range(1, WALL_CELLS):
+        for a in (s.tone, s.joint):
+            a[:, k * PX : k * PX + EDGE] = a[:, :EDGE]
+            a[:, k * PX - EDGE : k * PX] = a[:, w - EDGE :]
+    return s
 
 
-WRAP_SHIFT = 7
+EDGE = 2
+
+
+def heat_halo(out: np.ndarray, width: np.ndarray, reach: float, seed: int) -> np.ndarray:
+    """Lava along a seam (`width` > 0 inside it, the more the hotter) and
+    the rock round it lit by it: molten at its core (yellow, then orange,
+    then red at its edges), the lips a dull red, then two rings of the
+    rock scorched and lit, each a step weaker, laid in the dither, `reach`
+    texels out at most. The game makes the red in all of it glow
+    (`level.rs` `lava_mask`: red well over blue), so the stone round a seam
+    is lit by it in steps, never a cutout."""
+    rng = np.random.default_rng(seed)
+    h, w = width.shape
+    out = out.copy()
+    core = width > 0
+    heat = np.clip(width / 3.0, 0, 1)
+    lava = np.select([heat > 0.8, heat > 0.5, heat > 0.2], [4, 3, 2], 1)
+    away = np.where(core, 0, -width) + rock.noise(rng, h, w, 5) * 0.9
+    d = np.tile(rock.BAYER, (h // 4 + 1, w // 4 + 1))[:h, :w]
+    lip = ~core & (away < 1.6)
+    ring1 = ~core & ~lip & (away < reach * 0.45 + d * 1.2)
+    ring2 = ~core & ~lip & ~ring1 & (away < reach + d * 1.6)
+    luma = out.astype(float) @ [0.3, 0.59, 0.11]
+    lifted = np.clip(luma / 80.0, 0.35, 1.2)[..., None]
+    glow1 = np.array((150, 52, 22), float) * lifted
+    glow2 = np.array((104, 40, 24), float) * lifted
+    out[ring2] = np.clip(out[ring2] * 0.45 + glow2[ring2] * 0.55, 0, 255).astype(np.uint8)
+    out[ring1] = np.clip(out[ring1] * 0.3 + glow1[ring1] * 0.7, 0, 255).astype(np.uint8)
+    out[lip] = LAVA[0]
+    out[core] = LAVA[lava[core]]
+    return out
+
+
+def seam_width(h: int, w: int, runs: list[tuple[float, int, int, float, float, float]], seed: int) -> np.ndarray:
+    """How far inside a ragged seam each texel lies (negative: how far out
+    of it): each run from (`x`, `y0`) up to `y1`, `w0` wide at its foot
+    and `w1` at its head, drifting `drift` a row."""
+    rng = np.random.default_rng(seed)
+    width = np.full((h, w), -99.0)
+    xs = np.arange(w, dtype=float)
+    for x, y0, y1, w0, w1, drift in runs:
+        wob = rock.wave(rng, h, 12) * 3.5 + rock.wave(rng, h, 4) * 1.4
+        for y in range(y0, y1, -1):
+            f = (y0 - y) / max(1, y0 - y1)
+            half = w0 + (w1 - w0) * f
+            cx = x + drift * (y0 - y) + wob[y]
+            dx = np.abs(xs - cx)
+            dx = np.minimum(dx, w - dx)
+            width[y] = np.maximum(width[y], half - dx)
+    return width
+
+
+# A vein of lava low in the wall's third metre, glowing through a joint at
+# the foot of the rock: the place's one hot colour, now and then along a
+# passage, lighting the drums round it.
+VEIN = [(2 * PX + 72.0, PX - 1, PX - 40, 1.6, 0.3, 0.12), (2 * PX + 74.0, PX - 18, PX - 30, 0.9, 0.2, -0.6)]
+
+
+def wall() -> tuple[rock.Rubble, np.ndarray]:
+    s = wall_sheet()
+    px = weathered(coloured(s.tone), 6107)
+    width = seam_width(PX, WALL_CELLS * PX, VEIN, 6111)
+    px = heat_halo(px, width, 7.0, 6113)
+    return s, px
 
 
 def ground() -> np.ndarray:
-    """The crust: plates of basalt a quarter to half a metre, flat, each
-    its own value, lit along their upper and left edges, ash drifted over
-    them and packed into their joints."""
+    """The crust: plates of basalt a third to half a metre, flat and
+    hard-edged, each its own value (a dark one beside a lighter one, so
+    the floor reads plate by plate to the far end), their top arrises lit
+    and their feet in shade, two-texel joints of near black with ash
+    packed in them, and a little ash over a few plates."""
     n = 2 * PX
     s = rock.rubble(
         n,
         n,
         6203,
-        (30, 34, 28, 36, 32, 30, 34, 32),
-        28,
-        54,
-        ((2, 0.08), (3, 0.2), (4, 0.26), (5, 0.24), (6, 0.14), (7, 0.08)),
+        (46, 40, 50, 42, 38, 40),
+        40,
+        70,
+        ((2, 0.06), (3, 0.14), (4, 0.2), (5, 0.22), (6, 0.18), (7, 0.12), (8, 0.08)),
         bed_wander=2.0,
         end_wander=2.0,
-        radius=(1.0, 2.5),
-        joint=(1.1, 1.8),
-        rag=0.6,
-        swell=1.6,
-        relief=1.4,
-        planes=0.6,
-        pits=1.6,
-        chips=0.6,
-        cracks=0.6,
+        radius=(1.0, 2.0),
+        joint=(0.9, 1.3),
+        rag=0.5,
+        swell=1.0,
+        relief=1.0,
+        split=0.5,
         clear=10,
         layout="random",
     )
+    s.tone = shaded(s, swell=1.6, relief=1.4, planes=0.7)
+    rock._marks(s, pits=1.4, chips=0.6, cracks=0.5)
     px = coloured(s.tone)
     rng = np.random.default_rng(6209)
-    # Ash packed into the joints, and lying over the plates in drifts.
-    packed = s.joint & (rock.noise(rng, n, n, 12) > 0.15) & (rng.random((n, n)) < 0.55)
+    # Ash packed into the joints, and lying thin over a few plates.
+    packed = s.joint & (rock.noise(rng, n, n, 12) > 0.2) & (rng.random((n, n)) < 0.45)
     px[packed] = BASALT[4]
-    drift = np.clip((rock.noise(rng, n, n, 48) - 0.3) * 1.3 + rock.noise(rng, n, n, 6) * 0.15, 0, 1)
-    px = rock.stepped(px, drift, ASH, (0.16, 0.3))
+    drift = np.clip((rock.noise(rng, n, n, 48) - 0.45) * 1.2, 0, 1)
+    drift = np.where(s.joint, 0, drift)
+    px = rock.stepped(px, drift, ASH, (0.14, 0.26))
     return rock.grit(px, rock.grit_field(6211, n, n), amount=0.14, specks=0.012)
 
 
@@ -378,60 +488,54 @@ MEMBER_BAND = kits.OWN_BAND["volcanic-wildlands"]
 
 
 def blocks() -> np.ndarray:
-    """The basalt for the members (the teeth, their columns, the arch's
+    """The basalt for the members (the ribs and their posts, the arch's
     ring, a lantern's cage), a metre square at twice the walls' texels:
-    the walls' columns again, laid along the member (a member's texture
-    runs along U, `depth::Surface::Dressed`), so an upright is columns
-    standing, a tooth across the ceiling a column lying, each cracked
-    into drums; a joint between two columns at V 0.5 (`MEMBER_BAND`),
-    the edge a member's faces start from."""
+    the walls' drums squared into blocks, laid along the member (a
+    member's texture runs along U, `depth::Surface::Dressed`), so a post
+    is drums stood one on another and a rib blocks whose end joints cross
+    it; a joint at V 0.5 (`MEMBER_BAND`), the edge a member's faces start
+    from."""
     n = 2 * PX
-    tone, joint = columns(n, n, 6401, (22, 34), (22, 60), (3, 6))
-    vesicles(np.random.default_rng(6403), tone, joint, 0.8)
-    # Columns along U, a joint at V 0.5 (the sheet's columns start at 0).
-    tone = np.roll(tone.T, round(MEMBER_BAND * n), axis=0)
-    return rock.grit(coloured(np.clip(tone, 0, TOP)), rock.grit_field(6401, n, n), amount=0.12, specks=0.008)
+    s = rock.rubble(
+        n,
+        n,
+        6401,
+        (26, 50, 52, 52, 52, 24),
+        44,
+        80,
+        ((3, 0.18), (4, 0.26), (5, 0.26), (6, 0.2), (7, 0.1)),
+        bed_wander=0.4,
+        end_wander=0.8,
+        radius=(1.0, 2.0),
+        joint=(1.2, 1.7),
+        rag=0.4,
+        swell=1.0,
+        relief=1.0,
+        clear=8,
+        split=0.0,
+    )
+    s.tone = shaded(s, swell=3.0, relief=2.2, planes=0.55)
+    rock._marks(s, pits=0.9, chips=0.5, cracks=0.3)
+    vesicles(np.random.default_rng(6403), s.tone, s.joint, 0.6)
+    return rock.grit(coloured(np.clip(s.tone, 0, TOP)), rock.grit_field(6401, n, n), amount=0.12, specks=0.008)
 
 
-def fissure(wall_tone: np.ndarray, wall_px: np.ndarray) -> np.ndarray:
-    """A cell of the wall with a seam of lava rising through it: a ragged
+# The seam rising through a metre of the wall (`detail.png`): its runs.
+SEAM = [
+    (60.0, PX - 1, 8, 3.6, 0.5, 0.05),
+    (63.0, 74, 36, 1.8, 0.3, -0.35),
+    (64.0, 44, 4, 1.4, 0.3, 0.3),
+    (58.0, PX - 1, 100, 2.4, 1.0, -0.6),
+]
+
+
+def fissure(wall_px: np.ndarray) -> np.ndarray:
+    """A metre of the wall with a seam of lava rising through it: a ragged
     fissure from the floor up most of the wall, branching, molten at its
-    core (yellow, then orange, then red at its edges), the basalt at its
-    lips scorched a dull red and in shade where the rock overhangs it."""
-    rng = np.random.default_rng(6501)
+    core, the drums round it lit by it in two rings a step apart."""
     out = wall_px[:, :PX].copy()
-    h, w = PX, PX
-    width = np.full((h, w), -99.0)
-    ys, xs = np.mgrid[0:h, 0:w].astype(float)
-
-    def run(x: float, y0: int, y1: int, w0: float, w1: float, drift: float) -> None:
-        nonlocal width
-        wob = rock.wave(rng, h, 12) * 4 + rock.wave(rng, h, 4) * 1.2
-        for y in range(y0, y1, -1):
-            f = (y0 - y) / max(1, y0 - y1)
-            half = w0 + (w1 - w0) * f
-            cx = x + drift * (y0 - y) + wob[y]
-            d = np.abs(xs[y] - cx)
-            width[y] = np.maximum(width[y], half - d)
-
-    run(60, h - 1, 10, 4.2, 0.6, 0.05)
-    run(64 + 0.05 * 60, 70, 34, 2.0, 0.4, -0.35)
-    run(60 + 0.05 * 90, 40, 6, 1.6, 0.3, 0.3)
-    run(58, h - 1, 100, 2.0, 1.0, -0.6)
-    core = width > 0
-    heat = np.clip(width / 3.5, 0, 1)
-    lava = np.select([heat > 0.75, heat > 0.45, heat > 0.15], [4, 3, 2], 1)
-    # The lips: the rock either side scorched, a band two to four texels.
-    lip = (width > -3.2 - rock.noise(rng, h, w, 6) * 1.2) & ~core
-    near = (width > -1.2) & ~core
-    out[lip] = (out[lip].astype(float) * 0.55 + np.array(LAVA[0], float) * 0.45).astype(np.uint8)
-    out[near] = LAVA[0]
-    out[core] = LAVA[lava[core]]
-    # Shade where the rock overhangs: the texel over each lip on the left
-    # side of the seam (the light comes from the upper left).
-    shade = near & ~np.roll(near | core, 1, 1) & (np.roll(core, -2, 1))
-    out[shade] = BASALT[1]
-    return out
+    width = seam_width(PX, PX, SEAM, 6501)
+    return heat_halo(out, width, 16.0, 6503)
 
 
 def arch(wall_px: np.ndarray) -> np.ndarray:
@@ -490,25 +594,24 @@ def vent() -> np.ndarray:
     out = coloured(s.tone)
     heat = np.zeros((n, n))
     # The pool: molten in the middle, its rim ragged.
-    rim = 20 + rock.noise(rng, n, n, 10) * 6
-    # Most of it burns orange; only its heart, and a vein or two through
-    # the melt, burns to the yellow core (a few of its texels).
-    melt = np.clip((rim - d) / 8, 0, 1) * 0.62
-    veins = (np.abs(rock.noise(rng, n, n, 7)) < 0.07) & (d < rim - 4)
-    heart = np.clip((7 + rock.noise(rng, n, n, 4) * 2 - d) / 3, 0, 1)
-    heat = np.maximum(heat, np.maximum(melt, np.maximum(heart, np.where(veins, 0.95, 0))))
-    # Cracks out from the pool: the crust's own joints near it burn, the
-    # further out the fewer and the cooler.
-    reach = 56 + rock.noise(rng, n, n, 24) * 10
-    spokes = np.cos(ang * 7 + rock.noise(rng, n, n, 16) * 2.5) > 0.2
-    burning = s.joint & (d < reach) & (spokes | (d < 34))
-    heat = np.maximum(heat, np.where(burning, np.clip(1.15 - d / reach, 0.12, 0.9), 0))
+    rim = 22 + rock.noise(rng, n, n, 10) * 6
+    # How hot each texel burns, as the vent shader reads it (`vent_crack`:
+    # its red over its blue, 0.5 of red is the full heat): most of the melt
+    # orange, only its heart and a vein or two through it yellow, the
+    # cracks out through the crust red, cooling as they go.
+    melt = np.clip((rim - d) / 6, 0, 1) * 0.66
+    veins = (np.abs(rock.noise(rng, n, n, 7)) < 0.06) & (d < rim - 5)
+    heart = np.clip((6 + rock.noise(rng, n, n, 4) * 2 - d) / 3, 0, 1)
+    heat = np.maximum(heat, np.maximum(melt, np.maximum(heart, np.where(veins, 0.92, 0))))
+    reach = 60 + rock.noise(rng, n, n, 24) * 10
+    spokes = np.cos(ang * 7 + rock.noise(rng, n, n, 16) * 2.5) > 0.1
+    burning = s.joint & (d < reach) & (spokes | (d < 36))
+    heat = np.maximum(heat, np.where(burning, np.clip(0.95 - d / reach * 0.75, 0.22, 0.62), 0))
     # A few plates still floating in the pool, dark on the melt.
-    floating = (~s.joint) & (d < 16) & (rock.noise(rng, n, n, 6) > 0.25)
+    floating = (~s.joint) & (d < 17) & (rock.noise(rng, n, n, 6) > 0.25)
     heat = np.where(floating, 0.0, heat)
     lava = heat > 0
-    # Pure red, its value the heat (the shader reads red over blue).
-    red = np.clip(0.12 + heat * 0.4, 0, 1)
+    red = np.clip(heat * 0.5, 0, 1)
     out[lava] = np.stack([np.round(red[lava] * 255), np.zeros(lava.sum()), np.zeros(lava.sum())], axis=1).astype(np.uint8)
     return out
 
@@ -517,15 +620,14 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--preview", type=Path, help="also write each surface tiled 2 x 2 and enlarged, to look at its seams")
     a = p.parse_args()
-    tone, _ = wall_tones()
-    wall_px = weathered(coloured(tone), 6107)
-    grain = rock.grit_field(6109, PX, 2 * PX)
+    _, wall_px = wall()
+    grain = rock.grit_field(6109, PX, WALL_CELLS * PX)
     out = {
         "wall": rock.grit(wall_px, grain, amount=0.1, specks=0.006),
         "ground": ground(),
         "ceiling": honeycomb(),
         "structure": blocks(),
-        "detail": rock.grit(fissure(tone, wall_px), grain, amount=0.1, specks=0.006),
+        "detail": rock.grit(fissure(wall_px), grain, amount=0.1, specks=0.006),
         "arch": rock.grit(arch(wall_px), grain, amount=0.1, specks=0.006),
         "vent": vent(),
     }

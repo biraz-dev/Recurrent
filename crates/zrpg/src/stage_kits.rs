@@ -218,14 +218,14 @@ mod tests {
     fn the_ember_deeps_basalt_carries_the_owners_grain() {
         // The Ember deep's plates, honeycomb and members' basalt are drawn
         // with the owner's grain (`tools/make_ember_stage.py`), inside
-        // their plates and columns; its wall is two metres of columns.
+        // their plates and drums; its wall is four metres of columns.
         let kit = &KITS[Theme::EmberDeep as usize];
         let ceiling = kit.ceiling.expect("the Ember deep draws its honeycomb");
         let wall = crate::textures::embedded(kit.textures[0]);
         assert_eq!(
             (wall.width(), wall.height()),
-            (256, 128),
-            "two metres of wall"
+            (512, 128),
+            "four metres of wall"
         );
         for (what, png) in [
             ("ground", kit.textures[1]),
