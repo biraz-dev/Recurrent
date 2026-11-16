@@ -132,8 +132,10 @@ pub struct Dressing {
 const LIT_END_VIEW: i32 = 4;
 
 /// The share of the walls ending a long view (`Dressing::panels_end_views`)
-/// that take a panel.
+/// that take a panel: down a passage, and across a room (fewer: one room's
+/// walls are seen together, and the same panel twice reads as stamped).
 const END_VIEW_PANEL: f32 = 0.75;
+const ROOM_VIEW_PANEL: f32 = 0.4;
 
 /// The crypt's grave slab: where its panel picture (`detail.png`, a cell of
 /// the wall with a ledger stone set into its middle three courses, drawn by
@@ -2810,10 +2812,15 @@ pub(crate) fn dress_face(
     let t = torch_roll(seed, p, dir);
     // A wall that ends a long view takes the panel (`panels_end_views`),
     // where no torch might hang, wherever along the wall it stands.
-    let ends_view = d.panels_end_views > 0
-        && t >= d.torch
-        && roll(seed, p, salt + 80) < END_VIEW_PANEL
-        && view_onto(map, p, dir) >= d.panels_end_views;
+    let ends_view = d.panels_end_views > 0 && t >= d.torch && {
+        let (cells, lanes) = view_onto(map, p, dir);
+        let share = if lanes > 0 {
+            END_VIEW_PANEL
+        } else {
+            ROOM_VIEW_PANEL
+        };
+        cells >= d.panels_end_views && roll(seed, p, salt + 80) < share
+    };
     // A kit's panel needs a whole stretch of wall, and never sits where a
     // torch might hang; the torches stay where they were.
     if ends_view {
@@ -2829,11 +2836,10 @@ pub(crate) fn dress_face(
 }
 
 /// How many open cells in a straight line look at the wall of `p` toward
-/// `dir`, `p` among them, where the line runs down a passage: none, unless
-/// `LANE_CELLS` of them or more have rock on both sides (a wall across a
-/// room is seen from all over it, and not as the end of a view; one seen
-/// through a doorway from the room beyond is).
-fn view_onto(map: &Map, p: GridPos, dir: Facing) -> i32 {
+/// `dir`, `p` among them, and how many of those are passage (rock on both
+/// sides): a wall seen down a passage, or through a doorway from the room
+/// beyond, ends a view; one across a room is seen from all over it.
+fn view_onto(map: &Map, p: GridPos, dir: Facing) -> (i32, i32) {
     let back = dir.back();
     let lane = |q: GridPos| !map.is_walkable(q + dir.left()) && !map.is_walkable(q + dir.right());
     let (mut n, mut lanes) = (1, lane(p) as i32);
@@ -2843,12 +2849,8 @@ fn view_onto(map: &Map, p: GridPos, dir: Facing) -> i32 {
         n += 1;
         lanes += lane(q) as i32;
     }
-    if lanes >= LANE_CELLS { n } else { 0 }
+    (n, lanes)
 }
-
-/// A view down at least this many cells of passage is a long one
-/// (`view_onto`).
-const LANE_CELLS: i32 = 1;
 
 /// Whether a fixture of the light rig `rig` hangs on the wall of `p` toward
 /// `dir`: a carved panel gives way to it, and no vine grows over it.
@@ -5028,9 +5030,9 @@ mod tests {
     #[test]
     fn the_ember_deeps_long_views_end_on_its_lava() {
         // Most walls that end a straight view of `LIT_END_VIEW` cells or
-        // more take the Ember deep's panel (its lava welling up through
-        // the rock's joints): a lit thing to walk toward. Never where a
-        // torch might hang, and no other stage's dressing does it.
+        // more down a passage take the Ember deep's panel (its lava welling
+        // up through the rock's joints): a lit thing to walk toward. Never
+        // where a torch might hang, and no other stage's dressing does it.
         for theme in Theme::ALL {
             let d = Dressing::for_theme(theme);
             assert_eq!(
@@ -5047,11 +5049,12 @@ mod tests {
             for p in map.positions().filter(|&p| map.is_walkable(p)) {
                 for dir in Facing::ALL.into_iter().filter(|&f| !map.is_walkable(p + f)) {
                     let face = dress_face(&map, p, dir, seed, &d);
+                    let (cells, lanes) = view_onto(&map, p, dir);
                     if face.torch.is_some() {
-                        assert!(!face.panel || view_onto(&map, p, dir) < LIT_END_VIEW);
+                        assert!(!face.panel || cells < LIT_END_VIEW);
                         continue;
                     }
-                    if view_onto(&map, p, dir) >= LIT_END_VIEW {
+                    if cells >= LIT_END_VIEW && lanes > 0 {
                         ends += 1;
                         lit += face.panel as usize;
                     }
@@ -5729,7 +5732,7 @@ mod tests {
                     })
                     .collect();
                 for &(p, dir) in &panel_faces {
-                    if d.panels_end_views > 0 && view_onto(&map, p, dir) >= d.panels_end_views {
+                    if d.panels_end_views > 0 && view_onto(&map, p, dir).0 >= d.panels_end_views {
                         continue;
                     }
                     assert_eq!(trim_ends(&map, p, dir, |_, _| true), [TrimEnd::Flush; 2]);

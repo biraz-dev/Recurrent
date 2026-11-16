@@ -801,6 +801,7 @@ impl Style {
 }
 
 /// Whether a stage spans its rooms with beams (`Style::room_beams`).
+#[cfg(test)]
 pub(crate) fn spans_rooms(theme: Theme) -> bool {
     style(theme).room_beams
 }

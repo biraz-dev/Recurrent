@@ -127,6 +127,8 @@ const HOOD: (f32, f32) = (0.42, 1.05);
 /// What the hooded torch spills all round: a sixth of its light, reaching
 /// the walls and the ceiling of your own cell and the next.
 const HOOD_SPILL: (f32, f32) = (500.0, 2.4);
+/// The Ember deep's: less, so the near frame stays basalt in the dark.
+const EMBER_SPILL: (f32, f32) = (360.0, 2.4);
 /// Creatures keep about a third of a place's split tone and their own
 /// colours, so warm sprites stay warm against cooled walls...
 const ACTOR: (f32, f32) = (0.35, 1.0);
@@ -560,18 +562,20 @@ impl Look {
             },
             // Black basalt lit from below by its lava: the vents and the
             // seams are the one hot colour, and what they light turns red
-            // and orange; the fill is a cold blue, so the rock the fire
+            // and orange. Everything else stays in that one hue family, as
+            // the keep's corridor does (a cold fill split the rock into two
+            // lightings): the fill a dim warm grey, so the rock the fire
             // does not reach is dark stone drum by drum, its shade turning
-            // cold as it darkens (warm against cool). The
-            // haze is a smoky maroon-black, darker than the unlit rock, so
-            // a passage's far end is lost in smoke and a torch there still
-            // shows its colour.
+            // maroon as it darkens. The haze is a smoky plum-black, darker
+            // than the unlit rock and a shade cooler, so a passage's far
+            // end is lost in smoke and a torch there still shows its
+            // colour.
             Theme::EmberDeep => Air {
-                sky: [0.045, 0.028, 0.045],
+                sky: [0.046, 0.029, 0.04],
                 density: 0.12,
-                // A cold fill, blue rather than violet (red light over
-                // violet turned the lit basalt rose), strong enough that
-                // the rock no fire reaches still shows drum by drum.
+                // A dim warm fill, strong enough that the rock no fire
+                // reaches still shows drum by drum, weak enough that the
+                // near walls stay dark round the lit middle.
                 ambient: [0.86, 0.74, 0.7],
                 brightness: 85.0,
                 // Its fires burn an ember orange.
@@ -581,18 +585,21 @@ impl Look {
                 drain: [0.96, 0.82, 0.94],
                 drained: DRAINED,
                 // A low torch: the walls at your shoulders stay basalt in
-                // the dark, the lit rock is what the lava and the far
-                // torches reach.
-                hand: (2000.0, 3.6),
-                hood: HOODED,
+                // the dark (a brighter one turned them salmon), the lit
+                // rock is what the lava and the far torches reach.
+                hand: (1700.0, 3.6),
+                // Its hood spills less round you than the other stages'
+                // (its spill lit the walls at your shoulders salmon).
+                hood: (HOOD, EMBER_SPILL),
                 // Its light is laid in steps, three to a halving, dithered
                 // where two meet: a vent's pool on the plates is rings of
                 // orange, red and maroon with black rock between pools.
                 steps: (3.0, 0.5),
                 // What stands right beside you (a column you pass, a
                 // doorway's jambs, the rock at your shoulder) keeps part of
-                // its light, turned toward the cold of the shade: a dark
-                // frame of basalt round the lit middle of the view.
+                // a little of its light, turned toward the maroon of the
+                // shade: a dark frame of basalt round the lit middle of the
+                // view.
                 frame: Frame {
                     keep: 0.38,
                     hue: 0.4,
@@ -1251,16 +1258,24 @@ mod tests {
     #[test]
     fn the_crypts_torch_is_hooded_narrower() {
         // Its cone lies inside the other stages', and it spills less: the
-        // walls beside you are the candles' to light.
+        // walls beside you are the candles' to light. The Ember deep's
+        // cone is the others', but it spills less too: the walls at your
+        // shoulders stay basalt in the dark.
         let crypt = Look::stage(Theme::Crypt).hand_torch;
         let other = Look::stage(Theme::Tombs).hand_torch;
         let (cone, wide) = (crypt.cone.unwrap(), other.cone.unwrap());
         assert!(cone.0 < cone.1 && cone.1 < wide.1 && cone.0 < wide.0);
         assert!(crypt.spill.0 < other.spill.0);
         for theme in Theme::ALL {
-            if theme != Theme::Crypt {
-                assert_eq!(Look::stage(theme).hand_torch.cone, other.cone);
-                assert_eq!(Look::stage(theme).hand_torch.spill, other.spill);
+            if theme == Theme::Crypt {
+                continue;
+            }
+            let torch = Look::stage(theme).hand_torch;
+            assert_eq!(torch.cone, other.cone);
+            if theme == Theme::EmberDeep {
+                assert!(torch.spill.0 < other.spill.0);
+            } else {
+                assert_eq!(torch.spill, other.spill);
             }
         }
     }
