@@ -17,16 +17,31 @@ use crate::level::{GroundHeights, cell_center};
 use crate::view::PlayerCamera;
 use crate::{Frame, GameEvent, Run, publish};
 
-/// The pool's size in world units (a cell is 1.0).
+/// The pool's size in world units (a cell is 1.0), and its picture's in
+/// texels: the world's own 128 a metre, as the stages' stone and props are
+/// drawn (at half that, its coins were blocks twice the size of every
+/// texel round them, a crude tan blob on the floor).
 const POOL_SIZE: Vec2 = Vec2::new(0.46, 0.16);
-const POOL_W: u32 = 28;
-const POOL_H: u32 = 10;
+const POOL_W: u32 = 59;
+const POOL_H: u32 = 20;
 /// Items stand in the pool, this big and this far apart.
 const ITEM_SIZE: f32 = 0.2;
 const ITEM_SPACING: f32 = 0.16;
-/// A soft glow, so loot catches the eye even in the dark.
-const GLINT: LinearRgba = LinearRgba::rgb(0.09, 0.06, 0.01);
+/// A soft glow, so an item catches the eye even in the dark. The coins
+/// have none: they shine only where a light falls on them, as everything
+/// round them does.
 const ITEM_GLINT: LinearRgba = LinearRgba::rgb(0.05, 0.05, 0.05);
+/// The coins' colours, darkest first (sRGB): an old, dull gold, its rim
+/// and the shade between coins near the floor's dark, its face a mid
+/// value, a pale glint only where its top catches the light. (Painted a
+/// hot yellow at full value, the heap stood above every floor it lay on.)
+const COIN_RAMP: [[u8; 3]; 5] = [
+    [38, 27, 14],
+    [72, 52, 24],
+    [112, 82, 38],
+    [146, 110, 52],
+    [184, 148, 82],
+];
 /// Icon pixels.
 pub const ICON: u32 = 12;
 
@@ -101,25 +116,38 @@ fn rgba_image(w: u32, h: u32, data: Vec<u8>) -> Image {
     )
 }
 
-/// A pool of coins: overlapping gold discs with a dark rim and a bright
-/// highlight, spread low and wide, the front ones lowest.
+/// A pool of coins: a low heap of small overlapping discs, each a texel or
+/// so of dark rim round a face of the coin ramp ([`COIN_RAMP`]), lighter
+/// toward the heap's top (where the light from above falls) and the front
+/// coins lowest, laid back to front so each lies over the ones behind it.
 fn pool_image() -> Image {
-    // (centre x, centre y, radius) in pixels; drawn back to front.
-    const COINS: [(f32, f32, f32); 11] = [
-        (7.0, 4.0, 2.8),
-        (13.0, 3.6, 2.8),
-        (19.5, 4.2, 2.8),
-        (10.0, 5.0, 3.0),
-        (16.5, 5.2, 3.0),
-        (4.0, 6.5, 2.8),
-        (23.5, 6.4, 2.8),
-        (8.5, 7.2, 3.0),
-        (14.0, 7.4, 3.2),
-        (19.5, 7.3, 3.0),
-        (25.5, 8.0, 2.4),
-    ];
+    // A small fixed generator, so the heap is the same every run.
+    let mut state: u32 = 0x9e37_79b9;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state as f32 / u32::MAX as f32
+    };
+    let (w, h) = (POOL_W as f32, POOL_H as f32);
+    // (centre x, centre y, radius, tone shift) in texels.
+    let mut coins: Vec<(f32, f32, f32, f32)> = (0..46)
+        .map(|_| {
+            let x = 3.0 + next() * (w - 6.0);
+            // The heap's top at this x: highest in its middle.
+            let across = (x - w * 0.5) / (w * 0.5);
+            let top = h - 3.0 - (1.0 - across * across).max(0.0) * (h - 7.0);
+            let y = top + next() * (h - 3.0 - top);
+            (x, y, 2.0 + next() * 0.9, next() - 0.5)
+        })
+        .collect();
+    coins.sort_by(|a, b| a.1.total_cmp(&b.1));
     let mut data = vec![0u8; (POOL_W * POOL_H * 4) as usize];
-    for (cx, cy, r) in COINS {
+    for (cx, cy, r, shift) in coins {
+        // Lit from above: a coin high on the heap a step lighter than one
+        // at its foot.
+        let height = 1.0 - cy / h;
+        let face = (2.0 + height * 1.4 + shift).round().clamp(1.0, 3.0) as usize;
         for y in 0..POOL_H {
             for x in 0..POOL_W {
                 // Coins lie flat: squash the disc vertically.
@@ -128,15 +156,17 @@ fn pool_image() -> Image {
                 if d > r {
                     continue;
                 }
-                let rgb: [u8; 3] = if d > r - 0.9 {
-                    [122, 74, 18] // rim
-                } else if dx < -0.3 && dy < -0.3 && d < r * 0.55 {
-                    [255, 240, 160] // highlight
+                let tone = if d > r - 0.9 {
+                    // Its rim: darkest where it meets the floor.
+                    usize::from(dy < 0.0)
+                } else if dx < -0.4 && dy < -0.4 && d < r * 0.5 && face == 3 {
+                    4
                 } else {
-                    [236, 178, 52] // face
+                    face
                 };
+                let [r8, g8, b8] = COIN_RAMP[tone];
                 let i = ((y * POOL_W + x) * 4) as usize;
-                data[i..i + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+                data[i..i + 4].copy_from_slice(&[r8, g8, b8, 255]);
             }
         }
     }
@@ -210,7 +240,7 @@ fn sync(
             }))
         };
         *cached = Some(LootMaterials {
-            pool: make(&assets.pool_texture, GLINT, 0.6),
+            pool: make(&assets.pool_texture, LinearRgba::BLACK, 0.6),
             items: assets
                 .icons
                 .iter()
@@ -316,6 +346,38 @@ fn turn_to_camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_coins_are_drawn_at_the_worlds_texel_size_in_a_dull_gold() {
+        // 128 texels a metre, as the stone and the props round them.
+        let per_metre = Vec2::new(POOL_W as f32, POOL_H as f32) / POOL_SIZE;
+        assert!(
+            (per_metre / 128.0 - 1.0).abs().max_element() < 0.04,
+            "{per_metre}"
+        );
+        let img = pool_image();
+        let data = img.data.as_ref().unwrap();
+        let coins: Vec<Color> = data
+            .chunks(4)
+            .filter(|p| p[3] > 0)
+            .map(|p| Color::srgb_u8(p[0], p[1], p[2]))
+            .collect();
+        assert!(coins.len() > 300, "{} coin texels", coins.len());
+        // No coin texel is a hot yellow at full value: the brightest is a
+        // pale glint well under white, and the heap's mean is a mid value
+        // (linear), as the floors it lies on are lit.
+        let lights: Vec<f32> = coins.iter().map(|c| c.to_linear().luminance()).collect();
+        let mean = lights.iter().sum::<f32>() / lights.len() as f32;
+        let most = lights.iter().copied().fold(0.0, f32::max);
+        assert!(
+            most < 0.35 && mean < 0.15,
+            "brightest {most:.3}, mean {mean:.3}"
+        );
+        for c in &coins {
+            let hsl = Hsla::from(*c);
+            assert!(hsl.saturation < 0.6, "{c:?}");
+        }
+    }
 
     #[test]
     fn every_item_has_an_icon() {

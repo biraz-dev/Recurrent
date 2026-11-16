@@ -54,8 +54,9 @@ Per place, over all its props together:
 
   - Lightness. The props are brought into the lightness range of the
     place's own kit textures (Oklab L, 2nd to 98th percentile of the
-    textures listed for the place), so they sit at the brightness of the
-    walls: where the props' own range reaches below or above the kit's, one
+    textures listed for the place, or its "kit_l" where the kit was
+    repainted after its props were made), so they sit at the brightness of
+    the walls: where the props' own range reaches below or above the kit's, one
     curve through (0, 0), the two ends and (1, 1) pulls it in, by the
     place's "match" (1 = all the way). Props that glow keep their lights:
     for them only the dark end moves. Hanging props are used as dark near
@@ -363,7 +364,9 @@ def match_lightness(props: list, place: dict, cfg: dict) -> str:
     saying what was done."""
     note = "lightness as painted (no kit)"
     if place.get("kit"):
-        k_lo, k_hi = kit_range(place["kit"])
+        # A place whose kit was repainted after its props were made keeps the
+        # range they were made for ("kit_l"), so its atlas still reproduces.
+        k_lo, k_hi = place["kit_l"] if "kit_l" in place else kit_range(place["kit"])
         # The props' own range, from the ones that do not glow.
         pool = [p["lab"][..., 0][p["alpha"] > 0] for p in props if not p.get("glows")]
         p_lo, p_hi = (float(v) for v in np.percentile(np.concatenate(pool), [2, 98]))

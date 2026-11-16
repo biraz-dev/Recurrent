@@ -101,6 +101,12 @@ pub const EYE_CLEAR: f32 = 0.34;
 pub const VERTEX_LANE: f32 = 0.19;
 /// Every upright prop keeps this clear of the walls, however it turns.
 pub const WALL_GAP: f32 = 0.01;
+/// What hangs keeps this clear of the walls, however it turns: clear of
+/// the cornice, which stands 5 cm out at the ceiling (`level::CROWN`), by
+/// a hand's width more. A censer hung a centimetre off the wall, from the
+/// ceiling past that cornice, was pressed into the stone (the haunted
+/// halls, run 5).
+pub const HANG_CLEAR: f32 = 0.06;
 /// A piece at the foot of a wall stands this far out from it; a decal on
 /// a wall this far.
 pub const FOOT_OUT: f32 = 0.10;
@@ -116,13 +122,15 @@ pub const FOOT_MOST: f32 = 0.8;
 /// middle of a cell you can step to. Creatures are drawn nearly as tall as
 /// the place (`enemies::Headroom`), so anything lower in a lane would pass
 /// through a body or a head. By a wall that leaves room for a hanging piece
-/// this wide; on a vertex, between four lanes, this wide.
-pub const SIDE_HANG_MOST: f32 = 0.19;
+/// this wide (between the lane and [`HANG_CLEAR`] off the wall); on a
+/// vertex, between four lanes, this wide.
+pub const SIDE_HANG_MOST: f32 = 0.14;
 pub const VERTEX_HANG_MOST: f32 = 0.4;
 /// A piece this wide or wider at a wall's foot stands only on a wall that
 /// ends a view or faces the way into its room, in the middle of one face,
 /// where your way does not run along it (no sliver: [`HERO_TURNED`]), and
-/// turns this far toward you either way.
+/// turns this far toward you either way (where the stage seats its
+/// pieces, not at all: it lies square along its wall).
 pub const WIDE: f32 = 0.6;
 pub const WIDE_SWING: f32 = 12.0 * PI / 180.0;
 /// A smaller piece at a wall's foot turns as far as the first of these
@@ -173,6 +181,17 @@ pub const HERO_BEST_LEFT: f32 = -15.0 * PI / 180.0;
 /// face (the angle between the line to it and its wall, plus its turn):
 /// no sliver.
 pub const HERO_TURNED: f32 = 28.0 * PI / 180.0;
+/// Where a stage seats its pieces (the module's head), a wide one at a
+/// wall's foot shows at least this much of its face from your way: a
+/// seated slab is a box painted face on, and seen at 28 degrees (its 12
+/// degree turn and 16 of the view's) the crypt's bier was a flat card at a
+/// slant, its lid sheared into the wall (it now lies square along its
+/// wall: `Planner::foot_cand`). Seen nearly along its wall from anywhere,
+/// on your way or off it, it was still a flat card, thinned to
+/// see-through: it stands at a wall's foot only where no cell that sees it
+/// sees less of its face than this (`Planner::sliver_from_way`), which in
+/// a room's wall is nowhere, and otherwise free on a vertex.
+pub const SEATED_WIDE_TURNED: f32 = 40.0 * PI / 180.0;
 /// What stands with it keeps left of this bearing, where your blade does
 /// not cover it (the blade covers the lower right of the frame, near or
 /// far).
@@ -686,11 +705,17 @@ const TOMBS: Cast = Cast {
 const CRYPT: Cast = Cast {
     place: "crypt",
     host: (rig::Kind::Candles, rig::Role::Key),
-    // A bier alone in its light, at a wall's foot (across a corner its
-    // ends would sink into both skirtings), and dust. (The bier is a
+    // A bier alone in its light, at a wall's foot where nothing sees it
+    // along its wall (seen so it was a flat card at a slant, thinned to
+    // see-through), or else free on a vertex under its room's ring, a
+    // card that faces you whichever way you come (across a corner its
+    // ends would sink into both skirtings); and dust. (The bier is a
     // coffin, never a pile of skulls: skulls lie only as remains, a few on
     // the floor.)
-    signature: &[part(&["coffin"], &[Foot]), part(&["cobweb"], &[Web])],
+    signature: &[
+        part(&["coffin"], &[Foot, Vertex]),
+        part(&["cobweb"], &[Web]),
+    ],
     row_vertex: &[],
     row_side: &[],
     start: None,
@@ -747,21 +772,26 @@ const CATACOMBS: Cast = Cast {
     }),
 };
 
+/// The haunted halls stand no candelabra on their floors: beside the lit
+/// ones on their walls (the rig's and the votives'), an iron stand with
+/// cold white candles read as a black hole in the room, in the
+/// signature by the shaft and in the rows alike.
 const HAUNTED: Cast = Cast {
     place: "haunted",
     host: (rig::Kind::MoonGrate, rig::Role::Key),
     signature: &[
         part(&["dust_sheet", "torn_chair"], &[Foot, Corner, Vertex]).listed(),
-        part(&["candelabra"], &[Vertex]).by_host().needed(),
         part(&["picture_frame", "cracked_mirror"], &[Face]),
         part(&["torn_chair"], &[Corner, Foot]),
         part(&["dust_petals"], &[FLOOR]),
         // (The chandelier is too wide to hang between four lanes.)
         part(&["censer"], &[Vertex]).by_host().frame().aside(),
     ],
-    row_vertex: &["candelabra"],
+    row_vertex: &[],
+    // (Its censer is too wide to hang by a wall clear of the wall and of
+    // the lane, `SIDE_HANG_MOST`: it hangs only on a vertex.)
     row_side: &["censer"],
-    start: Some(part(&["censer"], &[Hang, Vertex]).frame()),
+    start: Some(part(&["censer"], &[Vertex]).frame()),
     vignette: &[
         part(&["side_table_teacup"], &[Corner, Foot]),
         part(&["footprints"], &[FLOOR]),
@@ -1029,6 +1059,9 @@ struct Planner<'a> {
     /// asked: part after part tries the same anchors, and the answer
     /// hangs only on the floor.
     clears: RefCell<HashMap<[u32; 8], bool>>,
+    /// The lines along which the candle flames on the walls are seen from
+    /// your way ([`flame_lines`]): nothing stands across them.
+    flames: Vec<(Vec3, Vec3)>,
 }
 
 /// A prop that could be placed.
@@ -1094,7 +1127,9 @@ pub fn plan(
         vignette_tier: 0,
         under: Cell::new(None),
         clears: RefCell::new(HashMap::new()),
+        flames: Vec::new(),
     };
+    planner.flames = flame_lines(map, rig, bays, &planner.looks);
     planner.signature();
     planner.vignette();
     planner.rows();
@@ -1321,6 +1356,7 @@ impl Planner<'_> {
         if let Some(&known) = self.clears.borrow().get(&key) {
             return known;
         }
+        let hang = y.1 >= level::WALL_HEIGHT - 1e-3;
         let clear = upright_clear(
             self.map,
             &self.solids,
@@ -1332,10 +1368,11 @@ impl Planner<'_> {
                 home,
                 swing,
                 vertex,
-                hang: y.1 >= level::WALL_HEIGHT - 1e-3,
+                hang,
             },
         )
-        .is_ok();
+        .is_ok()
+            && (hang || !hides_a_flame(&self.flames, c, w * 0.5, y.1));
         self.clears.borrow_mut().insert(key, clear);
         clear
     }
@@ -1493,10 +1530,11 @@ impl Planner<'_> {
                             continue;
                         }
                         let diagonal = dir2(dir) + dir2(right);
+                        let gap = if hang { HANG_CLEAR } else { WALL_GAP };
                         let inset = if card {
-                            0.5 - WALL_GAP - w * 0.5
+                            0.5 - gap - w * 0.5
                         } else {
-                            0.5 - WALL_GAP - w * 0.5 * FRAC_PI_4.cos()
+                            0.5 - gap - w * 0.5 * FRAC_PI_4.cos()
                         };
                         let c = m + diagonal * inset;
                         let home = yaw_of(-diagonal);
@@ -1715,7 +1753,7 @@ impl Planner<'_> {
                             if self.walk(q + side) && self.walk(on + side) {
                                 continue;
                             }
-                            let c = m + dir2(dir) * 0.5 + dir2(side) * (0.5 - WALL_GAP - w * 0.5);
+                            let c = m + dir2(dir) * 0.5 + dir2(side) * (0.5 - HANG_CLEAR - w * 0.5);
                             if self.by_a_flame(c, hang) || !self.clear(c, w, y, 0.0, PI, spot) {
                                 continue;
                             }
@@ -1823,10 +1861,14 @@ impl Planner<'_> {
         }
         let c = mid(q) + dir2(dir) * (0.5 - FOOT_OUT) + dir2(dir.right()) * along;
         let home = yaw_of(-dir2(dir));
-        let swings: &[f32] = if w >= WIDE {
-            &[WIDE_SWING]
-        } else {
-            &FOOT_SWINGS
+        // (Where the stage seats its pieces a wide one lies square along
+        // its wall, as a slab set against it: turned toward you, the
+        // crypt's bier stood at a slant to its wall, one end into the
+        // stone, and seen along the wall it was a card, its lid sheared.)
+        let swings: &[f32] = match (w >= WIDE, self.seats()) {
+            (true, true) => &[0.0],
+            (true, false) => &[WIDE_SWING],
+            (false, _) => &FOOT_SWINGS,
         };
         let swing = swings.iter().copied().find(|&swing| {
             half * swing.sin() <= FOOT_OUT - WALL_GAP + 1e-4
@@ -2185,8 +2227,27 @@ impl Planner<'_> {
     /// from a cell of it within two cells, looking any way (you may turn
     /// back), in view and turned less than [`HERO_TURNED`] toward the eye.
     /// A wide piece never stands where it would: walking along its wall you
-    /// would see a slab end on.
+    /// would see a slab end on. Where the stage seats its pieces, a seated
+    /// slab is a box painted face on, and seen nearly along its wall from
+    /// anywhere, on your way or off it, near or as far as anything is seen
+    /// ([`SEES_FAR`]), it is a flat card at a slant, so thin its cut-out
+    /// thins to see-through (the crypt's bier along a room's wall, run 5):
+    /// it stands only where no cell that sees it sees it turned less than
+    /// [`SEATED_WIDE_TURNED`] toward the eye.
     fn sliver_from_way(&self, cand: &Cand) -> bool {
+        if self.seats() {
+            let reach = SEES_FAR.ceil() as i32;
+            return (-reach..=reach).any(|dy| {
+                (-reach..=reach).any(|dx| {
+                    let cell = GridPos::new(cand.cell.x + dx, cand.cell.y + dy);
+                    self.walk(cell)
+                        && Facing::ALL.into_iter().any(|facing| {
+                            Self::turned(cand, cell, facing) < SEATED_WIDE_TURNED
+                                && self.shows(cell, facing, cand.at()).is_some()
+                        })
+                })
+            });
+        }
         self.path.iter().any(|&cell| {
             chebyshev(cell, cand.cell) <= 2
                 && Facing::ALL.into_iter().any(|facing| {
@@ -3528,6 +3589,90 @@ pub fn near_fixture(map: &Map, rig: &[Fixture], p: Vec2, within: f32, flames: bo
     })
 }
 
+/// The lines along which the candle flames on a floor's walls (candles in
+/// a sconce, on a ledge, on a candelabrum's arms, the rig's or a votive's
+/// with no light of its own: `Bays::votives`) are seen from your way: from
+/// the eye in each of `looks` ([`looks`]) to each flame in its frame,
+/// within [`SEES_FAR`], whose cell it sees. (A torch's flame is tall and is
+/// seen over or round what stands before it; a candle's is a few pixels,
+/// and a piece before it puts it out.)
+pub fn flame_lines(
+    map: &Map,
+    rig: &[Fixture],
+    bays: &Bays,
+    looks: &[(GridPos, Facing)],
+) -> Vec<(Vec3, Vec3)> {
+    let lit = rig.iter().filter_map(|f| {
+        let candles = matches!(
+            f.kind,
+            rig::Kind::Candles | rig::Kind::CandleLedge | rig::Kind::Candelabrum
+        );
+        (candles && matches!(f.mount, Mount::Wall(_))).then(|| (f.cell, f.anchor()))
+    });
+    let votives = bays.votives.iter().map(|&(cell, wall)| {
+        let flame = rig::wicks(cell, wall)[1] + Vec3::Y * rig::at::FLAME_BASE;
+        (cell, flame)
+    });
+    let flames: Vec<(GridPos, Vec3)> = lit.chain(votives).collect();
+    let mut out = Vec::new();
+    for &(cell, facing) in looks {
+        let eye = mid(cell) - dir2(facing) * EYE_BACK;
+        for &(at, flame) in &flames {
+            let ahead = (flat(flame) - eye).dot(dir2(facing));
+            let line = (up(eye, EYE_HEIGHT), flame);
+            if ahead > 0.0
+                && ahead <= SEES_FAR
+                && bearing(eye, facing, flat(flame)).abs() <= HALF_FRAME
+                && map.in_sight(cell, at)
+                && !out.contains(&line)
+            {
+                out.push(line);
+            }
+        }
+    }
+    out
+}
+
+/// Whether an upright piece standing at `c`, `half` either side of it and
+/// `top` tall, stands between a candle flame on a wall and your way: some
+/// line of `lines` ([`flame_lines`]) passes within `half` of `c` lower
+/// than `top`. A short piece may stand under a light, below those lines;
+/// nothing stands before one (in the haunted halls a torn chair a cell and
+/// a half ahead hid a lit candelabrum on the far wall, in the first view of
+/// the floor).
+pub fn hides_a_flame(lines: &[(Vec3, Vec3)], c: Vec2, half: f32, top: f32) -> bool {
+    lines
+        .iter()
+        .any(|&(eye, flame)| blocks_line(eye, flame, c, half, top))
+}
+
+/// Whether an upright of radius `half` about `c`, from the floor to `top`,
+/// stands across the line from `from` to `to`: some point of the line in
+/// its footprint (short of `to` itself) is lower than its top.
+fn blocks_line(from: Vec3, to: Vec3, c: Vec2, half: f32, top: f32) -> bool {
+    let (a, b) = (flat(from), flat(to));
+    let d = b - a;
+    let len2 = d.length_squared();
+    if len2 < 1e-6 {
+        return false;
+    }
+    // Where the line runs within `half` of `c`: t0..t1 along it.
+    let t = (c - a).dot(d) / len2;
+    let off = (a + d * t).distance(c);
+    if off >= half {
+        return false;
+    }
+    let spread = (half * half - off * off).sqrt() / len2.sqrt();
+    let (t0, t1) = ((t - spread).max(0.0), (t + spread).min(1.0));
+    if t0 >= t1 {
+        return false;
+    }
+    // The line's height is linear in t: its lowest over the span is at an
+    // end of it.
+    let y = |t: f32| from.y + (to.y - from.y) * t;
+    y(t0).min(y(t1)) < top
+}
+
 /// How far a shadow thrown across the floor from `at`, away from a light
 /// at `light`, runs before a wall stops it: at most [`SHADOW_MOST`].
 pub fn shadow_reach(map: &Map, at: Vec2, light: Vec3) -> f32 {
@@ -3676,7 +3821,8 @@ impl std::fmt::Display for Blocked {
 
 /// Whether the upright prop `u` is clear, and if not, why not: at every
 /// yaw it may take (in steps of five degrees) every point of it is in the
-/// open, [`WALL_GAP`] from the walls, [`EYE_CLEAR`] from the middle of
+/// open, [`WALL_GAP`] from the walls (what hangs, [`HANG_CLEAR`]),
+/// [`EYE_CLEAR`] from the middle of
 /// every cell and outside every rib, pilaster and post (`solids`, the
 /// first `ribs` of which are ribs: one that hangs may pass through
 /// those); and for an eye in any cell near it, looking any of the four
@@ -3698,13 +3844,14 @@ pub fn upright_clear(
 ) -> Result<(), Blocked> {
     #[cfg(test)]
     tests::CLEARS_RUN.with(|n| n.set(n.get() + 1));
+    let gap = if u.hang { HANG_CLEAR } else { WALL_GAP };
     let open = |p: Vec2| {
         let c = cell_at(p);
         map.is_walkable(c)
             && (-1..=1).all(|dy| {
                 (-1..=1).all(|dx| {
                     let n = GridPos::new(c.x + dx, c.y + dy);
-                    map.is_walkable(n) || rig::distance_to_cell(up(p, 0.0), n) >= WALL_GAP - 1e-4
+                    map.is_walkable(n) || rig::distance_to_cell(up(p, 0.0), n) >= gap - 1e-4
                 })
             })
     };
@@ -4051,6 +4198,117 @@ mod tests {
     }
 
     #[test]
+    fn nothing_stands_before_a_flame() {
+        // What stands keeps off the lines along which the candle flames on
+        // the walls are seen from your way: a short piece may stand under a
+        // sconce, never in front of one.
+        let standing = |p: &&Piece| p.upright() && !p.hangs() && !on_wall(p.spot);
+        let check = |name: &str, floor: &Floor, rig: &[Fixture], bays: &Bays, props: &Props| {
+            let lines = flame_lines(&floor.map, rig, bays, &looks(floor, &path(floor)));
+            let pieces: Vec<&Piece> = props.pieces.iter().filter(standing).collect();
+            for p in &pieces {
+                assert!(
+                    !hides_a_flame(&lines, p.at(), p.size.x * 0.5, p.size.y),
+                    "{name}: {p:?} stands before a flame"
+                );
+            }
+            (pieces.len(), lines.len())
+        };
+        let (mut stood, mut lines) = (0, 0);
+        for case in cases() {
+            let (s, l) = check(&case.name, &case.floor, &case.rig, &case.bays, &case.props);
+            stood += s;
+            lines += l;
+        }
+        assert!(
+            stood >= 1200 && lines >= 2000,
+            "{stood} standing, {lines} lines"
+        );
+        // The haunted halls' start on run 11 (the lookbook's): the torn
+        // chair, a cell and a half ahead, stood before a lit candelabrum on
+        // the far wall.
+        let (floor, seed) = lookbook_floor(11, 1, 4);
+        assert_eq!(floor.stage.expect("a stage").theme, Theme::Haunted);
+        let rig = rig::plan(&floor, seed, Theme::Haunted);
+        let bays = depth::plan(&floor, seed, Theme::Haunted, &rig);
+        let props = plan_floor(&floor, seed).expect("a stage floor");
+        check("haunted run 11", &floor, &rig, &bays, &props);
+        // And the rule bites: a piece as tall as the chair, a cell out
+        // before a candelabrum on its wall, hides it from the cells that
+        // face it; one under the flame's line does not.
+        let (f, lines) = rig
+            .iter()
+            .filter(|f| f.kind == rig::Kind::Candelabrum)
+            .find_map(|f| {
+                let Mount::Wall(wall) = f.mount else {
+                    return None;
+                };
+                let lines: Vec<(Vec3, Vec3)> = (1..4)
+                    .scan(f.cell, |c, _| {
+                        *c = *c + wall.back();
+                        Some(*c)
+                    })
+                    .take_while(|&c| floor.map.is_walkable(c))
+                    .flat_map(|c| flame_lines(&floor.map, &rig, &bays, &[(c, wall)]))
+                    .collect();
+                (!lines.is_empty()).then_some((f, lines))
+            })
+            .expect("the halls hang a candelabrum seen down a line of cells");
+        let Mount::Wall(wall) = f.mount else {
+            unreachable!()
+        };
+        let out = -dir2(wall);
+        let before = flat(f.anchor()) + out * 1.2;
+        assert!(hides_a_flame(&lines, before, 0.17, 0.65));
+        assert!(!hides_a_flame(&lines, before, 0.17, 0.2));
+    }
+
+    #[test]
+    fn the_haunted_halls_stand_no_candelabra() {
+        // Their walls burn candelabra (the rig's and the votives'); one
+        // standing on the floor, its candles cold, was a black hole beside
+        // them. None stands in a signature or a row.
+        assert!(!HAUNTED.row_vertex.contains(&"candelabra"));
+        let mut halls = 0;
+        for case in cases().iter().filter(|c| c.theme == Theme::Haunted) {
+            halls += 1;
+            assert!(
+                !case
+                    .props
+                    .pieces
+                    .iter()
+                    .any(|p| p.order.name == "candelabra"),
+                "{}: {}",
+                case.name,
+                case.props.census()
+            );
+        }
+        assert_eq!(halls, 2 * SEEDS as usize);
+    }
+
+    #[test]
+    fn the_ember_deep_hangs_its_thin_stalactites_by_its_walls() {
+        // Its thin stalactite is cut slim enough to hang beside a lane,
+        // clear of the wall (`HANG_CLEAR`): widened, it fell out of every
+        // wall's row, and the deep lost the rock dripping from its walls.
+        let mut deeps = 0;
+        let mut hung = 0;
+        for case in cases().iter().filter(|c| c.theme == Theme::EmberDeep) {
+            deeps += 1;
+            if case
+                .props
+                .pieces
+                .iter()
+                .any(|p| p.order.name == "stalactite_thin" && p.spot == Spot::Hang)
+            {
+                hung += 1;
+            }
+        }
+        assert_eq!(deeps, 2 * SEEDS as usize);
+        assert!(hung * 2 >= deeps, "by a wall on {hung} of {deeps}");
+    }
+
+    #[test]
     fn the_same_floor_gets_the_same_props() {
         for case in cases().iter().step_by(7) {
             let again = plan(
@@ -4097,8 +4355,11 @@ mod tests {
                                         case.name
                                     );
                                 } else {
+                                    // What hangs keeps clear of the
+                                    // walls and their cornice.
+                                    let gap = if p.hangs() { HANG_CLEAR } else { WALL_GAP };
                                     assert!(
-                                        rig::distance_to_cell(up(e, 0.0), n) >= WALL_GAP - 1e-3,
+                                        rig::distance_to_cell(up(e, 0.0), n) >= gap - 1e-3,
                                         "{}: {p:?} in the wall {n:?}",
                                         case.name
                                     );
@@ -4214,8 +4475,9 @@ mod tests {
             .find(|&p| !map.is_walkable(p))
             .expect("rock");
         assert!(upright_clear(map, &[], 0, &card(mid(rock), 0.2)).is_err());
-        // Inside a post that fills where it stands.
-        let side = edge + dir2(facing.right()) * 0.42;
+        // Inside a post that fills where it stands (clear of the wall
+        // either way, standing or hanging: `HANG_CLEAR`).
+        let side = edge + dir2(facing.right()) * 0.38;
         let solid = (
             up(side, 0.0) - Vec3::splat(0.2),
             up(side, 1.0) + Vec3::splat(0.2),
@@ -4251,7 +4513,7 @@ mod tests {
         let hung = |width: f32| Upright {
             at: mid(cell)
                 + dir2(facing) * 0.5
-                + dir2(facing.right()) * (0.5 - WALL_GAP - width * 0.5),
+                + dir2(facing.right()) * (0.5 - HANG_CLEAR - width * 0.5),
             width,
             y: (0.5, 1.0),
             home: 0.0,
@@ -4263,6 +4525,26 @@ mod tests {
         assert!(matches!(err, Blocked::Lane { .. }), "{err}");
         let slim = upright_clear(map, &[], 0, &hung(SIDE_HANG_MOST));
         assert!(!matches!(slim, Err(Blocked::Lane { .. })), "{slim:?}");
+        // And it keeps clear of the wall and its cornice (by a hand more
+        // than the cornice stands out): hung as near the wall as a piece
+        // that stands may be, it is not.
+        let cornice = level::CROWN.iter().map(|p| p.x).fold(0.0, f32::max);
+        assert!(HANG_CLEAR >= cornice + 0.01 - 1e-6, "{cornice}");
+        let pressed = Upright {
+            at: hung(SIDE_HANG_MOST).at + dir2(facing.right()) * (HANG_CLEAR - WALL_GAP),
+            ..hung(SIDE_HANG_MOST)
+        };
+        let err = upright_clear(map, &[], 0, &pressed).unwrap_err();
+        assert!(matches!(err, Blocked::Wall { .. }), "{err}");
+        let standing = Upright {
+            y: (0.0, 0.5),
+            hang: false,
+            ..pressed
+        };
+        assert!(!matches!(
+            upright_clear(map, &[], 0, &standing),
+            Err(Blocked::Wall { .. })
+        ));
         // The same, standing: it does not hang over anyone.
         let standing = Upright {
             y: (0.0, 0.5),
@@ -4385,7 +4667,7 @@ mod tests {
         }
         // The widest that fits by a wall and on a vertex.
         const {
-            assert!(SIDE_HANG_MOST <= 0.5 - WALL_GAP - depth::LANE_HALF + 1e-6);
+            assert!(SIDE_HANG_MOST <= 0.5 - HANG_CLEAR - depth::LANE_HALF + 1e-6);
             assert!(VERTEX_HANG_MOST <= 1.0 - 2.0 * depth::LANE_HALF + 1e-6);
         };
     }
@@ -5044,23 +5326,16 @@ mod tests {
              {arrivals} ({dim} more have no light far enough in view)"
         );
         assert!(share(signed, n) >= 0.8, "signatures: {signed} of {n}");
-        // The crypt's bier is seen face on less often than the other
-        // stages' chief pieces: its light is rings over its rooms' middles
-        // and ledges that end its long views, too low for a bier to stand
-        // under, so it stands face on to your way only where a room's far
-        // wall is lit. It has its own measure (one in ten since you arrive
-        // in a niche in a room's wall, its way first laid along that wall);
-        // the other stages keep theirs.
+        // Every stage's chief piece is seen from your way, the crypt's bier
+        // as well: standing free on a vertex under its room's ring (no
+        // longer at a wall's foot, where, a seated slab, it was seen along
+        // its wall as a flat card at a slant, so it stood face on to your
+        // way on one floor in ten), it is seen on 77 of the 80 test floors.
+        assert!(share(seen, n) >= 0.8, "signatures seen: {seen} of {n}");
         let crypt = by_theme[Theme::Crypt as usize][1];
         let crypt_n = n / Theme::ALL.len();
         assert!(
-            share(seen - crypt, n - crypt_n) >= 0.8,
-            "signatures seen: {} of {} besides the crypt's",
-            seen - crypt,
-            n - crypt_n
-        );
-        assert!(
-            share(crypt, crypt_n) >= 0.1,
+            share(crypt, crypt_n) >= 0.9,
             "the crypt's biers seen: {crypt} of {crypt_n}"
         );
         assert!(share(whole, signed) >= 0.8, "whole: {whole} of {signed}");
@@ -5274,15 +5549,16 @@ mod tests {
     fn no_wide_piece_is_a_sliver_from_your_way() {
         // A slab at a wall's foot seen along its wall is a sliver: from no
         // cell of your way within two, looking any way (you may turn back),
-        // is one in view turned less than HERO_TURNED toward you.
-        let mut wide = 0;
+        // is one in view turned less than HERO_TURNED toward you. A seated
+        // slab (the crypt's bier), a box painted face on, shows more of its
+        // face (SEATED_WIDE_TURNED) from every cell that sees it, on your
+        // way or off it: seen nearly along its wall it was a flat card at a
+        // slant, thinned to see-through.
+        let (mut wide, mut seated, mut seen_seated) = (0, 0, 0);
         for case in cases() {
             let map = &case.floor.map;
             let solids = case.bays.solids(case.seed);
-            let looks: Vec<(GridPos, Facing)> = path(&case.floor)
-                .into_iter()
-                .flat_map(|cell| Facing::ALL.map(|facing| (cell, facing)))
-                .collect();
+            let way = path(&case.floor);
             for p in case
                 .props
                 .pieces
@@ -5290,26 +5566,47 @@ mod tests {
                 .filter(|p| p.spot == Spot::Foot && p.size.x >= WIDE)
             {
                 wide += 1;
+                let seats = prop_view::INTO_STONE.contains(&p.order.place);
+                seated += usize::from(seats);
                 let wall = dir2(p.wall.expect("a wall"));
-                for &(cell, facing) in &looks {
-                    if chebyshev(cell, p.cell) > 2
-                        || shows(map, &solids, cell, facing, p.at()).is_none()
-                    {
+                let mut seen = 0;
+                for cell in map.positions().filter(|&c| map.is_walkable(c)) {
+                    let near = if seats {
+                        true
+                    } else {
+                        way.contains(&cell) && chebyshev(cell, p.cell) <= 2
+                    };
+                    if !near {
                         continue;
                     }
-                    let eye = mid(cell) - dir2(facing) * EYE_BACK;
-                    let ray = (p.at() - eye).normalize();
-                    let turned = (ray.dot(wall).abs().asin() + p.swing()).min(FRAC_PI_2);
-                    assert!(
-                        turned >= HERO_TURNED - 1e-4,
-                        "{}: {p:?} is a sliver from {cell:?} looking {facing:?}",
-                        case.name
-                    );
+                    for facing in Facing::ALL {
+                        if shows(map, &solids, cell, facing, p.at()).is_none() {
+                            continue;
+                        }
+                        seen += 1;
+                        let eye = mid(cell) - dir2(facing) * EYE_BACK;
+                        let ray = (p.at() - eye).normalize();
+                        let turned = (ray.dot(wall).abs().asin() + p.swing()).min(FRAC_PI_2);
+                        let least = if seats {
+                            SEATED_WIDE_TURNED
+                        } else {
+                            HERO_TURNED
+                        };
+                        assert!(
+                            turned >= least - 1e-4,
+                            "{}: {p:?} is a sliver from {cell:?} looking {facing:?}",
+                            case.name
+                        );
+                    }
                 }
+                seen_seated += usize::from(seats && seen > 0);
             }
         }
-        println!("{wide} wide pieces at a wall's foot");
-        assert!(wide >= 100, "{wide} wide pieces");
+        // (The crypt's bier stands at a wall's foot only where no cell
+        // sees it along its wall: on the test floors, nowhere; it stands
+        // free on a room's vertex instead, `the_crypt_is_furnished_quietly`.)
+        println!("{wide} wide pieces at a wall's foot, {seated} seated ({seen_seated} seen)");
+        assert!(wide >= 50, "{wide} wide pieces");
     }
 
     #[test]
@@ -5549,7 +5846,7 @@ mod tests {
             }
         }
         // As placed: corner cards 0.35 or under, flats across a corner
-        // 0.6, pieces at a wall's foot 0.8, what hangs by a wall 0.19 and
+        // 0.6, pieces at a wall's foot 0.8, what hangs by a wall 0.14 and
         // on a vertex 0.4.
         for case in cases() {
             for p in &case.props.pieces {
@@ -5576,7 +5873,13 @@ mod tests {
                             "{name}"
                         );
                     }
-                    (Spot::Foot, form) => assert!(w < WIDE && form == Form::Flat, "{name}"),
+                    // (A wide one lies square along its wall where the
+                    // stage seats its pieces.)
+                    (Spot::Foot, form) => assert!(
+                        (w < WIDE || prop_view::INTO_STONE.contains(&p.order.place))
+                            && form == Form::Flat,
+                        "{name}"
+                    ),
                     (Spot::Hang, _) => assert!(w <= SIDE_HANG_MOST && p.hangs(), "{name}"),
                     (Spot::Face | Spot::Web | Spot::Floor | Spot::Drape | Spot::Niche, form) => {
                         assert_eq!(form, Form::Decal, "{name}")
@@ -5658,6 +5961,17 @@ mod tests {
                     "{name}: {p:?}"
                 );
                 biers += usize::from(p.hero);
+                // The bier stands free on a vertex, a card that turns to
+                // face you whichever way you come (never seen along it,
+                // never thinned to see-through), or at a wall's foot only
+                // where nothing sees it along its wall
+                // (`no_wide_piece_is_a_sliver_from_your_way`).
+                if p.hero {
+                    assert!(
+                        (p.spot == Spot::Vertex && p.swing() >= PI) || p.spot == Spot::Foot,
+                        "{name}: {p:?}"
+                    );
+                }
                 if p.role == Role::Vignette {
                     vignettes += 1;
                     assert_eq!(p.spot, Spot::Foot, "{name}: {p:?}");

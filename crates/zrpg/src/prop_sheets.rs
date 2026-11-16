@@ -594,7 +594,7 @@ pub const SHEETS: [PropSheet; 9] = [
             PropArt {
                 name: "charred_remains",
                 kind: Kind::Standing,
-                rect: [155, 291, 70, 38],
+                rect: [123, 291, 70, 38],
                 size: [0.55, 0.3],
                 glows: false,
             },
@@ -636,7 +636,7 @@ pub const SHEETS: [PropSheet; 9] = [
             PropArt {
                 name: "vent",
                 kind: Kind::Standing,
-                rect: [83, 291, 64, 41],
+                rect: [51, 291, 64, 41],
                 size: [0.5, 0.32],
                 glows: true,
             },
@@ -671,8 +671,8 @@ pub const SHEETS: [PropSheet; 9] = [
             PropArt {
                 name: "stalactite_thin",
                 kind: Kind::Hanging,
-                rect: [51, 291, 24, 46],
-                size: [0.19, 0.36],
+                rect: [201, 291, 18, 34],
+                size: [0.14, 0.265],
                 glows: false,
             },
         ],

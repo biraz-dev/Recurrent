@@ -55,7 +55,9 @@
 //! each stage the walk through its arch held half way (`crossing`), and the
 //! beat as you arrive, from the niche looking out, as the field clears
 //! (`arrival-beat`). Every view's arch leads where its floor's really does
-//! in the lookbook's run.
+//! in the lookbook's run. Last of all, for each stage, what a kill leaves (a
+//! pool of gold with a potion in it) a cell ahead on its longest corridor
+//! (`loot`).
 //!
 //! `--only a,b` visits just the views whose names contain one of those
 //! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
@@ -117,6 +119,8 @@ struct View {
     pose: Pose,
     /// The gauntlets in hand, and what they do.
     fists: Option<Fists>,
+    /// A kill's leavings lying here: a pool of gold with a potion in it.
+    loot: Option<GridPos>,
     /// The floor of the lookbook's run its arch leads to (its own floor's
     /// next), so its glimpse and light show where it really goes.
     leads_to: Option<u32>,
@@ -165,6 +169,7 @@ impl View {
             residents: Vec::new(),
             pose: Pose::Still,
             fists: None,
+            loot: None,
             leads_to: None,
             crossing: None,
             came_through: false,
@@ -634,6 +639,25 @@ fn views(seed: u64) -> Vec<View> {
                 floor.start_facing,
             )
         });
+    }
+    // What a kill leaves, on each stage's longest corridor (dressed as its
+    // walk is): a pool of gold with a potion standing in it, a cell ahead
+    // of the walk's second step, where a creature struck down falls.
+    for (name, _, floor) in &stages {
+        let walk_first = out.iter().position(|v| v.name == format!("{name}-walk-0"));
+        let step = out.iter().find(|v| v.name == format!("{name}-walk-1"));
+        if let (Some(first), Some(step)) = (walk_first, step) {
+            let map = &floor.map;
+            let at = step.at + step.facing;
+            if map.is_walkable(at) && map.in_sight(step.at, at) {
+                let view = View::new(format!("{name}-loot"), floor.clone(), step.at, step.facing);
+                out.push(View {
+                    dress_as: Some(first),
+                    loot: Some(at),
+                    ..view
+                });
+            }
+        }
     }
     // Where each view's arch leads: the floor after the view's own, in the
     // lookbook's run (each view is shown as floor 1000 and more).
@@ -1175,7 +1199,21 @@ fn show(
             _ => {}
         }
     }
-    run.drops.clear();
+    run.drops = book.views[book.next]
+        .1
+        .loot
+        .map(|pos| {
+            let mut items = zrpg_core::Bag::default();
+            items.add(zrpg_core::Item::HealthPotion);
+            zrpg_core::Drop {
+                pos,
+                gold: 12,
+                items,
+                arrows: 0,
+            }
+        })
+        .into_iter()
+        .collect();
     run.flights.clear();
     run.player.hp = run.player.max_hp;
     let fists = book.views[book.next].1.fists;

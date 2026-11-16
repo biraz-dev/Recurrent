@@ -126,11 +126,23 @@ WALL_VALUES = ((5, 0.16), (6, 0.38), (7, 0.32), (8, 0.14))
 LEDGER = (31, 25, 96, 101)
 LEDGER_TONE = 7
 LEDGER_BORDER = 7
-# How much grain the stones of the walls and the members take
-# (`stone_grain`), and the floor's: a little more than the vault's and the
-# ledger's, as they fill most of a view.
+# How much grain the stones of the walls take (`stone_grain`): a little
+# more than the vault's and the ledger's, as they fill most of a view. The
+# dressed members take less, so their grain measures about a quarter under
+# what it was (median |Laplacian| over the local mean inside their blocks,
+# 0.78 to 0.60): they are the nearest stone in most views (a pilaster at
+# your shoulder), drawn large, where the walls' grain read busy. The floor
+# keeps the walls' measure of grit, and a share of its grain
+# (`GROUND_DEEPER`) a step deeper: cut a quarter (to 0.65), the flags at
+# your feet measured 0.049 on screen (the same measure at the canvas's
+# own pixels, the near floor of the crypt's walk on run 11), under the
+# owner's 0.06 inside blocks; and `stone_grain` saturates near this grit
+# (0.058 at 1.75), so the last of it comes from depth, not spread. They
+# now measure 0.060 on screen (1.01 in the texture).
 WALL_GRIT = 1.2
 GROUND_GRIT = 1.25
+GROUND_DEEPER = 0.16
+MEMBER_GRIT = 0.7
 
 
 def colours(t: np.ndarray, gv: np.ndarray, gh: np.ndarray, joint: np.ndarray | None = None) -> np.ndarray:
@@ -492,6 +504,11 @@ def ground() -> np.ndarray:
         pits=5,
         grit=GROUND_GRIT,
     )
+    # A share of its grain a step deeper (`GROUND_DEEPER`), drawn on the
+    # grain's own generator after the rest: the stones and their marks lie
+    # where they did.
+    deeper = s.grng.random(s.gv.shape) < GROUND_DEEPER
+    s.gv = np.where(deeper, np.clip(2 * s.gv, -5, 3), s.gv)
     return s.pixels()
 
 
@@ -522,7 +539,7 @@ def dressed() -> np.ndarray:
         first = first or ends
         for j, e in enumerate(ends):
             w = (ends[(j + 1) % len(ends)] - e - 1) % n + 1
-            stone(s, e + 2, y, w, h, int(rng.choice([5, 6, 6, 7])), crack=0.15, chip=0.5, pits=2, planes=0.8, t=2, grit=WALL_GRIT)
+            stone(s, e + 2, y, w, h, int(rng.choice([5, 6, 6, 7])), crack=0.15, chip=0.5, pits=2, planes=0.8, t=2, grit=MEMBER_GRIT)
     band = int(MEMBER_BAND * n)
     assert s.joint[band].all() and not s.joint[band - 50 : band].all(1).any()
     return s.pixels()

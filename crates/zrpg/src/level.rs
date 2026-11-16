@@ -207,6 +207,99 @@ impl Dressing {
     }
 }
 
+/// The stages whose vines and fern are painted into the stone they grow
+/// from ([`foliage_image`]): the fallen keep's. Its bracken and ivy were a
+/// leaf green, the one colour of another family in a place of oak, slate
+/// and iron under amber light.
+const FOLIAGE_INTO_HOST: &[Theme] = &[Theme::FallenKeep];
+
+/// Vines or fern (`png`) as `theme` draws them: as painted, but where the
+/// stage paints them into their host ([`FOLIAGE_INTO_HOST`]) dried into
+/// the stone they grow from (`host`: the wall for vines, the ground for the
+/// fern, at its gain): [`dried_into`].
+fn foliage_image(theme: Theme, png: &[u8], host: Role) -> Image {
+    let mut image = textures::embedded(png);
+    if FOLIAGE_INTO_HOST.contains(&theme) {
+        let (kit, style) = (&KITS[theme as usize], &STYLES[theme as usize]);
+        let colors = textures::opaque_colors(kit.textures[host as usize]);
+        let gain = if host == Role::Wall {
+            style.gain.wall
+        } else {
+            style.gain.ground
+        };
+        let stone = colors.iter().sum::<Vec3>() / colors.len().max(1) as f32 * gain;
+        dried_into(&mut image, stone);
+    }
+    textures::cutout_image_of(image)
+}
+
+/// Foliage dried into its stone ([`dried_into`]) is, on the whole, between
+/// this share of its stone's light and its stone's light: the keep's
+/// bracken painted only no lighter than its ground (none darker) stood a
+/// near-black silhouette before its torch-lit wall, a hole, and its ivy all
+/// but vanished; as the crypt's pieces are held up to their stone
+/// (`prop_view::STONE_LEAST`), it takes the torch's light as the stone
+/// round it does.
+pub(crate) const FOLIAGE_LEAST: f32 = crate::prop_view::STONE_LEAST;
+/// Of its texels' departures from its mean lightness it keeps this share
+/// (its fronds and leaves still read, softly)...
+pub(crate) const FOLIAGE_SPREAD: f32 = 0.85;
+/// ...and none is darker than this share of its stone's lightness: its
+/// darkest fronds were a green near black, which went black once grey.
+pub(crate) const FOLIAGE_FLOOR: f32 = 0.55;
+/// It keeps this share of its texels' own chroma, turned to a dry
+/// olive-brown ([`DRY_HUE`]) over its stone's own colour: not the hot leaf
+/// green of before, and not the dead grey of a piece with no colour left.
+pub(crate) const DRY_CHROMA: f32 = 0.45;
+/// The OKLab hue (radians) of dried bracken and dusty ivy: an olive-brown.
+pub(crate) const DRY_HUE: f32 = 80.0 * std::f32::consts::PI / 180.0;
+
+/// Paint foliage (`image`) dry into its stone (`stone`, linear, at its
+/// gain): as a whole brought between [`FOLIAGE_LEAST`] and once its
+/// stone's light (its lightness scaled, as `prop_view::into_stone` does),
+/// its texels' spread about their mean lightness eased to
+/// [`FOLIAGE_SPREAD`] and none below [`FOLIAGE_FLOOR`] of its stone's
+/// lightness, in its stone's hue and chroma for that lightness plus
+/// [`DRY_CHROMA`] of its own chroma in [`DRY_HUE`].
+fn dried_into(image: &mut Image, stone: Vec3) {
+    let data = image.data.as_mut().expect("decoded image has data");
+    let linear = |p: &[u8]| Color::srgb_u8(p[0], p[1], p[2]).to_linear();
+    let opaque: Vec<Vec3> = data
+        .chunks_exact(4)
+        .filter(|p| p[3] >= 128)
+        .map(|p| {
+            let c = linear(p);
+            Vec3::new(c.red, c.green, c.blue)
+        })
+        .collect();
+    if opaque.is_empty() {
+        return;
+    }
+    let rgb = |v: Vec3| LinearRgba::rgb(v.x, v.y, v.z);
+    let mean = opaque.iter().sum::<Vec3>() / opaque.len() as f32;
+    let (light, host_light) = (rgb(mean).luminance().max(1e-6), rgb(stone).luminance());
+    let k = (light.clamp(FOLIAGE_LEAST * host_light, host_light) / light).cbrt();
+    let mean_lightness = opaque
+        .iter()
+        .map(|&c| Oklaba::from(rgb(c)).lightness)
+        .sum::<f32>()
+        / opaque.len() as f32;
+    let host = Oklaba::from(rgb(stone));
+    let per_light = Vec2::new(host.a, host.b) / host.lightness.max(1e-6);
+    let dry = Vec2::from_angle(DRY_HUE);
+    for p in data.chunks_exact_mut(4).filter(|p| p[3] > 0) {
+        let own = Oklaba::from(linear(p));
+        let lightness = (k * (mean_lightness + FOLIAGE_SPREAD * (own.lightness - mean_lightness)))
+            .max(FOLIAGE_FLOOR * host.lightness);
+        let ab = per_light * lightness + dry * DRY_CHROMA * k * own.a.hypot(own.b);
+        let c = LinearRgba::from(Oklaba::new(lightness, ab.x, ab.y, 1.0));
+        let srgb = Color::linear_rgb(c.red.max(0.0), c.green.max(0.0), c.blue.max(0.0))
+            .to_srgba()
+            .to_u8_array();
+        p[..3].copy_from_slice(&srgb[..3]);
+    }
+}
+
 /// Which of a stage kit's four textures (`StageKit::textures` order).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Role {
@@ -441,7 +534,9 @@ const STYLES: [SkinStyle; 6] = [
         roughness: [0.85, 0.8, 0.75, 0.6],
         saturation: [1.0; 4],
         ground_glow: 0.0,
-        foliage: Color::srgb(0.85, 0.9, 0.85),
+        // (Grey: its vines and fern are painted into their stone,
+        // `FOLIAGE_INTO_HOST`; as light as the green tint it had.)
+        foliage: Color::srgb(0.886, 0.886, 0.886),
         drawn: Drawn::Nothing,
     },
 ];
@@ -474,7 +569,7 @@ const BASEBOARD: [Vec2; 4] = [
     Vec2::new(0.0, 0.085),
 ];
 /// ...and a stepped cornice with a cove where wall meets ceiling.
-const CROWN: [Vec2; 5] = [
+pub(crate) const CROWN: [Vec2; 5] = [
     Vec2::new(0.0, 0.86),
     Vec2::new(0.022, 0.86),
     Vec2::new(0.022, 0.9),
@@ -1332,6 +1427,16 @@ fn kit_skin(
             ..default()
         }))
     };
+    // Where the stage paints them into the stone they grow from
+    // (`FOLIAGE_INTO_HOST`), its own vines and fern.
+    let own_foliage = FOLIAGE_INTO_HOST.contains(&theme).then(|| {
+        [
+            (stage_kits::VINES, Role::Wall),
+            (stage_kits::FERN, Role::Ground),
+        ]
+        .map(|(png, host)| images.add(foliage_image(theme, png, host)))
+    });
+    let foliage = own_foliage.as_ref().unwrap_or(foliage);
     let (vines, fern) = (cutout(&foliage[0]), cutout(&foliage[1]));
     // What glows at the back of a recess, and window glass: plain light in
     // their meshes' colours (the glow added over the stone behind it), in
@@ -5379,14 +5484,24 @@ mod tests {
                 Dressing::for_theme(theme),
             );
             let sat = style.saturation[Role::Wall as usize];
-            let leaves = |png: &[u8]| {
-                let tint = style.foliage.to_linear().to_f32_array_no_alpha();
-                let colors = textures::opaque_colors(png).into_iter();
-                Piece::from_colors(colors.map(|c| c * Vec3::from_array(tint)).collect())
+            // As the stage draws them (`foliage_image`), in its tint.
+            let leaves = |png: &[u8], host: Role| {
+                let tint = Vec3::from_array(style.foliage.to_linear().to_f32_array_no_alpha());
+                let image = foliage_image(theme, png, host);
+                let data = image.data.as_ref().expect("data");
+                let side = (image.width() * image.height() * 4) as usize;
+                let colors = data[..side]
+                    .chunks_exact(4)
+                    .filter(|p| p[3] >= 128)
+                    .map(|p| {
+                        let c = Color::srgb_u8(p[0], p[1], p[2]).to_linear();
+                        Vec3::new(c.red, c.green, c.blue) * tint
+                    });
+                Piece::from_colors(colors.collect())
             };
             // A stage that keeps its ferns as they were (`depth::bakes_trims`:
-            // the fallen keep's) leaves them out.
-            let fern = if depth::bakes_trims(theme) {
+            // the fallen keep's, unbaked) still paints them into their host.
+            let fern = if depth::bakes_trims(theme) || FOLIAGE_INTO_HOST.contains(&theme) {
                 d.fern
             } else {
                 0.0
@@ -5403,9 +5518,42 @@ mod tests {
                 } else {
                     style.gain.ground
                 };
-                let (piece, host) = (leaves(png), Piece::of(kit.textures[host as usize], gain));
+                let (piece, host) = (
+                    leaves(png, host),
+                    Piece::of(kit.textures[host as usize], gain),
+                );
                 let r = piece.lightness() / host.lightness();
                 assert!(r <= FOLIAGE_MOST, "{theme:?} {what}: {r:.2} times its host");
+                // Dried into its host: it takes its stone's light (never a
+                // dark hole before a torch-lit wall, as the keep's bracken
+                // painted only no lighter than its ground was), none of it
+                // near black, and of its own colour only a dry olive-brown,
+                // a little (the keep's bracken was a leaf green).
+                if FOLIAGE_INTO_HOST.contains(&theme) {
+                    assert!(
+                        r >= FOLIAGE_LEAST * 0.9,
+                        "{theme:?} {what}: {r:.2} of its host's light"
+                    );
+                    let dark = piece.lightness_at(0.02) / host.lightness();
+                    assert!(
+                        dark >= FOLIAGE_FLOOR * 0.9,
+                        "{theme:?} {what}: its darkest at {dark:.2} of its host"
+                    );
+                    let (leaf, stone) =
+                        (textures::oklab(piece.mean()), textures::oklab(host.mean()));
+                    let own =
+                        Vec2::new(leaf.y, leaf.z) - Vec2::new(stone.y, stone.z) / stone.x * leaf.x;
+                    assert!(
+                        own.length() <= 0.05 && own.length() >= 0.01,
+                        "{theme:?} {what}: its own chroma {:.3}",
+                        own.length()
+                    );
+                    let hue = own.to_angle().to_degrees();
+                    assert!(
+                        (hue - DRY_HUE.to_degrees()).abs() <= 20.0,
+                        "{theme:?} {what}: its own hue {hue:.0}"
+                    );
+                }
                 let gap = widest_gap((piece.mean(), sat), (host.mean(), sat), &lights(theme));
                 assert!(
                     gap <= HUE_MOST,
