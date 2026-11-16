@@ -58,6 +58,10 @@ crates/zrpg/assets/stages/volcanic-wildlands/:
                                at its lips scorched red
     arch.png       128 x 128   the stairs' arch: the wall, its doorway
                                ringed by columns laid radially
+    vent.png       128 x 128   a lava vent from above: a molten pool with
+                               crust floating in it, cracks running out
+                               through the plates round it (its lava in
+                               pure reds, for the vent shader)
 
 The output is deterministic: a second run changes nothing. Requires NumPy
 and Pillow. The table in crates/zrpg/src/stage_kits.rs is written by
@@ -466,6 +470,44 @@ def arch(wall_px: np.ndarray) -> np.ndarray:
     return out
 
 
+def vent() -> np.ndarray:
+    """A lava vent, seen from above: a pool of molten rock in the floor,
+    crust plates floating in it, cracks running out from it through the
+    crust round it and thinning. Drawn for the game's vent shader
+    (`level.rs` `vent_image`): how hot a texel burns is how far its red
+    stands over its blue (`vent_crack`), so the crust is drawn in the
+    basalt's own greys (it does not burn) and the lava in pure reds, darker
+    at the cracks' edges, full at their cores; the game turns those into
+    red edges, orange and a yellow core."""
+    rng = np.random.default_rng(6701)
+    n = PX
+    ys, xs = np.mgrid[0:n, 0:n].astype(float)
+    cx = cy = (n - 1) / 2
+    d = np.hypot(xs - cx, ys - cy)
+    ang = np.arctan2(ys - cy, xs - cx)
+    # The crust: plates of the floor's own basalt.
+    s = rock.rubble(n, n, 6703, (20, 22, 18, 24, 22, 22), 18, 34, ((3, 0.3), (4, 0.4), (5, 0.3)), layout="random", joint=(1.0, 1.6), rag=0.6, clear=4)
+    out = coloured(s.tone)
+    heat = np.zeros((n, n))
+    # The pool: molten in the middle, its rim ragged.
+    rim = 20 + rock.noise(rng, n, n, 10) * 6
+    heat = np.maximum(heat, np.clip((rim - d) / 8, 0, 1))
+    # Cracks out from the pool: the crust's own joints near it burn, the
+    # further out the fewer and the cooler.
+    reach = 56 + rock.noise(rng, n, n, 24) * 10
+    spokes = np.cos(ang * 7 + rock.noise(rng, n, n, 16) * 2.5) > 0.2
+    burning = s.joint & (d < reach) & (spokes | (d < 34))
+    heat = np.maximum(heat, np.where(burning, np.clip(1.15 - d / reach, 0.12, 0.9), 0))
+    # A few plates still floating in the pool, dark on the melt.
+    floating = (~s.joint) & (d < 16) & (rock.noise(rng, n, n, 6) > 0.25)
+    heat = np.where(floating, 0.0, heat)
+    lava = heat > 0
+    # Pure red, its value the heat (the shader reads red over blue).
+    red = np.clip(0.12 + heat * 0.4, 0, 1)
+    out[lava] = np.stack([np.round(red[lava] * 255), np.zeros(lava.sum()), np.zeros(lava.sum())], axis=1).astype(np.uint8)
+    return out
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--preview", type=Path, help="also write each surface tiled 2 x 2 and enlarged, to look at its seams")
@@ -480,6 +522,7 @@ def main() -> None:
         "structure": blocks(),
         "detail": rock.grit(fissure(tone, wall_px), grain, amount=0.1, specks=0.006),
         "arch": rock.grit(arch(wall_px), grain, amount=0.1, specks=0.006),
+        "vent": vent(),
     }
     for name, pixels in out.items():
         kits.save_png(Image.fromarray(pixels), OUT / f"{name}.png")

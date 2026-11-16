@@ -28,7 +28,9 @@ wall and ground), and writes:
                                                 kit's original ground, unchanged
                                                 (a bounded surface, as its
                                                 material manifest asks of a
-                                                one-off patch)
+                                                one-off patch), unless the
+                                                place draws its own (it does:
+                                                tools/make_ember_stage.py)
     crates/zrpg/src/stage_kits.rs               the table (generated; do not edit)
 
 Two stages are the exceptions, their stone drawn for them (`PAINTED`): the
@@ -38,9 +40,8 @@ arch) to crates/zrpg/assets/stages/crypt-catacombs/; the tombs' sandstone,
 flags, ceiling slabs, carved panel and arch are drawn for them by
 tools/make_tombs_stage.py into crates/zrpg/assets/stages/desert-life-sanctuary/;
 the Ember deep's columnar basalt, crust of plates, honeycomb overhead,
-members' columns, lava seam and arch by tools/make_ember_stage.py into
-crates/zrpg/assets/stages/volcanic-wildlands/ (its vents still show the
-kit's own lava rock, `vent.png`); the haunted halls' walls,
+members' columns, lava seam, arch and lava vent by tools/make_ember_stage.py
+into crates/zrpg/assets/stages/volcanic-wildlands/; the haunted halls' walls,
 floor, ceiling, carved panel, damask, rug, arch and lancet window are drawn
 for them, texel by texel, by tools/make_haunted_stage.py, into
 crates/zrpg/assets/stages/gothic-night-castle/. Those files are read here as
@@ -146,7 +147,7 @@ PAINTED = {
     "crypt-catacombs": ("tools/make_crypt_stage.py", ("ceiling", "arch")),
     "bone-cavern": ("tools/make_catacombs_stage.py", ("ceiling", "arch")),
     "desert-life-sanctuary": ("tools/make_tombs_stage.py", ("ceiling", "arch")),
-    "volcanic-wildlands": ("tools/make_ember_stage.py", ("ceiling", "arch")),
+    "volcanic-wildlands": ("tools/make_ember_stage.py", ("ceiling", "arch", "vent")),
     "gothic-night-castle": (
         "tools/make_haunted_stage.py",
         ("ceiling", "arch", "wall2", "rug", "window", "candelabrum", "grate"),
@@ -580,6 +581,9 @@ def vent() -> None:
     """Copy the vents' rock, checking the manifest calls it a bounded span:
     a one-off patch, which is how the vents use it."""
     kid, slot = VENT
+    if kid in PAINTED:
+        # Drawn with the rest of the place's rock (its tool's `vent`).
+        return
     manifest = json.loads((KIT / f"themes/{kid}/material_manifest.json").read_text())
     material = next(m for m in manifest["materials"] if m["slot"] == slot)
     assert material["repeat_classification"] == "bounded_span_original_not_seamless", (kid, slot)
@@ -781,8 +785,8 @@ pub struct StageKit {{
 pub const FERN: &[u8] = include_bytes!("../assets/stages/foliage/fern.png");
 pub const VINES: &[u8] = include_bytes!("../assets/stages/foliage/vines.png");
 
-/// The ember deep's lava vents: the original {VENT[1]} of {VENT[0]} (128 px,
-/// a bounded surface: it clamps).
+/// The ember deep's lava vents: a molten pool and its cracks drawn by
+/// tools/make_ember_stage.py (128 px, a bounded surface: it clamps).
 pub const VENT: &[u8] = include_bytes!("../assets/stages/{VENT[0]}/vent.png");
 
 /// The haunted halls' lancet window: leaded glass, 64 x 128, its pointed

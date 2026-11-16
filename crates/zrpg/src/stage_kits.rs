@@ -123,8 +123,8 @@ pub const KITS: [StageKit; 6] = [
 pub const FERN: &[u8] = include_bytes!("../assets/stages/foliage/fern.png");
 pub const VINES: &[u8] = include_bytes!("../assets/stages/foliage/vines.png");
 
-/// The ember deep's lava vents: the original ground of volcanic-wildlands (128 px,
-/// a bounded surface: it clamps).
+/// The ember deep's lava vents: a molten pool and its cracks drawn by
+/// tools/make_ember_stage.py (128 px, a bounded surface: it clamps).
 pub const VENT: &[u8] = include_bytes!("../assets/stages/volcanic-wildlands/vent.png");
 
 /// The haunted halls' lancet window: leaded glass, 64 x 128, its pointed
