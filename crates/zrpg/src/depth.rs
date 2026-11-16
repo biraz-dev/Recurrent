@@ -1044,12 +1044,13 @@ fn style(theme: Theme) -> Style {
             through_frame: true,
             room_beams: true,
         },
-        // Black columnar basalt, broken into drums: plain beams of its
-        // squared blocks across the passages, laid over plumb posts of
-        // drums stood one on another (post and lintel), so a member is the
-        // walls' own rock cut square at the walls' grain, never a tooth
-        // stuck on them. Its members are those blocks (`Surface::Dressed`,
-        // tools/make_ember_stage.py's structure). Its rooms are caverns,
+        // A lava flow cut through, black basalt cooled into columns:
+        // plain beams of it across the passages, laid over plumb posts
+        // (post and lintel), each a column of the walls' rock laid along
+        // the member, broken by the same curved, leaning fractures at the
+        // walls' grain, never squared blocks and never a tooth stuck on
+        // them (`Surface::Dressed`, tools/make_ember_stage.py's
+        // structure). Its rooms are caverns,
         // no beams across them. No fissures cut into its walls (a lit slot
         // read as a cutout): its lava wells up through the rock's own
         // joints (its carved panel, laid flush, on most of the walls that
@@ -1083,10 +1084,11 @@ fn style(theme: Theme) -> Style {
             lancet_spill: 0.0,
             grime: (0.5, [0.62, 0.56, 0.55]),
             damp: 0.0,
-            // Its honeycomb overhead is baked nearly as light as the walls'
-            // tops: the columns' ends read cell by cell over the view, a
-            // built ceiling, never a black band.
-            ceiling: 0.72,
+            // Its roof, the flow's cracked underside, is baked darker than
+            // the walls' tops: a rough mass of rock overhead that shows
+            // piece by piece near a fire and falls away into the dark
+            // between, never a lit pattern of tiles over the view.
+            ceiling: 0.56,
             paintings: Paintings {
                 wall: 4,
                 ground: 2,
