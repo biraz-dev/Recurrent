@@ -1,5 +1,5 @@
 {
- "about": "First-person weapon overlays, made by tools/make_weapon_view.py from paintings in art/generated/ (each with its prompt, references and model in the JSON beside it). Frames are listed in atlas order; frame 0 is the weapon at rest. ms and contact are proposals for the game's tables, which are in crates/zrpg/src/weapon_view.rs (SWORD, SCEPTER, BOW: a (frame, seconds) timeline per attack, on its own sheet, with its contact step). A pose set an outside agent delivered already reduced to 320 x 240 (sword_cut) is registered and reduced in an entry of its own, on its own palette, and the sheet that plays it copies its cells, so adding it leaves the sheet's other frames exactly as they were. The sword's backhand, chop, thrust and cut and the bow's shot play these timings as they are; the scepter holds its follow-through and recovery a little longer (it is heavy, and its next swing comes 0.75 s after the last).",
+ "about": "First-person weapon overlays, made by tools/make_weapon_view.py from paintings in art/generated/ (each with its prompt, references and model in the JSON beside it). Frames are listed in atlas order; frame 0 is the weapon at rest. ms and contact are proposals for the game's tables, which are in crates/zrpg/src/weapon_view.rs (SWORD, SCEPTER, BOW: a (frame, seconds) timeline per attack, on its own sheet, with its contact step). A pose set an outside agent delivered already reduced to 320 x 240 (sword_cut, scepter_cross) is registered and reduced in an entry of its own, on its own palette, and the sheet that plays it copies its cells, so adding it leaves the sheet's other frames exactly as they were. The sword's backhand, chop, thrust and cut, the scepter's cross and the bow's shot play these timings as they are; the scepter's smash and sweep hold their follow-through and recovery a little longer (it is heavy, and its next swing comes 0.75 s after the last).",
  "screen": [320, 240],
  "columns": 4,
  "alpha_cut": 0.5,
@@ -45,8 +45,29 @@
    ]
   },
   {
+   "name": "scepter_cross",
+   "atlas": "art/generated/scepter-sweep-v1/scepter-sweep-v1-poses.png",
+   "about": "The scepter's low cross-body sweep (art/generated/scepter-sweep-v1/, from an outside agent: six poses already reduced to 320 x 240 as pixel art), registered and given its own palette with the kit's hand and sleeve; mace copies cells 1-5 of this atlas (frames 11-15 there); its idle and its last two frames are the scepter's own, here for the previews only. Registration (in 320 x 240 screen pixels): as painted, the scepter is small for its hand (the head's enamel 30 x 44 at rest to the live rest pose's 36 x 50, the hand 42.7 px across to 47.7), so the set is drawn at scale 1.15: the settle's enamel is then 35 x 51 and its hand 48.4, the swing's hand 43-49 px across (the live sweep's 43-46, the rest pose's 47.7). Nudged [10, 15], which puts the painted settle's hand where the rest pose has it; the lowered pose is not lowered further ([10, 0]), so its hand stays in view and the scepter is never gone for a frame; the return is set lower and further left ([-15, 45]) so its head rises between the lowered hand and the rest pose's own rise.",
+   "frames": [
+    {"name": "idle", "source": "crates/zrpg/assets/weapons/mace.png", "cell": 0, "note": "the scepter's rest pose (copied, for the previews)"},
+    {"name": "cross_coil", "source": "art/generated/scepter-sweep-v1/scepter-sweep-v1-coil.png", "scale": 1.15, "nudge": [10, 15], "ms": 90, "note": "coiled at the right, the head upright above the fist"},
+    {"name": "cross_contact", "source": "art/generated/scepter-sweep-v1/scepter-sweep-v1-contact.png", "scale": 1.15, "nudge": [10, 15], "ms": 50, "contact": true, "note": "swung low across the body, right to left, the head leading through the lower centre"},
+    {"name": "cross_follow", "source": "art/generated/scepter-sweep-v1/scepter-sweep-v1-follow.png", "scale": 1.15, "nudge": [10, 15], "ms": 70, "note": "carried on to the left, the haft level, the head low at the left"},
+    {"name": "cross_lower", "source": "art/generated/scepter-sweep-v1/scepter-sweep-v1-lower.png", "scale": 1.15, "nudge": [10, 0], "ms": 60, "note": "lowered: the head below the view, the hand and sleeve at the bottom right edge (not lowered with the rest of the set, so the hand stays in view)"},
+    {"name": "cross_return", "source": "art/generated/scepter-sweep-v1/scepter-sweep-v1-return.png", "scale": 1.15, "nudge": [-15, 45], "ms": 60, "note": "the head rising out of the bottom, upright, the hand below the view; set lower and to the left of the others, so the head comes up between the lowered hand and the rest pose's rise"},
+    {"name": "rise", "source": "crates/zrpg/assets/weapons/mace.png", "cell": 9, "ms": 60, "note": "the rest pose's rise (copied, for the previews)"},
+    {"name": "settle", "source": "crates/zrpg/assets/weapons/mace.png", "cell": 10, "ms": 50, "note": "the rest pose's settle (copied, for the previews)"}
+   ],
+   "attacks": [
+    {"name": "cross", "about": "as mace plays it", "frames": ["cross_coil", "cross_contact", "cross_follow", "cross_lower", "cross_return", "rise", "settle"]}
+   ]
+  },
+  {
    "name": "mace",
    "atlas": "crates/zrpg/assets/weapons/mace.png",
+   "not_used": {
+    "art/generated/scepter-sweep-v1/scepter-sweep-v1-settle.png": "the rest pose's own rise and settle (frames 9, 10) end the sweep instead, so it comes to rest in the rest pose's painting: at the set's registration this settle's hand is where the rest pose has it, but the head sits about 10 px further right and 12 px higher (the haft more upright); played as the last frame it would pop into the rest pose"
+   },
    "design": {
     "chosen": "a: a cage of gilded ribs over deep blue enamel, onion-shaped, with a small gold ball finial; gilt collar with gold on blue; dark leather-wrapped haft; gilt butt cap",
     "why": "At 320 x 240 it reads best of the three: the onion and finial give the only silhouette that says scepter rather than blade or ball, the gold ribs catch the upper-left light as the brightest values on the weapon, and the deep blue between them is its one accent and holds value contrast against both the gold and a dark wall. (b), six scalloped steel flanges with a ball and spike, shrinks to a leaf-shaped blade that reads as a spearhead and shares the sword's steel greys; (c), the woven iron ball with gilt flutes, holds its shape but its weave falls to a mid-grey grid close in value to stone walls.",
@@ -66,11 +87,17 @@
     {"name": "lowered", "source": null, "ms": 50, "note": "empty: the mace below the view, between the follow-through at the left or bottom and its return at the right, as the sword kit's lowered reset"},
     {"name": "return_low", "source": "art/generated/mace-idle-a/mace-idle-a-20261114-030408-1.png", "nudge": [8, 126], "ms": 60, "note": "derived: the rest pose lowered, the head just showing at the bottom right as it comes back up"},
     {"name": "rise", "source": "art/generated/mace-idle-a/mace-idle-a-20261114-030408-1.png", "nudge": [8, 58], "ms": 60, "note": "derived: the rest pose, lower"},
-    {"name": "settle", "source": "art/generated/mace-idle-a/mace-idle-a-20261114-030408-1.png", "nudge": [8, 22], "ms": 50, "note": "derived: the rest pose, a little low"}
+    {"name": "settle", "source": "art/generated/mace-idle-a/mace-idle-a-20261114-030408-1.png", "nudge": [8, 22], "ms": 50, "note": "derived: the rest pose, a little low"},
+    {"name": "cross_coil", "source": "art/generated/scepter-sweep-v1/scepter-sweep-v1-poses.png", "cell": 1, "ms": 90, "note": "coiled at the right, the head upright above the fist"},
+    {"name": "cross_contact", "source": "art/generated/scepter-sweep-v1/scepter-sweep-v1-poses.png", "cell": 2, "ms": 50, "contact": true, "note": "swung low across the body, right to left, the head leading through the lower centre"},
+    {"name": "cross_follow", "source": "art/generated/scepter-sweep-v1/scepter-sweep-v1-poses.png", "cell": 3, "ms": 70, "note": "carried on to the left, the haft level, the head low at the left"},
+    {"name": "cross_lower", "source": "art/generated/scepter-sweep-v1/scepter-sweep-v1-poses.png", "cell": 4, "ms": 60, "note": "lowered: the head below the view, the hand and sleeve at the bottom right edge (not lowered with the rest of the set, so the hand stays in view)"},
+    {"name": "cross_return", "source": "art/generated/scepter-sweep-v1/scepter-sweep-v1-poses.png", "cell": 5, "ms": 60, "note": "the head rising out of the bottom, upright, the hand below the view; set lower and to the left of the others, so the head comes up between the lowered hand and the rest pose's rise"}
    ],
    "attacks": [
     {"name": "smash", "about": "overhead smash: up, down through the lower centre, out at the bottom, below the view, back up at the right", "frames": ["raise", "smash_contact", "smash_follow", "lowered", "return_low", "rise", "settle"]},
-    {"name": "sweep", "about": "side sweep, right to left at mid height, out at the left, below the view, then back up at the right", "frames": ["sweep_windup", "sweep_contact", "sweep_follow", "lowered", "return_low", "rise", "settle"]}
+    {"name": "sweep", "about": "side sweep, right to left at mid height, out at the left, below the view, then back up at the right", "frames": ["sweep_windup", "sweep_contact", "sweep_follow", "lowered", "return_low", "rise", "settle"]},
+    {"name": "cross", "about": "a low cross-body sweep, right to left through the lower centre, the head lowered out of the view (the hand still showing), up again out of the bottom and through the rest pose's own rise and settle", "frames": ["cross_coil", "cross_contact", "cross_follow", "cross_lower", "cross_return", "rise", "settle"]}
    ]
   },
   {
