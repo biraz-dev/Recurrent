@@ -1156,11 +1156,12 @@ def build_floor(number, themes, lib, catalog, rng):
             off = apply(r_, [centre_x, 0, centre_z])
             pos = (2 * x + 1 - off[0] * s, -b["min"][1] * s, 2 * z + 1 - off[2] * s)
             place(module_id, pos, yaw, t, scale=s, role="prop")
-            # One lamp to a room: the dream is the pause between places. It
-            # hangs over its exhibit, or beside a tall one (never inside it),
-            # leaning out toward the middle of the room, so it lights a pool
-            # of floor and the exhibit's face as well as the wall behind.
-            if lit < 1 and b["size"][1] * s > 1.0:
+            # Two lamps to a room at most: the dream is the pause between
+            # places. Each hangs over its exhibit, or beside a tall one
+            # (never inside it), leaning out toward the middle of the room,
+            # so it lights a pool of floor and the exhibit's face as well as
+            # the wall behind.
+            if lit < 2 and b["size"][1] * s > 1.0:
                 mine = [c for c, k in room_of.items() if k == r]
                 mx = sum(c[0] for c in mine) / len(mine)
                 mz = sum(c[1] for c in mine) / len(mine)
@@ -1168,7 +1169,7 @@ def build_floor(number, themes, lib, catalog, rng):
                 n = math.hypot(ox, oz) or 1.0
                 out = LAMP_OUT if b["size"][1] * s > LAMP_HEIGHT - 0.4 else 0.0
                 at = (2 * x + 1 + out * ox / n, min(LAMP_HEIGHT, b["size"][1] * s + 0.4), 2 * z + 1 + out * oz / n)
-                glows.append((at, t.glow, 7000.0))
+                glows.append((at, t.glow, 5600.0))
                 lit += 1
 
     tris = sum(
