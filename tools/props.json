@@ -139,7 +139,7 @@
   {"place": "ember", "name": "charred_stump", "kind": "standing", "source": "ember-extra", "pick": [1001, 757], "size": [0.47, 0.55]},
   {"place": "ember", "name": "pickaxe_rock", "kind": "standing", "source": "ember-extra", "pick": [1358, 773], "size": [0.34, 0.55]},
   {"place": "ember", "name": "stalactite_wide", "kind": "hanging", "source": "ember-extra", "pick": [623, 179], "size": [0.27, 0.42]},
-  {"place": "ember", "name": "stalactite_thin", "kind": "hanging", "source": "ember-extra", "pick": [893, 176], "size": [0.19, 0.36]},
+  {"place": "ember", "name": "stalactite_thin", "kind": "hanging", "source": "ember-extra", "pick": [893, 176], "size": [0.14, 0.265]},
   {"place": "ruins", "name": "column_drum", "kind": "standing", "source": "ruins-front", "pick": [287, 327], "size": [0.4, 0.42]},
   {"place": "ruins", "name": "clay_pot", "kind": "standing", "source": "ruins-front", "pick": [731, 325], "size": [0.38, 0.4]},
   {"place": "ruins", "name": "fallen_capital", "kind": "standing", "source": "ruins-front", "pick": [1222, 342], "size": [0.55, 0.45]},

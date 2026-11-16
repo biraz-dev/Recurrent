@@ -4287,6 +4287,28 @@ mod tests {
     }
 
     #[test]
+    fn the_ember_deep_hangs_its_thin_stalactites_by_its_walls() {
+        // Its thin stalactite is cut slim enough to hang beside a lane,
+        // clear of the wall (`HANG_CLEAR`): widened, it fell out of every
+        // wall's row, and the deep lost the rock dripping from its walls.
+        let mut deeps = 0;
+        let mut hung = 0;
+        for case in cases().iter().filter(|c| c.theme == Theme::EmberDeep) {
+            deeps += 1;
+            if case
+                .props
+                .pieces
+                .iter()
+                .any(|p| p.order.name == "stalactite_thin" && p.spot == Spot::Hang)
+            {
+                hung += 1;
+            }
+        }
+        assert_eq!(deeps, 2 * SEEDS as usize);
+        assert!(hung * 2 >= deeps, "by a wall on {hung} of {deeps}");
+    }
+
+    #[test]
     fn the_same_floor_gets_the_same_props() {
         for case in cases().iter().step_by(7) {
             let again = plan(
