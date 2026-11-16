@@ -682,6 +682,75 @@ enum TrimEnd {
     Shorten,
 }
 
+/// Where a strip of trim ends at an end of its wall: as a [`TrimEnd`] has
+/// it, or square against a face of a doorway's frame (`depth::Jamb`), at
+/// that face's depth (`at`, from the room wall's face into the corridor)
+/// at the height of each point of its profile; `into_corridor`: its wall
+/// runs that way toward the end.
+#[derive(Clone, Copy, Debug)]
+enum Reach {
+    End(TrimEnd),
+    Jamb {
+        at: fn(&depth::Jamb, f32) -> f32,
+        jamb: depth::Jamb,
+        into_corridor: bool,
+    },
+}
+
+impl Reach {
+    /// As [`TrimEnd::reach`].
+    fn reach(self, pt: Vec2) -> f32 {
+        match self {
+            Reach::End(end) => end.reach(pt),
+            Reach::Jamb {
+                at,
+                jamb,
+                into_corridor,
+            } => {
+                let d = at(&jamb, pt.y);
+                if into_corridor { 0.5 + d } else { 0.5 - d }
+            }
+        }
+    }
+}
+
+/// How an end of the wall of `p` toward `dir`, on its `side`, meets the
+/// frame of a doorway built in a room's wall (`depth::Mouth`), where it
+/// does: the wall is its corridor's, running in from the doorway past that
+/// jamb (and whether the room's wall turns the arris beside it), or the
+/// room's, running on into the corridor's past the jamb.
+#[derive(Clone, Copy, Debug)]
+enum AtJamb {
+    Corridor(depth::Jamb, bool),
+    Room(depth::Jamb),
+}
+
+fn at_jamb(map: &Map, bays: &Bays, p: GridPos, dir: Facing, side: Facing) -> Option<AtJamb> {
+    for m in &bays.mouths {
+        let k = if dir == m.dir.left() {
+            0
+        } else if dir == m.dir.right() {
+            1
+        } else {
+            continue;
+        };
+        if p == m.cell + m.dir && side == m.dir.back() {
+            let jamb = bays.jambs(m)?[k];
+            // The room's wall turns the arris beside the doorway: it runs on
+            // there, and is no other doorway's corridor wall.
+            let beside = m.cell + dir;
+            let arris = map.is_walkable(beside)
+                && !map.is_walkable(beside + m.dir)
+                && !bays.mouths.iter().any(|n| n.cell == m.cell && n.dir == dir);
+            return Some(AtJamb::Corridor(jamb, arris));
+        }
+        if p == m.cell && side == m.dir {
+            return Some(AtJamb::Room(bays.jambs(m)?[k]));
+        }
+    }
+    None
+}
+
 impl TrimEnd {
     /// How far from its wall's middle a point of a trim's profile ends
     /// along the wall (0.5 at the wall's end): mitres move each point by
@@ -2673,6 +2742,10 @@ struct LevelGeometry {
     gate: QuadBuilder,
     /// Baseboards and crown molding.
     trims: QuadBuilder,
+    /// The corners of the skirtings and cornices alone, four a quad (the
+    /// crypt's dressed members are in `trims` too): for tests.
+    #[cfg(test)]
+    mouldings: Vec<Vec3>,
     vines: QuadBuilder,
     ferns: QuadBuilder,
     sconces: QuadBuilder,
@@ -2834,6 +2907,23 @@ pub(crate) fn taken(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture], bay
         None,
     )
     .taken
+}
+
+/// The corners of the trims (skirting and cornice) a stage floor is dressed
+/// with, as `rebuild_level` dresses it: for the bays' own tests.
+#[cfg(test)]
+pub(crate) fn stage_trims(floor: &Floor, seed: u64, rig: &[Fixture], bays: &Bays) -> Vec<Vec3> {
+    let theme = bays.theme().expect("a stage floor");
+    let geo = LevelGeometry::dress(
+        &floor.map,
+        &bays.ways,
+        seed,
+        &Dressing::for_theme(theme),
+        Some(rig),
+        Some(bays),
+        None,
+    );
+    geo.mouldings
 }
 
 /// How lucky the wall of `p` toward `dir` is for a torch: a candidate below
@@ -3139,6 +3229,49 @@ impl LevelGeometry {
                 });
                 let base_ends =
                     has_baseboard(p, dir).then(|| trim_ends(map, p, dir, has_baseboard));
+                // Where an end of this wall meets the frame of a doorway
+                // built in a room's wall, its trims stop square against
+                // the frame: in the corridor, the skirting against the back
+                // of its pilaster and the cornice against the back of its
+                // ring; in a room whose wall runs on into the corridor's,
+                // the skirting against the pilaster's face. Where the room's
+                // wall turns the arris, its skirting returns round it into
+                // the pilaster's face.
+                let jambs = [dir.left(), dir.right()]
+                    .map(|side| bays.and_then(|b| at_jamb(map, b, p, dir, side)));
+                let crown_reach = crown_ends.map(|ends| {
+                    [0, 1].map(|k| match jambs[k] {
+                        Some(AtJamb::Corridor(jamb, _)) => Reach::Jamb {
+                            at: |j: &depth::Jamb, _| j.rib_back,
+                            jamb,
+                            into_corridor: false,
+                        },
+                        _ => Reach::End(ends[k]),
+                    })
+                });
+                let base_reach = base_ends.map(|ends| {
+                    [0, 1].map(|k| match jambs[k] {
+                        Some(AtJamb::Corridor(jamb, _)) => Reach::Jamb {
+                            at: depth::Jamb::back_face,
+                            jamb,
+                            into_corridor: false,
+                        },
+                        Some(AtJamb::Room(jamb)) => Reach::Jamb {
+                            at: depth::Jamb::room_face,
+                            jamb,
+                            into_corridor: true,
+                        },
+                        None => Reach::End(ends[k]),
+                    })
+                });
+                let returns: Vec<(usize, depth::Jamb)> = (0..2)
+                    .filter_map(|k| match jambs[k] {
+                        Some(AtJamb::Corridor(jamb, true)) if base_ends.is_some() => {
+                            Some((k, jamb))
+                        }
+                        _ => None,
+                    })
+                    .collect();
                 match baked_trims {
                     // Each in the light of the wall beside it, cut where the
                     // wall is cut, so its corners' shade, its grime and the
@@ -3148,21 +3281,34 @@ impl LevelGeometry {
                         let bake = shade.wall_bake(p, dir);
                         let (cuts, _) = bake.cuts();
                         let lit = |trim: &'static TrimLight| trim_lit(&bake, trim);
-                        if let Some(ends) = crown_ends {
-                            geo.add_trim(p, dir, CORNICE.profile, ends, &cuts, &lit(&CORNICE));
+                        if let Some(ends) = crown_reach {
+                            geo.add_trim_to(p, dir, CORNICE.profile, ends, &cuts, &lit(&CORNICE));
                         }
-                        if let Some(ends) = base_ends {
-                            geo.add_trim(p, dir, SKIRTING.profile, ends, &cuts, &lit(&SKIRTING));
+                        if let Some(ends) = base_reach {
+                            geo.add_trim_to(p, dir, SKIRTING.profile, ends, &cuts, &lit(&SKIRTING));
+                        }
+                        for &(k, jamb) in &returns {
+                            geo.add_skirting_return(
+                                (p, dir),
+                                k,
+                                &jamb,
+                                SKIRTING.profile,
+                                &lit(&SKIRTING),
+                            );
                         }
                     }
                     None => {
                         let flat =
                             |shade: fn(f32) -> f32| move |v: TrimVertex| Vec3::splat(shade(v.y));
-                        if let Some(ends) = crown_ends {
-                            geo.add_trim(p, dir, &CROWN, ends, &[], &flat(crown_shade));
+                        if let Some(ends) = crown_reach {
+                            geo.add_trim_to(p, dir, &CROWN, ends, &[], &flat(crown_shade));
                         }
-                        if let Some(ends) = base_ends {
-                            geo.add_trim(p, dir, &BASEBOARD, ends, &[], &flat(baseboard_shade));
+                        if let Some(ends) = base_reach {
+                            geo.add_trim_to(p, dir, &BASEBOARD, ends, &[], &flat(baseboard_shade));
+                        }
+                        for &(k, jamb) in &returns {
+                            let flat = flat(baseboard_shade);
+                            geo.add_skirting_return((p, dir), k, &jamb, &BASEBOARD, &flat);
                         }
                     }
                 }
@@ -3359,13 +3505,14 @@ impl LevelGeometry {
     /// Extrude a trim `profile` along the wall of cell `p` facing `dir`, cut
     /// across at `cuts` (from 0 at the wall's left end to 1 at its right;
     /// none: one piece from end to end, its ends its own), each vertex
-    /// coloured by `shade` from where it is ([`TrimVertex`]).
-    fn add_trim(
+    /// coloured by `shade` from where it is ([`TrimVertex`]); its ends as
+    /// `ends` has them.
+    fn add_trim_to(
         &mut self,
         p: GridPos,
         dir: Facing,
         profile: &[Vec2],
-        ends: [TrimEnd; 2],
+        ends: [Reach; 2],
         cuts: &[f32],
         shade: &dyn Fn(TrimVertex) -> Vec3,
     ) {
@@ -3373,8 +3520,35 @@ impl LevelGeometry {
         self.add_trim_span(p, dir, profile, &span, cuts, shade);
     }
 
+    /// Where the room's wall turns the arris into a corridor at a doorway
+    /// built in it (`depth::Mouth`), the return of its skirting on the
+    /// corridor's wall of `p` toward `dir`, at that wall's end `k` (0 its
+    /// left, 1 its right): from the mitre with the room's skirting, round
+    /// the arris, to the face of the doorway's pilaster (`jamb`), which it
+    /// dies into. The corridor's own skirting starts again behind the
+    /// pilaster.
+    fn add_skirting_return(
+        &mut self,
+        (p, dir): (GridPos, Facing),
+        k: usize,
+        jamb: &depth::Jamb,
+        profile: &[Vec2],
+        shade: &dyn Fn(TrimVertex) -> Vec3,
+    ) {
+        let span = |pt: Vec2| {
+            let face = 0.5 - jamb.room_face(pt.y);
+            let mitre = 0.5 + pt.x;
+            if k == 0 {
+                [-mitre.max(face), -face]
+            } else {
+                [face, mitre.max(face)]
+            }
+        };
+        self.add_trim_span(p, dir, profile, &span, &[], shade);
+    }
+
     /// Extrude a trim `profile` along the wall of cell `p` facing `dir`, as
-    /// [`add_trim`](Self::add_trim) does, from and to where `span` puts each
+    /// [`add_trim_to`](Self::add_trim_to) does, from and to where `span` puts each
     /// of its points along the wall (-0.5 its left end .. 0.5 its right; a
     /// point whose two ends meet is left out of it).
     fn add_trim_span(
@@ -3444,6 +3618,8 @@ impl LevelGeometry {
                     uvs.rotate_left(2);
                     colors.rotate_left(2);
                 }
+                #[cfg(test)]
+                self.mouldings.extend(corners);
                 self.trims.quad_rgba(corners, uvs, colors);
             }
             arc += len;
@@ -3505,6 +3681,8 @@ impl LevelGeometry {
                 color(sb, b.y, 1),
                 color(sb, b.y, 1),
             ];
+            #[cfg(test)]
+            self.mouldings.extend(order.map(|k| corners[k]));
             self.trims.quad_rgba(
                 order.map(|k| corners[k]),
                 order.map(|k| uvs[k]),
@@ -6897,14 +7075,6 @@ mod tests {
         assert_eq!(seams, SEAMS_KNOWN, "the pictures that meet with a seam");
     }
 
-    /// Every quad of `b` (as `quad_rgba` lays them, four corners each), as
-    /// its corners.
-    fn quads_of(b: &QuadBuilder) -> impl Iterator<Item = [Vec3; 4]> + '_ {
-        b.positions
-            .chunks(4)
-            .map(|q| [0, 1, 2, 3].map(|k| Vec3::from(q[k])))
-    }
-
     /// Whether the point (u, y) of a wall plane (`left` its left end on the
     /// floor, `r` along it, `f` into it) lies behind one of `quads` standing
     /// on that plane, no further out than a trim (as seen square on).
@@ -6914,6 +7084,9 @@ mod tests {
             (Vec2::new(w.dot(r), w.y), w.dot(f))
         };
         let inside = |a: Vec2, b: Vec2, c: Vec2| {
+            if (b - a).perp_dot(c - a).abs() < 1e-8 {
+                return false;
+            }
             let s = |p: Vec2, q: Vec2| (q - p).perp_dot(at - p);
             let (x, y, z) = (s(a, b), s(b, c), s(c, a));
             (x >= -1e-6 && y >= -1e-6 && z >= -1e-6) || (x <= 1e-6 && y <= 1e-6 && z <= 1e-6)
@@ -6957,7 +7130,11 @@ mod tests {
                     Some(&bays),
                     Some(LinearRgba::WHITE),
                 );
-                let trims: Vec<[Vec3; 4]> = quads_of(&geo.trims).collect();
+                let trims: Vec<[Vec3; 4]> = geo
+                    .mouldings
+                    .chunks(4)
+                    .map(|q| [q[0], q[1], q[2], q[3]])
+                    .collect();
                 for m in &bays.mouths {
                     let ring = shade.door_ring(m.cell, m.dir).expect("its ring");
                     let (f, r) = (grid_dir(m.dir), grid_dir(m.dir.right()));

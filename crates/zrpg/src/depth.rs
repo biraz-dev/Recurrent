@@ -1087,6 +1087,41 @@ pub struct Mouth {
     pub rib: usize,
 }
 
+/// One jamb of a doorway built in its room's wall (`Mouth`), as the trims
+/// that meet it read it: in depth from the room wall's face into the
+/// corridor (less than 0 standing out into the room), where its pilaster's
+/// faces toward the room and toward the corridor are at a height (it
+/// tapers from its foot to its head), and where the back of the ring over
+/// it is (the cornice in the corridor dies into it).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Jamb {
+    /// Where the middle of its pilaster stands.
+    pub inset: f32,
+    /// Its pilaster's half width along the corridor, at its foot and head.
+    pub half: [f32; 2],
+    /// How high its pilaster stands.
+    pub height: f32,
+    /// The face of the doorway's rib toward the corridor.
+    pub rib_back: f32,
+}
+
+impl Jamb {
+    fn half_at(&self, y: f32) -> f32 {
+        let k = (y / self.height.max(1e-3)).clamp(0.0, 1.0);
+        self.half[0] + (self.half[1] - self.half[0]) * k
+    }
+
+    /// Its pilaster's face toward the room, at the height `y`.
+    pub(crate) fn room_face(&self, y: f32) -> f32 {
+        self.inset - self.half_at(y)
+    }
+
+    /// Its pilaster's face toward the corridor, at the height `y`.
+    pub(crate) fn back_face(&self, y: f32) -> f32 {
+        self.inset + self.half_at(y)
+    }
+}
+
 /// Something set into the wall of `cell` toward `dir`, in its middle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Recess {
@@ -2024,6 +2059,33 @@ impl AbsFacing for Facing {
 impl Bays {
     fn style(&self) -> Option<Style> {
         self.theme.map(style)
+    }
+
+    /// The jambs of the doorway at a corridor's mouth (`Mouth`), as the
+    /// trims that meet them read them: its left (seen from the room) and its
+    /// right. None where the stage's rough frames stand as they were (the
+    /// catacombs, whose place is another job's: their trims run on).
+    pub(crate) fn jambs(&self, m: &Mouth) -> Option<[Jamb; 2]> {
+        let style = self.style().filter(|s| s.form != Form::Rough)?;
+        let rib = self.ribs.get(m.rib)?;
+        let (f, r) = (grid_dir(m.dir), grid_dir(m.dir.right()));
+        let left = cell_center(m.cell) + f * 0.5 - r * 0.5;
+        let a = grid_dir(rib.across);
+        let mut jambs = [None, None];
+        for foot in [rib.from, rib.from + a] {
+            let p = self
+                .pilasters
+                .iter()
+                .find(|p| (p.foot - foot).with_y(0.0).length() < 1e-4)?;
+            let side = usize::from((foot - left).dot(r) > 0.5);
+            jambs[side] = Some(Jamb {
+                inset: (foot - left).dot(f),
+                half: style.half,
+                height: p.height,
+                rib_back: (foot - left).dot(f) + rib.thick(&style) * 0.5,
+            });
+        }
+        Some([jambs[0]?, jambs[1]?])
     }
 
     /// Which of the stage's surfaces the ribs, pilasters and posts wear.
@@ -6698,7 +6760,14 @@ mod tests {
         // baked as they are, and meeting them with no lit edge between. What
         // of it is below head room keeps within reach of the corridor's
         // walls.
-        let (mut mouths, mut heads) = (0, 0);
+        //
+        // And the trims meet the frame cleanly (but in the catacombs,
+        // whose frames are another job's): no vertex of the skirting or the
+        // cornice stands inside a pilaster of its frame or behind its head
+        // (between the head's face and the back of its ring, above the
+        // ring), so the skirting returns into the pilaster's face and the
+        // cornice dies against the frame rather than running through it.
+        let (mut mouths, mut heads, mut jambed) = (0, 0, 0);
         for case in cases().step_by(3) {
             let style = case.style();
             if style.form == Form::Timber {
@@ -6708,7 +6777,50 @@ mod tests {
             let map = &case.floor.map;
             let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
             let half = style.half[0].max(style.half[1]);
+            let trims = if case.bays.mouths.is_empty() {
+                Vec::new()
+            } else {
+                crate::level::stage_trims(&case.floor, case.seed, &case.rig, &case.bays)
+            };
             for m in &case.bays.mouths {
+                if let Some(jambs) = case.bays.jambs(m) {
+                    let (f, r) = (grid_dir(m.dir), grid_dir(m.dir.right()));
+                    let left = cell_center(m.cell) + f * 0.5 - r * 0.5;
+                    let ring = shade.door_ring(m.cell, m.dir).unwrap();
+                    const E: f32 = 1e-3;
+                    for &q in &trims {
+                        let w = q - left;
+                        let (u, y, d) = (w.dot(r), w.y, w.dot(f));
+                        for (k, jamb) in jambs.iter().enumerate() {
+                            let out = style.proud[0]
+                                + (style.proud[1] - style.proud[0])
+                                    * (y / jamb.height).clamp(0.0, 1.0);
+                            let across = if k == 0 { u } else { 1.0 - u };
+                            let inside = across > E
+                                && across < out - E
+                                && y > E
+                                && y < jamb.height - E
+                                && d > jamb.room_face(y) + E
+                                && d < jamb.back_face(y) - E;
+                            assert!(
+                                !inside,
+                                "{}: {m:?} a trim in its pilaster at ({u}, {y}, {d})",
+                                case.name()
+                            );
+                        }
+                        let behind = u > E
+                            && u < 1.0 - E
+                            && y > height_at(ring, u) + E
+                            && d > E
+                            && d < jambs[0].rib_back.min(jambs[1].rib_back) - E;
+                        assert!(
+                            !behind,
+                            "{}: {m:?} a trim behind its head at ({u}, {y}, {d})",
+                            case.name()
+                        );
+                    }
+                    jambed += 1;
+                }
                 let rib = case.bays.ribs[m.rib];
                 assert_eq!(rib.weight, Weight::Doorway, "{}", case.name());
                 assert!(map.is_walkable(m.cell) && map.is_walkable(m.cell + m.dir));
@@ -6783,6 +6895,7 @@ mod tests {
                 mouths += 1;
             }
         }
+        assert!(jambed * 10 > mouths * 7, "{jambed} of {mouths} jambed");
         assert!(
             mouths > 200 && heads * 10 > mouths * 9,
             "{heads} heads of {mouths}"
