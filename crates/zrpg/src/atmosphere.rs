@@ -391,6 +391,9 @@ impl Look {
             members: bool,
         }
         const SMOOTH: (f32, f32) = (0.0, 0.0);
+        // The catacombs' torch flame, sRGB: a warm, deep amber, so the
+        // rock it lights turns warm against the slate of its shade.
+        const CATACOMBS_TORCH: [f32; 3] = [1.0, 0.74, 0.45];
         const HOODED: ((f32, f32), (f32, f32)) = (HOOD, HOOD_SPILL);
         const NO_FRAME: Frame = Frame {
             keep: 1.0,
@@ -458,27 +461,50 @@ impl Look {
                 baked: None,
                 actor: ACTOR,
             },
-            // Dull rock and old bone under warm lanterns: a dim grey fill
-            // (cool grey in the rock's shade), a haze of pale bone-grey a
-            // little lighter than the dark, so the far end of a tunnel
-            // stands off from the ribs before it, never green: the green
-            // is the fungus's and the shrine crystal's alone.
+            // Dull rock under warm lanterns and torches: a dim fill that
+            // turns slate in the rock's shade, so the unlit rubble still
+            // shows stone by stone, cool against the warm pools; a haze of
+            // pale bone-grey a little lighter than the dark, so the far end
+            // of a tunnel stands off from the ribs before it, never green:
+            // the green is the fungus's and the shrine crystal's alone.
             Theme::Catacombs => Air {
-                sky: [0.084, 0.084, 0.087],
+                sky: [0.07, 0.072, 0.08],
                 density: 0.16,
-                ambient: [0.74, 0.765, 0.79],
-                brightness: 19.0,
-                torch: [1.0, 0.82, 0.58],
-                shade: [0.98, 1.0, 1.04, 0.35],
-                key: [1.15, 1.0, 0.8, 0.35],
+                ambient: [0.58, 0.66, 0.94],
+                brightness: 80.0,
+                torch: CATACOMBS_TORCH,
+                shade: [0.78, 0.9, 1.32, 0.6],
+                key: [1.15, 1.0, 0.78, 0.4],
                 drain: [0.95, 0.97, 1.02],
                 drained: DRAINED,
                 hand: HAND,
                 hood: HOODED,
-                steps: SMOOTH,
-                frame: NO_FRAME,
-                ink: 0.0,
-                baked: None,
+                // Its light is laid in steps, three to a halving, dithered
+                // where two meet: a lantern's pool on the flags is rings
+                // with dark between, never a smooth bloom.
+                steps: (3.0, 0.5),
+                // What stands right beside you (a rib you pass, a doorway's
+                // jambs, the rock at your shoulder) keeps part of its light,
+                // turned toward the slate of the shade: a dark frame of
+                // rock round the lit middle of the view. Its members are the
+                // same rock as its walls, framed as they are.
+                frame: Frame {
+                    keep: 0.72,
+                    hue: 0.55,
+                    most: 0.18,
+                    reach: (0.4, 1.3),
+                    members: false,
+                },
+                // Its darks fall toward black: a joint in the fill goes to
+                // ink while the faces either side keep their light.
+                ink: 0.004,
+                // The light its torches bake into the rock round them burns
+                // the torches' colour.
+                baked: Some(Color::srgb(
+                    CATACOMBS_TORCH[0],
+                    CATACOMBS_TORCH[1],
+                    CATACOMBS_TORCH[2],
+                )),
                 actor: ACTOR,
             },
             // Sandstone by firelight: the fire is the one warm, saturated
@@ -1056,15 +1082,23 @@ mod tests {
     }
 
     #[test]
-    fn only_the_crypt_the_haunted_halls_and_the_tombs_step_their_light_and_frame_the_view() {
+    fn only_the_crypt_the_haunted_halls_the_tombs_and_the_catacombs_step_their_light_and_frame_the_view()
+     {
         // The light laid in steps and the dark frame nearest the eye are
-        // the crypt's, the haunted halls' and the tombs', each in its own
-        // measure; the darks that fall to black are the haunted halls' and
-        // the tombs': every other look leaves them all alone (no steps,
-        // all of its light kept), so it draws as it always did.
+        // the crypt's, the haunted halls', the tombs' and the catacombs',
+        // each in its own measure; the darks that fall to black are the
+        // haunted halls', the tombs' and the catacombs': every other look
+        // leaves them all alone (no steps, all of its light kept), so it
+        // draws as it always did.
         let crypt = Look::stage(Theme::Crypt).grade;
         let haunted = Look::stage(Theme::Haunted).grade;
         let tombs = Look::stage(Theme::Tombs).grade;
+        let catacombs = Look::stage(Theme::Catacombs).grade;
+        assert!(
+            (2.0..=4.0).contains(&catacombs.light.x),
+            "{} steps",
+            catacombs.light.x
+        );
         assert!(
             (2.0..=4.0).contains(&tombs.light.x),
             "{} steps",
@@ -1080,7 +1114,7 @@ mod tests {
             "{} steps",
             haunted.light.x
         );
-        for g in [crypt, haunted, tombs] {
+        for g in [crypt, haunted, tombs, catacombs] {
             // The dither spans part of a step: flat bands between.
             assert!(g.light.y > 0.0 && g.light.y < 1.0);
             // A dark frame that shows no more than a dim wall does, over
@@ -1103,7 +1137,12 @@ mod tests {
         );
         assert!((0.3..1.0).contains(&haunted.tint.w), "{}", haunted.tint.w);
         assert!((0.3..1.0).contains(&tombs.tint.w), "{}", tombs.tint.w);
-        for g in [haunted, tombs] {
+        assert!(
+            (0.3..1.0).contains(&catacombs.tint.w),
+            "{}",
+            catacombs.tint.w
+        );
+        for g in [haunted, tombs, catacombs] {
             assert!(g.ink.x > 0.0 && g.ink.x < 0.02);
         }
         assert_eq!(crypt.ink, Vec4::ZERO);
@@ -1111,7 +1150,12 @@ mod tests {
         others.extend(
             Theme::ALL
                 .into_iter()
-                .filter(|&t| !matches!(t, Theme::Crypt | Theme::Haunted | Theme::Tombs))
+                .filter(|&t| {
+                    !matches!(
+                        t,
+                        Theme::Crypt | Theme::Haunted | Theme::Tombs | Theme::Catacombs
+                    )
+                })
                 .map(Look::stage),
         );
         others.extend((0..crate::dream_pool::THEMES.len()).map(crate::dreamscape::theme_look));
@@ -1181,10 +1225,11 @@ mod tests {
     }
 
     #[test]
-    fn the_haunted_halls_bake_candlelight_the_tombs_firelight_and_no_other_place_bakes() {
+    fn the_haunted_halls_bake_candlelight_the_tombs_and_catacombs_firelight_and_no_other_place_bakes()
+     {
         // The light baked round the flames on the haunted halls' walls is
-        // the candles' colour, round the tombs' fires the braziers'; no
-        // other look bakes any. The haunted halls' creatures take most of
+        // the candles' colour, round the tombs' fires the braziers', round
+        // the catacombs' torches the torches'; no other look bakes any. The haunted halls' creatures take most of
         // the place's split tone, a little drained; every other place's
         // keep about a third of it and their own colours.
         let haunted = Look::stage(Theme::Haunted);
@@ -1199,12 +1244,17 @@ mod tests {
         let bake = tombs.grade.ink.yzw();
         assert!((bake - Vec3::new(fire.red, fire.green, fire.blue)).length() < 1e-6);
         assert!(bake.x > bake.y && bake.y > bake.z, "warm: {bake:?}");
+        let catacombs = Look::stage(Theme::Catacombs);
+        let torch = catacombs.torch.to_linear();
+        let bake = catacombs.grade.ink.yzw();
+        assert!((bake - Vec3::new(torch.red, torch.green, torch.blue)).length() < 1e-6);
+        assert!(bake.x > bake.y && bake.y > bake.z, "warm: {bake:?}");
         for look in every_look() {
             if look.sky == haunted.sky {
                 continue;
             }
             assert_eq!(look.actor, ACTOR, "{:?}", look.sky);
-            if look.sky == tombs.sky {
+            if look.sky == tombs.sky || look.sky == catacombs.sky {
                 continue;
             }
             assert_eq!(

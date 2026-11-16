@@ -149,7 +149,7 @@ pub fn way_light(w: Whereabouts) -> LinearRgba {
     let (c, k) = match (w.place, w.theme) {
         (Place::Dungeon, Some(theme)) => match theme {
             Theme::Crypt => (motif(theme).key.color, 0.75),
-            Theme::Catacombs => (motif(theme).accent.color, 1.0),
+            Theme::Catacombs => (motif(theme).accent.color, 0.35),
             Theme::Tombs => (motif(theme).key.color, 0.6),
             Theme::EmberDeep => (motif(theme).key.color, 1.0),
             Theme::Haunted => (motif(theme).key.color, 1.0),
