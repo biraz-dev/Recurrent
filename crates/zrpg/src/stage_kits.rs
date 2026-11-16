@@ -204,16 +204,18 @@ mod tests {
 
     #[test]
     fn the_catacombs_rock_carries_the_owners_grain() {
-        // The catacombs' rubble, flags and rock overhead are drawn with
-        // the grain the owner asked for (`tools/make_catacombs_stage.py`):
-        // as gritty as the crypt's flags or more, inside their stones.
+        // The catacombs' cut rock, its floor and the rock overhead are
+        // drawn with the grain the owner asked for
+        // (`tools/make_catacombs_stage.py`): as gritty as the crypt's flags
+        // or more, inside their plates and facets. Its wall is four metres
+        // of the rock, so its rows of graves come round no oftener.
         let kit = &KITS[Theme::Catacombs as usize];
         let ceiling = kit.ceiling.expect("the catacombs draw their rock overhead");
         let wall = crate::textures::embedded(kit.textures[0]);
         assert_eq!(
             (wall.width(), wall.height()),
-            (256, 128),
-            "two metres of wall"
+            (512, 128),
+            "four metres of wall"
         );
         for (what, png) in [("ground", kit.textures[1]), ("ceiling", ceiling)] {
             let g = grain(png);

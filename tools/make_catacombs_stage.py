@@ -3,78 +3,74 @@
 
     python3 tools/make_catacombs_stage.py [--preview DIR]
 
-The catacombs are tunnels cut through dull rock and lined, where the rock
-was poor, with the rubble that came out of them: rough stones roughly
-squared and laid in ten rough courses up the wall (coursed rubble: the
-beds wander, the stones are every length), their joints packed with dark
-earth. A "metre" here is the game's unit, a wall's height and a cell's
-breadth, so a stone a tenth of it is one you can count at the game's
-size, never a boulder bigger than the flags under it. Every
-surface here is drawn at 128 texels a metre as a painter places it: each
-stone a low pillow of rock (`rubble`) whose top and left arris catch the
-light two and three tones over its face, whose foot and right end fall
-into shade, its face broken into a few flat planes, pitted, chipped and
-now and then cracked; the joints between are near black, wide where the
-stones' corners round away, and a little earth shows in them. Stones
-differ in value one from the next and come from three beds of the same
-rock (`BEDS`: the main grey-brown, a colder grey, a warmer, yellower
-tufa), so no stretch of wall reads like the one beside it.
+The catacombs are not built: they are tunnels cut through dull rock by
+hand, and the graves are cut into their walls. A "metre" here is the
+game's unit, a wall's height and a cell's breadth; every surface is drawn
+at 128 texels a metre as a painter places it.
 
-Colour. One ramp of twelve (`ROCK`): joints near black with a cold cast,
-shade that turns slate as it darkens, a dull grey-brown in the middle
-values, a pale bone-grey at the top, low in saturation throughout. The
-lantern and the torch are the only warm, saturated colour, and the rock
-takes them; the glowing fungus (a prop) is the one green. Damp rises from
-the floor: the lowest course is a tone darker in stepped drifts, and a
-white bloom of nitre crusts a few low stones; water stains run down from
-some joints. The upper courses stay clean.
+The walls are the rock as the pick left it (`hewn`): no blocks and no
+mortar, the face broken into facets broader than tall, each a plane the
+pick cut at its own tilt, lit from the upper left a whole tone or two over
+or under the next, the arris between two of them caught by the light or
+sunk in shade; across each facet the pick's strokes, short parallel
+grooves at the facet's own slant, so the rock reads as worked by hand in
+patches. The rock's beds (strata) run through it, each its own shade of
+the rock, a crack along the top of each and here and there the softer bed
+eroded back; flakes have spalled off it, cracks and pits mark it. Into it
+the graves (loculi) are cut in three rows (`TIERS`), one above another:
+low shelves rounded at their corners, their heads a low curve, some open
+(a void, the shelf's floor showing over its lit sill), some sealed with
+plaster (pale, cracked, a palm branch or a plain cross scratched in it
+with a line of letters) or a slab of the rock (an inscription worn past
+reading), one with its plaster broken through. The middle row is where
+the game cuts a real shelf (depth.rs, the catacombs' `recess_size`), so a
+shelf cut deep is always one of the row's. Damp rises from the floor and
+the upper face stays clean; the joint with the floor and with the rock
+overhead takes a texel or two of shade, never a moulded band.
+
+Colour. One ramp of twelve (`ROCK`): near-black with a cold cast, shade
+that turns slate as it darkens, a dull grey-brown in the middle values, a
+pale bone-grey at the top, low in saturation throughout; three beds of
+the rock (`BEDS`: the main grey-brown, a colder grey, a warmer, yellower
+tufa) and the plaster's own pale ramp (`PLASTER`). The lantern and the
+torch are the only warm, saturated colour, and the rock takes them; the
+glowing fungus (a prop) is the one green.
 
 Every surface then takes the rock's grain (`grit`: each texel a little
 lighter or darker, warmer or cooler than the next, pale grains and dark
 pits), so the stone reads gritty and hand-placed at the game's size, never
-smooth (the owner's grain: a median |Laplacian| over the local mean of
-0.8 or more inside the stones, as the keep's kit stone carries). Nothing
-is filtered or scaled; every texture wraps on itself. The game keeps only
-a quarter of the catacombs' painted colour (`SATURATION`, as their props
-keep of theirs), so each texel's colour is written four times over
-(`for_the_grade`) and shows as drawn; `--preview` shows it as drawn. It
-writes, under
-crates/zrpg/assets/stages/bone-cavern/:
+smooth. Nothing is filtered or scaled; every texture wraps on itself. The
+game keeps only a quarter of the catacombs' painted colour (`SATURATION`,
+as their props keep of theirs), so each texel's colour is written four
+times over (`for_the_grade`) and shows as drawn; `--preview` shows it as
+drawn. It writes, under crates/zrpg/assets/stages/bone-cavern/:
 
-    wall.png       256 x 128   coursed rubble, two metres of it: rough
-                               stones a tenth of a metre high and a tenth
-                               to a third long, in ten wandering courses,
-                               damp low and nitre on a few of the lowest
-                               stones, few pale grains (a lone pale texel
-                               read as a stray speck of light)
-    ground.png     256 x 256   the floor: big rough flags of the same rock,
-                               flatter than the walls' stones and worn
-                               pale in their middles, each its own value,
-                               the joints dark earth with grit in them
-    ceiling.png    256 x 256   the rock overhead, cut flat: slabs of it a
-                               quarter metre or so, split along their
-                               joints, a tone under the walls, the pick's marks running across
-                               them in short slanting rows, old soot in a
-                               few broad dabs
-    structure.png  256 x 256   the rock squared into blocks for the
-                               members (the ribs and their posts, the
-                               arch's ring, a crystal's shelf, a lantern's
-                               cage), at twice the walls' texels, a bed
-                               joint at V 0.5
-    detail.png     128 x 128   a cell of the wall with a slab of the rock
-                               let into it: the rubble cut back round a
-                               dressed slab sunk a little into the wall
-                               (its top and left reveals in shade, its
-                               bottom and right lit), an incised border, a
-                               plain cross in a roundel and lines of an
-                               inscription worn past reading
-    arch.png       128 x 128   the stairs' arch: the wall, its doorway
-                               ringed by rough voussoirs and jamb stones
+    wall.png       512 x 128   four metres of the cut rock with its beds
+                               and its rows of graves, open and sealed
+    ground.png     256 x 256   the floor: the rock cut level and worn, split
+                               along its own joints into plates of every
+                               shape, each its own value, grit in the
+                               cracks, the pick's strokes faint on it
+    ceiling.png    256 x 256   the rock overhead, cut flat: one face, the
+                               pick's strokes in long rows across it, broad
+                               facets a tone under the walls, a bed or two
+                               running through, soot from the lamps
+    structure.png  256 x 256   the rock left standing for the members (the
+                               ribs and their posts, the arch's ring, a
+                               crystal's shelf, a lantern's cage): the
+                               walls' rock at twice their texels, no blocks
+    detail.png     128 x 128   a cell of the rock with a tablet cut into it:
+                               a sunk field with a dovetail ear either side,
+                               an incised border, a plain cross in a roundel
+                               and lines of an inscription worn past reading
+    arch.png       128 x 128   the stairs' doorway, cut through the rock:
+                               a round-headed opening, its reveal the rock's
+                               own, no voussoirs
 
 The output is deterministic: a second run changes nothing. Requires NumPy
 and Pillow. The table in crates/zrpg/src/stage_kits.rs is written by
 tools/make_stage_kits.py, which knows this stage's files are made here
-(`PAINTED`) and reads its trims' band from `OWN_BAND`.
+(`PAINTED`) and reads its members' band from `OWN_BAND`.
 """
 from __future__ import annotations
 
@@ -508,319 +504,713 @@ def stepped(px: np.ndarray, cover: np.ndarray, colour, strengths=(0.25, 0.45)) -
     return np.clip(np.round(out), 0, 255).astype(np.uint8)
 
 
-# The wall's courses from the top of its metre: rough, a fifth of a metre
-# or so, the lowest a little deeper (the footing).
-COURSES = (10, 14, 11, 15, 12, 13, 11, 14, 12, 16)
-WALL_VALUES = ((4, 0.08), (5, 0.18), (6, 0.28), (7, 0.24), (8, 0.14), (9, 0.08))
+# ---------------------------------------------------------------------------
+# Rock cut, not built: the hewn face.
 
 
-def wall_sheet() -> Rubble:
-    """Coursed rubble: rough stones a tenth of the wall's height, laid in
-    ten rough courses whose beds wander, so a wall reads stone by stone
-    at the game's size and no stone outgrows the flags under it."""
-    return rubble(
-        2 * PX,
-        PX,
-        3101,
-        COURSES,
-        12,
-        44,
-        WALL_VALUES,
-        bed_wander=1.0,
-        end_wander=1.0,
-        radius=(1.5, 3.5),
-        joint=(0.75, 1.05),
-        rag=0.3,
-        swell=1.8,
-        relief=2.0,
-        spall=0.4,
-        planes=0.5,
-        pits=0.8,
-        chips=0.4,
-        cracks=0.08,
-        split=0.6,
-        clear=4,
-    )
+class Hewn:
+    """A sheet of rock cut back by hand: for every texel its tone (an index
+    into `ROCK`), its bed (which of `BEDS` colours it), which facet of the
+    cutting it lies on (`facet`), and masks the later passes read (`hole`:
+    the void of a cut opening; `seal`: plaster or a slab closing one)."""
+
+    def __init__(self, w: int, h: int, seed: int):
+        self.w, self.h = w, h
+        self.rng = np.random.default_rng(seed)
+        self.tone = np.zeros((h, w), dtype=np.int64)
+        self.bed = np.zeros((h, w), dtype=np.int64)
+        self.facet = np.zeros((h, w), dtype=np.int64)
+        self.edge = np.zeros((h, w), dtype=bool)
+        self.hole = np.zeros((h, w), dtype=bool)
+        self.seal = np.zeros((h, w), dtype=bool)
+        self.plaster = np.zeros((h, w), dtype=bool)
 
 
-def weathered(s: Rubble, px: np.ndarray, seed: int) -> np.ndarray:
-    """Damp rising from the floor (the lowest course and a half a tone or
-    two darker in drifts), nitre on a few low stones, and water stains
-    running down from some joints. The upper courses stay clean."""
-    rng = np.random.default_rng(seed)
-    h, w = s.h, s.w
-    rise = np.clip((np.arange(h)[:, None] / h - 0.62) / 0.38, 0, 1)
-    damp = np.clip(rise * 1.3 + noise(rng, h, w, 24) * 0.45 + noise(rng, h, w, 6) * 0.15 - 0.15, 0, 1)
-    out = stepped(px, damp, None, (0.14, 0.26))
-    # Nitre: pale crust on the faces of a few of the lowest stones, in
-    # dithered patches thickest along their tops.
-    bloom = np.clip((noise(rng, h, w, 14) - 0.2) * 2.2, 0, 1) * np.clip((np.arange(h)[:, None] / h - 0.7) * 4, 0, 1)
-    bloom = np.where(s.joint | (s.tone < 4), 0.0, bloom)
-    out = stepped(out, bloom, NITRE, (0.22, 0.4))
-    # Stains: streaks a tone darker running down from under a bed joint.
-    for _ in range(10):
-        x = int(rng.integers(0, w))
-        y = int(rng.integers(0, h // 2))
-        for _ in range(h):
-            if s.joint[y % h, x] and not s.joint[(y + 1) % h, x]:
-                break
-            y += 1
-        wide, length = int(rng.integers(2, 4)), int(rng.integers(10, 34))
-        for i in range(1, length):
-            for j in range(wide - (i > length * 0.7)):
-                yy, xx = (y + i) % h, (x + j) % w
-                if not s.joint[yy, xx]:
-                    out[yy, xx] = (out[yy, xx].astype(float) * 0.8).astype(np.uint8)
+def _torus(a: np.ndarray, b: float, n: int) -> np.ndarray:
+    d = np.abs(a - b)
+    return np.minimum(d, n - d)
+
+
+def hewn(
+    w: int,
+    h: int,
+    seed: int,
+    *,
+    base: float = 6.0,
+    facet: float = 22.0,
+    aniso: float = 1.6,
+    slope: float = 1.15,
+    rag: float = 2.5,
+    strata: tuple[tuple[float, int], ...] = (),
+    marks: float = 1.0,
+    spacing: tuple[int, int] = (4, 6),
+    stroke: tuple[float, float] = (25.0, 65.0),
+    stroke_flip: float = 0.5,
+    spalls: float = 1.0,
+    cracks: float = 1.0,
+    pits: float = 1.0,
+    beds: tuple[int, ...] | None = None,
+) -> Hewn:
+    """A face of living rock as the pick left it, `w` by `h` (wrapping):
+    broken into facets about `facet` texels tall (`aniso` times as broad),
+    each a plane the pick cut at its own tilt, lit from the upper left a
+    whole tone or two over or under its neighbours (`slope`), the arris
+    between two of them caught by the light or sunk in shade; across each
+    facet the pick's strokes, short parallel grooves `spacing` texels
+    apart at the facet's own slant (`stroke` degrees from level, mirrored
+    on `stroke_flip` of them), so the rock reads as worked by hand in
+    patches; the rock's beds (`strata`, each a height in texels and how
+    far it wanders) running across it, each bed its own shade of the rock
+    with a crack along its top (which of `BEDS` each band is, from the
+    top: `beds`, or chosen by their shares); flakes spalled off it
+    (`spalls`), cracks (`cracks`) and pits (`pits`)."""
+    s = Hewn(w, h, seed)
+    rng = s.rng
+    ys, xs = np.mgrid[0:h, 0:w].astype(float)
+    # The facets: a jittered grid of seeds, every texel the nearest's (on
+    # the torus, broader than tall), the edges ragged.
+    gy = max(1, round(h / facet))
+    gx = max(1, round(w / (facet * aniso)))
+    seeds = []
+    for j in range(gy):
+        for i in range(gx):
+            seeds.append(((i + 0.5 + rng.uniform(-0.38, 0.38)) * w / gx, (j + 0.5 + rng.uniform(-0.38, 0.38)) * h / gy))
+    warp_x = noise(rng, h, w, 7) * rag + noise(rng, h, w, 3) * rag * 0.4
+    warp_y = noise(rng, h, w, 7) * rag + noise(rng, h, w, 3) * rag * 0.4
+    best = np.full((h, w), np.inf)
+    owner = np.zeros((h, w), dtype=np.int64)
+    for k, (cx, cy) in enumerate(seeds):
+        d = np.hypot(_torus(xs + warp_x, cx, w) / aniso, _torus(ys + warp_y, cy, h))
+        closer = d < best
+        owner = np.where(closer, k, owner)
+        best = np.where(closer, d, best)
+    s.facet = owner
+    n = len(seeds)
+    # Each facet a plane: its tilt lit from the upper left, a whole tone or
+    # two over or under, and a little of its tilt across it.
+    lx, ly = -0.55, -0.83
+    tilt = rng.normal(0.0, 1.0, (n, 2))
+    lit = (tilt[:, 0] * -lx + tilt[:, 1] * -ly) * 0.5 * slope
+    lift = rng.choice([-1, 0, 0, 0, 1], n) * 0.6
+    cxs, cys = np.array([c[0] for c in seeds]), np.array([c[1] for c in seeds])
+    ox = ((xs - cxs[owner] + w / 2) % w) - w / 2
+    oy = ((ys - cys[owner] + h / 2) % h) - h / 2
+    across = (ox * tilt[owner, 0] + oy * tilt[owner, 1]) / facet * 0.55
+    # Wobble within a plane: a hand-cut face is never flat.
+    wobble = noise(rng, h, w, 6) * 0.35
+    level = lit[owner] + lift[owner] + np.clip(across, -0.7, 0.7) + wobble
+    # The rock's beds, top to bottom: each its own bed of the rock and a
+    # little lighter or darker, a crack along its top.
+    band = np.zeros((h, w), dtype=np.int64)
+    lines = []
+    for at, wander in strata:
+        line = at + wave(rng, w, int(rng.integers(40, 90))) * wander + wave(rng, w, 13) * 0.8
+        lines.append(line)
+        band += (ys >= line[xs.astype(int)]).astype(np.int64)
+    nb = len(strata) + 1
+    band_bed = rng.choice(len(BEDS), nb, p=BED_SHARES)
+    if beds is not None:
+        band_bed[: len(beds)] = beds
+    band_lift = rng.choice([-0.6, -0.3, 0.0, 0.3, 0.6], nb)
+    if strata:
+        # The band that wraps from the bottom to the top is one bed.
+        band = band % (nb - 1) if nb > 1 else band
+        band_bed[nb - 1] = band_bed[0]
+    level = level + band_lift[band]
+    tone = np.round(base + level).astype(np.int64)
+    # The arrises: where a facet meets the one above it or to its left, a
+    # texel caught by the light if it stands out from that one, sunk in
+    # shade if it lies under it; some arrises worn soft.
+    up = np.roll(owner, 1, 0)
+    left = np.roll(owner, 1, 1)
+    soft = rng.random(n) < 0.3
+    for nb_id, (dy, dx) in ((up, (1, 0)), (left, (0, 1))):
+        edge = nb_id != owner
+        diff = lit[owner] + lift[owner] - (lit[nb_id] + lift[nb_id])
+        catch = edge & (diff > 0.55) & ~soft[owner]
+        sink = edge & (diff < -0.35) & ~soft[owner]
+        tone = np.where(catch, tone + np.where(diff > 0.9, 2, 1), tone)
+        tone = np.where(sink, tone - 2, tone)
+        # The texel past a sunk arris is a tone down too: the step's shade.
+        tone = np.where(np.roll(sink, 1, 0) & (dy == 1) & ~edge, tone - 1, tone)
+        s.edge |= edge
+    # The pick's strokes across each facet.
+    if marks > 0:
+        ang = np.radians(rng.uniform(*stroke, n))
+        ang = np.where(rng.random(n) < stroke_flip, np.pi - ang, ang)
+        gap = rng.integers(spacing[0], spacing[1] + 1, n).astype(float)
+        a, g = ang[owner], gap[owner]
+        # Across the strokes, and along them.
+        # Measured from the facet's own seed (as the sheet wraps), so a
+        # facet over the sheet's edge runs on unbroken.
+        p = ox * np.sin(a) - oy * np.cos(a) + rng.uniform(0, 10, n)[owner]
+        q = ox * np.cos(a) + oy * np.sin(a)
+        row = np.floor(p / g)
+        phase = p - row * g
+        dash = (q + (row * 7.31 + owner * 3.7) % 11.0) % 9.0
+        on = (dash < 5.5 + (owner % 3)) & ~s.edge
+        on &= rng.random(n)[owner] < 0.9 * marks + 0.1
+        groove = on & (phase < 1.0)
+        lip = on & (phase >= 1.0) & (phase < 2.0)
+        tone = np.where(groove, tone - 1, tone)
+        tone = np.where(lip & (noise(rng, h, w, 4) > -0.3), tone + 1, tone)
+    # The beds' cracks: a dark line along each, a lit lip under it where the
+    # bed below stands out; here and there the softer bed eroded back.
+    for line in lines:
+        y0 = np.round(line).astype(int)
+        erode = noise(rng, 1, w, 24)[0] > 0.3
+        lip = noise(rng, 1, w, 6)[0] > -0.4
+        seen = noise(rng, 1, w, 18)[0] > -0.35
+        for x in range(w):
+            if not (seen[x] or erode[x]):
+                continue
+            y = y0[x] % h
+            tone[y, x] = 1 if erode[x] else 2
+            if erode[x]:
+                tone[(y + 1) % h, x] = 2
+                tone[(y + 2) % h, x] = min(tone[(y + 2) % h, x], int(base) - 2)
+                if lip[x]:
+                    tone[(y + 3) % h, x] += 1
+            elif lip[x]:
+                tone[(y + 1) % h, x] += 1
+            tone[(y - 1) % h, x] = min(tone[(y - 1) % h, x], int(base) - 1)
+    # Spalls: flakes come away, a hollow a tone down with a dark lip where
+    # the light can't reach (its upper left) and a lit one where it can.
+    k = int(round(spalls * w * h / 9000))
+    for _ in range(k):
+        cx, cy = rng.uniform(0, w), rng.uniform(0, h)
+        rx, ry = rng.uniform(5, 14), rng.uniform(3, 8)
+        dist = np.hypot(_torus(xs, cx, w) / rx, _torus(ys, cy, h) / ry) + noise(rng, h, w, 4) * 0.35
+        inside = dist < 1.0
+        if not inside.any():
+            continue
+        tone = np.where(inside, tone - 1, tone)
+        rim = inside & ~np.roll(inside, 1, 0)  # its top edge
+        rim_l = inside & ~np.roll(inside, 1, 1)
+        foot = inside & ~np.roll(inside, -1, 0)
+        tone = np.where(rim | rim_l, np.minimum(tone, int(base) - 3), tone)
+        tone = np.where(foot, tone + 2, tone)
+    # Cracks: a dark line wandering down, lit along its right.
+    for _ in range(int(round(cracks * w / 64))):
+        x, y = int(rng.integers(0, w)), int(rng.integers(0, h))
+        dx = int(rng.choice([-1, 1]))
+        for _ in range(int(rng.integers(10, 34))):
+            tone[y % h, x % w] = 1
+            tone[y % h, (x + 1) % w] += 1
+            r = rng.random()
+            y += 1 if r < 0.75 else 0
+            x += dx if r > 0.45 else 0
+    # Pits: two or three dark texels with a lit one under them.
+    for _ in range(int(round(pits * w * h / 300))):
+        y, x = int(rng.integers(0, h)), int(rng.integers(0, w))
+        for dy, dx in [(0, 0), (0, 1)] + ([(1, 0)] if rng.random() < 0.4 else []):
+            tone[(y + dy) % h, (x + dx) % w] -= 3
+        tone[(y + 2) % h, x % w] += 1
+    s.tone = np.clip(tone, 1, TOP)
+    s.bed = band_bed[band]
+    return s
+
+
+def hewn_colour(s: Hewn) -> np.ndarray:
+    """The sheet's tones in colour, each bed in its own ramp."""
+    out = np.zeros((s.h, s.w, 3), dtype=np.uint8)
+    for i, ramp in enumerate(BEDS):
+        on = s.bed == i
+        out[on] = ramp[s.tone[on]]
     return out
 
 
+# The loculi: shelf graves cut into the walls in rows, one above another.
+# Each row's sill and head (heights on the wall, 0 at the floor); the
+# middle row is where the game cuts a real shelf (depth.rs, the
+# catacombs' `recess_size`), so a cut shelf is always one of the row's,
+# never half over a painted one.
+TIERS = ((0.03, 0.155), (0.30, 0.50), (0.62, 0.80))
+LOCULUS_HALF = 0.3
+# Plaster: lime laid over a grave's mouth, pale and flat.
+PLASTER = np.array([(44, 41, 40), (82, 78, 72), (96, 91, 84), (110, 104, 96), (124, 118, 108)], dtype=np.uint8)
+# A wall of four metres: in each, what closes each row's graves, from
+# the bottom row up: None (plain rock), "open", "plaster", "slab",
+# "broken" (plaster with a hole knocked through it), or a pair of short
+# graves side by side (a child's beside another).
+WALL_GRAVES = (
+    ("slab", None, ("plaster", "slab")),
+    ("plaster", "plaster", "open"),
+    ("broken", None, None),
+    (("open", "plaster"), "open", "slab"),
+)
+
+
+def _rows(tier: tuple[float, float]) -> tuple[int, int]:
+    sill, head = tier
+    return int(round((1 - head) * PX)), int(round((1 - sill) * PX))
+
+
+def cut_loculus(s: Hewn, x0: int, x1: int, y0: int, y1: int, kind: str, rng: np.random.Generator, remains: bool = False) -> None:
+    """Cut one grave into the face, columns `x0` to `x1` and rows `y0`
+    (its head) to `y1` (its sill): its mouth a little irregular, rounded
+    at the corners as a pick leaves it; then open (a void with its sill's
+    lit lip, the floor of the shelf and the jamb the light reaches), or
+    closed with plaster or a slab, or with plaster broken through."""
+    h, w = s.h, s.w
+    ys, xs = np.mgrid[0:h, 0:w]
+    wob_top = np.round(wave(rng, w, 7) * 1.1).astype(int)
+    wob_bot = np.round(wave(rng, w, 9) * 0.7).astype(int)
+    wob_l = int(rng.integers(-1, 2))
+    wob_r = int(rng.integers(-1, 2))
+    # The head a low curve, as the pick cut it: its ends a texel or three
+    # lower than its middle.
+    span = max(1.0, (x1 - x0) / 2)
+    sag = np.round(((xs - (x0 + x1) / 2) / span) ** 2 * min(3.0, (y1 - y0) * 0.14)).astype(int)
+    top = y0 + wob_top[xs] + sag
+    bot = y1 + wob_bot[xs]
+    inside = (xs >= x0 + wob_l) & (xs < x1 + wob_r) & (ys >= top) & (ys < bot)
+    # Round the corners off by a texel or two.
+    r = 2.2
+    for cx, cy in ((x0 + wob_l, y0), (x1 + wob_r - 1, y0), (x0 + wob_l, y1 - 1), (x1 + wob_r - 1, y1 - 1)):
+        corner = (np.abs(xs - cx) < r) & (np.abs(ys - cy) < r)
+        far = np.hypot(xs - (cx + np.sign(x0 + x1 - 2 * cx) * r), ys - (cy + np.sign(y0 + y1 - 2 * cy) * r)) > r + 0.5
+        inside &= ~(corner & far)
+    if not inside.any():
+        return
+    t = s.tone
+    rows = ys[inside]
+    top_row, bot_row = rows.min(), rows.max()
+    tall = bot_row - top_row + 1
+    edge_top = inside & ~np.roll(inside, 1, 0)
+    edge_bot = inside & ~np.roll(inside, -1, 0)
+    edge_l = inside & ~np.roll(inside, 1, 1)
+    edge_r = inside & ~np.roll(inside, -1, 1)
+    # Round its mouth the face's arrises: lit along the sill's front, a
+    # texel of shade over the head (the rock above overhangs).
+    under = np.roll(edge_bot, 1, 0) & ~inside
+    over = np.roll(edge_top, -1, 0) & ~inside
+    t[under] = np.minimum(t[under] + 2, TOP)
+    t[np.roll(under, 1, 0) & ~inside] += 1
+    t[over] = np.maximum(t[over] - 2, 1)
+    right_of = np.roll(edge_r, 1, 1) & ~inside
+    t[right_of] = np.maximum(t[right_of] - 1, 1)
+    if kind in ("open", "broken"):
+        void = inside.copy()
+        if kind == "broken":
+            # Plaster over the mouth, a ragged hole knocked through it.
+            cxh = rng.uniform(x0 + 0.3 * (x1 - x0), x0 + 0.7 * (x1 - x0))
+            cyh = (top_row + bot_row) / 2 + rng.uniform(-1, 1)
+            hole = np.hypot((xs - cxh) / ((x1 - x0) * 0.3), (ys - cyh) / (tall * 0.42)) + noise(rng, h, w, 3) * 0.3 < 1.0
+            void = inside & hole
+            _plaster(s, inside & ~void, rng, edge_top, edge_l, edge_bot, edge_r)
+        # The void: near black, the shelf's floor a little lighter at its
+        # foot (the light reaches in over the sill), the jamb on the right
+        # (turned to the light) a tone up.
+        # The void: the back of the shelf in deep shade, its floor showing
+        # over the sill (lighter toward the front), the jamb on the right
+        # (turned to the light) a tone up, the head's soffit black.
+        depth_y = (ys - top_row) / max(1, tall - 1)
+        tv = np.where(depth_y > 0.55, 2, 1)
+        tv = np.where(depth_y > 0.8, 3, tv)
+        tv = np.where(edge_bot & void, 4, tv)
+        jamb = void & (edge_r | np.roll(edge_r, -1, 1)) & (depth_y > 0.2)
+        tv = np.where(jamb, np.maximum(tv, 3), tv)
+        tv = np.where(void & (edge_top | np.roll(edge_top, 1, 0)), 1, tv)
+        t[void] = tv[void]
+        s.hole |= void
+        if remains:
+            # What lies on the shelf: a long low bundle, its top caught by
+            # a little light, nothing more.
+            mid = (x0 + x1) / 2
+            bundle = void & (np.abs(xs - mid) < (x1 - x0) * 0.36) & (ys >= bot_row - 3) & (ys <= bot_row - 1)
+            bundle &= noise(rng, h, w, 3) > -0.5
+            t[bundle] = 3
+            crown = bundle & ~np.roll(bundle, 1, 0)
+            t[crown & (rng.random((h, w)) < 0.55)] = 5
+    elif kind == "plaster":
+        _plaster(s, inside, rng, edge_top, edge_l, edge_bot, edge_r)
+    elif kind == "slab":
+        # A slab of the rock set a little back in the mouth: the reveal in
+        # shade over it and at its left, lit under and at its right; one
+        # slab or two with a joint between.
+        slab = inside & ~(edge_top | np.roll(edge_top, -1, 0) | edge_l)
+        face = noise(rng, h, w, 10)
+        tv = np.where(face > 0.35, 6, np.where(face < -0.35, 4, 5))
+        tv = np.where(edge_top | np.roll(edge_top, -1, 0) | edge_l, 2, tv)
+        tv = np.where(edge_bot | edge_r, 7, tv)
+        if x1 - x0 > 40:
+            j = int(x0 + (x1 - x0) * rng.uniform(0.42, 0.58))
+            tv = np.where((xs == j) & inside, 1, tv)
+            tv = np.where((xs == j + 1) & slab, 6, tv)
+        # An inscription worn past reading on the bigger slabs.
+        if x1 - x0 > 40 and tall > 14:
+            for row in range(top_row + 5, bot_row - 3, 5):
+                x = x0 + 6
+                while x < x1 - 8:
+                    word = int(rng.integers(2, 7))
+                    for i in range(word):
+                        if rng.random() < 0.75:
+                            tv[row, x + i] = 3
+                    x += word + int(rng.integers(2, 4))
+        t[inside] = tv[inside]
+        s.seal |= inside
+    s.tone = np.where(s.plaster, np.clip(t, 0, len(PLASTER) - 1), np.clip(t, 1, TOP))
+
+
+def _plaster(s: Hewn, where: np.ndarray, rng, edge_top, edge_l, edge_bot, edge_r) -> None:
+    """Plaster laid over a grave's mouth: pale, flat, a little proud (its
+    edge under and at its right throws a texel of shade on the rock), with
+    hairline cracks and a mark scratched in it while it was wet."""
+    h, w = s.h, s.w
+    ys, xs = np.mgrid[0:h, 0:w]
+    face = noise(rng, h, w, 9) * 0.8 + noise(rng, h, w, 3) * 0.3
+    tv = np.where(face > 0.35, 3, np.where(face < -0.4, 1, 2))
+    tv = np.where(edge_top | edge_l, 4, tv)
+    tv = np.where(edge_bot | edge_r, 0, tv)
+    # Hairline cracks.
+    cracks = np.zeros((h, w), dtype=bool)
+    pts = np.argwhere(where)
+    if len(pts):
+        for _ in range(2):
+            y, x = pts[int(rng.integers(len(pts)))]
+            dx = int(rng.choice([-1, 1]))
+            for _ in range(int(rng.integers(5, 14))):
+                cracks[y % h, x % w] = True
+                r = rng.random()
+                y += 1 if r < 0.6 else 0
+                x += dx if r > 0.35 else 0
+    tv = np.where(cracks, 0, tv)
+    # A mark scratched in it: a palm branch (a stem and its fronds) or a
+    # plain cross, small, left of middle.
+    if len(pts) > 200:
+        y_lo, y_hi = pts[:, 0].min(), pts[:, 0].max()
+        x_lo, x_hi = pts[:, 1].min(), pts[:, 1].max()
+        cx = int(x_lo + (x_hi - x_lo) * rng.uniform(0.2, 0.35))
+        cy = (y_lo + y_hi) // 2
+        if rng.random() < 0.5:
+            for i in range(-3, 4):
+                if 0 <= cy + i < h:
+                    tv[cy + i, cx] = 0
+            for i in (-2, 0, 2):
+                tv[cy + i, cx - 1] = 0
+                tv[cy + i - 1, cx + 1] = 0
+        else:
+            for i in range(-3, 4):
+                tv[cy + i, cx] = 0
+            for i in range(-2, 3):
+                tv[cy - 1, cx + i] = 0
+        # And a line of letters beside it.
+        x = cx + 5
+        while x < x_hi - 4:
+            word = int(rng.integers(2, 6))
+            for i in range(word):
+                if x + i < x_hi - 3 and rng.random() < 0.7:
+                    tv[cy, x + i] = 0
+            x += word + 2
+    s.plaster |= where
+    s.seal |= where
+    s.tone[where] = tv[where]
+
+
+def graves(s: Hewn, plan, seed: int, *, remains: tuple[int, ...] = ()) -> None:
+    """Cut each metre's graves (`plan`, a metre's rows from the bottom up)."""
+    rng = np.random.default_rng(seed)
+    n = 0
+    for m, rows in enumerate(plan):
+        for tier, what in zip(TIERS, rows):
+            if what is None:
+                continue
+            y0, y1 = _rows(tier)
+            left = m * PX + int(round((0.5 - LOCULUS_HALF) * PX))
+            right = m * PX + int(round((0.5 + LOCULUS_HALF) * PX))
+            if tier != TIERS[1]:
+                # Off the middle row the graves are of every length (a
+                # child's, a grown man's) and not all on one line; the
+                # middle row's are the shelf the game cuts, so stay as it.
+                left += int(rng.integers(0, 9))
+                right -= int(rng.integers(0, 9))
+            if isinstance(what, tuple):
+                # Two short graves side by side, a pillar of rock between.
+                mid = (left + right) // 2 + int(rng.integers(-4, 5))
+                spans = ((left, mid - 3, what[0]), (mid + 3, right, what[1]))
+            else:
+                spans = ((left, right, what),)
+            for a, b, kind in spans:
+                cut_loculus(s, a, b, y0, y1, kind, rng, remains=n in remains)
+                n += 1
+
+
+def hewn_px(s: Hewn) -> np.ndarray:
+    """Colour a cut sheet: the rock in its beds, the plaster in its own
+    pale ramp."""
+    px = hewn_colour(s)
+    px[s.plaster] = PLASTER[np.clip(s.tone[s.plaster], 0, len(PLASTER) - 1)]
+    return px
+
+
+def weathered_rock(s: Hewn, px: np.ndarray, seed: int) -> np.ndarray:
+    """Damp rising from the floor (the lowest part of the wall a tone or
+    two darker in stepped drifts), nitre on the rock low down, water
+    stains running down from the beds' cracks, and a band of shade where
+    the wall meets the rock overhead and where it meets the floor. The
+    upper face stays clean."""
+    rng = np.random.default_rng(seed)
+    h, w = s.h, s.w
+    rise = np.clip((np.arange(h)[:, None] / h - 0.66) / 0.34, 0, 1)
+    damp = np.clip(rise * 1.3 + noise(rng, h, w, 24) * 0.45 + noise(rng, h, w, 6) * 0.15 - 0.2, 0, 1)
+    damp = np.where(s.hole, 0, damp)
+    out = stepped(px, damp, None, (0.14, 0.26))
+    bloom = np.clip((noise(rng, h, w, 14) - 0.25) * 2.2, 0, 1) * np.clip((np.arange(h)[:, None] / h - 0.74) * 4, 0, 1)
+    bloom = np.where(s.hole | s.seal | (s.tone < 4), 0.0, bloom)
+    out = stepped(out, bloom, NITRE, (0.2, 0.36))
+    # Stains: streaks a tone darker running down from a sill or a crack.
+    for _ in range(14):
+        x = int(rng.integers(0, w))
+        y = int(rng.integers(0, h * 2 // 3))
+        wide, length = int(rng.integers(2, 4)), int(rng.integers(8, 30))
+        for i in range(1, length):
+            for j in range(wide - (i > length * 0.7)):
+                yy, xx = (y + i) % h, (x + j) % w
+                if not s.hole[yy, xx]:
+                    out[yy, xx] = (out[yy, xx].astype(float) * 0.82).astype(np.uint8)
+    # Where the wall meets the rock overhead and the floor: the joint's
+    # shade, a texel or two, stepped.
+    shade = np.zeros((h, w))
+    lip = noise(rng, 1, w, 10)[0] * 0.3
+    shade[0] = 0.8 + lip
+    shade[1] = 0.5 + lip
+    shade[-1] = 0.55 + lip
+    shade[-2] = 0.3 + lip
+    return stepped(out, np.clip(shade, 0, 1), None, (0.18, 0.32))
+
+
+# The wall's beds: at these rows (from the top of its metre), wandering
+# this many texels up and down.
+WALL_STRATA = ((9, 5), (58, 5), (101, 4))
+
+
+def wall_rock() -> Hewn:
+    """The tunnel's wall: the rock cut back by hand, four metres of it, in
+    facets broader than tall with the pick's strokes across them and the
+    rock's beds running through; graves cut into it in rows."""
+    s = hewn(
+        4 * PX,
+        PX,
+        3141,
+        base=6.0,
+        facet=20.0,
+        aniso=1.8,
+        slope=1.35,
+        strata=WALL_STRATA,
+        # From the top: the colder grey, the main grey-brown, the colder
+        # grey again (the band under the lowest bed is the top's).
+        beds=(1, 0, 1),
+        spacing=(4, 6),
+        spalls=1.0,
+        cracks=0.8,
+        pits=0.7,
+    )
+    graves(s, WALL_GRAVES, 3103, remains=(5, 9))
+    return s
+
+
 def ground() -> np.ndarray:
-    """Big rough flags of the rock, two metres square: flatter than the
-    walls' stones and worn pale in their middles, each its own value, the
-    joints dark earth with grit in them."""
+    """The tunnel's floor: the rock itself, cut level and worn, split
+    along its own joints into plates of every shape, each its own value,
+    the cracks between narrow and dark with grit in them; old dust in thin
+    drifts."""
     n = 2 * PX
     s = rubble(
         n,
         n,
         3203,
-        (48, 40, 52, 44, 36, 36),
-        44,
-        96,
-        ((3, 0.08), (4, 0.14), (5, 0.2), (6, 0.22), (7, 0.18), (8, 0.12), (9, 0.06)),
-        bed_wander=1.2,
-        end_wander=1.0,
-        radius=(1.5, 3.0),
-        joint=(1.3, 1.9),
-        rag=0.3,
-        swell=2.0,
-        relief=1.6,
-        split=0.6,
-        clear=12,
-        worn=0.25,
-        pits=1.4,
-        chips=0.7,
-        cracks=0.35,
+        (56, 44, 60, 48, 48),
+        48,
+        110,
+        ((3, 0.08), (4, 0.14), (5, 0.22), (6, 0.24), (7, 0.18), (8, 0.1), (9, 0.04)),
+        rag=1.6,
+        joint=(0.7, 1.1),
+        radius=(2.0, 4.0),
+        swell=2.6,
+        relief=1.4,
+        worn=0.35,
+        pits=1.2,
+        chips=0.6,
+        cracks=0.6,
+        layout="random",
     )
-    px = coloured(s)
     rng = np.random.default_rng(3209)
-    # Grit lodged in the joints: pale crumbs of the rock.
-    crumbs = s.joint & (rng.random((n, n)) < 0.12)
-    px[crumbs] = ROCK[5]
-    # Old dust lying over the flags in thin drifts.
+    # The pick's strokes faint across the plates: the floor was levelled
+    # by hand too.
+    ys, xs = np.mgrid[0:n, 0:n]
+    stroke = ((xs + ys * 0.5 + (s.id * 5)) % 7 < 1) & (s.depth > 2.0) & (noise(rng, n, n, 6) > 0.1)
+    s.tone[stroke] = np.maximum(s.tone[stroke] - 1, 2)
+    px = coloured(s)
+    crumbs = s.joint & (rng.random((n, n)) < 0.1)
+    px[crumbs] = ROCK[4]
     drift = np.clip((noise(rng, n, n, 40) - 0.45) * 1.2 + noise(rng, n, n, 6) * 0.1, 0, 1)
     drift = np.where(s.joint, 0, drift)
-    px = stepped(px, drift, (104, 98, 90), (0.14, 0.26))
-    return grit(px, grit_field(3211, n, n), amount=0.15)
+    px = stepped(px, drift, (100, 95, 88), (0.14, 0.26))
+    return grit(px, grit_field(3211, n, n), amount=0.18)
 
 
 def ceiling() -> np.ndarray:
-    """The rock overhead, cut flat: slabs of it split along their
-    joints, a tone under the walls, the pick's marks running across them
-    in short slanting rows, old soot in a few broad dabs."""
+    """The rock overhead, cut flat: no joints, one face of the rock worked
+    by the pick in long parallel strokes (the miners cut it as they went),
+    in broad facets a tone under the walls; a bed of the rock running
+    through, a few cracks, old soot from the lamps in broad dabs."""
     n = 2 * PX
-    s = rubble(
+    s = hewn(
         n,
         n,
         3307,
-        (26, 30, 24, 32, 28, 22, 30, 28, 36),
-        30,
-        72,
-        ((4, 0.16), (5, 0.32), (6, 0.32), (7, 0.2)),
-        bed_wander=2.5,
-        end_wander=2.0,
-        radius=(2.0, 5.0),
-        joint=(0.9, 1.4),
-        rag=0.4,
-        swell=2.6,
-        relief=2.2,
-        pits=0.8,
-        chips=0.3,
-        cracks=0.45,
+        base=5.2,
+        facet=24.0,
+        aniso=1.4,
+        slope=1.6,
+        strata=((70, 5), (190, 6)),
+        spacing=(4, 6),
+        stroke=(8.0, 28.0),
+        stroke_flip=0.15,
+        spalls=0.8,
+        cracks=0.9,
+        pits=0.6,
     )
+    # Overhead the rock is one bed, the main grey-brown and the warmer tufa
+    # (the colder grey read as a slate-blue lid over the tunnel).
+    s.bed = np.where(s.bed == 1, 0, s.bed)
     rng = np.random.default_rng(3311)
-    # The pick's marks: short slanting grooves in rows across each slab,
-    # a dark texel pair with a lit one beside it.
-    for row in range(0, n, 7):
-        x = int(rng.integers(0, 6))
-        while x < n:
-            y = (row + int(rng.integers(0, 3))) % n
-            for i in range(3):
-                yy, xx = (y + i) % n, (x + i) % n
-                if not s.joint[yy, xx] and s.depth[yy, xx] > 1.5:
-                    s.tone[yy, xx] = max(2, s.tone[yy, xx] - 2)
-                    if not s.joint[yy, (xx + 1) % n]:
-                        s.tone[yy, (xx + 1) % n] = min(TOP, s.tone[yy, (xx + 1) % n] + 1)
-            x += int(rng.integers(6, 11))
-    px = coloured(s)
-    soot = np.clip((noise(rng, n, n, 64) - 0.35) * 1.4, 0, 1)
-    soot = np.where(s.joint, 0, soot)
+    px = hewn_px(s)
+    soot = np.clip((noise(rng, n, n, 64) - 0.3) * 1.4, 0, 1)
     px = stepped(px, soot, None, (0.16, 0.28))
-    return grit(px, grit_field(3313, n, n), amount=0.1)
+    return grit(px, grit_field(3313, n, n), amount=0.14)
 
 
-# The band of the squared rock the members show (its bottom V): a course
-# of it lies over these rows.
+# The band of the structure the members show (its bottom V).
 MEMBER_BAND = kits.OWN_BAND["bone-cavern"]
 
 
 def dressed() -> np.ndarray:
-    """The rock squared into blocks for the members (the ribs, their
-    posts, the arch's ring, a crystal's shelf, a lantern's cage), a metre
-    square at twice the walls' texels (a post is often the nearest thing
-    in view, drawn large): five courses of blocks a fifth to a third of a
-    metre long, their arrises a little rounded and lit as the walls'
-    stones are. Its bed joint at V 0.5 (`MEMBER_BAND`) is the foot of the
-    course a trim would show."""
+    """The rock left standing for the members (the ribs, their posts, the
+    arch's ring, a crystal's shelf, a lantern's cage): no blocks, the same
+    rock as the walls, cut back by the pick in facets and strokes, drawn
+    at twice the walls' texels (a post is often the nearest thing in view,
+    drawn large), a bed of the rock across it at V 0.5 (`MEMBER_BAND`)."""
     n = 2 * PX
-    s = rubble(
+    s = hewn(
         n,
         n,
         3401,
-        (26, 50, 52, 52, 52, 24),
-        52,
-        88,
-        ((4, 0.24), (5, 0.22), (6, 0.24), (7, 0.2), (8, 0.1)),
-        bed_wander=0.4,
-        end_wander=0.4,
-        radius=(1.5, 3.0),
-        joint=(1.2, 1.7),
-        rag=0.3,
-        swell=4.0,
-        relief=2.4,
-        pits=0.9,
-        chips=0.5,
-        cracks=0.15,
-        clear=8,
-        split=0.0,
+        base=5.5,
+        facet=36.0,
+        aniso=1.0,
+        slope=1.5,
+        strata=((int(MEMBER_BAND * n), 4), (int(MEMBER_BAND * n) + n // 2 - 16, 5)),
+        spacing=(6, 9),
+        stroke=(55.0, 80.0),
+        spalls=0.8,
+        cracks=0.6,
+        pits=0.6,
     )
-    px = coloured(s)
-    return grit(px, grit_field(3401, n, n), amount=0.12)
+    return grit(hewn_px(s), grit_field(3401, n, n), amount=0.14)
 
 
-# The slab let into a cell of wall (`detail.png`): its columns and rows
-# (left, top, right, bottom), and how deep its reveals read.
-SLAB = (30, 18, 98, 106)
-SLAB_TONE = 6
+# The tablet cut into a cell of the wall (`detail.png`): its columns and
+# rows (left, top, right, bottom), the ears either side, and its tone.
+TABLET = (34, 36, 94, 92)
+EAR = 9
+TABLET_TONE = 7
 
 
-def panel(wall: Rubble, wall_px: np.ndarray) -> np.ndarray:
-    """A cell of the wall (its first metre) with a slab of the rock let
-    into it: the rubble cut back round it with a dark joint, the slab sunk
-    a little into the wall (its top and left reveals in shade, its bottom
-    and right lit), an incised border, a plain cross in a roundel and
-    lines of an inscription worn past reading."""
+def panel(wall: Hewn) -> np.ndarray:
+    """A cell of the rock (its third metre, uncut by graves) with a tablet
+    cut into it: a sunk field with a dovetail ear either side, its reveals
+    in shade along the top and left and lit along the bottom and right,
+    an incised border, a plain cross in a roundel and lines of an
+    inscription worn past reading. The rock round it is the wall's own."""
     rng = np.random.default_rng(3501)
-    out = wall_px[:, :PX].copy()
-    x0, y0, x1, y1 = SLAB
-    tone = np.full((PX, PX), -1, dtype=np.int64)
+    base = wall.tone[:, 2 * PX : 3 * PX].copy()
+    bed = wall.bed[:, 2 * PX : 3 * PX]
     ys, xs = np.mgrid[0:PX, 0:PX]
-    inside = (xs >= x0) & (xs < x1) & (ys >= y0) & (ys < y1)
-    # The face: a dressed slab, its planes broad and soft.
-    face = noise(rng, PX, PX, 16) * 0.8 + noise(rng, PX, PX, 6) * 0.3
-    t = SLAB_TONE + np.select([face > 0.55, face > -0.45], [1, 0], -1)
-    # The reveals: two texels deep, in shade along the top and left (the
-    # wall's edge overhangs the light), lit along the bottom and right.
-    top = inside & (ys < y0 + 3)
-    left = inside & (xs < x0 + 3)
-    bottom = inside & (ys >= y1 - 2)
-    right = inside & (xs >= x1 - 2)
-    t = np.where(top | left, SLAB_TONE - 3 + (ys - y0 + xs - x0 > 4), t)
-    t = np.where(bottom | right, SLAB_TONE + 2, t)
-    # An incised border: a groove dark on its upper and left side, its
-    # lip lit under it.
-    m = 8
+    x0, y0, x1, y1 = TABLET
+    mid_y = (y0 + y1) / 2
+    field = (xs >= x0) & (xs < x1) & (ys >= y0) & (ys < y1)
+    # The ears: dovetails either side, narrowing toward the field.
+    for side in (-1, 1):
+        ex = x0 - 1 if side < 0 else x1
+        reach = np.where(side < 0, ex - xs, xs - ex)
+        half = 13 - reach * 0.9
+        field |= (reach >= 0) & (reach < EAR) & (np.abs(ys - mid_y) < half)
+    face = noise(rng, PX, PX, 14) * 0.7 + noise(rng, PX, PX, 5) * 0.3
+    t = TABLET_TONE + np.select([face > 0.5, face > -0.5], [1, 0], -1)
+    top = field & ~np.roll(field, 1, 0) | field & ~np.roll(field, 2, 0)
+    left = field & ~np.roll(field, 1, 1) | field & ~np.roll(field, 2, 1)
+    bottom = field & ~np.roll(field, -1, 0)
+    right = field & ~np.roll(field, -1, 1)
+    t = np.where(top | left, TABLET_TONE - 3, t)
+    t = np.where(bottom | right, TABLET_TONE + 2, t)
+    # An incised border inside the field.
+    m = 5
     bx0, by0, bx1, by1 = x0 + m, y0 + m, x1 - m - 1, y1 - m - 1
     groove = (((xs == bx0) | (xs == bx1)) & (ys >= by0) & (ys <= by1)) | (((ys == by0) | (ys == by1)) & (xs >= bx0) & (xs <= bx1))
-    lip = (((xs == bx0 + 1) | (xs == bx1 + 1)) & (ys > by0) & (ys <= by1 + 1)) | (((ys == by0 + 1) | (ys == by1 + 1)) & (xs > bx0) & (xs <= bx1 + 1))
-    t = np.where(lip & inside, t + 1, t)
-    t = np.where(groove & inside, SLAB_TONE - 4, t)
-    # A plain cross in a roundel, high on the slab.
-    cx, cy, r = (x0 + x1) // 2, by0 + 17, 10.5
-    dist = np.hypot(xs - cx + 0.5, ys - cy + 0.5)
-    ring = (dist > r - 1.2) & (dist <= r)
-    ring_lip = (dist > r) & (dist <= r + 1) & (ys > cy)
-    arm = ((abs(xs - cx + 0.5) < 1.6) & (abs(ys - cy + 0.5) < r - 3)) | ((abs(ys - cy + 0.5) < 1.6) & (abs(xs - cx + 0.5) < r - 3))
-    arm_lip = np.roll(arm, 1, 0) & ~arm | np.roll(arm, 1, 1) & ~arm
-    t = np.where(ring_lip, t + 1, t)
-    t = np.where(ring, SLAB_TONE - 3, t)
-    t = np.where(arm_lip & (dist < r - 1.5), t + 1, t)
-    t = np.where(arm, SLAB_TONE - 3, t)
-    # Lines of an inscription, worn past reading: rows of short incised
-    # strokes, broken where the face has worn.
+    lip = np.roll(groove, 1, 0) & ~groove | np.roll(groove, 1, 1) & ~groove
+    t = np.where(lip & field, t + 1, t)
+    t = np.where(groove, TABLET_TONE - 4, t)
+    # A plain cross in a roundel, high on the field.
+    cx, cy, r = (x0 + x1) / 2 - 0.5, by0 + 12, 7.5
+    dist = np.hypot(xs - cx, ys - cy)
+    ring = (dist > r - 1.1) & (dist <= r)
+    arm = ((np.abs(xs - cx) < 1.0) & (np.abs(ys - cy) < r - 2)) | ((np.abs(ys - cy) < 1.0) & (np.abs(xs - cx) < r - 2))
+    t = np.where(ring | arm, TABLET_TONE - 3, t)
+    t = np.where((np.roll(ring | arm, 1, 0) & ~(ring | arm)) & (dist < r + 1.5), t + 1, t)
+    # Lines of an inscription.
     wear = noise(rng, PX, PX, 8)
-    for row in range(cy + 17, by1 - 4, 7):
+    for row in range(int(cy + r + 5), by1 - 3, 6):
         x = bx0 + 4
-        while x < bx1 - 6:
-            word = int(rng.integers(3, 10))
+        while x < bx1 - 5:
+            word = int(rng.integers(3, 8))
             for i in range(word):
-                if x + i >= bx1 - 4:
+                if x + i >= bx1 - 3:
                     break
                 if wear[row, x + i] > -0.35 and rng.random() < 0.8:
-                    t[row, x + i] = SLAB_TONE - 3
-                    t[row + 1, x + i] = max(t[row + 1, x + i], SLAB_TONE + 1)
-                    if rng.random() < 0.35:
-                        t[row - 1, x + i] = SLAB_TONE - 2
+                    t[row, x + i] = TABLET_TONE - 3
+                    t[row + 1, x + i] = max(t[row + 1, x + i], TABLET_TONE + 1)
             x += word + int(rng.integers(2, 4))
-    # Chips knocked off its edges.
-    for _ in range(5):
-        side = int(rng.integers(4))
-        k = int(rng.integers(6, 60))
-        size = int(rng.integers(2, 5))
-        for i in range(size):
-            for j in range(size - i):
-                if side == 0:
-                    y, x = y0 + j, x0 + 4 + k % (x1 - x0 - 8) + i
-                elif side == 1:
-                    y, x = y1 - 1 - j, x0 + 4 + k % (x1 - x0 - 8) + i
-                elif side == 2:
-                    y, x = y0 + 4 + k % (y1 - y0 - 8) + i, x0 + j
-                else:
-                    y, x = y0 + 4 + k % (y1 - y0 - 8) + i, x1 - 1 - j
-                t[y, x] = 2
-    t = np.clip(t, 1, TOP)
-    slab = ROCK[t]
-    out[inside] = slab[inside]
-    # The rubble is cut back round the slab: a dark joint a texel or two
-    # wide, the stones' cut ends lit and shaded as their arrises are.
-    ring_out = (xs >= x0 - 2) & (xs < x1 + 2) & (ys >= y0 - 2) & (ys < y1 + 2) & ~inside
-    out[ring_out] = ROCK[1]
-    out[ring_out & ((ys == y1 + 1) | (xs == x1 + 1)) & ~wall.joint[:, :PX]] = ROCK[0]
-    return out
+    # The rock round it: shade where the field was cut back (a texel of
+    # the face's arris over its top-left, lit under its bottom-right).
+    out_tone = np.where(field, np.clip(t, 1, TOP), base)
+    around_br = (np.roll(field, 1, 0) | np.roll(field, 1, 1)) & ~field
+    out_tone = np.where(around_br, np.minimum(out_tone + 1, TOP), out_tone)
+    tmp = Hewn(PX, PX, 0)
+    tmp.tone = np.clip(out_tone, 1, TOP)
+    tmp.bed = np.where(field, 0, bed)
+    return hewn_colour(tmp)
 
 
-def arch(wall_px: np.ndarray) -> np.ndarray:
-    """The stairs' arch: a cell of the wall, its doorway ringed by rough
-    voussoirs and jamb stones of the rock, the opening black."""
-    rng = np.random.default_rng(3601)
-    out = wall_px[:, :PX].copy()
+def arch(wall: Hewn) -> np.ndarray:
+    """The stairs' doorway, cut through the rock: a round-headed opening,
+    its reveal the rock's own (in shade over the head and down the left,
+    lit up the right and along its foot), no voussoirs, no jambs of
+    another stone; the opening black."""
+    tone = wall.tone[:, 2 * PX : 3 * PX].copy()
+    bed = wall.bed[:, 2 * PX : 3 * PX]
     ys, xs = np.mgrid[0:PX, 0:PX].astype(float)
-    cx, spring, half = 63.5, 58.0, 30.0
-    ring_w = 13.0
-    # The opening: jambs straight up to the springing, a round head over.
-    r = np.where(ys < spring, np.hypot(xs - cx, ys - spring), abs(xs - cx))
+    rng = np.random.default_rng(3601)
+    cx, spring, half = 63.5, 56.0, 31.0
+    wob = noise(rng, PX, PX, 6) * 1.2
+    r = np.where(ys < spring, np.hypot(xs - cx, ys - spring), np.abs(xs - cx)) + wob
     hole = r < half
-    ring = (r >= half) & (r < half + ring_w) & (ys < PX)
-    # Voussoirs: the ring cut radially into stones, jambs into courses.
-    ang = np.degrees(np.arctan2(spring - ys, xs - cx))
-    cut_head = (ys < spring) & (np.abs(((ang + 90) % 15) - 7.5) > 6.6)
-    jamb_rows = (ys >= spring) & (np.isin(ys.astype(int) % 18, (0,)))
-    joint = ring & (cut_head | jamb_rows | (np.abs(r - half - ring_w + 0.5) < 0.7))
-    tone = np.full((PX, PX), 6)
-    lump = noise(rng, PX, PX, 5)
-    tone = np.where(lump > 0.4, 7, np.where(lump < -0.4, 5, 6))
-    # The ring's stones lit on the side toward the upper left, shaded on
-    # their inner face.
-    inner = ring & (r < half + 2)
-    tone = np.where(inner, 4, tone)
-    tone = np.where(ring & (r > half + ring_w - 2.5) & (ys < spring), 8, tone)
-    stone = ROCK[np.clip(tone, 0, TOP)]
-    out[ring] = stone[ring]
-    out[joint] = ROCK[1]
-    out[(r >= half + ring_w) & (r < half + ring_w + 1)] = ROCK[1]
-    # The opening: black, a tone of rock just inside the soffit.
-    out[hole] = ROCK[0]
-    out[hole & (r > half - 2) & (ys < spring)] = ROCK[2]
+    reveal = (r >= half) & (r < half + 4)
+    lit_side = (xs > cx) & (ys > spring - 18)
+    t = tone.copy()
+    t = np.where(reveal & ~lit_side, np.maximum(t - 3, 1), t)
+    t = np.where(reveal & lit_side, np.minimum(t + 1, TOP), t)
+    t = np.where((r >= half + 4) & (r < half + 5) & ~lit_side, np.maximum(t - 1, 1), t)
+    t = np.where(hole, 1, t)
+    t = np.where(hole & (r > half - 2) & (ys < spring), 2, t)
+    tmp = Hewn(PX, PX, 0)
+    tmp.tone = np.clip(t, 1, TOP)
+    tmp.bed = bed
+    out = hewn_colour(tmp)
+    out[hole & (r <= half - 2)] = ROCK[0]
     return out
+
 
 
 # The share of their painted colour the game leaves the catacombs' surfaces
@@ -841,30 +1231,30 @@ def for_the_grade(px: np.ndarray) -> np.ndarray:
     return np.round(kits.to_srgb(lin) * 255).astype(np.uint8)
 
 
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--preview", type=Path, help="also write each surface tiled 2 x 2 and enlarged, to look at its seams")
     a = p.parse_args()
-    wall = wall_sheet()
-    wall_px = weathered(wall, coloured(wall), 3107)
-    grain = grit_field(3101, PX, 2 * PX)
+    wall = wall_rock()
+    wall_px = weathered_rock(wall, hewn_px(wall), 3107)
+    grain = grit_field(3101, PX, 4 * PX)
     out = {
-        # Few pale grains on the rubble: at the game's size a lone pale
-        # texel on a dark stone read as a stray speck of light.
+        # Few pale grains on the rock: at the game's size a lone pale
+        # texel on a dark face read as a stray speck of light.
         "wall": grit(wall_px, grain, amount=0.09, specks=0.005),
         "ground": ground(),
         "ceiling": ceiling(),
         "structure": dressed(),
-        "detail": grit(panel(wall, wall_px), grain, amount=0.09, specks=0.005),
-        "arch": grit(arch(wall_px), grain),
+        "detail": grit(panel(wall), grain, amount=0.09, specks=0.005),
+        "arch": grit(arch(wall), grain),
     }
-    # The wall's bed joints, as the game's coursing table must list them
-    # (depth.rs `coursing`, the catacombs' rows): every row darker than
-    # 0.7 of the median row and darker than the rows either side.
+    # The wall is cut rock, not coursed: no row of it is as dark as a bed
+    # joint (depth.rs `coursing`, the catacombs' `Coursing::Rubble`).
     rows = (for_the_grade(out["wall"]).astype(float) @ [0.299, 0.587, 0.114]).mean(1)
     median = np.sort(rows)[len(rows) // 2]
     beds = [r for r in range(len(rows)) if rows[r] <= 0.7 * median and rows[r] <= rows[r - 1] and rows[r] <= rows[(r + 1) % len(rows)]]
-    print(f"wall bed rows {beds}")
+    print(f"wall rows as dark as a joint {beds}")
     for name, seen in out.items():
         pixels = for_the_grade(seen)
         kits.save_png(Image.fromarray(pixels), OUT / f"{name}.png")

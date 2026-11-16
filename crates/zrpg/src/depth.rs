@@ -467,8 +467,8 @@ pub(crate) fn cornice_over_doorways(theme: Theme) -> bool {
 }
 
 /// Whether a stage runs a skirting and a cornice along its walls. The
-/// catacombs do not: their walls are rubble laid against the rock, and the
-/// rubble meets the flags and the rock overhead as it was laid, with only
+/// catacombs do not: their walls are the rock itself, cut back by hand, and
+/// it meets the floor and the rock overhead as it was cut, with only
 /// the shade of the joint (`FLOOR_CONTACT`, the walls' baked tops), never a
 /// moulded band of another stone between them. Nor does the Ember deep:
 /// its basalt columns stand on the crust with ash drifted at their feet,
@@ -792,14 +792,11 @@ pub(crate) fn coursing(theme: Option<Theme>) -> Coursing {
             rows: &[3, 43, 63, 83, 106],
             lift: 0,
         },
-        // tools/make_catacombs_stage.py's wall, as it prints its bed rows:
-        // coursed rubble, ten rough courses whose beds a shelf's sill and
-        // head are cut on. No trims to meet (`has_trims`).
-        Some(Theme::Catacombs) => Coursing::Courses {
-            rows: &[9, 23, 34, 49, 62, 75, 86, 100, 111],
-            lift: 0,
-        },
-        Some(Theme::EmberDeep) | None => Coursing::Rubble,
+        // The catacombs' walls are the rock itself, cut back by hand
+        // (tools/make_catacombs_stage.py): no courses, no beds to cut on;
+        // their shelves are cut where the graves' rows are painted. The
+        // Ember deep's are columns of basalt.
+        Some(Theme::Catacombs | Theme::EmberDeep) | None => Coursing::Rubble,
     }
 }
 
@@ -929,12 +926,14 @@ fn style(theme: Theme) -> Style {
             through_frame: false,
             room_beams: true,
         },
-        // Rubble-lined rock: rough ribs on lumps of it, rough burial
-        // shelves (a stub of candle left in some, a small lit place in the
-        // dark). No wet patches on its flags: their sheen was a pale blue
-        // board laid on the dull floor. Its own walls, flags and rock overhead, two
-        // cells each before they repeat; its torches bake their light into
-        // the rock round them, so a flame lights its wall in rings.
+        // Tunnels cut through the rock: rough ribs of it left standing,
+        // burial shelves cut into the walls in rows (painted, and here and
+        // there one cut deep, a stub of candle left in some: a small lit
+        // place in the dark). No wet patches on its floor: their sheen was
+        // a pale blue board laid on the dull rock. Its own walls (four
+        // cells before they repeat), floor and rock overhead (two); its
+        // torches bake their light into the rock round them, so a flame
+        // lights its wall in rings.
         Theme::Catacombs => Style {
             form: Form::Rough,
             surface: Surface::Dressed,
@@ -948,7 +947,10 @@ fn style(theme: Theme) -> Style {
             post_taper: 1.0,
             recess: RecessKind::Shelf,
             recesses: 5,
-            recess_size: [0.3, 0.22, 0.46, 0.22],
+            // A grave of the wall's middle row (`TIERS` in
+            // make_catacombs_stage.py), cut deep: wherever one is cut, it
+            // is that row's grave opened, never half over a painted one.
+            recess_size: [0.3, 0.3, 0.5, 0.24],
             shrine: None,
             glow: (0.65, Glow::Candle),
             warm: 0.0,
@@ -957,7 +959,7 @@ fn style(theme: Theme) -> Style {
             damp: 0.0,
             ceiling: 0.9,
             paintings: Paintings {
-                wall: 2,
+                wall: 4,
                 ground: 2,
                 ceiling: 2,
                 by_place: false,
@@ -6120,9 +6122,9 @@ mod tests {
         // Their ground's painting spans two cells each way and is laid by
         // its place on the floor: a floor's UVs are its place (its material
         // shows a cell's worth of the painting per unit), and a step shows
-        // as much of it as a cell of floor does. The crypt's, the tombs',
-        // the catacombs' paintings are two cells each (the Ember deep's
-        // four), stepped through
+        // as much of it as a cell of floor does. The crypt's and the
+        // tombs' paintings are two cells each (the Ember deep's and the
+        // catacombs' walls four), stepped through
         // from cell to cell, their steps showing all of their flags'
         // painting; every other stage's are a cell's.
         for theme in Theme::ALL {
@@ -6133,7 +6135,7 @@ mod tests {
                     by_place: true,
                     ..Paintings::CELL
                 },
-                Theme::Crypt | Theme::Tombs | Theme::Catacombs => Paintings {
+                Theme::Crypt | Theme::Tombs => Paintings {
                     wall: 2,
                     ground: 2,
                     ceiling: 2,
@@ -6141,8 +6143,9 @@ mod tests {
                     steps: 2,
                 },
                 // Four metres of the Ember deep's columns, so its vein of
-                // lava comes round no oftener.
-                Theme::EmberDeep => Paintings {
+                // lava comes round no oftener; four of the catacombs' rock,
+                // so its rows of graves come round no oftener.
+                Theme::EmberDeep | Theme::Catacombs => Paintings {
                     wall: 4,
                     ground: 2,
                     ceiling: 2,
@@ -7163,6 +7166,61 @@ mod tests {
     }
 
     #[test]
+    fn the_catacombs_shelves_are_cut_on_their_painted_graves() {
+        // The catacombs' walls carry their graves painted in rows
+        // (tools/make_catacombs_stage.py, `TIERS`), and the game cuts a
+        // real shelf here and there: always where a grave of the middle row
+        // is, or in plain rock, never half over a painted one. So in every
+        // metre of the wall the shelf's hole is either an open grave (most
+        // of it void) or no grave at all (next to none), and round its
+        // edge, a few texels out, there is next to no void.
+        let kit = &crate::stage_kits::KITS[Theme::Catacombs as usize];
+        let image = crate::textures::embedded(kit.textures[0]);
+        let (w, h) = (image.width() as usize, image.height() as usize);
+        let colors = crate::textures::opaque_colors(kit.textures[0]);
+        let luma: Vec<f32> = colors
+            .iter()
+            .map(|c| c.dot(Vec3::new(0.2126, 0.7152, 0.0722)))
+            .collect();
+        let mut sorted = luma.clone();
+        sorted.sort_by(f32::total_cmp);
+        let void = 0.25 * sorted[sorted.len() / 2];
+        let [half, sill, head, _] = style(Theme::Catacombs).recess_size;
+        let px = h as f32;
+        let (r0, r1) = (
+            ((1.0 - head) * px).round() as usize,
+            ((1.0 - sill) * px).round() as usize,
+        );
+        let mut open = 0;
+        for m in 0..w / h {
+            let c0 = m * h + ((0.5 - half) * px).round() as usize;
+            let c1 = m * h + ((0.5 + half) * px).round() as usize;
+            let share = |inside: &dyn Fn(usize, usize) -> bool| {
+                let (mut n, mut dark) = (0, 0);
+                for y in r0 - 4..r1 + 4 {
+                    for x in c0 - 4..c1 + 4 {
+                        if inside(x, y) {
+                            n += 1;
+                            dark += usize::from(luma[y * w + x] < void);
+                        }
+                    }
+                }
+                dark as f32 / n as f32
+            };
+            let hole = |x: usize, y: usize| (c0..c1).contains(&x) && (r0..r1).contains(&y);
+            let inside = share(&hole);
+            let ring = share(&|x, y| !hole(x, y));
+            assert!(
+                !(0.1..=0.6).contains(&inside),
+                "metre {m}: {inside:.2} of the hole void"
+            );
+            assert!(ring < 0.15, "metre {m}: {ring:.2} of the hole's edge void");
+            open += usize::from(inside > 0.6);
+        }
+        assert!(open > 0, "no open grave in the shelves' row");
+    }
+
+    #[test]
     fn coursing_matches_the_painted_walls() {
         // A coursed place's table is what its pictures are painted with:
         // every row it lists is a bed joint in each of them, and between the
@@ -7204,16 +7262,10 @@ mod tests {
     /// The places whose courses do not yet meet the datums, and why: a
     /// ratchet (the test fails if one of these comes right, so it leaves
     /// the list, or if another place goes wrong).
-    const OFF_THE_DATUMS: &[(Theme, &str)] = &[
-        (
-            Theme::Catacombs,
-            "no skirting and no cornice: its rubble meets the flags and the rock with the joint's shade",
-        ),
-        (
-            Theme::FallenKeep,
-            "the bar: its slate stays as the owner's favourite frame has it",
-        ),
-    ];
+    const OFF_THE_DATUMS: &[(Theme, &str)] = &[(
+        Theme::FallenKeep,
+        "the bar: its slate stays as the owner's favourite frame has it",
+    )];
 
     #[test]
     fn the_cornice_and_skirting_sit_on_beds() {

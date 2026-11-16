@@ -435,15 +435,17 @@ const STYLES: [SkinStyle; 6] = [
         foliage: Color::WHITE,
         drawn: Drawn::All,
     },
-    // Catacombs: tunnels of dull rock lined with rubble, big rough flags
-    // underfoot and the rock overhead cut flat, all drawn for it
+    // Catacombs: tunnels cut through dull rock, all drawn for it
     // (tools/make_catacombs_stage.py) in one low ramp of grey-brown whose
     // shade turns slate, so the lantern and the torch carry the colour and
-    // the fungus is the one green. Its carved slab is a cell of the wall
-    // with the slab let into it, at the wall's own gain; its members (the
-    // arch's ring, a crystal's shelf, a lantern's cage, the trims) are the
-    // rock squared into blocks, a step under the walls; the steps are the
-    // floor's flags.
+    // the fungus is the one green: walls the pick cut back in facets, the
+    // rock's beds running through them and graves cut into them in rows
+    // (open, or sealed with plaster or a slab); a floor of the rock split
+    // into plates; the rock overhead cut flat. Its carved tablet is cut
+    // into a cell of that rock, at the wall's own gain; its members (the
+    // ribs and posts, the arch's ring, a crystal's shelf, a lantern's cage,
+    // the trims) are the same rock left standing, a step under the walls;
+    // the steps are the floor's.
     SkinStyle {
         ceiling: Role::Wall,
         stairs: Role::Ground,
@@ -455,9 +457,10 @@ const STYLES: [SkinStyle; 6] = [
             inset: 1.45,
             trim: 1.35,
             // The rock overhead is drawn a little darker than the walls
-            // (soot and its own shade), and shows slab by slab over the
-            // view: a built ceiling, never a black band.
-            ceiling: 2.4,
+            // (soot and its own shade) and kept a step under them: one
+            // hewn face over the view, its facets and pick strokes read in
+            // the lantern's light, never a black band nor a pale lid.
+            ceiling: 1.9,
             stairs: 1.45,
         },
         roughness: [0.9, 0.82, 0.88, 0.88],
@@ -5467,12 +5470,12 @@ mod tests {
     }
 
     #[test]
-    fn the_catacombs_rubble_meets_the_flags_and_the_rock_with_no_trims() {
-        // The catacombs run no skirting and no cornice: their rubble meets
-        // the flags and the rock overhead with only the joint's shade. The
-        // other stages keep theirs. (The catacombs' ribs and posts are
-        // their squared rock, the trims' surface: all that is laid in it
-        // is them.)
+    fn the_catacombs_rock_meets_the_floor_and_the_rock_overhead_with_no_trims() {
+        // The catacombs run no skirting and no cornice: their cut rock
+        // meets the floor and the rock overhead with only the joint's
+        // shade. The other stages keep theirs. (The catacombs' ribs and
+        // posts are their rock left standing, the trims' surface: all that
+        // is laid in it is them.)
         for theme in Theme::ALL {
             let (rig, geo) = rigged(theme, 3);
             assert_eq!(
