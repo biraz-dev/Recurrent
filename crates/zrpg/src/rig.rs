@@ -407,8 +407,10 @@ impl Kind {
             | Kind::Brazier
             | Kind::CeilingLantern
             | Kind::CandleRing => Motion::Flicker,
-            Kind::LavaVent | Kind::GhostLight | Kind::Crystal => Motion::Breath,
-            Kind::MoonGrate | Kind::ColdWindow | Kind::Arch => Motion::Steady,
+            // The light from beyond an arch breathes too, very slowly
+            // and the same in every place (`lighting::THRESHOLD_BREATH`).
+            Kind::LavaVent | Kind::GhostLight | Kind::Crystal | Kind::Arch => Motion::Breath,
+            Kind::MoonGrate | Kind::ColdWindow => Motion::Steady,
         }
     }
 
@@ -428,7 +430,8 @@ impl Kind {
 pub enum Motion {
     /// Fire: quick and restless.
     Flicker,
-    /// A slow swell and fade (lava, ghosts, crystals).
+    /// A slow swell and fade (lava, ghosts, crystals, the light from
+    /// beyond an arch).
     Breath,
     /// Moon and sky: steady.
     Steady,

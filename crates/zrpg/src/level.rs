@@ -709,6 +709,7 @@ impl Plugin for LevelPlugin {
                         ruins::animate_water,
                         ruins::follow_sky,
                         dreamscape::thresholds.after(crate::atmosphere::apply_look),
+                        light_room_cards,
                     )
                         .in_set(crate::Frame::Present),
                 ),
@@ -1564,6 +1565,7 @@ fn rebuild_level(
     mut orders: ResMut<Orders>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut plain: ResMut<Assets<StandardMaterial>>,
+    mut room_cards: ResMut<Assets<GradedMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut built_for: Local<Option<arch::ArchLeadsTo>>,
     mut arrived: Option<ResMut<arch::Arrived>>,
@@ -1753,8 +1755,14 @@ fn rebuild_level(
     // The glimpse of where the way on leads, painted for this floor.
     let card = (!geo.card.is_empty()).then(|| {
         let scene = glimpse_scene(&run, &lead, told.0);
-        let image = images.add(textures::kit_image_of(glimpse::paint(&scene), false));
-        plain.add(card_material(image))
+        let painted = glimpse::paint(&scene);
+        let image = images.add(textures::kit_image_of(painted, false));
+        // A dream's, in the room's light and its look; else in this place's
+        // fog alone.
+        match room_stone(&run.floor, &lead) {
+            Some((_, theme)) => Card::Room(room_cards.add(dreamscape::room_picture(theme, image))),
+            None => Card::Unlit(plain.add(card_material(image)), card_shows(&lead)),
+        }
     });
     // The afterglow burns as this place's own lights do: as its way on's
     // arch light, or a dream's middle light.
@@ -1851,12 +1859,27 @@ fn rebuild_level(
                 }
             }
             // The glimpse: a view on, with nothing burning on it.
-            if let Some(card) = card {
-                parent.spawn((
-                    Mesh3d(meshes.add(geo.card.into_mesh())),
-                    MeshMaterial3d(card),
-                    bevy::light::NotShadowCaster,
-                ));
+            match card {
+                Some(Card::Unlit(card, (near, far))) => {
+                    let at = middle_of(&geo.card);
+                    parent.spawn((
+                        Mesh3d(meshes.add(geo.card.into_mesh())),
+                        MeshMaterial3d(card),
+                        bevy::light::NotShadowCaster,
+                        // It breathes with the light from beyond.
+                        lighting::ThresholdCard { at, near, far },
+                    ));
+                }
+                Some(Card::Room(card)) => {
+                    let at = middle_of(&geo.card);
+                    parent.spawn((
+                        Mesh3d(meshes.add(geo.card.into_mesh())),
+                        MeshMaterial3d(card),
+                        bevy::light::NotShadowCaster,
+                        RoomCard { at },
+                    ));
+                }
+                None => {}
             }
             if let (Some(from), Some((at, ahead))) = (came_from, geo.afterglow) {
                 let c = arch::way_light(from);
@@ -1943,6 +1966,89 @@ fn rebuild_level(
             small(&geo.stubs, lighting::Small::ShelfStub);
             lighting::spawn_votives(parent, &torch_assets, &mut plain, &geo.votives);
         });
+}
+
+/// What the glimpse wears: unlit, in this place's fog alone
+/// ([`card_material`]), or, in a dream room, unlit too but in the room's
+/// look ([`room_stone`], `dreamscape::room_picture`).
+enum Card {
+    /// With how much of its light it shows from near and from far
+    /// ([`card_shows`]).
+    Unlit(Handle<StandardMaterial>, ((f32, f32), (f32, f32))),
+    Room(Handle<GradedMaterial>),
+}
+
+/// The middle of what a builder holds.
+fn middle_of(quads: &QuadBuilder) -> Vec3 {
+    let n = quads.positions.len().max(1) as f32;
+    quads.positions.iter().map(|&p| Vec3::from(p)).sum::<Vec3>() / n
+}
+
+/// A dream room's glimpse, standing at `at` (its middle, in the world): it
+/// takes the room's light as its portal does, from where you stand
+/// ([`room_card_light`]).
+#[derive(Component)]
+struct RoomCard {
+    at: Vec3,
+}
+
+/// How much of its painted light a dream room's glimpse shows from `d` off:
+/// all of it from its way on's cell and nearer (where your torch falls on
+/// the portal round it as fully as it ever does, and the glimpse is
+/// painted a step under that portal's stone: [`ROOM_CARD`]), falling to
+/// [`ROOM_FAR`] of it from down the room, where the portal stands in the
+/// room's own light alone (your torch's has fallen off it), a doorway into
+/// the dark beyond its lit frame. It never rises past what it shows from
+/// the cell: gliding up to it, its value holds, as the portal's own does
+/// (a card lit by your torch burned to a pale wash in the last stride).
+fn room_card_light(d: f32) -> f32 {
+    let t = ((d - ROOM_NEAR) / (ROOM_FAR_OFF - ROOM_NEAR)).clamp(0.0, 1.0);
+    1.0 + (ROOM_FAR - 1.0) * t * t * (3.0 - 2.0 * t)
+}
+
+/// Keep each dream room's glimpse at [`room_card_light`] from where you
+/// stand, in steps (its material changes only now and then as you walk).
+fn light_room_cards(
+    cams: Query<&GlobalTransform, With<crate::view::PlayerCamera>>,
+    cards: Query<(&RoomCard, &MeshMaterial3d<GradedMaterial>)>,
+    mut materials: ResMut<Assets<GradedMaterial>>,
+) {
+    let Ok(cam) = cams.single() else {
+        return;
+    };
+    for (card, material) in &cards {
+        let k = (room_card_light(cam.translation().distance(card.at)) * 64.0).round() / 64.0;
+        let colour = Color::linear_rgb(k, k, k);
+        if materials
+            .get(&material.0)
+            .is_some_and(|m| m.base.base_color != colour)
+            && let Some(mut m) = materials.get_mut(&material.0)
+        {
+            m.base.base_color = colour;
+        }
+    }
+}
+
+/// A dream room's way on stands free in the room, in the room's own light
+/// (its fill, its exhibits' pools, your torch), not at the back of a lit
+/// passage: its glimpse is painted in that light, under the portal's stone
+/// round it and in its colour (where it leads's stone only a slight
+/// shift), and shows it as the portal does from where you stand
+/// ([`room_card_light`]), so from every distance it sits under the portal's
+/// value and in its hue, the next place going on in the light you stand
+/// in, never a slab glowing in where it leads's colour. The paint of
+/// the structure its portal is built of, and the room's pool theme; `None`
+/// but in a patchwork dream's gate (the sanctum's ring burns with where it
+/// leads's light).
+fn room_stone(floor: &Floor, lead: &arch::Lead) -> Option<(glimpse::Paint, usize)> {
+    let Place::Dream(id) = floor.place else {
+        return None;
+    };
+    if id == zrpg_core::dream::SANCTUM || lead.reach >= arch::REACH_PASSAGE {
+        return None;
+    }
+    let (png, theme) = dreamscape::room_structure(id, floor.stairs);
+    Some((glimpse::Paint::of(png, 1.0), theme))
 }
 
 /// The glimpse's material: its light baked in (`glimpse.rs`), so it is
@@ -2160,6 +2266,23 @@ const ARCH_SEEN: [(f32, f32, f32); 6] = [
     (0.188, 0.250, 2.6),
     (0.183, 0.132, 5.2),
 ];
+/// How light a stage's card is shown against what [`ARCH_SEEN`] and
+/// [`CARD_LIFT`] ask, from near and from far ([`card_shows`]): all of it
+/// but where, measured on screen, a card seen at that stood out of its
+/// place. The crypt's from its arch: its round arch shows the card large,
+/// and seen at its passage's value it was a pale panel a step and more
+/// over the passage round it (its card is painted for its far view, and
+/// the passage's walls in it run dark into its lit turn). The fallen
+/// keep's from down its line: its lit turn stood out of the dim olive
+/// room round it as a lighter, greener panel. By `Theme`.
+const CARD_UNDER: [(f32, f32); 6] = [
+    (0.88, 1.0),
+    (1.0, 1.0),
+    (1.0, 1.0),
+    (1.0, 1.0),
+    (1.0, 1.0),
+    (1.0, 0.85),
+];
 /// A grand arch (into a dream) is this much lighter round its opening,
 /// seen from the cell before its own (a cell further off).
 const GRAND_SEEN: f32 = 1.28;
@@ -2190,6 +2313,21 @@ fn card_seen(theme: Theme, value: f32, d: f32) -> f32 {
 /// its toll from far. So from down the line it is never the dark slab a
 /// card lit by the passage's own light was, and from its arch never a lamp.
 fn card_value(theme: Theme, grand: bool) -> f32 {
+    let (near, far, _) = card_wants(theme, grand);
+    near.max(far)
+}
+
+/// The values a stage's card would be painted to be seen as light as its
+/// passage round it (a little up) from near and from its far view (the same
+/// for a grand arch's, seen only from near), and how far off that far view
+/// stands.
+fn card_wants(theme: Theme, grand: bool) -> (f32, f32, f32) {
+    card_wants_lifted(theme, grand, (1.0, 1.0))
+}
+
+/// The same, the card seen `under` (near, far) of that (none for a grand
+/// arch's).
+fn card_wants_lifted(theme: Theme, grand: bool, under: (f32, f32)) -> (f32, f32, f32) {
     let want = |seen: f32, d: f32| {
         // The value that is seen as `seen` from `d` (it rises with value).
         let (mut lo, mut hi) = (0.0, 1.0);
@@ -2205,9 +2343,42 @@ fn card_value(theme: Theme, grand: bool) -> f32 {
     };
     let (near, far, far_view) = ARCH_SEEN[theme as usize];
     if grand {
-        return want(near * GRAND_SEEN * CARD_LIFT, NEAR_VIEW + 1.0);
+        let v = want(near * GRAND_SEEN * CARD_LIFT, NEAR_VIEW + 1.0);
+        return (v, v, far_view);
     }
-    want(near * CARD_LIFT, NEAR_VIEW).max(want(far * CARD_LIFT, far_view))
+    (
+        want(near * CARD_LIFT * under.0, NEAR_VIEW),
+        want(far * CARD_LIFT * under.1, far_view),
+        far_view,
+    )
+}
+
+/// How much of its painted light a stage passage's glimpse shows from near
+/// (its arch's cell) and from its far view, as (distance, share) each:
+/// painted for whichever of the two asks more ([`card_value`]), it shows
+/// from each only what that view asks, so from both it is seen as light as
+/// its passage round it, a little up, or as much under it as
+/// [`CARD_UNDER`] sets (painted for its far view, the crypt's stood a step
+/// and more over its passage from its arch: a pale lit panel). Any other
+/// glimpse shows all of it from everywhere.
+fn card_shows(lead: &arch::Lead) -> ((f32, f32), (f32, f32)) {
+    let all = ((NEAR_VIEW, 1.0), (NEAR_VIEW + 1.0, 1.0));
+    let Some(theme) = lead
+        .here
+        .theme
+        .filter(|_| lead.reach >= arch::REACH_PASSAGE)
+    else {
+        return all;
+    };
+    let painted = textures::srgb_to_linear(card_value(theme, lead.grand));
+    let under = if lead.grand {
+        (1.0, 1.0)
+    } else {
+        CARD_UNDER[theme as usize]
+    };
+    let (near, far, far_view) = card_wants_lifted(theme, lead.grand, under);
+    let share = |v: f32| textures::srgb_to_linear(v) / painted.max(1e-6);
+    ((NEAR_VIEW, share(near)), (far_view, share(far)))
 }
 
 /// How light a stone's paint is: the mean of its texels' largest channel,
@@ -2220,6 +2391,28 @@ fn stone_value(stone: &glimpse::Paint) -> f32 {
         .sum::<f32>()
         / stone.texels.len().max(1) as f32
         * stone.gain
+}
+
+/// The colour a glimpse is painted in (sRGB, largest channel 1), how light
+/// through its opening, and whether the room it stands in lights it. At the
+/// back of a passage, the card is in the colour of this place's stone under
+/// the way on's light (where it leads's), as light as the passage round it
+/// is seen, a little up. A gate standing free shows plain light, in where
+/// it leads's colour; a dream room's, the stone of the portal round it,
+/// under it ([`room_stone`]: the room's light baked in).
+fn card_light(floor: &Floor, lead: &arch::Lead) -> (Vec3, f32, bool) {
+    match room_stone(floor, lead) {
+        Some((stone, _)) => (
+            stone.colour / stone.colour.max_element().max(1e-6),
+            stone_value(&stone) * ROOM_CARD,
+            true,
+        ),
+        None if lead.reach >= arch::REACH_PASSAGE => {
+            let (light, value) = passage_card(lead.here, lead.next, lead.grand);
+            (light, value, false)
+        }
+        None => (glimpse_light(lead.next), GATE_CARD, false),
+    }
 }
 
 /// What the way on's glimpse shows: where it leads's paint, haze and light,
@@ -2255,16 +2448,9 @@ fn glimpse_scene(run: &Run, lead: &arch::Lead, told: Option<(u64, u32)>) -> glim
         (0.32, 1.25, 1.5 + crate::view::EYE_BACK, 0.75)
     };
     let card = (half.max(height * 0.5) + 0.02, height * 0.5);
-    // At the back of a passage, the card is in the colour of this place's
-    // stone under the way on's light (where it leads's), as light as the
-    // passage round it is seen, a little up. A gate standing free shows
-    // plain light, in where it leads's colour.
-    let lit = lead.reach >= arch::REACH_PASSAGE;
-    let (light, value) = if lit {
-        passage_card(lead.here, lead.next, lead.grand)
-    } else {
-        (glimpse_light(lead.next), GATE_CARD)
-    };
+    let passage = lead.reach >= arch::REACH_PASSAGE;
+    let (light, value, room) = card_light(&run.floor, lead);
+    let lit = passage || room;
     glimpse::Scene {
         wall,
         ground,
@@ -2281,6 +2467,15 @@ fn glimpse_scene(run: &Run, lead: &arch::Lead, told: Option<(u64, u32)>) -> glim
         glows,
         value,
         lit,
+        room,
+        px: if passage {
+            glimpse::PX
+        } else if room {
+            glimpse::ROOM_PX
+        } else {
+            glimpse::GATE_PX
+        },
+        vault: passage && depth::way_style(lead.here.theme).form == depth::WayForm::Round,
         // The passage turns, and its light stands, on the side where that
         // place opens out at the line's end (rolled, where it opens both
         // ways or neither).
@@ -2306,6 +2501,16 @@ fn glimpse_scene(run: &Run, lead: &arch::Lead, told: Option<(u64, u32)>) -> glim
 /// standing free, this light.
 const CARD_LIFT: f32 = 1.04;
 const GATE_CARD: f32 = 0.45;
+/// A dream's glimpse is painted this light against the paint of the stone
+/// of the portal round it, the room's light (and your torch's, from its way
+/// on's cell) baked in: seen from that cell, a little under the portal as
+/// your torch and the room's light show it. From down the room it shows
+/// [`ROOM_FAR`] of that (all of it nearer than [`ROOM_NEAR`], none less
+/// from [`ROOM_FAR_OFF`] on: [`room_card_light`]).
+const ROOM_CARD: f32 = 0.55;
+const ROOM_FAR: f32 = 0.35;
+const ROOM_NEAR: f32 = 1.8;
+const ROOM_FAR_OFF: f32 = 4.5;
 
 const FLOOR_BRIGHTNESS: f32 = 1.0;
 /// Ceilings are dark lids, not bright ones: the light comes from below.
@@ -3316,8 +3521,15 @@ impl LevelGeometry {
                 WALL_TOP_SHADE,
             ),
         }
+        // Its members kept: free of the place's soot and grime, which the
+        // wall round them keeps.
+        let kept = |u: f32, y: f32| match shade {
+            Some(s) => s.wall_color_of(cell, dir, u, y, true),
+            None => flat(u, y),
+        };
         let light = ways::WallLight {
             color: &baked,
+            kept: &kept,
             du: shade.map_or(0.0, |s| s.face_du(cell, dir)),
         };
         let [wall, _, structure, _] = &mut self.walls;
@@ -4102,6 +4314,9 @@ mod tests {
             side,
             value: GATE_CARD,
             lit: false,
+            room: false,
+            px: glimpse::PX,
+            vault: false,
         }
     }
 
@@ -4160,6 +4375,9 @@ mod tests {
                         side,
                         value,
                         lit: true,
+                        room: false,
+                        px: glimpse::PX,
+                        vault: false,
                     };
                     let texels: Vec<Vec3> = glimpse::paint(&scene)
                         .data
@@ -4252,6 +4470,166 @@ mod tests {
                 let want = glimpse_light(w);
                 let gap = ((hue(mean) - hue(want) + 540.0) % 360.0 - 180.0).abs();
                 assert!(gap <= 30.0, "{w:?}: {gap} degrees off its colour");
+            }
+        }
+    }
+
+    /// A dream room's way on into a stage takes the room's own light: its
+    /// glimpse wears an unlit material with the room's look (no light of
+    /// the scene falls on it, your torch least of all, so gliding up to it
+    /// never burns it to a wash; the room's drain and haze fall on it as on
+    /// the portal round it), painted through its opening at `ROOM_CARD` of
+    /// the stone of that portal (under it, never over) and in its hue,
+    /// within 20 degrees, where it leads's stone only a slight shift: never
+    /// a slab glowing in where it leads's colour. Its texels are four times
+    /// a passage card's, since you walk right up to it. The sanctum's ring
+    /// burns with where it leads's light instead.
+    #[test]
+    fn a_dreams_card_sits_in_its_rooms_light() {
+        use zrpg_core::dungeon::Whereabouts;
+        let step = 2f32.powf(1.0 / 3.0);
+        let hue = |c: Vec3| {
+            let lab = textures::oklab(c);
+            lab.z.atan2(lab.y).to_degrees()
+        };
+        let sanctum = zrpg_core::dream::sanctum();
+        for id in 0..zrpg_core::dream::count() as u8 {
+            let floor = if id == zrpg_core::dream::SANCTUM {
+                sanctum.clone()
+            } else {
+                zrpg_core::dream::floor(id)
+            };
+            for &theme in Theme::ALL.iter() {
+                let next = Whereabouts {
+                    place: Place::Dungeon,
+                    theme: Some(theme),
+                };
+                let lead = arch::Lead {
+                    here: floor.whereabouts(),
+                    next,
+                    grade: arch::BETWEEN,
+                    grand: false,
+                    reach: arch::REACH_STANDING,
+                };
+                let (light, value, room) = card_light(&floor, &lead);
+                let Some((stone, room_theme)) = room_stone(&floor, &lead) else {
+                    assert_eq!(id, zrpg_core::dream::SANCTUM);
+                    assert!(!room);
+                    continue;
+                };
+                assert!(room, "dream {id}");
+                let m = dreamscape::room_picture(room_theme, Handle::default());
+                assert!(m.base.unlit && m.base.fog_enabled);
+                let (wall, ground, ceiling, fog, haze, glows) = glimpse_paints(next);
+                let scene = glimpse::Scene {
+                    wall,
+                    ground,
+                    ceiling,
+                    fog,
+                    haze,
+                    light,
+                    len: 3,
+                    half: 0.32,
+                    height: 1.25,
+                    eye: 0.75,
+                    back: 1.5 + crate::view::EYE_BACK,
+                    card: (0.32f32.max(0.625) + 0.02, 0.625),
+                    glows,
+                    side: 1.0,
+                    value,
+                    lit: true,
+                    room,
+                    px: glimpse::ROOM_PX,
+                    vault: false,
+                };
+                assert_eq!(glimpse::ROOM_PX, glimpse::PX * 4);
+                let img = glimpse::paint(&scene);
+                assert_eq!(img.width(), glimpse::ROOM_PX);
+                let texels: Vec<Vec3> = img
+                    .data
+                    .unwrap()
+                    .chunks(4)
+                    .map(|p| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) / 255.0)
+                    .collect();
+                let ratio = glimpse::opening_value(&scene, &texels) / stone_value(&stone);
+                assert!(
+                    (ratio - ROOM_CARD).abs() < 0.01 && ratio < 1.0 / step,
+                    "dream {id} into {theme:?}: {ratio:.2} of its portal's stone"
+                );
+                let mut order = texels.clone();
+                order.sort_by(|a, b| a.max_element().total_cmp(&b.max_element()));
+                let top = &order[order.len() * 4 / 5..];
+                let lit = top.iter().copied().sum::<Vec3>() / top.len() as f32;
+                let want = stone.colour.map(textures::srgb_to_linear);
+                let gap = ((hue(lit.map(textures::srgb_to_linear)) - hue(want) + 540.0) % 360.0
+                    - 180.0)
+                    .abs();
+                assert!(
+                    gap <= 20.0,
+                    "dream {id} into {theme:?}: {gap:.0} degrees off its room's stone"
+                );
+            }
+        }
+    }
+
+    /// A dream room's glimpse shows all its painted light from its way on's
+    /// cell, and no more nearer (gliding up to it, its value holds), less
+    /// the further off, never rising, down to `ROOM_FAR` of it from down
+    /// the room.
+    #[test]
+    fn a_dreams_card_never_burns_as_you_near_it() {
+        assert_eq!(room_card_light(0.0), 1.0);
+        assert_eq!(room_card_light(ROOM_NEAR), 1.0);
+        assert!((room_card_light(ROOM_FAR_OFF) - ROOM_FAR).abs() < 1e-6);
+        assert!((room_card_light(20.0) - ROOM_FAR).abs() < 1e-6);
+        let mut last = f32::MAX;
+        for k in 0..100 {
+            let v = room_card_light(k as f32 * 0.1);
+            assert!(v <= last + 1e-6 && v <= 1.0, "{v} at {}", k as f32 * 0.1);
+            last = v;
+        }
+    }
+
+    /// A stage passage's glimpse, painted for whichever of its near and
+    /// far views asks more, shows from each just what that view asks: seen
+    /// from its arch's cell and from its far view, it is as light as its
+    /// passage round it there, a little up (`CARD_LIFT`), or as much under
+    /// that as `CARD_UNDER` sets (never more than a fifth), within a
+    /// hundredth; it never shows more than it is painted, and all of it
+    /// from one of them where nothing sets it under. Painted for its far
+    /// view alone, the crypt's stood a fifth over that from its arch.
+    #[test]
+    fn a_passage_card_is_seen_as_its_passage_from_near_and_far() {
+        use zrpg_core::dungeon::Whereabouts;
+        for &theme in Theme::ALL.iter() {
+            let here = Whereabouts {
+                place: Place::Dungeon,
+                theme: Some(theme),
+            };
+            let lead = arch::Lead {
+                here,
+                next: here,
+                grade: arch::BETWEEN,
+                grand: false,
+                reach: arch::REACH_PASSAGE,
+            };
+            let painted = card_value(theme, false);
+            let ((near_at, near), (far_at, far)) = card_shows(&lead);
+            assert!(near <= 1.0 + 1e-6 && far <= 1.0 + 1e-6, "{theme:?}");
+            let (near_under, far_under) = CARD_UNDER[theme as usize];
+            assert!(near_under <= 1.0 && far_under <= 1.0 && near_under.min(far_under) > 0.8);
+            if (near_under, far_under) == (1.0, 1.0) {
+                assert!((near.max(far) - 1.0).abs() < 1e-6, "{theme:?}");
+            }
+            let (near_seen, far_seen, far_view) = ARCH_SEEN[theme as usize];
+            assert_eq!((near_at, far_at), (NEAR_VIEW, far_view));
+            let shown = |k: f32| textures::linear_to_srgb(textures::srgb_to_linear(painted) * k);
+            for (k, d, want) in [
+                (near, NEAR_VIEW, near_seen * near_under),
+                (far, far_view, far_seen * far_under),
+            ] {
+                let ratio = card_seen(theme, shown(k), d) / (want * CARD_LIFT);
+                assert!((ratio - 1.0).abs() < 0.01, "{theme:?} from {d}: {ratio:.3}");
             }
         }
     }
@@ -6394,5 +6772,68 @@ mod tests {
             }
         }
         assert_eq!(seams, SEAMS_KNOWN, "the pictures that meet with a seam");
+    }
+
+    /// The arches are kept: none of the place's dressing or decay (vines,
+    /// ferns, carvings, a recess's candle-lit stone, a sconce, a window, a
+    /// grate, a vent, an inset or a rug) lands on any arch's members, in
+    /// front of its wall within its frame, on any stage floor. (Its props
+    /// keep off the way on's cell, its mouth and the niche you arrive in:
+    /// `props::tests::nothing_stands_on_what_is_taken`; soot and grime
+    /// keep off its stone: `depth::tests::the_arches_stone_is_kept_free_of_decay`.)
+    #[test]
+    fn no_decay_lands_on_an_arch() {
+        let params = zrpg_core::dungeon::GenParams::default();
+        let mut arches = 0;
+        for run in 0..8 {
+            for depth in [3, 8, 13, 18, 23, 28] {
+                let floor = Floor::for_depth(run, depth, &params);
+                let theme = floor.stage.expect("a stage").theme;
+                let seed = rig::floor_seed(run, depth);
+                let rig = rig::plan(&floor, seed, theme);
+                let bays = depth::plan(&floor, seed, theme, &rig);
+                let d = Dressing::for_theme(theme);
+                let geo = LevelGeometry::dress(
+                    &floor.map,
+                    &bays.ways,
+                    seed,
+                    &d,
+                    Some(&rig),
+                    Some(&bays),
+                    Some(LinearRgba::WHITE),
+                );
+                let decay: [(&str, &QuadBuilder); 11] = [
+                    ("vines", &geo.vines),
+                    ("ferns", &geo.ferns),
+                    ("carvings", &geo.walls[3]),
+                    ("candle-lit stone", &geo.candlelit),
+                    ("sconces", &geo.sconces),
+                    ("candelabra", &geo.candelabra),
+                    ("windows", &geo.windows),
+                    ("grates", &geo.grates),
+                    ("vents", &geo.vents),
+                    ("insets", &geo.insets),
+                    ("rugs", &geo.rug_shadows),
+                ];
+                for way in bays.ways.iter().filter(|w| !w.standing) {
+                    arches += 1;
+                    let style = depth::way_style(Some(theme));
+                    let o = ways::opening(&style, way.grand, seed, way.cell);
+                    let (f, r) = (grid_dir(way.dir), grid_dir(way.dir.right()));
+                    let mid = cell_center(way.cell) + f * 0.5;
+                    for (name, b) in decay {
+                        for v in &b.positions {
+                            let w = Vec3::from(*v) - mid;
+                            let (u, y, d) = (w.dot(r), w.y, w.dot(f));
+                            let on = u.abs() < o.hole
+                                && (-0.01..=o.top + 0.01).contains(&y)
+                                && (-(style.proud + 0.05)..-1e-4).contains(&d);
+                            assert!(!on, "{theme:?} run {run} depth {depth}: {name} on {way:?}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(arches >= 80, "{arches}");
     }
 }

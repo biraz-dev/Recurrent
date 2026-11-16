@@ -74,6 +74,172 @@ const GRAND_GLOW: f32 = 0.2;
 /// flat, at the springing, so the teeth never carry on back into the rock.
 const HEAD_DEPTH: f32 = 0.08;
 
+/// The mark every arch carries, the same in every place: a small open ring
+/// (a circle with a gap at its foot) cut into the face of its key member
+/// (the keystone, the slab, the beam), in the member's own texels. Its
+/// texels are the kits' (128 to a cell); the ring's groove runs this many
+/// of them from its middle, which lies on a texel's corner, and opens
+/// this far either side of straight down (radians).
+pub(crate) const MARK_TEXEL: f32 = 1.0 / 128.0;
+pub(crate) const MARK_RADIUS: f32 = 3.0;
+pub(crate) const MARK_GAP: f32 = 0.36;
+/// The place's light falls in steps, three to a halving: a step.
+pub(crate) const LIGHT_STEP: f32 = 0.7937;
+/// The groove is cut two steps into the stone round it: from across a
+/// room only wear, but plain to whoever stands at the arch (within a step
+/// it was cut so shallow no one saw it at all). Where the arch's own light,
+/// from beyond and below, rakes it, the lip over each cut catches that
+/// light (the down-turned wall of the groove, which faces it).
+pub(crate) const MARK_GROOVE: f32 = 0.64;
+pub(crate) const MARK_RAKE: f32 = 1.9;
+const _: () = assert!(MARK_GROOVE >= LIGHT_STEP * LIGHT_STEP && MARK_GROOVE < 1.0);
+/// The cut lies this hair before its member's face (where its texels are
+/// the face's own), so it never flickers against it.
+const MARK_LIFT: f32 = 0.0015;
+
+/// How a texel of the mark is cut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cut {
+    /// In the groove.
+    Groove,
+    /// The lip just above the groove, where the light from below rakes it.
+    Lip,
+}
+
+/// The mark's texels: each texel's middle (from the ring's middle, in
+/// texels) and how it is cut. Only where the arch's own light rakes it
+/// (`raked`) does a lip catch the light; elsewhere it is the groove alone.
+pub(crate) fn mark_texels(raked: bool) -> Vec<(Vec2, Cut)> {
+    let groove = |c: Vec2| {
+        let r = c.length();
+        let from_foot = (-c.y / r.max(1e-6)).clamp(-1.0, 1.0).acos();
+        (r - MARK_RADIUS).abs() < 0.5 && from_foot > MARK_GAP
+    };
+    let n = (MARK_RADIUS + 2.0).ceil() as i32;
+    let mut out = Vec::new();
+    for j in -n..n {
+        for i in -n..n {
+            let c = Vec2::new(i as f32 + 0.5, j as f32 + 0.5);
+            if groove(c) {
+                out.push((c, Cut::Groove));
+            } else if raked && groove(c - Vec2::Y) {
+                out.push((c, Cut::Lip));
+            }
+        }
+    }
+    out
+}
+
+/// The head piece that is the arch's key member: the one spanning its
+/// middle (its keystone, where it has one).
+pub(crate) fn key_piece(o: &Opening) -> usize {
+    o.keystone.unwrap_or_else(|| {
+        o.head
+            .windows(2)
+            .position(|w| w[0].0.x <= 1e-4 && w[1].0.x >= -1e-4)
+            .unwrap_or(o.head.len().saturating_sub(2) / 2)
+    })
+}
+
+/// Where the mark's middle lies on its key member: over the arch's middle,
+/// half way between the head's underside and its top there (over the
+/// ring's whole width, so it stays on the stone).
+pub(crate) fn mark_centre(o: &Opening) -> Vec2 {
+    let reach = (MARK_RADIUS + 1.0) * MARK_TEXEL;
+    let at = |line: &dyn Fn(&(Vec2, Vec2)) -> Vec2, x: f32| -> f32 {
+        o.head
+            .windows(2)
+            .find_map(|w| {
+                let (a, b) = (line(&w[0]), line(&w[1]));
+                let (lo, hi) = (a.x.min(b.x), a.x.max(b.x));
+                (x >= lo - 1e-5 && x <= hi + 1e-5).then(|| {
+                    let t = if (b.x - a.x).abs() < 1e-6 {
+                        0.5
+                    } else {
+                        (x - a.x) / (b.x - a.x)
+                    };
+                    a.y + (b.y - a.y) * t
+                })
+            })
+            .unwrap_or(o.crown)
+    };
+    let xs = [-reach, -reach * 0.5, 0.0, reach * 0.5, reach];
+    let under = xs.iter().map(|&x| at(&|p| p.0, x)).fold(f32::MIN, f32::max);
+    let over = xs.iter().map(|&x| at(&|p| p.1, x)).fold(f32::MAX, f32::min);
+    Vec2::new(0.0, (under + over) * 0.5)
+}
+
+/// Cut the mark about `centre` into a member's front, `d` deep in the
+/// arch's plane `p` and facing `toward`: `corners` the front's outline
+/// (its lower edge left to right, then its upper edge right to left),
+/// `uvs` their texture coordinates, `color` the stone's light at a point
+/// of it. Each texel of the mark is a square of the front's own texels,
+/// its light the stone's, cut.
+#[allow(clippy::too_many_arguments)]
+fn cut_mark(
+    into: &mut QuadBuilder,
+    p: &Plane,
+    d: f32,
+    corners: [Vec2; 4],
+    uvs: [[f32; 2]; 4],
+    color: &dyn Fn(Vec2) -> [f32; 4],
+    centre: Vec2,
+    raked: bool,
+    toward: Vec3,
+) {
+    // The front's texture coordinates, as its face is drawn: two
+    // triangles about its diagonal from its first corner to its third,
+    // each mapped flat, so every texel of the mark is the texel of the face
+    // under it.
+    let in_tri = |v: Vec2, [a, b, c]: [usize; 3]| {
+        let (e1, e2, w) = (
+            corners[b] - corners[a],
+            corners[c] - corners[a],
+            v - corners[a],
+        );
+        let det = e1.x * e2.y - e1.y * e2.x;
+        if det.abs() < 1e-12 {
+            return None;
+        }
+        let s = (w.x * e2.y - w.y * e2.x) / det;
+        let t = (e1.x * w.y - e1.y * w.x) / det;
+        let at = |k: usize| uvs[a][k] + s * (uvs[b][k] - uvs[a][k]) + t * (uvs[c][k] - uvs[a][k]);
+        Some(((s.min(t).min(1.0 - s - t)), [at(0), at(1)]))
+    };
+    let uv = |v: Vec2| {
+        // The triangle it lies in (or nearest inside, on its diagonal).
+        let lower = in_tri(v, [0, 1, 2]);
+        let upper = in_tri(v, [0, 2, 3]);
+        match (lower, upper) {
+            (Some(l), Some(u)) => {
+                if l.0 >= u.0 {
+                    l.1
+                } else {
+                    u.1
+                }
+            }
+            (Some(l), None) => l.1,
+            (None, Some(u)) => u.1,
+            (None, None) => uvs[0],
+        }
+    };
+    for (c, cut) in mark_texels(raked) {
+        let k = match cut {
+            Cut::Groove => MARK_GROOVE,
+            Cut::Lip => MARK_RAKE,
+        };
+        let at = |x: f32, y: f32| centre + (c + Vec2::new(x, y)) * MARK_TEXEL;
+        let pts = [at(-0.5, -0.5), at(0.5, -0.5), at(0.5, 0.5), at(-0.5, 0.5)];
+        face(
+            into,
+            pts.map(|v| p.at(v.x, v.y, d - MARK_LIFT)),
+            pts.map(uv),
+            pts.map(|v| shaded(color(v), k)),
+            toward,
+        );
+    }
+}
+
 /// The opening and its frame, in the arch's plane.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Opening {
@@ -342,6 +508,10 @@ pub(crate) struct WayInto<'a> {
 /// the face lies.
 pub(crate) struct WallLight<'a> {
     pub color: &'a dyn Fn(f32, f32) -> [f32; 4],
+    /// The same light on stone that is kept, free of the place's decay
+    /// (soot, grime): the members'. The arch is the one thing in a place
+    /// that someone tends.
+    pub kept: &'a dyn Fn(f32, f32) -> [f32; 4],
     pub du: f32,
 }
 
@@ -555,8 +725,9 @@ fn block_ends(
 }
 
 /// The frame of an arch: its jambs (or posts, or pilasters) on plinths, its
-/// head, capitals and keystone, into `members`; the spandrels round it
-/// into `wall`.
+/// head, capitals and keystone, into `members`, the mark cut into its key
+/// member (`raked`: where the arch's own light from beyond falls on it);
+/// the spandrels round it into `wall`.
 #[allow(clippy::too_many_arguments)]
 fn frame(
     members: &mut QuadBuilder,
@@ -567,11 +738,12 @@ fn frame(
     light: &WallLight,
     seed: u64,
     cell: GridPos,
+    raked: bool,
 ) {
     let m = Mapping {
         surface: s.surface,
         du: light.du,
-        light: light.color,
+        light: light.kept,
     };
     let proud = s.proud;
     let top = o.top;
@@ -709,8 +881,10 @@ fn frame(
             }
         }
     }
-    // The head: its pieces from left to right, a block of `per_block` each.
+    // The head: its pieces from left to right, a block of `per_block` each;
+    // the mark cut into its key member.
     let mut along = 0.0;
+    let marked = key_piece(o);
     for (i, pair) in o.head.windows(2).enumerate() {
         let ((i0, o0), (i1, o1)) = (pair[0], pair[1]);
         let len = (i1 - i0).length();
@@ -720,6 +894,24 @@ fn frame(
         let lo = [i0, i1];
         let hi = [o0, o1];
         let w = (o0 - i0).length();
+        if i == marked {
+            cut_mark(
+                members,
+                p,
+                -pr,
+                [i0, i1, o1, o0],
+                [
+                    m.front(i0.x, i0.y, along, 0.0),
+                    m.front(i1.x, i1.y, along + len, 0.0),
+                    m.front(o1.x, o1.y, along + len, w),
+                    m.front(o0.x, o0.y, along, w),
+                ],
+                &|v| m.color(v, top, 1.0, st),
+                mark_centre(o),
+                raked,
+                -p.f,
+            );
+        }
         block(
             members,
             p,
@@ -956,26 +1148,18 @@ fn passage(
     }
 }
 
-/// The sill across an opening, where the floor passes through.
-fn sill(into: &mut QuadBuilder, p: &Plane, o: &Opening) {
+/// The sill across an opening, where the floor passes through, worn by
+/// every crossing (`lit`: the light from beyond falls along its back).
+fn sill(into: &mut QuadBuilder, p: &Plane, o: &Opening, lit: bool) {
     let (h, y) = (o.half, SILL_HEIGHT);
     let (d0, d1) = (-SILL_DEPTH * 0.5, SILL_DEPTH * 0.5);
-    face(
+    worn_sill(
         into,
-        [
-            p.at(-h, y, d0),
-            p.at(h, y, d0),
-            p.at(h, y, d1),
-            p.at(-h, y, d1),
-        ],
-        [
-            [0.0, 0.0],
-            [2.0 * h, 0.0],
-            [2.0 * h, SILL_DEPTH],
-            [0.0, SILL_DEPTH],
-        ],
-        [grey(0.85); 4],
-        Vec3::Y,
+        p,
+        (h, d0, d1, y),
+        SILL_LIGHT,
+        &|u, d| [u + h, d - d0],
+        lit,
     );
     face(
         into,
@@ -989,6 +1173,79 @@ fn sill(into: &mut QuadBuilder, p: &Plane, o: &Opening) {
         [grey(0.5); 4],
         -p.f,
     );
+}
+
+/// A sill's stone, as laid.
+const SILL_LIGHT: f32 = 0.85;
+/// Worn by countless crossings: hollowed this deep in its middle, where
+/// feet go (falling off toward its ends and its edges), and polished a
+/// little lighter there, by this share; along its back, the light from
+/// beyond catches it in a thin line, this wide and this much lighter
+/// (most in the worn middle).
+pub(crate) const SILL_DISH: f32 = 0.007;
+pub(crate) const SILL_POLISH: f32 = 0.22;
+pub(crate) const SILL_LINE: (f32, f32) = (0.012, 0.3);
+/// Across the sill, and front to back, it is laid in this many strips.
+const SILL_STRIPS: (usize, usize) = (10, 4);
+
+/// How worn a sill is at `a` across it and `b` front to back (both -1 to
+/// 1 from its middle): 1 in its middle, 0 at its ends and edges.
+pub(crate) fn sill_wear(a: f32, b: f32) -> f32 {
+    let across = (1.0 - (a / 0.85).powi(2)).max(0.0);
+    let along = (1.0 - b * b).max(0.0);
+    across * along
+}
+
+/// A worn sill's top: `half` across, from `d0` to `d1` deep, `y` high at
+/// its unworn ends, its stone `light`, `uv` its texture at (u, d); `lit`
+/// where the light from beyond catches its back edge.
+fn worn_sill(
+    into: &mut QuadBuilder,
+    p: &Plane,
+    (half, d0, d1, y): (f32, f32, f32, f32),
+    light: f32,
+    uv: &dyn Fn(f32, f32) -> [f32; 2],
+    lit: bool,
+) {
+    let (nu, nd) = SILL_STRIPS;
+    let mut ds: Vec<f32> = (0..=nd)
+        .map(|j| d0 + (d1 - d0) * j as f32 / nd as f32)
+        .collect();
+    // The line of light along its back.
+    if lit {
+        ds.insert(nd, d1 - SILL_LINE.0);
+    }
+    let at = |u: f32, d: f32| {
+        let (a, b) = (u / half, (d - (d0 + d1) * 0.5) / ((d1 - d0) * 0.5));
+        let wear = sill_wear(a, b);
+        let line = if lit && d >= d1 - SILL_LINE.0 - 1e-5 {
+            1.0 + SILL_LINE.1 * (0.5 + 0.5 * sill_wear(a, 0.0))
+        } else {
+            1.0
+        };
+        (
+            p.at(u, y - SILL_DISH * wear, d),
+            grey(light * (1.0 + SILL_POLISH * wear) * line),
+        )
+    };
+    for i in 0..nu {
+        let (u0, u1) = (
+            -half + 2.0 * half * i as f32 / nu as f32,
+            -half + 2.0 * half * (i + 1) as f32 / nu as f32,
+        );
+        for pair in ds.windows(2) {
+            let (e0, e1) = (pair[0], pair[1]);
+            let pts = [(u0, e0), (u1, e0), (u1, e1), (u0, e1)];
+            let made = pts.map(|(u, d)| at(u, d));
+            face(
+                into,
+                made.map(|m| m.0),
+                pts.map(|(u, d)| uv(u, d)),
+                made.map(|m| m.1),
+                Vec3::Y,
+            );
+        }
+    }
 }
 
 /// The card plane the glimpse stands in, and the square it covers (half
@@ -1020,15 +1277,15 @@ pub(crate) fn add_exit(
         glows,
     } = into;
     match members {
-        Some(m) => frame(m, wall, p, o, s, light, seed, cell),
+        Some(m) => frame(m, wall, p, o, s, light, seed, cell, true),
         None => {
             let mut m = QuadBuilder::default();
-            frame(&mut m, wall, p, o, s, light, seed, cell);
+            frame(&mut m, wall, p, o, s, light, seed, cell, true);
             wall.append(m);
         }
     }
     passage(wall, floor, p, o, PASSAGE, light, PASSAGE_LIGHT);
-    sill(sill_into, p, o);
+    sill(sill_into, p, o, true);
     // A grand arch's key block glows on its underside, inside the lit
     // opening, in the light of where it leads (no glow on the face of the
     // stone, which takes the light as the wall round it does).
@@ -1078,10 +1335,10 @@ pub(crate) fn add_arrival(
         ..
     } = into;
     match members {
-        Some(m) => frame(m, wall, p, o, s, light, seed, cell),
+        Some(m) => frame(m, wall, p, o, s, light, seed, cell, false),
         None => {
             let mut m = QuadBuilder::default();
-            frame(&mut m, wall, p, o, s, light, seed, cell);
+            frame(&mut m, wall, p, o, s, light, seed, cell, false);
             wall.append(m);
         }
     }
@@ -1101,7 +1358,7 @@ pub(crate) fn add_arrival(
             -p.f,
         );
     }
-    sill(sill_into, p, o);
+    sill(sill_into, p, o, false);
 }
 
 /// The afterglow of the place you came from, as you arrive: a light in
@@ -1690,6 +1947,22 @@ pub(crate) fn add_blind(
             st,
         ));
     }
+    // The mark on its key member, unraked: no light falls through a
+    // walled-up arch.
+    let key = 2 + key_piece(o);
+    if let Some(&(pts, uvs, st)) = pieces.get(key) {
+        cut_mark(
+            members,
+            &gate,
+            -depth * 0.5,
+            pts,
+            uvs,
+            &|v| m.color(v, top, 1.0, st),
+            mark_centre(o),
+            false,
+            -gate.f,
+        );
+    }
     for (pts, uvs, st) in pieces {
         let c = |v: Vec2, part: f32| m.color(v, top, part, st);
         for (d, toward) in [(-depth * 0.5, -gate.f), (depth * 0.5, gate.f)] {
@@ -1796,27 +2069,21 @@ pub(crate) fn add_blind(
         );
     }
     let foot = |x: f32, d: f32| uv(Vec2::new(x, -(BLIND_SEAL - d)));
-    face(
+    // Its sill worn as every arch's is; no light from beyond falls on it.
+    worn_sill(
         seal,
-        [
-            p.at(-o.half, BLIND_SILL_HIGH, -BLIND_OUT),
-            p.at(o.half, BLIND_SILL_HIGH, -BLIND_OUT),
-            p.at(o.half, BLIND_SILL_HIGH, BLIND_SEAL),
-            p.at(-o.half, BLIND_SILL_HIGH, BLIND_SEAL),
-        ],
-        [
-            foot(-o.half, -BLIND_OUT),
-            foot(o.half, -BLIND_OUT),
-            foot(o.half, BLIND_SEAL),
-            foot(-o.half, BLIND_SEAL),
-        ],
-        [grey(BLIND_SILL); 4],
-        Vec3::Y,
+        p,
+        (o.half, -BLIND_OUT, BLIND_SEAL, BLIND_SILL_HIGH),
+        BLIND_SILL,
+        &foot,
+        false,
     );
 }
 
 /// How deep a gate standing free is, front to back.
 pub(crate) const GATE_DEPTH: f32 = 0.1;
+/// Its mark's middle lies this far under the top of its head.
+const STANDING_MARK_DOWN: f32 = 0.08;
 
 /// A gate standing free (the ruins' trilithon, a dream's portal, a way on
 /// with no rock to cut into): two piers and a head, faced both ways,
@@ -1855,6 +2122,21 @@ pub(crate) fn add_standing(members: &mut QuadBuilder, p: &Plane, o: &Opening, s:
         let pts = pts.map(q);
         let top = o.top;
         let c = |v: Vec2, part: f32| m.color(v, top, part, st);
+        // The head is its key member: the mark on its face toward you,
+        // raked by the light of where it leads.
+        if i == 2 {
+            cut_mark(
+                members,
+                p,
+                -depth * 0.5,
+                pts,
+                pts.map(|v| m.front(v.x, v.y, v.y, v.x)),
+                &|v| c(v, 1.0),
+                Vec2::new(0.0, pts[2].y - STANDING_MARK_DOWN),
+                true,
+                -p.f,
+            );
+        }
         for (d, toward) in [(-depth * 0.5, -p.f), (depth * 0.5, p.f)] {
             face(
                 members,
@@ -2017,6 +2299,7 @@ mod tests {
                 let (mut wall, mut floor, mut m, mut sill, mut glows) = Default::default();
                 let light = WallLight {
                     color: &|_, _| [0.5, 0.5, 0.5, 1.0],
+                    kept: &|_, _| [0.5, 0.5, 0.5, 1.0],
                     du: 0.0,
                 };
                 add_exit(
@@ -2063,6 +2346,7 @@ mod tests {
             let (mut wall, mut floor, mut m, mut sill, mut glows) = Default::default();
             let light = WallLight {
                 color: &|_, _| [0.5, 0.5, 0.5, 1.0],
+                kept: &|_, _| [0.5, 0.5, 0.5, 1.0],
                 du: 0.0,
             };
             add_exit(
@@ -2156,6 +2440,7 @@ mod tests {
         let wall_light = |u: f32, y: f32| [0.2 + 0.5 * u, 0.3 + 0.4 * y, 0.45, 1.0];
         let light = WallLight {
             color: &wall_light,
+            kept: &wall_light,
             du: 0.3,
         };
         let mut walled = 0;
@@ -2165,6 +2450,14 @@ mod tests {
                 assert!(!m.positions.is_empty(), "{s:?}");
                 for k in 0..m.positions.len() {
                     let v = in_plane(&p, Vec3::from(m.positions[k]));
+                    // The mark's raked lip is lit by the arch's own light
+                    // (`every_arch_carries_the_mark_on_its_key_member`).
+                    let mark = [s.proud, s.proud + 0.012]
+                        .iter()
+                        .any(|pr| (v.z + pr + MARK_LIFT).abs() < 1e-5);
+                    if mark {
+                        continue;
+                    }
                     let lit = wall_light(v.x + 0.5, v.y);
                     for (have, want) in m.colors[k].iter().zip(&lit[..3]) {
                         let step = have / want;
@@ -2228,6 +2521,7 @@ mod tests {
     fn nothing_shows_past_the_card() {
         let light = WallLight {
             color: &|_, _| [0.5, 0.5, 0.5, 1.0],
+            kept: &|_, _| [0.5, 0.5, 0.5, 1.0],
             du: 0.0,
         };
         for s in styles() {
@@ -2354,5 +2648,474 @@ mod tests {
         let (at, _) = afterglow_at(&p, &o, BLIND_GLOW);
         let seen = afterglow_in_view(&p, at, 0.75, 1.6);
         assert!(seen >= 0.03, "a dream: {seen}");
+    }
+
+    /// One of the mark's texels as built: its middle and corners (u
+    /// across, y up, in the arch's plane), colours and UVs.
+    type MarkQuad = (Vec2, [Vec2; 4], [[f32; 4]; 4], [[f32; 2]; 4]);
+
+    /// The mark's quads in `into`: those whose four corners lie on the
+    /// face `d` deep in the plane `p`, facing out of it.
+    fn mark_quads(into: &QuadBuilder, p: &Plane, d: f32) -> Vec<MarkQuad> {
+        let mut out = Vec::new();
+        for q in 0..into.positions.len() / 4 {
+            let k = |j: usize| q * 4 + j;
+            let at: [Vec3; 4] = [0, 1, 2, 3].map(|j| in_plane(p, Vec3::from(into.positions[k(j)])));
+            let facing = Vec3::from(into.normals[k(0)]).dot(-p.f) > 0.99;
+            if !facing || at.iter().any(|v| (v.z - d).abs() > 2e-5) {
+                continue;
+            }
+            let corners = at.map(|v| v.truncate());
+            let mid = corners.iter().copied().sum::<Vec2>() / 4.0;
+            out.push((
+                mid,
+                corners,
+                [0, 1, 2, 3].map(|j| into.colors[k(j)]),
+                [0, 1, 2, 3].map(|j| into.uvs[k(j)]),
+            ));
+        }
+        out
+    }
+
+    /// The UV the face `d` deep in `into` (facing out of the plane `p`)
+    /// has at `at`, as its triangles map it, if a face lies there.
+    fn face_uv(into: &QuadBuilder, p: &Plane, d: f32, at: Vec2) -> Option<[f32; 2]> {
+        for q in 0..into.positions.len() / 4 {
+            let k = |j: usize| q * 4 + j;
+            let pts: [Vec3; 4] =
+                [0, 1, 2, 3].map(|j| in_plane(p, Vec3::from(into.positions[k(j)])));
+            let facing = Vec3::from(into.normals[k(0)]).dot(-p.f) > 0.99;
+            if !facing || pts.iter().any(|v| (v.z - d).abs() > 1e-5) {
+                continue;
+            }
+            for [a, b, c] in [[0, 1, 2], [0, 2, 3]] {
+                let (pa, pb, pc) = (pts[a].truncate(), pts[b].truncate(), pts[c].truncate());
+                let (e1, e2, w) = (pb - pa, pc - pa, at - pa);
+                let det = e1.x * e2.y - e1.y * e2.x;
+                if det.abs() < 1e-12 {
+                    continue;
+                }
+                let s = (w.x * e2.y - w.y * e2.x) / det;
+                let t = (e1.x * w.y - e1.y * w.x) / det;
+                if s < 1e-4 || t < 1e-4 || s + t > 1.0 - 1e-4 {
+                    continue;
+                }
+                let uv = |i: usize, j: usize| into.uvs[k(i)][j];
+                return Some(
+                    [0, 1]
+                        .map(|j| uv(a, j) + s * (uv(b, j) - uv(a, j)) + t * (uv(c, j) - uv(a, j))),
+                );
+            }
+        }
+        None
+    }
+
+    /// Texel cells (from the ring's middle, in texels), sorted.
+    fn cells(of: impl Iterator<Item = Vec2>) -> Vec<(i32, i32)> {
+        let mut v: Vec<(i32, i32)> = of
+            .map(|c| ((c.x - 0.5).round() as i32, (c.y - 0.5).round() as i32))
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// The mark's texels as cut, about `centre`.
+    fn shape_of(quads: &[MarkQuad], centre: Vec2) -> Vec<(i32, i32)> {
+        cells(quads.iter().map(|(mid, ..)| (*mid - centre) / MARK_TEXEL))
+    }
+
+    /// The mark is one sign, the same everywhere: a small open ring, its
+    /// gap at its foot, a texel of the kits wide.
+    #[test]
+    fn the_mark_is_a_small_open_ring() {
+        for raked in [false, true] {
+            let texels = mark_texels(raked);
+            let groove: Vec<Vec2> = texels
+                .iter()
+                .filter(|(_, c)| *c == Cut::Groove)
+                .map(|(v, _)| *v)
+                .collect();
+            assert!(groove.len() >= 12, "{}", groove.len());
+            for v in &groove {
+                assert!((v.length() - MARK_RADIUS).abs() < 0.5, "{v}");
+            }
+            // Round every way but one: a groove texel in each eighth of the
+            // ring, but at its foot, which is open.
+            let eighth = (std::f32::consts::PI / 8.0).cos();
+            for e in 0..8 {
+                let a =
+                    (e as f32 + 0.5) / 8.0 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_8;
+                let dir = Vec2::new(a.cos(), a.sin());
+                let near = groove.iter().any(|v| v.normalize().dot(dir) > eighth);
+                let foot = dir.y < -0.9;
+                assert!(near || foot, "nothing toward {dir}");
+            }
+            assert!(
+                !groove.iter().any(|v| v.x.abs() < 1.0 && v.y < 0.0),
+                "its foot is open"
+            );
+            // As open as the sanctum's ring reads, seen from before it (its
+            // foot hidden by the bright ring light standing before it):
+            // the gap about a third of its width.
+            let foot = groove
+                .iter()
+                .filter(|v| v.y < -MARK_RADIUS * 0.7)
+                .map(|v| v.x.abs() - 0.5)
+                .fold(f32::MAX, f32::min);
+            let width = groove.iter().map(|v| v.x.abs() + 0.5).fold(0.0, f32::max);
+            let share = foot / width;
+            assert!((0.2..=0.4).contains(&share), "{share}");
+            // Small: under a tenth of a cell across, so far off it is wear.
+            let across = (MARK_RADIUS + 0.5) * 2.0 * MARK_TEXEL;
+            assert!(across < 0.1, "{across}");
+            // A lip catches the light only where it rakes the cut, and
+            // only just above a cut (the light comes from below).
+            for (v, c) in &texels {
+                if *c == Cut::Lip {
+                    assert!(raked);
+                    assert!(groove.contains(&(*v - Vec2::Y)), "{v}");
+                    assert!(!groove.contains(v));
+                }
+            }
+        }
+        // A shallow cut: within a step of the stone; only the raked lip
+        // stands out of it.
+        assert!((LIGHT_STEP * LIGHT_STEP..1.0).contains(&MARK_GROOVE));
+        const { assert!(MARK_RAKE > 1.0 && MARK_RAKE <= 1.0 / (LIGHT_STEP * LIGHT_STEP * LIGHT_STEP)) };
+    }
+
+    /// Every arch's members carry the mark on their key member, in the
+    /// member's own surface and texels and the stone's own light there: a
+    /// way on's and the sealed arch you arrive through, a stage's grand
+    /// arch, a gate standing free and a dream's walled-up arch. The cut is
+    /// the same shape everywhere; it differs from the stone by at most a
+    /// step, but where the arch's own light rakes it.
+    #[test]
+    fn every_arch_carries_the_mark_on_its_key_member() {
+        let wall_light = |u: f32, y: f32| [0.2 + 0.5 * u, 0.3 + 0.4 * y, 0.45, 1.0];
+        let light = WallLight {
+            color: &wall_light,
+            kept: &wall_light,
+            du: 0.3,
+        };
+        let p = Plane {
+            mid: Vec3::new(3.5, 0.0, 2.0),
+            f: Vec3::NEG_Z,
+            r: Vec3::X,
+        };
+        // Every step a block can take (a keystone's a step prouder).
+        let steps: Vec<f32> = STEPS.iter().flat_map(|a| [*a, *a * 1.06]).collect();
+        let mut shapes = std::collections::BTreeSet::new();
+        let mut faced = 0;
+        for s in styles() {
+            for grand in [false, true] {
+                for seed in 0..6 {
+                    for exit in [true, false] {
+                        if grand && !exit {
+                            continue;
+                        }
+                        let cell = GridPos::new(3, 2 + seed as i32);
+                        let o = opening(&s, grand, seed, cell);
+                        let (mut wall, mut floor, mut m, mut sill, mut glows) = Default::default();
+                        let into = WayInto {
+                            wall: &mut wall,
+                            floor: &mut floor,
+                            members: Some(&mut m),
+                            sill: &mut sill,
+                            glows: &mut glows,
+                        };
+                        if exit {
+                            let lead = Some(LinearRgba::WHITE);
+                            add_exit(into, &p, &o, &s, &light, seed, cell, lead);
+                        } else {
+                            add_arrival(into, &p, &o, &s, &light, seed, cell);
+                        }
+                        let k = key_piece(&o);
+                        if let Some(key) = o.keystone {
+                            assert_eq!(k, key, "{s:?}");
+                        }
+                        let key = o.keystone == Some(k);
+                        let front = -(s.proud + if key { 0.012 } else { 0.0 });
+                        let quads = mark_quads(&m, &p, front - MARK_LIFT);
+                        let what = format!("{s:?} grand {grand} seed {seed} exit {exit}");
+                        assert_eq!(quads.len(), mark_texels(exit).len(), "{what}");
+                        assert!(mark_quads(&wall, &p, front - MARK_LIFT).is_empty());
+                        let centre = mark_centre(&o);
+                        let want = cells(mark_texels(exit).iter().map(|(c, _)| *c));
+                        assert_eq!(shape_of(&quads, centre), want, "{what}");
+                        shapes.insert(shape_of(&quads, centre));
+                        // On the key member's own face (a toothed head's
+                        // teeth are one broken rock, flush with each other).
+                        let piece = |k: usize| {
+                            let ((i0, o0), (i1, o1)) = (o.head[k], o.head[k + 1]);
+                            [i0, i1, o1, o0]
+                        };
+                        let polys: Vec<[Vec2; 4]> = match o.vault {
+                            Some(_) => (0..o.head.len() - 1).map(piece).collect(),
+                            None => vec![piece(k)],
+                        };
+                        for (mid, corners, colors, uvs) in &quads {
+                            for c in corners {
+                                let on = polys.iter().any(|poly| {
+                                    within(poly, *c)
+                                        || poly.iter().any(|q| (*q - *c).length() < 1e-4)
+                                        || (0..4).any(|j| {
+                                            let (a, b) = (poly[j], poly[(j + 1) % 4]);
+                                            let t = ((*c - a).dot(b - a)
+                                                / (b - a).length_squared().max(1e-12))
+                                            .clamp(0.0, 1.0);
+                                            (a + (b - a) * t - *c).length() < 1e-5
+                                        })
+                                });
+                                assert!(on, "{what}: {c} off the key member {polys:?}");
+                            }
+                            // In its texels: the wall's own mapping, where
+                            // the members are the wall's surface.
+                            if s.surface == Surface::Wall {
+                                for (c, uv) in corners.iter().zip(uvs) {
+                                    let want = [c.x + 0.5 + light.du, 1.0 - c.y];
+                                    assert!(
+                                        (uv[0] - want[0]).abs() < 1e-4
+                                            && (uv[1] - want[1]).abs() < 1e-4,
+                                        "{what}: {uv:?}, the wall's {want:?}"
+                                    );
+                                }
+                            }
+                            // On every surface, the very texels of the face
+                            // under it, as that face's triangles map them.
+                            for (c, uv) in corners.iter().zip(uvs) {
+                                let under = face_uv(&m, &p, front, *c);
+                                if let Some(want) = under {
+                                    assert!(
+                                        (uv[0] - want[0]).abs() < 1e-3
+                                            && (uv[1] - want[1]).abs() < 1e-3,
+                                        "{what}: {uv:?} where the face under it has {want:?}"
+                                    );
+                                }
+                                faced += usize::from(under.is_some());
+                            }
+                            // The stone's own light there, cut: against
+                            // the light and shade the key block's face has
+                            // there, at its step.
+                            let c = corners[0];
+                            let lit = wall_light(c.x + 0.5, c.y);
+                            let have = colors[0][0] / (lit[0] * member_shade(c.y, o.top, 1.0));
+                            let cut = |f: f32| steps.iter().any(|st| (have / st - f).abs() < 1e-3);
+                            if cut(MARK_GROOVE) {
+                                continue;
+                            }
+                            let under = (*mid - centre) / MARK_TEXEL - Vec2::Y;
+                            let raked = exit
+                                && mark_texels(true).iter().any(|(c, cut)| {
+                                    *cut == Cut::Groove && (*c - under).length() < 1e-3
+                                });
+                            assert!(
+                                raked && cut(MARK_RAKE),
+                                "{what}: a texel at {have} off the stone where no light rakes it"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(shapes.len(), 2, "one shape (and its raked lip) everywhere");
+        assert!(
+            faced > 1000,
+            "{faced} of the mark's corners found on a face"
+        );
+        // A gate standing free (the ruins', a dream's, a way on with no rock
+        // round it) carries it on its head, raked by the light of where it
+        // leads; a dream's walled-up arch on its keystone, unraked.
+        let mut gates = vec![ruins_gate(), dream_portal()];
+        gates.extend(
+            styles()
+                .into_iter()
+                .map(|s| (opening(&s, false, 1, GridPos::new(0, 0)), s)),
+        );
+        for (o, s) in &gates {
+            let mut m = QuadBuilder::default();
+            add_standing(&mut m, &p, o, s);
+            let quads = mark_quads(&m, &p, -GATE_DEPTH * 0.5 - MARK_LIFT);
+            assert_eq!(quads.len(), mark_texels(true).len(), "{s:?}");
+        }
+        let (o, s) = dream_portal();
+        let (mut m, mut seal) = Default::default();
+        add_blind(&mut m, &mut seal, &p, &o, &s, None);
+        let gate = Plane {
+            mid: p.mid - p.f * (BLIND_OUT + GATE_DEPTH * 0.5),
+            ..p
+        };
+        let quads = mark_quads(&m, &gate, -GATE_DEPTH * 0.5 - MARK_LIFT);
+        let want = cells(mark_texels(false).iter().map(|(c, _)| *c));
+        assert_eq!(shape_of(&quads, mark_centre(&o)), want);
+    }
+
+    /// A sill's top as built: each vertex (u across, y up, d in) and its
+    /// light.
+    type SillTop = Vec<(Vec3, f32)>;
+
+    /// Check a worn sill's top: `half` across, `high` at its unworn ends;
+    /// its back edge `back` lighter than its front (or alike).
+    fn worn(top: &SillTop, half: f32, high: f32, back: Option<f32>, what: &str) {
+        assert!(!top.is_empty(), "{what}");
+        let low = top.iter().map(|(v, _)| v.y).fold(f32::MAX, f32::min);
+        assert!(low > 0.0, "{what}: worn through to the floor");
+        let dish = high - low;
+        assert!(
+            (dish - SILL_DISH).abs() < SILL_DISH * 0.15,
+            "{what}: {dish}"
+        );
+        for (v, _) in top.iter().filter(|(v, _)| v.x.abs() > half - 1e-4) {
+            assert!((v.y - high).abs() < 1e-5, "{what}: its ends unworn, {v}");
+        }
+        // The deepest wear is in the middle, and the stone lightest there.
+        let deepest = top.iter().min_by(|a, b| a.0.y.total_cmp(&b.0.y)).unwrap();
+        assert!(deepest.0.x.abs() < half * 0.25, "{what}: {}", deepest.0);
+        let light = |keep: &dyn Fn(&Vec3) -> bool, most: bool| {
+            let it = top.iter().filter(|(v, _)| keep(v)).map(|e| e.1);
+            if most {
+                it.fold(0.0, f32::max)
+            } else {
+                it.fold(f32::MAX, f32::min)
+            }
+        };
+        let ends = light(&|v| v.x.abs() > half - 1e-4, false);
+        let middle = light(&|v| v.x.abs() < half * 0.25, true);
+        assert!(middle >= ends * (1.0 + SILL_POLISH * 0.8), "{what}");
+        // Its back edge against its front, at its middle.
+        let (front, rear) = top.iter().fold((f32::MAX, f32::MIN), |(a, b), (v, _)| {
+            (a.min(v.z), b.max(v.z))
+        });
+        let edge = |d: f32| light(&|v| (v.z - d).abs() < 1e-4 && v.x.abs() < 1e-4, true);
+        match back {
+            Some(more) => assert!(edge(rear) >= edge(front) * (1.0 + more), "{what}"),
+            None => assert!((edge(rear) - edge(front)).abs() < 1e-5, "{what}"),
+        }
+    }
+
+    /// Every way on's and arrival's sill is worn by countless crossings:
+    /// dished in its middle where feet go and polished a little lighter
+    /// there, still clear of the floor; a way on's catches a thin line of
+    /// the light from beyond along its back, a sealed one's none. A dream's
+    /// walled-up arch's sill is worn too.
+    #[test]
+    fn every_sill_is_dished_and_polished_where_feet_go() {
+        let light = WallLight {
+            color: &|_, _| [0.5, 0.5, 0.5, 1.0],
+            kept: &|_, _| [0.5, 0.5, 0.5, 1.0],
+            du: 0.0,
+        };
+        let p = Plane {
+            mid: Vec3::new(3.5, 0.0, 2.0),
+            f: Vec3::NEG_Z,
+            r: Vec3::X,
+        };
+        let tops = |b: &QuadBuilder| -> SillTop {
+            (0..b.positions.len())
+                .filter(|&k| Vec3::from(b.normals[k]).y > 0.9)
+                .map(|k| (in_plane(&p, Vec3::from(b.positions[k])), b.colors[k][0]))
+                .collect()
+        };
+        for s in styles() {
+            for exit in [true, false] {
+                let cell = GridPos::new(3, 2);
+                let o = opening(&s, false, 2, cell);
+                let (mut wall, mut floor, mut m, mut sill, mut glows) = Default::default();
+                let into = WayInto {
+                    wall: &mut wall,
+                    floor: &mut floor,
+                    members: Some(&mut m),
+                    sill: &mut sill,
+                    glows: &mut glows,
+                };
+                if exit {
+                    let lead = Some(LinearRgba::WHITE);
+                    add_exit(into, &p, &o, &s, &light, 2, cell, lead);
+                } else {
+                    add_arrival(into, &p, &o, &s, &light, 2, cell);
+                }
+                let what = format!("{s:?} exit {exit}");
+                let back = exit.then_some(SILL_LINE.1 * 0.9);
+                worn(&tops(&sill), o.half, SILL_HEIGHT, back, &what);
+            }
+        }
+        let (o, s) = dream_portal();
+        let (mut m, mut seal) = Default::default();
+        add_blind(&mut m, &mut seal, &p, &o, &s, None);
+        let top: SillTop = tops(&seal)
+            .into_iter()
+            .filter(|(v, _)| v.y < BLIND_SILL_HIGH + 1e-4 && v.y > 0.0)
+            .collect();
+        worn(
+            &top,
+            o.half,
+            BLIND_SILL_HIGH,
+            None,
+            "a dream's walled-up arch",
+        );
+    }
+
+    /// An arch's members take the kept light (the wall's, free of its
+    /// decay), and the wall round them, its spandrels, keeps the decay: a
+    /// sooted, grimed wall round clean stone.
+    #[test]
+    fn the_members_are_kept_and_the_wall_round_them_is_not() {
+        let kept = |u: f32, y: f32| [0.3 + 0.4 * u, 0.4 + 0.3 * y, 0.5, 1.0];
+        // The same wall, sooted and grimed to a tenth of it.
+        let decayed = |u: f32, y: f32| {
+            let k = kept(u, y);
+            [k[0] * 0.1, k[1] * 0.1, k[2] * 0.1, 1.0]
+        };
+        let light = WallLight {
+            color: &decayed,
+            kept: &kept,
+            du: 0.0,
+        };
+        let p = Plane {
+            mid: Vec3::new(3.5, 0.0, 2.0),
+            f: Vec3::NEG_Z,
+            r: Vec3::X,
+        };
+        for s in styles() {
+            for exit in [true, false] {
+                let cell = GridPos::new(3, 2);
+                let o = opening(&s, false, 4, cell);
+                let (mut wall, mut floor, mut m, mut sill, mut glows) = Default::default();
+                let into = WayInto {
+                    wall: &mut wall,
+                    floor: &mut floor,
+                    members: Some(&mut m),
+                    sill: &mut sill,
+                    glows: &mut glows,
+                };
+                if exit {
+                    let lead = Some(LinearRgba::WHITE);
+                    add_exit(into, &p, &o, &s, &light, 4, cell, lead);
+                } else {
+                    add_arrival(into, &p, &o, &s, &light, 4, cell);
+                }
+                assert!(!m.positions.is_empty());
+                for k in 0..m.positions.len() {
+                    let v = in_plane(&p, Vec3::from(m.positions[k]));
+                    let ratio = m.colors[k][1] / kept(v.x + 0.5, v.y)[1];
+                    // A member's shade and step (its underside darkest,
+                    // its foot in contact shade), or its mark's cut: never
+                    // down at the decayed wall's tenth.
+                    assert!(ratio > 0.3, "{s:?}: {ratio} at {v}");
+                }
+                // The spandrels, flush with the wall's face, are the wall's.
+                let mut spandrels = 0;
+                for k in 0..wall.positions.len() {
+                    let v = in_plane(&p, Vec3::from(wall.positions[k]));
+                    let front = Vec3::from(wall.normals[k]).dot(-p.f) > 0.99;
+                    if front && v.z.abs() < 1e-5 {
+                        spandrels += 1;
+                        let want = decayed(v.x + 0.5, v.y)[1];
+                        assert!((wall.colors[k][1] - want).abs() < 1e-5, "{s:?} at {v}");
+                    }
+                }
+                assert!(spandrels > 0, "{s:?}");
+            }
+        }
     }
 }

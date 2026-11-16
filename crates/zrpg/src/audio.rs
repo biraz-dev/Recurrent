@@ -44,6 +44,9 @@ mod mix {
     pub const BREATH: f32 = 0.35;
     pub const THROUGH: f32 = 0.45;
     pub const DRAUGHT: f32 = 0.25;
+    /// The threshold's one note, under the draught: faint, so the ear
+    /// learns it without being told.
+    pub const THRESHOLD: f32 = 0.06;
     pub const ARCH_AIR: f32 = 0.12;
     pub const CRACKLE: f32 = 0.3;
     pub const LEVEL_UP: f32 = 0.6;
@@ -193,6 +196,7 @@ struct Sounds {
     breath: Handle<AudioSource>,
     through: Handle<AudioSource>,
     draught: Handle<AudioSource>,
+    threshold: Handle<AudioSource>,
     arch_air: Handle<AudioSource>,
     crackle: Handle<AudioSource>,
     level_up: Handle<AudioSource>,
@@ -249,6 +253,7 @@ fn synthesize(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) 
         breath: add(synth::breath(13)),
         through: add(synth::through(14)),
         draught: add(synth::draught(15)),
+        threshold: add(synth::threshold(45)),
         arch_air: add(synth::arch_air(17)),
         crackle: add(synth::crackle(16)),
         level_up: add(synth::level_up(17)),
@@ -525,41 +530,50 @@ fn fist_hurts(events: &[Event]) -> Vec<bool> {
     out
 }
 
-/// Going through an arch: two steps into its passage, and the draught
-/// through it, pitched by the place it leads to.
+/// What sounds as you go through an arch into `next`: each sound (by its
+/// name in `synth::all`), its level and the speed it plays at. Two steps
+/// into its passage; the draught through it, pitched by the place it leads
+/// to; and under it, the threshold's one note, at its own pitch whatever
+/// the place.
+fn crossing_sounds(next: zrpg_core::dungeon::Whereabouts) -> [(&'static str, f32, f32); 3] {
+    [
+        ("through", mix::THROUGH, 1.0),
+        ("draught", mix::DRAUGHT, draught_speed(next)),
+        ("threshold", mix::THRESHOLD, 1.0),
+    ]
+}
+
+/// The draught's pitch, by the place an arch leads to.
+fn draught_speed(next: zrpg_core::dungeon::Whereabouts) -> f32 {
+    use zrpg_core::{Place, Theme};
+    match (next.place, next.theme) {
+        (Place::Dream(_), _) => 1.2,
+        (_, Some(Theme::EmberDeep)) => 0.8,
+        (_, Some(Theme::FallenKeep)) => 0.9,
+        (_, Some(Theme::Catacombs)) => 0.95,
+        (_, Some(Theme::Crypt)) => 1.05,
+        (_, Some(Theme::Haunted)) => 1.12,
+        _ => 1.0,
+    }
+}
+
+/// Going through an arch: two steps into its passage, the draught through
+/// it, and the threshold's note under the draught ([`crossing_sounds`]).
 fn play_crossing(
     mut commands: Commands,
     mut crossings: MessageReader<crate::arch::CrossingBegan>,
     sounds: Res<Sounds>,
     muted: Res<Muted>,
 ) {
-    use zrpg_core::{Place, Theme};
     for c in crossings.read() {
-        let speed = match (c.next.place, c.next.theme) {
-            (Place::Dream(_), _) => 1.2,
-            (_, Some(Theme::EmberDeep)) => 0.8,
-            (_, Some(Theme::FallenKeep)) => 0.9,
-            (_, Some(Theme::Catacombs)) => 0.95,
-            (_, Some(Theme::Crypt)) => 1.05,
-            (_, Some(Theme::Haunted)) => 1.12,
-            _ => 1.0,
-        };
-        play(
-            &mut commands,
-            &sounds.through,
-            mix::THROUGH,
-            1.0,
-            None,
-            muted.0,
-        );
-        play(
-            &mut commands,
-            &sounds.draught,
-            mix::DRAUGHT,
-            speed,
-            None,
-            muted.0,
-        );
+        for (name, volume, speed) in crossing_sounds(c.next) {
+            let sound = match name {
+                "through" => &sounds.through,
+                "draught" => &sounds.draught,
+                _ => &sounds.threshold,
+            };
+            play(&mut commands, sound, volume, speed, None, muted.0);
+        }
     }
 }
 
@@ -1712,5 +1726,68 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Going through any arch, under the place's own pitched draught, the
+    /// same one note sounds: at the same pitch whatever the place, a low
+    /// tone, and quieter than the draught over it.
+    #[test]
+    fn every_arch_sounds_one_note_under_its_draught() {
+        use zrpg_core::dungeon::Whereabouts;
+        use zrpg_core::{Place, Theme};
+        let rms = |s: &[f32]| (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt();
+        let all = crate::synth::all();
+        let cue = |name: &str| all.iter().find(|(n, _)| *n == name).unwrap().1.clone();
+        let mut places: Vec<Whereabouts> = Theme::ALL
+            .iter()
+            .map(|&t| Whereabouts {
+                place: Place::Dungeon,
+                theme: Some(t),
+            })
+            .collect();
+        places.extend(
+            [
+                Place::Dream(0),
+                Place::Dream(4),
+                Place::Ruins,
+                Place::Dungeon,
+            ]
+            .map(|place| Whereabouts { place, theme: None }),
+        );
+        let mut draughts = Vec::new();
+        for next in places {
+            let sounds = crossing_sounds(next);
+            let find = |name: &str| *sounds.iter().find(|(n, ..)| *n == name).unwrap();
+            let (_, tone_level, tone_speed) = find("threshold");
+            let (_, draught_level, draught_speed) = find("draught");
+            assert_eq!(tone_speed, 1.0, "{next:?}");
+            draughts.push(draught_speed);
+            // Quieter than the draught, by the meter, as played.
+            let (tone, draught) = (cue("threshold"), cue("draught"));
+            assert!(
+                rms(&tone) * tone_level < rms(&draught) * draught_level * 0.8,
+                "{next:?}"
+            );
+        }
+        // The draughts are pitched by place; the note is not.
+        draughts.sort_by(f32::total_cmp);
+        draughts.dedup();
+        assert!(draughts.len() >= 4, "{draughts:?}");
+        // One low note: its pitch, by its rising zero crossings over its
+        // loudest second, is the threshold's.
+        let tone = cue("threshold");
+        let rate = crate::synth::RATE as f32;
+        let (from, to) = ((0.4 * rate) as usize, (1.4 * rate) as usize);
+        let rising = tone[from..to]
+            .windows(2)
+            .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+            .count() as f32;
+        let hz = rising / ((to - from) as f32 / rate);
+        assert!(
+            (hz - crate::synth::THRESHOLD_HZ).abs() < 3.0,
+            "{hz} Hz, not {}",
+            crate::synth::THRESHOLD_HZ
+        );
+        const { assert!(crate::synth::THRESHOLD_HZ < 200.0) };
     }
 }

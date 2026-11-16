@@ -213,9 +213,47 @@ pub(crate) enum Motion {
     Steady,
 }
 
+/// The light from beyond an arch: it never flickers as fire does, but
+/// swells and ebbs, a few percent, once in eight seconds, in step and the
+/// same in every place (its arch light and its glimpse alike): (breaths a
+/// second, depth).
+pub(crate) const THRESHOLD_BREATH: (f32, f32) = (0.125, 0.04);
+
+/// The threshold's breath: one rhythm, in step, everywhere.
+pub(crate) fn threshold_breath() -> Breath {
+    Breath {
+        lumens: 1.0,
+        phase: 0.0,
+        hz: THRESHOLD_BREATH.0,
+        depth: THRESHOLD_BREATH.1,
+    }
+}
+
+/// The glimpse through an arch breathes with its light
+/// ([`THRESHOLD_BREATH`]). It stands at `at` (its middle), and shows
+/// `near.1` of its painted light from `near.0` off and nearer, `far.1` of
+/// it from `far.0` off and further, easing between (`level.rs`: so it is
+/// seen as light as the passage round it from its arch's cell and from
+/// down its line alike).
+#[derive(Component)]
+pub(crate) struct ThresholdCard {
+    pub(crate) at: Vec3,
+    pub(crate) near: (f32, f32),
+    pub(crate) far: (f32, f32),
+}
+
+impl ThresholdCard {
+    /// The share of its painted light it shows from `d` off.
+    pub(crate) fn shows(&self, d: f32) -> f32 {
+        let t = ((d - self.near.0) / (self.far.0 - self.near.0).max(1e-3)).clamp(0.0, 1.0);
+        self.near.1 + (self.far.1 - self.near.1) * t * t * (3.0 - 2.0 * t)
+    }
+}
+
 /// How a breathing kind of fixture breathes: (breaths a second, depth).
 fn breath_of(kind: Kind) -> (f32, f32) {
     match kind {
+        Kind::Arch => THRESHOLD_BREATH,
         // A slow pulse.
         Kind::LavaVent => (0.12, 0.3),
         Kind::GhostLight => (0.23, 0.25),
@@ -1182,7 +1220,12 @@ pub fn spawn_fixture(
             let (hz, depth) = breath_of(fixture.kind);
             Motion::Breath(Breath {
                 lumens: light.lumens,
-                phase,
+                // The threshold breathes in step everywhere.
+                phase: if fixture.kind == Kind::Arch {
+                    threshold_breath().phase
+                } else {
+                    phase
+                },
                 hz,
                 depth,
             })
@@ -1407,11 +1450,15 @@ fn flicker(
     }
 }
 
-/// Lava, ghost lights and crystals swell and fade, slowly and out of step.
+/// Lava, ghost lights and crystals swell and fade, slowly and out of step;
+/// the light from beyond an arch, its glimpse with it, in step everywhere.
 fn breathe(
     time: Res<Time>,
     mut points: Query<(&Breath, &mut PointLight)>,
     mut spots: Query<(&Breath, &mut SpotLight)>,
+    cams: Query<&GlobalTransform, With<PlayerCamera>>,
+    cards: Query<(&ThresholdCard, &MeshMaterial3d<StandardMaterial>)>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let t = time.elapsed_secs();
     for (b, mut light) in &mut points {
@@ -1419,6 +1466,14 @@ fn breathe(
     }
     for (b, mut light) in &mut spots {
         light.intensity = b.lumens * b.factor(t);
+    }
+    let k = threshold_breath().factor(t);
+    let eye = cams.single().map(|c| c.translation()).ok();
+    for (card, material) in &cards {
+        let k = k * eye.map_or(1.0, |e| card.shows(e.distance(card.at)));
+        if let Some(mut m) = materials.get_mut(&material.0) {
+            m.base_color = Color::linear_rgb(k, k, k);
+        }
     }
 }
 
@@ -1939,5 +1994,49 @@ mod tests {
         assert_eq!(alpha(9, 23), 255);
         assert_eq!(alpha(0, 0), 0);
         assert_eq!(alpha(15, 0), 0);
+    }
+
+    /// The light from beyond every arch breathes, and only breathes: one
+    /// slow swell and ebb of a few percent, a 7 to 9 second breath, in
+    /// step and the same in every place (its arch light, wherever a stage
+    /// plans one, and the glimpse it lights); never a flame's flicker.
+    #[test]
+    fn the_light_from_beyond_breathes_one_rhythm_everywhere() {
+        let (hz, depth) = THRESHOLD_BREATH;
+        assert!((7.0..=9.0).contains(&(1.0 / hz)), "{}", 1.0 / hz);
+        assert!(depth > 0.0 && depth <= 0.05, "{depth}");
+        assert_eq!(breath_of(Kind::Arch), THRESHOLD_BREATH);
+        assert_eq!(Kind::Arch.motion(), rig::Motion::Breath);
+        let b = threshold_breath();
+        assert_eq!((b.hz, b.depth), THRESHOLD_BREATH);
+        // Slow: from one frame to the next it moves by a hair; over a
+        // breath it spans its depth either way, and comes back.
+        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+        for i in 0..(60.0 / hz) as usize {
+            let t = i as f32 / 60.0;
+            let (a, c) = (b.factor(t), b.factor(t + 1.0 / 60.0));
+            assert!((c - a).abs() < 0.001, "{t}");
+            (lo, hi) = (lo.min(a), hi.max(a));
+        }
+        assert!((lo - (1.0 - depth)).abs() < 1e-3 && (hi - (1.0 + depth)).abs() < 1e-3);
+        assert!((b.factor(3.0) - b.factor(3.0 + 1.0 / hz)).abs() < 1e-4);
+        // Every stage's arch light breathes so, whatever the place.
+        let params = zrpg_core::dungeon::GenParams::default();
+        let mut arches = 0;
+        for run in 0..4 {
+            for depth in [3, 8, 13, 18, 23, 28] {
+                let floor = zrpg_core::Floor::for_depth(run, depth, &params);
+                let theme = floor.stage.expect("a stage").theme;
+                let seed = rig::floor_seed(run, depth);
+                for f in rig::plan(&floor, seed, theme)
+                    .iter()
+                    .filter(|f| f.kind == Kind::Arch)
+                {
+                    arches += 1;
+                    assert_eq!(f.kind.motion(), rig::Motion::Breath, "{theme:?}");
+                }
+            }
+        }
+        assert!(arches >= 20, "{arches}");
     }
 }

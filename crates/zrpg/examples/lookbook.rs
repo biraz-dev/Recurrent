@@ -57,7 +57,10 @@
 //! (`arrival-beat`). Every view's arch leads where its floor's really does
 //! in the lookbook's run. Last of all, for each stage, what a kill leaves (a
 //! pool of gold with a potion in it) a cell ahead on its longest corridor
-//! (`loot`).
+//! (`loot`). And after everything, the first two of the run's dreams whose
+//! way on leads into a stage (each a different one), its way on seen from
+//! its cell and from as far down its line as four cells
+//! (`dream-way-1-near`, `dream-way-1-far`, then `-2-`).
 //!
 //! `--only a,b` visits just the views whose names contain one of those
 //! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
@@ -671,6 +674,45 @@ fn views(seed: u64) -> Vec<View> {
     // lookbook's run (each view is shown as floor 1000 and more).
     for view in &mut out {
         view.leads_to = real_depth(seed, &view.floor).map(|d| d + 1);
+    }
+    // Last, a dream room's way on into a stage, as the run really comes to
+    // it (the first two of its dreams that lead into one, each its own
+    // stage): from the way on's cell, as the walk through it begins, and
+    // from as far down its line as a stage's far view stands.
+    let mut into: Vec<Theme> = Vec::new();
+    for depth in 1..120u32 {
+        if into.len() == 2 {
+            break;
+        }
+        let here = zrpg_core::dungeon::whereabouts(seed, depth, &params);
+        let next = zrpg_core::dungeon::whereabouts(seed, depth + 1, &params);
+        let (Some(here), Some(next)) = (here, next) else {
+            continue;
+        };
+        let (Place::Dream(id), Place::Dungeon, Some(theme)) = (here.place, next.place, next.theme)
+        else {
+            continue;
+        };
+        if id == zrpg_core::dream::SANCTUM || into.contains(&theme) {
+            continue;
+        }
+        into.push(theme);
+        let floor = Floor::for_depth(seed, depth, &params);
+        let name = format!("dream-way-{}", into.len());
+        let back = floor.stairs_dir.back();
+        let mut far = floor.stairs;
+        for _ in 0..4 {
+            if !floor.map.can_step(far, back) {
+                break;
+            }
+            far = far + back;
+        }
+        for (end, at) in [("near", floor.stairs), ("far", far)] {
+            out.push(View {
+                leads_to: Some(depth + 1),
+                ..View::new(format!("{name}-{end}"), floor.clone(), at, floor.stairs_dir)
+            });
+        }
     }
     out
 }
