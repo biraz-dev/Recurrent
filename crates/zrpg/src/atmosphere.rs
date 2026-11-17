@@ -548,34 +548,39 @@ impl Look {
             Theme::Catacombs => Air {
                 sky: [0.07, 0.072, 0.08],
                 density: 0.16,
-                ambient: [0.58, 0.66, 0.94],
-                brightness: 80.0,
+                ambient: [0.6, 0.7, 0.86],
+                brightness: 170.0,
                 torch: CATACOMBS_TORCH,
                 shade: [0.78, 0.9, 1.32, 0.6],
                 key: [1.15, 1.0, 0.78, 0.4],
                 drain: [0.95, 0.97, 1.02],
                 drained: DRAINED,
-                hand: HAND,
+                hand: (4200.0, 4.6),
                 hood: HOODED,
                 // Its light is laid in steps, three to a halving, dithered
                 // where two meet: a lantern's pool on the flags is rings
                 // with dark between, never a smooth bloom.
-                steps: (3.0, 0.5),
+                steps: (2.0, 0.3),
                 // What stands right beside you (a rib you pass, a doorway's
                 // jambs, the rock at your shoulder) keeps part of its light,
                 // turned toward the slate of the shade: a dark frame of
                 // rock round the lit middle of the view. Its members are the
                 // same rock as its walls, framed as they are.
                 frame: Frame {
-                    keep: 0.72,
-                    hue: 0.55,
-                    most: 0.18,
+                    keep: 0.95,
+                    hue: 0.15,
+                    // The hand torch may light the rock at your shoulder up
+                    // to a lit grey, no further: never a pale slab at the
+                    // view's edge.
+                    most: 0.4,
                     reach: (0.4, 1.3),
                     members: false,
                 },
                 // Its darks fall toward black: a joint in the fill goes to
-                // ink while the faces either side keep their light.
-                ink: 0.004,
+                // ink while the faces either side keep their light, so the
+                // rock reads in hard darks and lit faces, never a lifted
+                // grey murk (the fill is bright enough to carry the faces).
+                ink: 0.011,
                 // The light its torches bake into the rock round them burns
                 // the torches' colour.
                 baked: Some(Color::srgb(
