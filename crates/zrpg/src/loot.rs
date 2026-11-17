@@ -224,6 +224,7 @@ fn sync(
     hands: Res<crate::weapon_view::WeaponView>,
     mut cached: Local<Option<LootMaterials>>,
 ) {
+    let _span = crate::spans::span("loot:sync");
     // Graded like their floor, so loot sits in the same light and haze.
     let key = (run.floor.place, run.floor.stage.map(|s| s.theme));
     if cached.as_ref().is_none_or(|m| m.look != key) {

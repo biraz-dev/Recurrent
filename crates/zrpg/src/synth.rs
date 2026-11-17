@@ -1149,23 +1149,44 @@ pub const BED_RMS: f32 = 0.18;
 const BED_OVERLAP: f32 = 2.0;
 
 /// Synthesize a bed. This takes a moment (a few hundredths of a second), and
-/// a bed is a megabyte or more of samples, so the game makes each one when
-/// its place is entered and lets it go afterwards: see the README.
+/// a bed is a megabyte or more of samples, so the game makes each one ahead
+/// of the step into its place, its loop and its one-shots apart
+/// ([`bed_layer`], [`bed_cues`]), and lets it go afterwards: see the README.
 pub fn bed(bed: Bed) -> BedSound {
-    let seed = bed.seed();
-    let (layer, cues) = match bed {
-        Bed::Ruins => (ruins_layer(seed), ruins_cues(seed)),
-        Bed::Tombs => (tombs_layer(seed), tombs_cues(seed)),
-        Bed::Crypt => (crypt_layer(seed), crypt_cues(seed)),
-        Bed::Catacombs => (catacombs_layer(seed), catacombs_cues(seed)),
-        Bed::Haunted => (haunted_layer(seed), haunted_cues(seed)),
-        Bed::Keep => (keep_layer(seed), keep_cues(seed)),
-        Bed::Ember => (ember_layer(seed), ember_cues(seed)),
-        Bed::Sanctum => (sanctum_layer(seed), sanctum_cues(seed)),
-    };
     BedSound {
-        layer: level(layer, BED_RMS),
-        cues,
+        layer: bed_layer(bed),
+        cues: bed_cues(bed),
+    }
+}
+
+/// [`bed`]'s loop alone.
+pub fn bed_layer(bed: Bed) -> Vec<f32> {
+    let seed = bed.seed();
+    let layer = match bed {
+        Bed::Ruins => ruins_layer(seed),
+        Bed::Tombs => tombs_layer(seed),
+        Bed::Crypt => crypt_layer(seed),
+        Bed::Catacombs => catacombs_layer(seed),
+        Bed::Haunted => haunted_layer(seed),
+        Bed::Keep => keep_layer(seed),
+        Bed::Ember => ember_layer(seed),
+        Bed::Sanctum => sanctum_layer(seed),
+    };
+    level(layer, BED_RMS)
+}
+
+/// [`bed`]'s one-shots alone.
+pub fn bed_cues(bed: Bed) -> Vec<Cue> {
+    let seed = bed.seed();
+    match bed {
+        Bed::Ruins => ruins_cues(seed),
+        Bed::Tombs => tombs_cues(seed),
+        Bed::Crypt => crypt_cues(seed),
+        Bed::Catacombs => catacombs_cues(seed),
+        Bed::Haunted => haunted_cues(seed),
+        Bed::Keep => keep_cues(seed),
+        Bed::Ember => ember_cues(seed),
+        Bed::Sanctum => sanctum_cues(seed),
     }
 }
 

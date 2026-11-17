@@ -4,7 +4,6 @@
 //! [`Game::tick`] once per frame. Both resolve instantly and append
 //! [`Event`]s, which the front-end animates at whatever pace it likes.
 
-use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::archery::{Flight, Missile, tuning as arrow_tuning};
@@ -513,9 +512,11 @@ pub struct Game {
     /// Seconds left in which nothing notices you: the grace after a new
     /// area has settled. A strike ends it. Not saved.
     pub unaware: f32,
-    /// The next area, made ahead ([`Game::prepare_next`]): the very floor
-    /// `Descend` would make, kept for it so the step through is quick.
-    ahead: Option<Box<(u32, Floor)>>,
+    /// The next areas, made ahead ([`Game::prepare_next`],
+    /// [`Game::prepare_ahead`]): the very floors `Descend` would make, by
+    /// number, kept for it so the step through is quick. At most the next
+    /// two. Not saved: a resume makes them again.
+    ahead: Vec<(u32, Floor)>,
 }
 
 impl Game {
@@ -544,7 +545,7 @@ impl Game {
             still_for: 0.0,
             struck: false,
             unaware: 0.0,
-            ahead: None,
+            ahead: Vec::new(),
         }
     }
 
@@ -575,14 +576,39 @@ impl Game {
     /// Make the next area now, ahead of the step through (as you near the
     /// way on), so `Descend` need not; once per floor.
     pub fn prepare_next(&mut self) {
-        if self.ahead.as_ref().is_none_or(|a| a.0 != self.depth + 1) {
-            self.ahead = Some(Box::new((self.depth + 1, self.next_floor())));
+        self.prepare_ahead(1);
+    }
+
+    /// Make the area `steps` on from this one (1 the next, 2 the one after
+    /// it) now, ahead of the steps through, if not yet made: the very floor
+    /// `Descend` will make. Only the next two are ever kept.
+    pub fn prepare_ahead(&mut self, steps: u32) {
+        let n = self.depth + steps.clamp(1, 2);
+        if self.made_ahead(n).is_none() {
+            let floor = Floor::for_depth(self.run_seed, n, &self.params);
+            self.ahead.retain(|a| a.0 > self.depth);
+            self.ahead.push((n, floor));
         }
     }
 
     /// Whether the next area has been made ahead.
     pub fn next_is_prepared(&self) -> bool {
-        self.ahead.as_ref().is_some_and(|a| a.0 == self.depth + 1)
+        self.made_ahead(self.depth + 1).is_some()
+    }
+
+    /// Floor number `n`, if it has been made ahead.
+    pub fn made_ahead(&self, n: u32) -> Option<&Floor> {
+        self.ahead.iter().find(|a| a.0 == n).map(|a| &a.1)
+    }
+
+    /// Who will be about when you arrive on the next area (made ahead or
+    /// not): the very residents `Descend` will place there.
+    pub fn next_residents(&self) -> Vec<Enemy> {
+        let n = self.depth + 1;
+        match self.made_ahead(n) {
+            Some(floor) => spawn_enemies(floor, self.run_seed, n),
+            None => spawn_enemies(&self.next_floor(), self.run_seed, n),
+        }
     }
 
     /// The new area is in view: its residents may move again, but notice
@@ -632,10 +658,14 @@ impl Game {
     fn descend(&mut self) {
         self.crossing = false;
         self.depth += 1;
-        self.floor = match self.ahead.take() {
-            Some(a) if a.0 == self.depth => a.1,
-            _ => Floor::for_depth(self.run_seed, self.depth, &self.params),
+        let made = self.ahead.iter().position(|a| a.0 == self.depth);
+        self.floor = match made {
+            Some(i) => self.ahead.swap_remove(i).1,
+            None => Floor::for_depth(self.run_seed, self.depth, &self.params),
         };
+        // What was made for floors left behind goes; the one after this
+        // stays made.
+        self.ahead.retain(|a| a.0 > self.depth);
         self.hold_still();
         self.enemies = spawn_enemies(&self.floor, self.run_seed, self.depth);
         // Gold left behind stays behind, as do arrows in the air.
@@ -2966,6 +2996,45 @@ mod stairs_tests {
                     assert_eq!((a.pos, a.kind), (b.pos, b.kind));
                 }
                 assert!(!ahead.next_is_prepared(), "made for the floor before");
+            }
+        }
+    }
+
+    #[test]
+    fn the_two_floors_made_ahead_are_the_ones_descend_makes() {
+        for seed in [0u64, 5, 11, 77] {
+            let mut ahead = Game::new(seed);
+            let mut plain = Game::new(seed);
+            for _ in 0..14 {
+                ahead.prepare_ahead(2);
+                ahead.prepare_ahead(1);
+                ahead.prepare_ahead(3); // no further than two on
+                assert!(ahead.next_is_prepared());
+                assert_eq!(ahead.ahead.len(), 2);
+                let n = ahead.depth;
+                assert_eq!(
+                    ahead.made_ahead(n + 2),
+                    Some(&Floor::for_depth(seed, n + 2, &ahead.params))
+                );
+                let residents = ahead.next_residents();
+                for g in [&mut ahead, &mut plain] {
+                    walk_to_stairs(g);
+                    g.apply(Command::Descend, &mut Vec::new());
+                }
+                assert_eq!(ahead.floor, plain.floor, "seed {seed} floor {}", n + 1);
+                let placed =
+                    |g: &Game| -> Vec<_> { g.enemies.iter().map(|e| (e.pos, e.kind)).collect() };
+                assert_eq!(placed(&ahead), placed(&plain));
+                assert_eq!(
+                    residents
+                        .iter()
+                        .map(|e| (e.pos, e.kind))
+                        .collect::<Vec<_>>(),
+                    placed(&plain)
+                );
+                // The one after stays made; nothing older is kept.
+                assert!(ahead.next_is_prepared());
+                assert_eq!(ahead.ahead.len(), 1);
             }
         }
     }
