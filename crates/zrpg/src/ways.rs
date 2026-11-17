@@ -1615,7 +1615,17 @@ pub(crate) fn wall_hit(tris: &[WallTriangle], u: f32, y: f32) -> Option<(usize, 
 /// meshes: the mesh most of the face of the cell it stands on is in (seen
 /// straight on), and the way its texture runs across the face nearest the
 /// opening's middle.
+#[cfg(test)]
 pub(crate) fn blind_wall(
+    meshes: &[crate::kit_level::MeshData],
+    p: &Plane,
+    o: &Opening,
+) -> Option<WallFace> {
+    crate::steps::now(blind_wall_steps(meshes, p, o))
+}
+
+/// [`blind_wall`], a few columns of its face a step (`steps.rs`).
+pub(crate) async fn blind_wall_steps(
     meshes: &[crate::kit_level::MeshData],
     p: &Plane,
     o: &Opening,
@@ -1626,6 +1636,9 @@ pub(crate) fn blind_wall(
     let mut votes = vec![0usize; meshes.len()];
     // Across the face of the cell it stands on, up to its top.
     for i in -45..=45 {
+        if i % 8 == 0 {
+            crate::steps::pause().await;
+        }
         for j in 1..=((top / 0.02) as i32) {
             let (u, y) = (i as f32 * 0.01, j as f32 * 0.02);
             if let Some((k, _)) = wall_hit(&tris, u, y) {

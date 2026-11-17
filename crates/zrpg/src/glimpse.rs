@@ -234,26 +234,35 @@ pub struct Paint {
 }
 
 impl Paint {
-    /// Decoded from a PNG (a flat grey if it cannot be).
-    pub fn of(png: &[u8], gain: f32) -> Paint {
-        let image = crate::textures::embedded(png);
+    /// Decoded from a PNG (a flat grey if it cannot be), a stretch of its
+    /// texels a step (`steps.rs`). (Its sums run in the very order an
+    /// iterator's would.)
+    pub async fn of_steps(png: &'static [u8], gain: f32) -> Paint {
+        const TEXELS_A_STEP: usize = 1 << 15;
+        let image = crate::textures::embedded_steps(png).await;
         let size = image.width().min(image.height()).max(1);
         let w = image.width() as usize;
         let data = image.data.unwrap_or_default();
-        let texels = (0..size * size)
-            .map(|i| {
-                let (x, y) = ((i % size) as usize, (i / size) as usize);
-                let k = (y * w + x) * 4;
-                if k + 2 < data.len() {
-                    [data[k], data[k + 1], data[k + 2]].map(|c| c as f32 / 255.0)
-                } else {
-                    [0.3; 3]
-                }
-            })
-            .collect::<Vec<[f32; 3]>>();
+        let mut texels = Vec::with_capacity((size * size) as usize);
+        for i in 0..size * size {
+            crate::steps::tick(i as usize, TEXELS_A_STEP).await;
+            let (x, y) = ((i % size) as usize, (i / size) as usize);
+            let k = (y * w + x) * 4;
+            texels.push(if k + 2 < data.len() {
+                [data[k], data[k + 1], data[k + 2]].map(|c| c as f32 / 255.0)
+            } else {
+                [0.3; 3]
+            });
+        }
         let n = texels.len().max(1) as f32;
-        let mean = texels.iter().map(|&c| lum(Vec3::from(c))).sum::<f32>() / n * gain;
-        let colour = texels.iter().map(|&c| Vec3::from(c)).sum::<Vec3>() / n * gain;
+        let (mut lums, mut sum) = (-0.0f32, Vec3::ZERO);
+        for (i, &c) in texels.iter().enumerate() {
+            crate::steps::tick(i, TEXELS_A_STEP).await;
+            lums += lum(Vec3::from(c));
+            sum += Vec3::from(c);
+        }
+        let mean = lums / n * gain;
+        let colour = sum / n * gain;
         Paint {
             size,
             texels,
@@ -389,7 +398,9 @@ pub fn paint(scene: &Scene) -> Image {
 
 /// The glimpse painted a little at a time ([`Painter::step`]), to the very
 /// picture [`paint`] makes at once: its texels shaded a row or so a step,
-/// then its light eased to its value a search step a step.
+/// then its light eased to its value, each try of the search over a
+/// stretch of texels a step, then its texels put to bytes a stretch a
+/// step.
 pub struct Painter {
     scene: Scene,
     raw: Vec<(Vec3, f32)>,
@@ -397,6 +408,11 @@ pub struct Painter {
     /// show exactly its value through its opening (`None` until shaded).
     most: f32,
     search: Option<(f32, f32, u32)>,
+    /// A try of the search being summed: its scale, how far through the
+    /// texels, and their sum through the opening and how many.
+    summing: Option<(f32, usize, f32, u32)>,
+    /// The picture's bytes, once the search is done.
+    bytes: Vec<u8>,
 }
 
 /// The search for the scale halves its range this many times.
@@ -410,19 +426,16 @@ impl Painter {
             raw: Vec::with_capacity(px * px),
             most: 0.0,
             search: None,
+            summing: None,
+            bytes: Vec::new(),
         }
     }
 
-    /// Texels at `scale`: shouldered into `most`, then grained.
-    fn scaled(&self, k: f32) -> Vec<Vec3> {
+    /// A texel at `scale`: shouldered into `most`, then grained.
+    fn scaled_one(&self, (c, g): (Vec3, f32), k: f32) -> Vec3 {
         let most = self.most;
-        self.raw
-            .iter()
-            .map(|&(c, g)| {
-                let c = shoulder(c * k, most / GRAIN_RANGE.1) * g;
-                c * (most / c.max_element().max(most))
-            })
-            .collect()
+        let c = shoulder(c * k, most / GRAIN_RANGE.1) * g;
+        c * (most / c.max_element().max(most))
     }
 
     /// Work on: shade up to `texels` more texels, or once all are, take
@@ -446,38 +459,62 @@ impl Painter {
         // the stone and the light it was painted from; what is lit in it
         // eases to a few steps over that, and nothing passes them. Its
         // grain is laid on after the light has eased, so the lit turn keeps
-        // it too.
+        // it too. (Each try sums how light it is through the opening, as
+        // `opening_value` does, a stretch of texels a step: a longer one
+        // than shading's, each texel's share being far less work.)
+        let texels = texels.max(1).saturating_mul(16);
+        if let Some((k, from, mut sum, mut n)) = self.summing {
+            let to = from.saturating_add(texels).min(total);
+            for t in from..to {
+                let (i, j) = (t as u32 % px, t as u32 / px);
+                if in_opening(scene, i as f32 + 0.5, j as f32 + 0.5) {
+                    sum += self.scaled_one(self.raw[t], k).max_element();
+                    n += 1;
+                }
+            }
+            if to < total {
+                self.summing = Some((k, to, sum, n));
+                return false;
+            }
+            self.summing = None;
+            let value = if n == 0 { 0.0 } else { sum / n as f32 };
+            self.search = Some(match self.search {
+                None => {
+                    let first = scene.value / value.max(1e-4);
+                    (first, first * 1000.0, 0)
+                }
+                Some((_, hi, done)) if value < scene.value => (k, hi, done + 1),
+                Some((lo, _, done)) => (lo, k, done + 1),
+            });
+            return false;
+        }
         let Some((lo, hi, done)) = self.search else {
             self.most = (scene.value * MOST_OVER).min(1.0);
-            let first = scene.value / opening_value(scene, &self.scaled(1.0)).max(1e-4);
-            self.search = Some((first, first * 1000.0, 0));
+            self.summing = Some((1.0, 0, 0.0, 0));
             return false;
         };
-        if done >= SEARCH_STEPS {
-            return true;
+        if done < SEARCH_STEPS {
+            self.summing = Some(((lo + hi) * 0.5, 0, 0.0, 0));
+            return false;
         }
-        let mid = (lo + hi) * 0.5;
-        self.search = Some(if opening_value(scene, &self.scaled(mid)) < scene.value {
-            (mid, hi, done + 1)
-        } else {
-            (lo, mid, done + 1)
-        });
-        done + 1 >= SEARCH_STEPS
+        // Its texels at the scale found, to bytes.
+        let from = self.bytes.len() / 4;
+        let to = from.saturating_add(texels).min(total);
+        for t in from..to {
+            let c = self.scaled_one(self.raw[t], hi);
+            for ch in [c.x, c.y, c.z] {
+                self.bytes.push((ch.clamp(0.0, 1.0) * 255.0).round() as u8);
+            }
+            self.bytes.push(255);
+        }
+        to == total
     }
 
     /// The picture (finishing whatever is left first).
     pub fn finish(mut self) -> Image {
         while !self.step(usize::MAX) {}
         let px = self.scene.px.max(1);
-        let hi = self.search.map_or(1.0, |s| s.1);
-        let texels = self.scaled(hi);
-        let mut data = Vec::with_capacity((px * px * 4) as usize);
-        for c in texels {
-            for ch in [c.x, c.y, c.z] {
-                data.push((ch.clamp(0.0, 1.0) * 255.0).round() as u8);
-            }
-            data.push(255);
-        }
+        let data = self.bytes;
         Image::new(
             Extent3d {
                 width: px,
@@ -494,6 +531,7 @@ impl Painter {
 
 /// How light a picture is through its opening (what the frame round the
 /// card leaves to be seen): the mean of its texels' largest channel there.
+#[cfg(test)]
 pub fn opening_value(scene: &Scene, texels: &[Vec3]) -> f32 {
     let px = scene.px.max(1);
     let (mut sum, mut n) = (0.0, 0);

@@ -30,6 +30,8 @@
 //! Crossing from one room of a patchwork into the next, the haze, the sky
 //! colour and the ambient light blend into the new room's ([`thresholds`]).
 
+use std::sync::Arc;
+
 use bevy::prelude::*;
 use zrpg_core::GridPos;
 use zrpg_core::dream::{DreamId, SANCTUM};
@@ -39,6 +41,7 @@ use crate::dream_pool::{FLOORS, MODULES, THEMES};
 use crate::kit_level::{self, Library, MeshData, Reader, SCALE};
 use crate::lighting::{self, TorchAssets};
 use crate::palettes::PALETTES;
+use crate::steps;
 use crate::view::PlayerCamera;
 use crate::ways;
 use crate::{Run, textures};
@@ -106,7 +109,8 @@ pub struct DreamAssets {
     sanctum_glows: Vec<(Vec3, Color, f32)>,
     /// The sanctum's astral ring, measured from its module: the way on.
     ring: Option<Ring>,
-    library: Library,
+    /// (Shared, so a dream can be built from it a step at a time.)
+    library: Arc<Library>,
     /// Four per pool theme, in role order.
     theme_materials: Vec<Handle<GradedMaterial>>,
     /// Per patchwork floor (dream id less one), the same materials reading
@@ -241,7 +245,7 @@ pub fn load(
     let (mut merged, mut r) = kit_level::parse(LEVEL, 4, |slot, _| slot);
     let mut sanctum_glows = read_glows(&mut r);
     assert!(r.is_done(), "sanctum level.bin has trailing data");
-    let (sanctum_blind, recess) = blind(&zrpg_core::dream::sanctum(), &mut merged);
+    let (sanctum_blind, recess) = steps::now(blind(&zrpg_core::dream::sanctum(), &mut merged));
     // The ring stands over the way down.
     let sanctum = zrpg_core::dream::sanctum();
     let ring = crate::level::cell_center(sanctum.stairs);
@@ -303,7 +307,7 @@ pub fn load(
         sanctum_materials: sanctum_mats,
         sanctum_glows,
         ring: measure_ring(),
-        library: Library::parse(MODULES),
+        library: Arc::new(Library::parse(MODULES)),
         theme_materials,
         floor_materials,
         sanctum_blind,
@@ -407,6 +411,12 @@ pub struct Built {
 }
 
 impl Built {
+    /// What it holds in words, its meshes aside (tests).
+    #[cfg(test)]
+    pub(crate) fn words(&self) -> String {
+        format!("{:?} {}", self.glows, self.parts.len())
+    }
+
     /// The sanctum's ring light (the crystal light nearest the ring, which
     /// `load` brightens) burns where the way on leads.
     pub fn light_the_ring(&mut self, _assets: &DreamAssets, light: LinearRgba) {
@@ -660,53 +670,100 @@ pub fn start_theme(id: DreamId) -> usize {
 
 /// Build dream `id`: the sanctum as loaded, or a patchwork placed now.
 pub fn build(id: DreamId, assets: &DreamAssets, meshes: &mut Assets<Mesh>) -> Built {
-    if id == SANCTUM {
-        return Built {
-            parts: assets.sanctum.clone(),
-            glows: assets.sanctum_glows.clone(),
-            cells: None,
-            blind: assets.sanctum_blind,
-        };
+    match placing(id, assets) {
+        Some(placing) => placed(steps::now(placing), assets, meshes),
+        None => sanctum(assets),
     }
-    let (mut merged, mut r) = assets.library.place(FLOORS[id as usize - 1], THEMES.len());
-    let (blind, recess) = blind(&zrpg_core::dream::floor(id), &mut merged);
-    let glows = read_glows(&mut r);
-    let (width, height) = (r.u32() as i32, r.u32() as i32);
-    let themes = r.bytes((width * height) as usize).to_vec();
-    assert!(r.is_done(), "dream floor has trailing data");
-    let mut seen: Vec<u8> = themes.iter().copied().filter(|&t| t != 255).collect();
-    seen.sort();
-    seen.dedup();
-    let names: Vec<&str> = seen.iter().map(|&t| THEMES[t as usize].id).collect();
-    info!("dream {id}: a patchwork of {}", names.join(", "));
-    let shaded = &assets.floor_materials[id as usize - 1];
-    let parts = merged
-        .into_iter()
-        .enumerate()
-        .filter(|(_, m)| !m.indices.is_empty())
-        .chain(recess)
-        .map(|(slot, m)| {
-            (
-                meshes.add(shade_mesh(m, width, height, |x, z| {
-                    x >= 0
-                        && z >= 0
-                        && x < width
-                        && z < height
-                        && themes[(z * width + x) as usize] != 255
-                })),
-                shaded[slot].clone(),
-            )
-        })
-        .collect();
+}
+
+/// The sanctum, as loaded.
+fn sanctum(assets: &DreamAssets) -> Built {
     Built {
-        parts,
-        glows,
-        cells: Some(DreamCells {
-            width,
-            height,
-            themes,
-        }),
-        blind,
+        parts: assets.sanctum.clone(),
+        glows: assets.sanctum_glows.clone(),
+        cells: None,
+        blind: assets.sanctum_blind,
+    }
+}
+
+/// A patchwork's meshes and the rest of it, placed (`placing`), its meshes
+/// not yet made assets.
+pub(crate) struct Placed {
+    id: DreamId,
+    parts: Vec<(usize, Mesh)>,
+    glows: Vec<(Vec3, Color, f32)>,
+    cells: DreamCells,
+    blind: Option<ways::WallFace>,
+}
+
+/// Placing patchwork `id`, a few of its instances or one of its meshes a
+/// step (`steps.rs`); `None` for the sanctum, which is loaded.
+pub(crate) fn placing(
+    id: DreamId,
+    assets: &DreamAssets,
+) -> Option<impl Future<Output = Placed> + Send + 'static> {
+    if id == SANCTUM {
+        return None;
+    }
+    let library = assets.library.clone();
+    Some(async move {
+        let (mut merged, mut r) = library
+            .place_steps(FLOORS[id as usize - 1], THEMES.len())
+            .await;
+        steps::pause().await;
+        let (blind, recess) = blind(&zrpg_core::dream::floor(id), &mut merged).await;
+        let glows = read_glows(&mut r);
+        let (width, height) = (r.u32() as i32, r.u32() as i32);
+        let themes = r.bytes((width * height) as usize).to_vec();
+        assert!(r.is_done(), "dream floor has trailing data");
+        let mut seen: Vec<u8> = themes.iter().copied().filter(|&t| t != 255).collect();
+        seen.sort();
+        seen.dedup();
+        let names: Vec<&str> = seen.iter().map(|&t| THEMES[t as usize].id).collect();
+        info!("dream {id}: a patchwork of {}", names.join(", "));
+        let mut parts = Vec::new();
+        for (slot, m) in merged
+            .into_iter()
+            .enumerate()
+            .filter(|(_, m)| !m.indices.is_empty())
+            .chain(recess)
+        {
+            steps::pause().await;
+            let open = |x: i32, z: i32| {
+                x >= 0
+                    && z >= 0
+                    && x < width
+                    && z < height
+                    && themes[(z * width + x) as usize] != 255
+            };
+            parts.push((slot, shade_mesh(m, width, height, open)));
+        }
+        Placed {
+            id,
+            parts,
+            glows,
+            cells: DreamCells {
+                width,
+                height,
+                themes,
+            },
+            blind,
+        }
+    })
+}
+
+/// A patchwork placed, its meshes made assets: ready to spawn.
+pub(crate) fn placed(placed: Placed, assets: &DreamAssets, meshes: &mut Assets<Mesh>) -> Built {
+    let shaded = &assets.floor_materials[placed.id as usize - 1];
+    Built {
+        parts: placed
+            .parts
+            .into_iter()
+            .map(|(slot, mesh)| (meshes.add(mesh), shaded[slot].clone()))
+            .collect(),
+        glows: placed.glows,
+        cells: Some(placed.cells),
+        blind: placed.blind,
     }
 }
 
@@ -714,7 +771,7 @@ pub fn build(id: DreamId, assets: &DreamAssets, meshes: &mut Assets<Mesh>) -> Bu
 /// it stands against, read from the kit's meshes, which are then cleared
 /// of whatever stood in its opening or before its frame; and, by mesh, the
 /// wall that stood in its opening, set back into it.
-fn blind(
+async fn blind(
     floor: &zrpg_core::Floor,
     meshes: &mut [MeshData],
 ) -> (Option<ways::WallFace>, Vec<(usize, MeshData)>) {
@@ -722,13 +779,16 @@ fn blind(
         return (None, Vec::new());
     };
     let (o, _) = ways::dream_portal();
-    let wall = ways::blind_wall(meshes, &face, &o);
-    let recess = meshes
-        .iter_mut()
-        .enumerate()
-        .map(|(slot, mesh)| (slot, ways::clear_blind(mesh, &face, &o)))
-        .filter(|(_, m)| !m.indices.is_empty())
-        .collect();
+    let wall = ways::blind_wall_steps(meshes, &face, &o).await;
+    let mut recess = Vec::new();
+    for (slot, mesh) in meshes.iter_mut().enumerate() {
+        // A mesh a step (`steps.rs`).
+        steps::pause().await;
+        let m = ways::clear_blind(mesh, &face, &o);
+        if !m.indices.is_empty() {
+            recess.push((slot, m));
+        }
+    }
     (wall, recess)
 }
 

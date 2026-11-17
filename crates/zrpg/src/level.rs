@@ -51,6 +51,7 @@ use crate::props::{self, Taken};
 use crate::rig::{self, Fixture, Kind, Mount, at};
 use crate::ruins::{self, RuinsAssets};
 use crate::stage_kits::{self, KITS, StageKit};
+use crate::steps::{self, Steps};
 use crate::textures::{self, Maps, env};
 use crate::ways;
 
@@ -1763,6 +1764,9 @@ enum Shape {
 
 /// How many of a level's meshes are made in one step of making it ahead.
 const MESHES_A_STEP: usize = 1;
+/// How many of a floor's cells are dressed in one step of planning it
+/// ahead.
+const CELLS_A_STEP: usize = 2;
 /// How many of the glimpse's texels are painted in one step.
 const TEXELS_A_STEP: usize = 256;
 
@@ -1879,6 +1883,187 @@ impl LevelMaking<'_> {
 /// its meshes: see [`Plan::step`]).
 pub(crate) fn plan_level(game: &Game, told: arch::ArchLeadsTo, make: &mut LevelMaking) -> Plan {
     let _span = crate::spans::span("level:plan");
+    let shaped = steps::now(shape(game, told, &make.dream_assets));
+    finish_plan(game, told, shaped, make)
+}
+
+/// [`plan_level`] a step at a time (`ahead.rs`): its floor's shape worked
+/// out a part a step ([`shape`]), then the rest at once
+/// ([`finish_plan`]). The very same plan as [`plan_level`]'s.
+pub(crate) struct Planning {
+    game: Game,
+    told: arch::ArchLeadsTo,
+    shaping: Steps<Shaped>,
+}
+
+impl Planning {
+    pub(crate) fn new(game: Game, told: arch::ArchLeadsTo, make: &LevelMaking) -> Self {
+        let shaping = Steps::new(shape(&game, told, &make.dream_assets));
+        Planning {
+            game,
+            told,
+            shaping,
+        }
+    }
+
+    /// One step of the planning: the plan, once it is done.
+    pub(crate) fn step(&mut self, make: &mut LevelMaking) -> Option<Plan> {
+        let shaped = {
+            let _span = crate::spans::span("level:shape");
+            self.shaping.step()?
+        };
+        let _span = crate::spans::span("level:finish plan");
+        Some(finish_plan(&self.game, self.told, shaped, make))
+    }
+}
+
+/// What of a level its floor alone decides: on a dungeon floor, a
+/// stage's rig, bays, dressing and props (on a classic floor, its
+/// dressing); a patchwork's rooms, placed; and its glimpse's scene.
+struct Shaped {
+    of: Groundwork,
+    /// What the way on's glimpse shows (painted only if the level has a
+    /// glimpse).
+    scene: glimpse::Scene,
+}
+
+/// See [`Shaped`]. (One a level, on its way: its size does not matter.)
+#[allow(clippy::large_enum_variant)]
+enum Groundwork {
+    Dungeon {
+        geo: LevelGeometry,
+        bays: Bays,
+        props: Option<props::Props>,
+        furnished: Vec<crate::prop_view::Order>,
+    },
+    Patchwork(dreamscape::Placed),
+    Else,
+}
+
+/// Work out the shape of `game`'s floor's level, a part a step (`steps.rs`):
+/// see [`Shaped`].
+fn shape(
+    game: &Game,
+    told: arch::ArchLeadsTo,
+    dreams: &DreamAssets,
+) -> impl Future<Output = Shaped> + Send + 'static {
+    let run = game.clone();
+    let seed = rig::floor_seed(game.run_seed, game.depth);
+    // Where the way on leads, and its colour.
+    let lead = arch::lead(game, told.0);
+    let way_light = arch::way_light(lead.next);
+    let patchwork = match game.floor.place {
+        Place::Dream(id) => dreamscape::placing(id, dreams),
+        _ => None,
+    };
+    async move {
+        let scene = glimpse_scene_steps(&run, &lead, told.0).await;
+        let of = match patchwork {
+            Some(placing) => Groundwork::Patchwork(placing.await),
+            None => shape_dungeon(&run.floor, seed, &lead, way_light).await,
+        };
+        Shaped { of, scene }
+    }
+}
+
+/// A dungeon floor's [`Groundwork`] (a part a step): see [`shape`].
+async fn shape_dungeon(
+    floor: &Floor,
+    seed: u64,
+    lead: &arch::Lead,
+    way_light: LinearRgba,
+) -> Groundwork {
+    if floor.place != Place::Dungeon {
+        return Groundwork::Else;
+    }
+    let mut furnished = Vec::new();
+    let mut props_plan = None;
+    let mut bays = Bays::default();
+    let geo = match floor.stage {
+        // A stage floor is lit by its rig.
+        Some(stage) => {
+            let mut rig = {
+                let _span = crate::spans::span("shape:rig");
+                rig::plan(floor, seed, stage.theme)
+            };
+            arch::light_the_way(&mut rig, way_light);
+            steps::pause().await;
+            let mut planned = {
+                let _span = crate::spans::span("shape:bays");
+                depth::plan(floor, seed, stage.theme, &rig)
+            };
+            for way in planned.ways.iter_mut().filter(|w| w.exit) {
+                way.grand = lead.grand;
+            }
+            info!(
+                "bays: {} ribs, {} pilasters, {} posts, {} recesses",
+                planned.ribs.len(),
+                planned.pilasters.len(),
+                planned.posts.len(),
+                planned.recesses.len()
+            );
+            let rig::Census {
+                keys,
+                focal,
+                accents,
+                fill,
+            } = rig::census(&rig);
+            info!("rig: {keys} keys, {focal} focal, {fill} fill, {accents} accent");
+            steps::pause().await;
+            let dressing = Dressing::for_theme(stage.theme);
+            let ways = planned.ways.clone();
+            let geo = LevelGeometry::dress_steps(
+                &floor.map,
+                &ways,
+                seed,
+                &dressing,
+                Some(&rig),
+                Some(&planned),
+                Some(way_light),
+            )
+            .await;
+            // The stage's props stand where the rig, the bays and
+            // the dressing left room.
+            if props::shown() {
+                steps::pause().await;
+                let plan =
+                    props::plan_steps(floor, seed, stage.theme, &rig, &planned, &geo.taken).await;
+                info!("props: {}", plan.census());
+                furnished = plan.orders();
+                props_plan = Some(plan);
+            }
+            bays = planned;
+            geo
+        }
+        None => {
+            let ways = depth::ways_of(floor);
+            LevelGeometry::dress_steps(
+                &floor.map,
+                &ways,
+                seed,
+                &Dressing::CLASSIC,
+                None,
+                None,
+                Some(way_light),
+            )
+            .await
+        }
+    };
+    Groundwork::Dungeon {
+        geo,
+        bays,
+        props: props_plan,
+        furnished,
+    }
+}
+
+/// The rest of [`plan_level`], from its floor's shape.
+fn finish_plan(
+    game: &Game,
+    told: arch::ArchLeadsTo,
+    shaped: Shaped,
+    make: &mut LevelMaking,
+) -> Plan {
     let LevelMaking {
         mats,
         ruins_assets,
@@ -1886,7 +2071,6 @@ pub(crate) fn plan_level(game: &Game, told: arch::ArchLeadsTo, make: &mut LevelM
         meshes,
         ..
     } = make;
-    let seed = rig::floor_seed(game.run_seed, game.depth);
     let place = game.floor.place;
     let skin = mats.skin(&game.floor);
     // Where the way on leads, and its colour.
@@ -1897,8 +2081,16 @@ pub(crate) fn plan_level(game: &Game, told: arch::ArchLeadsTo, make: &mut LevelM
     // its own orders after this (`Rebuild`).
     let mut furnished = Vec::new();
     let mut props_plan = None;
-    let mut dream = match place {
-        Place::Dream(id) => Some(dreamscape::build(id, dream_assets, meshes)),
+    let Shaped { of: shaped, scene } = shaped;
+    let mut shaped = Some(shaped);
+    let mut dream = match (
+        place,
+        shaped.take_if(|s| matches!(s, Groundwork::Patchwork(_))),
+    ) {
+        (Place::Dream(_), Some(Groundwork::Patchwork(placed))) => {
+            Some(dreamscape::placed(placed, dream_assets, meshes))
+        }
+        (Place::Dream(id), _) => Some(dreamscape::build(id, dream_assets, meshes)),
         _ => None,
     };
     // A free-standing way on (the ruins' gate, a dream's portal): its
@@ -1916,67 +2108,19 @@ pub(crate) fn plan_level(game: &Game, told: arch::ArchLeadsTo, make: &mut LevelM
     let mut bays = Bays::default();
     let geo = match place {
         Place::Dungeon => {
-            let floor = &game.floor;
-            match floor.stage {
-                // A stage floor is lit by its rig.
-                Some(stage) => {
-                    let mut rig = rig::plan(floor, seed, stage.theme);
-                    arch::light_the_way(&mut rig, way_light);
-                    let mut planned = depth::plan(floor, seed, stage.theme, &rig);
-                    for way in planned.ways.iter_mut().filter(|w| w.exit) {
-                        way.grand = lead.grand;
-                    }
-                    info!(
-                        "bays: {} ribs, {} pilasters, {} posts, {} recesses",
-                        planned.ribs.len(),
-                        planned.pilasters.len(),
-                        planned.posts.len(),
-                        planned.recesses.len()
-                    );
-                    let rig::Census {
-                        keys,
-                        focal,
-                        accents,
-                        fill,
-                    } = rig::census(&rig);
-                    info!("rig: {keys} keys, {focal} focal, {fill} fill, {accents} accent");
-                    let dressing = Dressing::for_theme(stage.theme);
-                    let ways = planned.ways.clone();
-                    let geo = LevelGeometry::dress(
-                        &floor.map,
-                        &ways,
-                        seed,
-                        &dressing,
-                        Some(&rig),
-                        Some(&planned),
-                        Some(way_light),
-                    );
-                    // The stage's props stand where the rig, the bays and
-                    // the dressing left room.
-                    if props::shown() {
-                        let _span = crate::spans::span("level:props plan");
-                        let plan =
-                            props::plan(floor, seed, stage.theme, &rig, &planned, &geo.taken);
-                        info!("props: {}", plan.census());
-                        furnished = plan.orders();
-                        props_plan = Some(plan);
-                    }
-                    bays = planned;
-                    geo
-                }
-                None => {
-                    let ways = depth::ways_of(floor);
-                    LevelGeometry::dress(
-                        &floor.map,
-                        &ways,
-                        seed,
-                        &Dressing::CLASSIC,
-                        None,
-                        None,
-                        Some(way_light),
-                    )
-                }
-            }
+            let Some(Groundwork::Dungeon {
+                geo,
+                bays: planned,
+                props,
+                furnished: orders,
+            }) = shaped
+            else {
+                unreachable!("a dungeon floor is shaped");
+            };
+            furnished = orders;
+            props_plan = props;
+            bays = planned;
+            geo
         }
         Place::Ruins => {
             ground = GroundHeights::new(&game.floor.map, ruins::surface);
@@ -2054,11 +2198,10 @@ pub(crate) fn plan_level(game: &Game, told: arch::ArchLeadsTo, make: &mut LevelM
     let card = if geo.card.is_empty() {
         Glimpse::None
     } else {
-        let scene = glimpse_scene(game, &lead, told.0);
         Glimpse::Painting {
             painter: Box::new(glimpse::Painter::new(scene)),
             shape: QuadBuilder::default(),
-            room: room_stone(&game.floor, &lead).map(|(_, theme)| theme),
+            room: room_structure(&game.floor, &lead).map(|(_, theme)| theme),
             shows: card_shows(&lead),
         }
     };
@@ -2640,15 +2783,27 @@ fn light_room_cards(
 /// the structure its portal is built of, and the room's pool theme; `None`
 /// but in a patchwork dream's gate (the sanctum's ring burns with where it
 /// leads's light).
+#[cfg(test)]
 fn room_stone(floor: &Floor, lead: &arch::Lead) -> Option<(glimpse::Paint, usize)> {
+    steps::now(room_stone_steps(floor, lead))
+}
+
+/// The room a dream's portal stands in, if the glimpse is of one: its
+/// structure's picture and its pool theme.
+fn room_structure(floor: &Floor, lead: &arch::Lead) -> Option<(&'static [u8], usize)> {
     let Place::Dream(id) = floor.place else {
         return None;
     };
     if id == zrpg_core::dream::SANCTUM || lead.reach >= arch::REACH_PASSAGE {
         return None;
     }
-    let (png, theme) = dreamscape::room_structure(id, floor.stairs);
-    Some((glimpse::Paint::of(png, 1.0), theme))
+    Some(dreamscape::room_structure(id, floor.stairs))
+}
+
+/// [`room_stone`], a stretch of its picture a step (`steps.rs`).
+async fn room_stone_steps(floor: &Floor, lead: &arch::Lead) -> Option<(glimpse::Paint, usize)> {
+    let (png, theme) = room_structure(floor, lead)?;
+    Some((glimpse::Paint::of_steps(png, 1.0).await, theme))
 }
 
 /// The glimpse's material: its light baked in (`glimpse.rs`), so it is
@@ -2769,9 +2924,22 @@ type GlimpsePaints = (
     bool,
 );
 
+#[cfg(test)]
 fn glimpse_paints(next: zrpg_core::dungeon::Whereabouts) -> GlimpsePaints {
+    steps::now(glimpse_paints_steps(next))
+}
+
+/// A picture decoded for a glimpse, then a pause (`steps.rs`).
+async fn paint_step(png: &'static [u8], gain: f32) -> glimpse::Paint {
+    let paint = glimpse::Paint::of_steps(png, gain).await;
+    steps::pause().await;
+    paint
+}
+
+/// [`glimpse_paints`], a picture a step.
+async fn glimpse_paints_steps(next: zrpg_core::dungeon::Whereabouts) -> GlimpsePaints {
     use zrpg_core::dungeon::Whereabouts;
-    let paint = |png: &[u8], gain: f32| glimpse::Paint::of(png, gain);
+    let paint = paint_step;
     match next {
         Whereabouts {
             place: Place::Dungeon,
@@ -2781,9 +2949,9 @@ fn glimpse_paints(next: zrpg_core::dungeon::Whereabouts) -> GlimpsePaints {
             let look = Look::stage(theme);
             let fog = look.fog_color().to_srgba();
             (
-                paint(kit.textures[0], wall_gain(theme)),
-                paint(kit.textures[1], ground_gain(theme)),
-                paint(kit.ceiling.unwrap_or(kit.textures[2]), 0.8),
+                paint(kit.textures[0], wall_gain(theme)).await,
+                paint(kit.textures[1], ground_gain(theme)).await,
+                paint(kit.ceiling.unwrap_or(kit.textures[2]), 0.8).await,
                 Vec3::new(fog.red, fog.green, fog.blue),
                 0.32,
                 false,
@@ -2796,9 +2964,9 @@ fn glimpse_paints(next: zrpg_core::dungeon::Whereabouts) -> GlimpsePaints {
             let t = dreamscape::start_theme(id);
             let theme = &crate::dream_pool::THEMES[t];
             (
-                paint(theme.textures[0], 1.0),
-                paint(theme.textures[1], 1.0),
-                paint(theme.textures[2], 1.0),
+                paint(theme.textures[0], 1.0).await,
+                paint(theme.textures[1], 1.0).await,
+                paint(theme.textures[2], 1.0).await,
                 Vec3::from(theme.fog),
                 0.22,
                 true,
@@ -2807,9 +2975,9 @@ fn glimpse_paints(next: zrpg_core::dungeon::Whereabouts) -> GlimpsePaints {
         _ => {
             let fog = Look::DUNGEON.fog_color().to_srgba();
             (
-                paint(env::WALLS[0].color, 1.0),
-                paint(env::FLOORS[0].color, 1.0),
-                paint(env::CEILING.color, 0.6),
+                paint(env::WALLS[0].color, 1.0).await,
+                paint(env::FLOORS[0].color, 1.0).await,
+                paint(env::CEILING.color, 0.6).await,
                 Vec3::new(fog.red, fog.green, fog.blue),
                 0.3,
                 false,
@@ -2833,12 +3001,22 @@ fn glimpse_light(next: zrpg_core::dungeon::Whereabouts) -> Vec3 {
 /// A passage's glimpse: its colour (sRGB, largest channel 1), this place's
 /// stone's under the way on's light, and how light it is painted through
 /// its opening ([`card_value`]).
+#[cfg(test)]
 fn passage_card(
     here: zrpg_core::dungeon::Whereabouts,
     next: zrpg_core::dungeon::Whereabouts,
     grand: bool,
 ) -> (Vec3, f32) {
-    let stone = glimpse_paints(here).0;
+    steps::now(passage_card_steps(here, next, grand))
+}
+
+/// [`passage_card`], a picture a step.
+async fn passage_card_steps(
+    here: zrpg_core::dungeon::Whereabouts,
+    next: zrpg_core::dungeon::Whereabouts,
+    grand: bool,
+) -> (Vec3, f32) {
+    let stone = glimpse_paints_steps(here).await.0;
     let w = arch::way_light(next);
     let c = stone.colour.map(textures::srgb_to_linear) * Vec3::new(w.red, w.green, w.blue);
     // Painted as the card's texels are, in sRGB.
@@ -3000,15 +3178,23 @@ fn stone_value(stone: &glimpse::Paint) -> f32 {
 /// is seen, a little up. A gate standing free shows plain light, in where
 /// it leads's colour; a dream room's, the stone of the portal round it,
 /// under it ([`room_stone`]: the room's light baked in).
+#[cfg(test)]
 fn card_light(floor: &Floor, lead: &arch::Lead) -> (Vec3, f32, bool) {
-    match room_stone(floor, lead) {
+    steps::now(card_light_steps(floor, lead))
+}
+
+/// [`card_light`], a picture a step (`steps.rs`).
+async fn card_light_steps(floor: &Floor, lead: &arch::Lead) -> (Vec3, f32, bool) {
+    let stone = room_stone_steps(floor, lead).await;
+    steps::pause().await;
+    match stone {
         Some((stone, _)) => (
             stone.colour / stone.colour.max_element().max(1e-6),
             stone_value(&stone) * ROOM_CARD,
             true,
         ),
         None if lead.reach >= arch::REACH_PASSAGE => {
-            let (light, value) = passage_card(lead.here, lead.next, lead.grand);
+            let (light, value) = passage_card_steps(lead.here, lead.next, lead.grand).await;
             (light, value, false)
         }
         None => (glimpse_light(lead.next), GATE_CARD, false),
@@ -3017,7 +3203,11 @@ fn card_light(floor: &Floor, lead: &arch::Lead) -> (Vec3, f32, bool) {
 
 /// What the way on's glimpse shows: where it leads's paint, haze and light,
 /// and the line you will look down when you arrive there.
-fn glimpse_scene(run: &Game, lead: &arch::Lead, told: Option<(u64, u32)>) -> glimpse::Scene {
+async fn glimpse_scene_steps(
+    run: &Game,
+    lead: &arch::Lead,
+    told: Option<(u64, u32)>,
+) -> glimpse::Scene {
     let (seed, n) = told.unwrap_or((run.run_seed, run.depth + 1));
     // The area after it, made ahead as it is (`Game::prepare_ahead`), or
     // made now.
@@ -3033,7 +3223,7 @@ fn glimpse_scene(run: &Game, lead: &arch::Lead, told: Option<(u64, u32)>) -> gli
         }
         (k.max(1), p)
     };
-    let (wall, ground, ceiling, fog, haze, glows) = glimpse_paints(lead.next);
+    let (wall, ground, ceiling, fog, haze, glows) = glimpse_paints_steps(lead.next).await;
     // Where you stand looking in: before a pocket's arch, from the cell
     // before it; before a gate, from the cell before the way on.
     let (half, height, back, eye) = if lead.reach >= arch::REACH_PASSAGE {
@@ -3054,7 +3244,7 @@ fn glimpse_scene(run: &Game, lead: &arch::Lead, told: Option<(u64, u32)>) -> gli
     };
     let card = (half.max(height * 0.5) + 0.02, height * 0.5);
     let passage = lead.reach >= arch::REACH_PASSAGE;
-    let (light, value, room) = card_light(&run.floor, lead);
+    let (light, value, room) = card_light_steps(&run.floor, lead).await;
     let lit = passage || room;
     glimpse::Scene {
         wall,
@@ -3591,6 +3781,19 @@ impl LevelGeometry {
         bays: Option<&Bays>,
         way_light: Option<LinearRgba>,
     ) -> Self {
+        steps::now(Self::dress_steps(map, ways, seed, d, rig, bays, way_light))
+    }
+
+    /// [`LevelGeometry::dress`], a stretch of cells a step (`steps.rs`).
+    async fn dress_steps(
+        map: &Map,
+        ways: &[Way],
+        seed: u64,
+        d: &Dressing,
+        rig: Option<&[Fixture]>,
+        bays: Option<&Bays>,
+        way_light: Option<LinearRgba>,
+    ) -> Self {
         let mut geo = LevelGeometry {
             lancets: d.lancets,
             ..default()
@@ -3605,6 +3808,7 @@ impl LevelGeometry {
         let fixtures = rig.unwrap_or_default();
         let on_wall = |p: GridPos, dir: Facing| hangs_on(fixtures, p, dir);
         let on_floor = |p: GridPos| stands_on(fixtures, p);
+        let setup = crate::spans::span("dress:setup");
         let shade = bays.and_then(|b| Shade::new(map, b, seed, fixtures));
         let insets = insets(map, seed, d, fixtures);
         let recess = |p: GridPos, dir: Facing| bays.and_then(|b| b.recess(p, dir));
@@ -3624,7 +3828,10 @@ impl LevelGeometry {
         let form = theme.map_or(PanelForm::Off, depth::panel_form);
         let framed = theme.is_some_and(depth::panel_framed);
         let trims = theme.is_none_or(depth::has_trims);
-        for p in map.positions().filter(|&p| map.is_walkable(p)) {
+        drop(setup);
+        steps::pause().await;
+        for (k, p) in map.positions().filter(|&p| map.is_walkable(p)).enumerate() {
+            steps::tick(k, CELLS_A_STEP).await;
             let (x0, z0) = (p.x as f32, p.y as f32);
             let (x1, z1) = (x0 + 1.0, z0 + 1.0);
 
@@ -4013,6 +4220,8 @@ impl LevelGeometry {
         if let Some(way) = exit.filter(|w| w.standing) {
             geo.add_standing_way(&way, seed, bays);
         }
+        steps::pause().await;
+        let _span = crate::spans::span("dress:bays");
         // The stage's ribs, pilasters and posts, in its own stone or timber.
         if let Some(bays) = bays {
             let into = match bays.surface() {
@@ -5221,6 +5430,81 @@ pub fn grid_dir(dir: Facing) -> Vec3 {
 /// Center of a cell at floor height.
 pub fn cell_center(p: GridPos) -> Vec3 {
     Vec3::new(p.x as f32 + 0.5, 0.0, p.y as f32 + 0.5)
+}
+
+#[cfg(test)]
+impl Plan {
+    /// The plan in words, its handles aside: every piece's shape, role and
+    /// make of material, the glimpse's paint, its lights, props, bays,
+    /// ground and small flames. Two plans that read the same are the same
+    /// level.
+    pub(crate) fn words(&self, make: &LevelMaking) -> String {
+        use std::fmt::Write;
+        let mut out = String::new();
+        let card = match &self.card {
+            Glimpse::Done(piece) => Some(piece),
+            _ => None,
+        };
+        for piece in self.before.iter().chain(card).chain(&self.after) {
+            let wears = match &piece.wears {
+                Wears::Graded(_) => "graded",
+                Wears::Plain(_) => "plain",
+            };
+            let _ = write!(out, "{wears} {:?}: ", piece.role);
+            match &piece.shape {
+                Shape::Built(b) => {
+                    let _ = write!(
+                        out,
+                        "{:?} {:?} {:?} {:?} {:?} {:?}; ",
+                        b.positions, b.normals, b.tangents, b.uvs, b.colors, b.indices
+                    );
+                }
+                Shape::Made(_) => out.push_str("made; "),
+            }
+        }
+        if let Some(piece) = card {
+            let texture = match &piece.wears {
+                Wears::Plain(m) => make.plain.get(m).and_then(|m| m.base_color_texture.clone()),
+                Wears::Graded(m) => make
+                    .room_cards
+                    .get(m)
+                    .and_then(|m| m.base.base_color_texture.clone()),
+            };
+            if let Some(image) = texture.and_then(|t| make.images.get(&t)) {
+                let paint = image
+                    .data
+                    .iter()
+                    .flatten()
+                    .fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+                        (h ^ *b as u64).wrapping_mul(0x0100_0000_01b3)
+                    });
+                let _ = write!(out, "glimpse {:?} {paint:x}; ", image.size());
+            }
+        }
+        let _ = write!(
+            out,
+            "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+            self.floor,
+            self.place,
+            self.props,
+            self.bays,
+            (self.ground.width, self.ground.depth, &self.ground.cells),
+            self.furnished,
+            self.fixtures,
+            self.cells.is_some(),
+            self.afterglow_lumens,
+            self.afterglow,
+            self.halos,
+            self.lamps,
+            self.niche_flames,
+            self.stubs,
+            self.votives,
+        );
+        if let Some(built) = &self.dream {
+            let _ = write!(out, " dream {}", built.words());
+        }
+        out
+    }
 }
 
 #[cfg(test)]
@@ -8115,4 +8399,143 @@ mod tests {
         }
         assert!(arches >= 80, "{arches}");
     }
+
+    /// FNV-1a over a plan's words.
+    fn digest(words: &str) -> u64 {
+        words.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+            (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)
+        })
+    }
+
+    /// `seed`'s run stood at the start of floor `depth`, nobody about.
+    pub(crate) fn on_floor(seed: u64, depth: u32) -> Game {
+        let mut g = Game::new(seed);
+        if depth > 1 {
+            g.depth = depth;
+            g.floor = zrpg_core::Floor::for_depth(seed, depth, &g.params);
+            g.player.pos = g.floor.start;
+            g.player.facing = g.floor.start_facing;
+        }
+        g.enemies.clear();
+        g
+    }
+
+    /// An app with what making a level asks for, its materials loaded.
+    pub(crate) fn making_app(game: Game) -> App {
+        let mut app = crate::testing::app(game);
+        app.add_plugins((
+            TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Mesh>()
+        .init_asset::<Image>()
+        .init_asset::<StandardMaterial>()
+        .init_asset::<GradedMaterial>()
+        .add_systems(
+            Startup,
+            (
+                load_materials,
+                crate::ruins::load,
+                crate::dreamscape::load,
+                crate::lighting::load_assets,
+            ),
+        );
+        app.world_mut().run_schedule(Startup);
+        app
+    }
+
+    /// Each of the first floors of two runs (the ruins, stages, dreams, the
+    /// sanctum), planned and made, to the bit as they were planned before
+    /// any of it was planned a step at a time.
+    #[test]
+    fn levels_are_planned_to_the_bit_as_they_always_were() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut got = Vec::new();
+        for seed in [5u64, 11] {
+            for depth in 1..=9 {
+                let mut app = making_app(on_floor(seed, depth));
+                let words = app
+                    .world_mut()
+                    .run_system_once(|run: Res<Run>, mut make: LevelMaking| {
+                        let mut plan = plan_level(&run, arch::ArchLeadsTo::default(), &mut make);
+                        plan.finish(&mut make);
+                        plan.words(&make)
+                    })
+                    .unwrap();
+                got.push((seed, depth, digest(&words)));
+            }
+        }
+        eprintln!("{got:x?}");
+        assert_eq!(got, PINNED_PLANS);
+    }
+
+    /// A level planned a step at a time (`Planning`), as it is made ahead
+    /// of the step through, is the level planned at once, to the bit, over
+    /// many short steps.
+    #[test]
+    fn a_level_planned_in_steps_is_the_level_planned_at_once() {
+        use bevy::ecs::system::RunSystemOnce;
+        for (seed, depth) in [(5u64, 1u32), (5, 2), (5, 3), (5, 8), (11, 3), (11, 8)] {
+            let mut app = making_app(on_floor(seed, depth));
+            let (at_once, stepped, steps, longest) = app
+                .world_mut()
+                .run_system_once(|run: Res<Run>, mut make: LevelMaking| {
+                    let told = arch::ArchLeadsTo::default();
+                    let mut plan = plan_level(&run, told, &mut make);
+                    plan.finish(&mut make);
+                    let at_once = plan.words(&make);
+                    let mut planning = Planning::new(run.clone(), told, &make);
+                    let mut took = Vec::new();
+                    let mut plan = loop {
+                        let began = std::time::Instant::now();
+                        let done = planning.step(&mut make);
+                        took.push(began.elapsed());
+                        // What a long step was spent on (`ZRPG_SPANS=1`).
+                        let spans = crate::spans::take();
+                        if began.elapsed().as_secs_f32() > 0.002 && !spans.is_empty() {
+                            eprintln!("  step {}: {spans:?}", took.len() - 1);
+                        }
+                        if let Some(plan) = done {
+                            break plan;
+                        }
+                    };
+                    plan.finish(&mut make);
+                    (at_once, plan.words(&make), took.len(), took)
+                })
+                .unwrap();
+            eprintln!(
+                "{seed}/{depth}: {steps} steps; {}",
+                crate::synth::tests::longest(&longest)
+            );
+            assert!(at_once == stepped, "{seed}/{depth}");
+            if run_is_stage(seed, depth) {
+                assert!(steps > 10, "{seed}/{depth}: {steps} steps");
+            }
+        }
+    }
+
+    fn run_is_stage(seed: u64, depth: u32) -> bool {
+        on_floor(seed, depth).floor.stage.is_some()
+    }
+
+    const PINNED_PLANS: [(u64, u32, u64); 18] = [
+        (5, 1, 0xa6c67b55849935ea),
+        (5, 2, 0x9d94ca08ea5d87ca),
+        (5, 3, 0x2cf3f9c4b1c347c7),
+        (5, 4, 0x3ca54a2c268bdcd2),
+        (5, 5, 0xe05eed011c04252c),
+        (5, 6, 0x2281219d473ff8ba),
+        (5, 7, 0x63ca78b683117d80),
+        (5, 8, 0xf90a7bbfc94b5621),
+        (5, 9, 0xe3a7ef286aef80f4),
+        (11, 1, 0xb3dfbe26dc6076df),
+        (11, 2, 0x5c2fcc3a4532cbed),
+        (11, 3, 0xb0a28b510e3a36f9),
+        (11, 4, 0xe0a569676fa406a7),
+        (11, 5, 0xa86caae14e5b8ee7),
+        (11, 6, 0xf6262a9d5aee701f),
+        (11, 7, 0x6b7128f06f13f2cb),
+        (11, 8, 0x1a87f5be77aeec0d),
+        (11, 9, 0xe07b214b298a7eaf),
+    ];
 }
