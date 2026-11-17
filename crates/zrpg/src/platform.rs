@@ -122,3 +122,17 @@ pub fn clock_seed() -> u64 {
             .unwrap_or(0)
     }
 }
+
+/// Whether to draw as a browser does, for measuring (`ZRPG_WEBLIKE=1`):
+/// on one thread, each pipeline made on the frame that first wants it.
+/// Always so on the web.
+pub fn web_like() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        true
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::env::var("ZRPG_WEBLIKE").is_ok_and(|v| v != "0")
+    }
+}

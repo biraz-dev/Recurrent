@@ -60,6 +60,10 @@ use crate::{Frame, Run};
 /// cells off, short of the shimmer a whole mip would bring.
 pub const TOMBS_MIP_BIAS: f32 = -0.6;
 
+/// The ruins' drawn surfaces are drawn from a finer mip too, a little
+/// less than the tombs' ([`Look::mip_bias`]).
+pub const RUINS_MIP_BIAS: f32 = -0.5;
+
 /// How much of its light the far end of a tombs passage keeps (every other
 /// place keeps 0.6): the warm haze, not a further dimming, carries the
 /// distance there, so a passage ends on stone in shadow you can read, not
@@ -221,39 +225,55 @@ impl Look {
         mip_bias: 0.0,
     };
 
-    /// Sunlit sandstone: the far court fades into a golden haze that glows
-    /// toward the sun, and shadows are a cooler green, as in the kit's
-    /// reference. No torch in daylight.
+    /// Sunlit sandstone under an open sky: the far court fades into a
+    /// warm, pale haze (the painted sky's horizon, `ruins.rs`) that glows
+    /// toward the sun. Warm against cool: what the sun lights takes a warm
+    /// key, and the shade, filled by the sky and by the sun thrown back off
+    /// the sandstone, stays a warm umber, a band or two darker than the
+    /// sunlit stone: sandstone in shadow, never the grey of a dungeon. The
+    /// roofed corridor is a dark frame round the sun that falls through its
+    /// broken roof and round the sunlit court beyond. The light is laid in steps
+    /// meeting in the dither, as in the dungeons, so a shadow's edge on the
+    /// stone is a few hard bands, not an airbrushed blur. No torch in
+    /// daylight.
     pub const RUINS: Look = Look {
-        sky: Color::srgb(0.8, 0.73, 0.56),
+        sky: Color::srgb(0.84, 0.784, 0.667),
         fog: FogFalloff::ExponentialSquared { density: 0.035 },
         grade: DepthGradeUniform {
             params: Vec4::new(5.0, 22.0, 0.45, 0.9),
-            tint: Vec4::new(1.06, 1.0, 0.86, 1.0),
+            // Stone within a step or so of the eye keeps under half its light: the
+            // walls and the roof at your shoulders are a dark frame round
+            // the lit middle of the view.
+            tint: Vec4::new(1.04, 1.0, 0.92, 0.4),
             dream: Vec4::ZERO,
-            surface: Vec4::new(1.0, 0.3, 1.5, 0.0),
-            shade: NO_TINT,
-            key: NO_TINT,
+            surface: Vec4::new(0.9, 0.3, 1.5, 0.0),
+            shade: Vec4::new(1.07, 0.95, 0.8, 0.4),
+            key: Vec4::new(1.08, 1.0, 0.86, 0.35),
             air: Vec4::ZERO,
-            light: Vec4::ZERO,
+            // Its steps meet in the thinnest seam of the dither: sunlit or
+            // shaded stone, and the soft edge of a shadow across it, are
+            // flat bands of light over the painted grain, never a screen
+            // of alternating pixels (which, at a pixel to a texel, reads
+            // as a checkerboard over the stone).
+            light: Vec4::new(3.0, 0.04, 0.25, 0.0),
             ink: Vec4::ZERO,
-            reach: Vec4::ZERO,
+            reach: Vec4::new(0.3, 1.6, 0.0, 0.0),
             fill: Vec4::ZERO,
         },
-        // Daylight bounced from the sunlit court fills the roofed corridor:
-        // there is no torch here, so the fill carries the shade.
-        ambient_color: Color::srgb(0.66, 0.78, 0.74),
-        ambient_brightness: 60.0,
+        // The sky and the sunlit stone fill the shade between them: a warm
+        // grey that the split tone turns to umber, a band darker than the
+        // sunlit court, darker still under the corridor's roof.
+        ambient_color: Color::srgb(0.84, 0.8, 0.8),
+        ambient_brightness: 38.0,
         view_distance: 32.0,
-        // The kit's proposed 1.5 m. It also keeps the eye well clear of the
-        // walls' block-course ledges (at 1 m and 2 m), which would otherwise
-        // show as a bright line on the horizon whenever a hit shakes you.
+        // The kit's proposed 1.5 m.
         eye_height: 1.5 * crate::ruins::SCALE,
         torch: crate::lighting::TORCH_COLOR,
-        // A dim torch: enough to lift the roofed corridor beside you, not
-        // to compete with the sun.
+        // A faint torch: a touch of warmth on the roofed corridor's floor
+        // ahead, never enough to make the wall at your shoulder the
+        // brightest thing in view (the near frame stays in shade).
         hand_torch: HandTorch {
-            lumens: 3000.0,
+            lumens: 1200.0,
             range: 4.0,
             held_at: HELD_RIGHT,
             cone: None,
@@ -265,7 +285,9 @@ impl Look {
         sun_glow_exponent: 6.0,
         actor: ACTOR,
         frames_members: false,
-        mip_bias: 0.0,
+        // Its drawn stone and paving keep their joints a few cells off and
+        // at a slant, as the tombs' do.
+        mip_bias: RUINS_MIP_BIAS,
     };
 
     /// The patchwork dreams: their rooms stand open to a sky (`dream_sky`)
@@ -980,6 +1002,7 @@ pub(crate) fn apply_look(
         With<PlayerCamera>,
     >,
 ) {
+    let _span = crate::spans::span("look:apply_look");
     let place = (run.floor.place, run.floor.stage.map(|s| s.theme));
     if *current == Some(place) {
         return;
@@ -1176,18 +1199,22 @@ mod tests {
     }
 
     #[test]
-    fn only_the_tombs_and_the_ember_deep_draw_their_surfaces_from_a_finer_mip() {
-        // The tombs' hand-placed stone keeps its grain a few cells off: its
-        // surfaces are drawn from half a mip finer than their distance asks,
-        // no more (a whole mip would shimmer as you walk). So are the Ember
-        // deep's plates, seen low and long down its passages (a blind judge
-        // read them as blurred). Every other look is drawn as its distance
-        // asks.
-        for theme in [Theme::Tombs, Theme::EmberDeep] {
-            let bias = Look::stage(theme).mip_bias;
-            assert!((-0.8..=-0.3).contains(&bias), "{theme:?} {bias}");
+    fn only_the_tombs_the_ember_deep_and_the_ruins_draw_their_surfaces_from_a_finer_mip() {
+        // The tombs' and the ruins' hand-placed stone keeps its grain a few
+        // cells off (the ruins' sunlit paving, seen at a slant, would
+        // otherwise smear into streaks): their surfaces are drawn from half
+        // a mip finer than their distance asks, no more (a whole mip would
+        // shimmer as you walk). So are the Ember deep's plates, seen low and
+        // long down its passages (a blind judge read them as blurred). Every
+        // other look is drawn as its distance asks.
+        for (what, bias) in [
+            ("tombs", Look::stage(Theme::Tombs).mip_bias),
+            ("ember deep", Look::stage(Theme::EmberDeep).mip_bias),
+            ("ruins", Look::RUINS.mip_bias),
+        ] {
+            assert!((-0.8..=-0.3).contains(&bias), "{what} {bias}");
         }
-        let mut others = vec![Look::DUNGEON, Look::RUINS, Look::SANCTUM, Look::DREAM];
+        let mut others = vec![Look::DUNGEON, Look::SANCTUM, Look::DREAM];
         others.extend(
             Theme::ALL
                 .into_iter()
@@ -1284,7 +1311,24 @@ mod tests {
             assert_eq!(g.ink, Vec4::ZERO, "{:?} inks its darks", look.sky);
             assert!(!look.frames_members, "{:?} frames its members", look.sky);
         }
-        let mut others = vec![Look::DUNGEON, Look::RUINS];
+        // The ruins step their sunlight too (a shadow's edge in a few hard
+        // bands) and ink nothing: daylight fills them. They frame their
+        // view with the stone at your shoulders in shade, but only within
+        // the cell you stand in, so a wall you face a cell or more off
+        // keeps all its light, and with no limit on the light it shows:
+        // where the sun reaches it, it is lit.
+        let ruins = Look::RUINS.grade;
+        assert!((2.0..=4.0).contains(&ruins.light.x), "{}", ruins.light.x);
+        assert!(ruins.light.y > 0.0 && ruins.light.y < 1.0);
+        assert_eq!(ruins.light.w, 0.0);
+        assert_eq!(ruins.ink, Vec4::ZERO);
+        assert!((0.3..1.0).contains(&ruins.tint.w), "{}", ruins.tint.w);
+        assert!(
+            0.0 < ruins.reach.x && ruins.reach.x < ruins.reach.y && ruins.reach.y < 1.7,
+            "{:?}",
+            ruins.reach
+        );
+        let mut others = vec![Look::DUNGEON];
         others.extend(
             Theme::ALL
                 .into_iter()

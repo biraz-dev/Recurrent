@@ -143,7 +143,7 @@ impl Plugin for MistPlugin {
 }
 
 #[derive(Resource)]
-struct MistAssets {
+pub(crate) struct MistAssets {
     cloud: Handle<Image>,
 }
 
@@ -269,6 +269,7 @@ fn lay(
     old: Query<(Entity, &Mist)>,
     mut shown: Local<Option<(u64, u32)>>,
 ) {
+    let _span = crate::spans::span("mist:lay");
     let id = Some((run.run_seed, run.depth));
     if *shown == id {
         return;
@@ -278,17 +279,62 @@ fn lay(
         materials.remove(&mist.material);
         commands.entity(entity).despawn();
     }
-    let floor = &run.floor;
+    let Some((mesh, material, drift)) = make(
+        &run.floor,
+        (run.run_seed, run.depth),
+        &assets,
+        &mut meshes,
+        &mut materials,
+    ) else {
+        return;
+    };
+    commands.spawn((
+        Mist {
+            material: material.clone(),
+            drift,
+        },
+        Mesh3d(mesh),
+        MeshMaterial3d(material),
+        Transform::default(),
+        NotShadowCaster,
+    ));
+}
+
+/// Spawn under `parent` the mist `floor` lies in (`id`: its run seed and
+/// number), if any, for warming its pipeline ahead of the step through
+/// (`ahead.rs`).
+pub(crate) fn spawn_drawn(
+    parent: &mut ChildSpawnerCommands,
+    floor: &Floor,
+    id: (u64, u32),
+    assets: Option<&MistAssets>,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<GradedMaterial>,
+) {
+    let Some((mesh, material, _)) = assets.and_then(|a| make(floor, id, a, meshes, materials))
+    else {
+        return;
+    };
+    parent.spawn((Mesh3d(mesh), MeshMaterial3d(material), NotShadowCaster));
+}
+
+/// The mist `floor` (run seed and number `id`) lies in: its sheets, its
+/// material and its drift; none where it has none.
+fn make(
+    floor: &Floor,
+    id: (u64, u32),
+    assets: &MistAssets,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<GradedMaterial>,
+) -> Option<(Handle<Mesh>, Handle<GradedMaterial>, Vec2)> {
     let (Place::Dungeon, Some(stage)) = (floor.place, floor.stage) else {
-        return;
+        return None;
     };
-    let Some(air) = Air::of(stage.theme) else {
-        return;
-    };
+    let air = Air::of(stage.theme)?;
     // The vents it gathers round, as the floor's rig has them (`rig::plan`
     // is pure: these are the ones `level.rs` built).
     let vents: Vec<Vec3> = if air.gathers.is_some() {
-        rig::plan(floor, rig::floor_seed(run.run_seed, run.depth), stage.theme)
+        rig::plan(floor, rig::floor_seed(id.0, id.1), stage.theme)
             .iter()
             .filter(|f| f.kind == Kind::LavaVent)
             .map(|f| cell_center(f.cell))
@@ -298,7 +344,7 @@ fn lay(
     };
     let sheets = sheets(floor, &air, &vents);
     if sheets.is_empty() {
-        return;
+        return None;
     }
     let [r, g, b] = air.color;
     let mut material = Look::stage(stage.theme).graded(StandardMaterial {
@@ -315,16 +361,7 @@ fn lay(
     });
     material.extension.set_near_fade(air.near.0, air.near.1);
     let material = materials.add(material);
-    commands.spawn((
-        Mist {
-            material: material.clone(),
-            drift: air.drift,
-        },
-        Mesh3d(meshes.add(sheets.into_mesh())),
-        MeshMaterial3d(material),
-        Transform::default(),
-        NotShadowCaster,
-    ));
+    Some((meshes.add(sheets.into_mesh()), material, air.drift))
 }
 
 /// The cloud drifts across the sheets.

@@ -150,6 +150,8 @@ fn watch(
     mut crossings: MessageReader<zrpg::arch::CrossingBegan>,
     mut events: MessageReader<GameEvent>,
     mut exit: MessageWriter<AppExit>,
+    fade: Res<zrpg::ScreenFade>,
+    mut clear_since: Local<Option<u32>>,
 ) {
     strip.frame += 1;
     let frame = strip.frame;
@@ -158,6 +160,25 @@ fn watch(
         .last
         .map(|t| now.duration_since(t).as_secs_f32() * 1000.0);
     strip.last = Some(now);
+    // Every frame's time, and where it went (`ZRPG_SPANS=1`), for the
+    // timeline: `x` while a crossing is under way (from the press until the
+    // new place is clear), `w` otherwise.
+    let spans = zrpg::spans::take();
+    if let Some(ms) = took {
+        let crossing = strip.began.is_some() && clear_since.is_none();
+        let mut parts: Vec<String> = spans
+            .iter()
+            .filter(|(_, v)| *v >= 0.2)
+            .map(|(k, v)| format!("{k}={v:.1}"))
+            .collect();
+        parts.sort();
+        info!(
+            "tick {frame} {ms:.1} {} dissolve={:.2} {}",
+            if crossing { "x" } else { "w" },
+            fade.dissolve,
+            parts.join(" ")
+        );
+    }
     for c in crossings.read() {
         if strip.began.is_none() && strip.done < strip.crossings {
             let n = strip.done;
@@ -195,6 +216,20 @@ fn watch(
             _ => {}
         }
     }
+    // Clear: the first frame after the swap with nothing of the area left
+    // behind over the new one (the fade reads the frame before's state).
+    if let (Some(d), Some((f, _)), None) = (strip.descended, strip.began, *clear_since)
+        && frame > d + 1
+        && fade.dissolve <= 0.0
+        && fade.amount <= 0.0
+    {
+        info!(
+            "crossing: clear at +{:.3}s, frame {} after the press",
+            since(f),
+            frame - f
+        );
+        *clear_since = Some(frame);
+    }
     if let Some((f, n)) = strip.began {
         let t = since(f);
         if let Some(ms) = took {
@@ -221,6 +256,7 @@ fn watch(
         }
         if t > strip.secs {
             strip.began = None;
+            *clear_since = None;
             strip.done += 1;
             if strip.done >= strip.crossings || strip.depth.is_some() {
                 strip.end_at = Some(frame + LINGER);

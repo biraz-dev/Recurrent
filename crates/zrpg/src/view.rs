@@ -20,8 +20,10 @@
 //! never through a flat colour (`arch::Grade` paces the glide and the
 //! dissolve). Its residents hold still until it is in view
 //! (`Game::settle`). A run's start and a resume dither in out of the
-//! place's own colour (`arch::field`). Near the way on, the next area is
-//! made ahead (`Game::prepare_next`), so the step through is quick.
+//! place's own colour (`arch::field`). The next area is made ahead while
+//! you walk this one, a little each frame (`ahead.rs`), so the step
+//! through only has to show it; near the way on its floor is made at the
+//! latest (`Game::prepare_next`).
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
@@ -696,6 +698,7 @@ pub(crate) fn drive_player(
 
     // Near the way on, the next area is made ahead.
     if near_the_way_on(&run) && !run.next_is_prepared() {
+        let _span = crate::spans::span("core:prepare_next");
         run.prepare_next();
     }
 
@@ -924,7 +927,9 @@ fn cross(anim: &mut Animator, run: &mut Game, dt: f32, buf: &mut Vec<Event>) {
     if !c.applied && c.since >= c.grade.beat + c.grade.glide {
         c.applied = true;
         let first = buf.len();
+        let timing = crate::spans::span("core:descend");
         run.apply(Command::Descend, buf);
+        drop(timing);
         let through = buf[first..]
             .iter()
             .any(|e| matches!(e, Event::Descended { .. }));
