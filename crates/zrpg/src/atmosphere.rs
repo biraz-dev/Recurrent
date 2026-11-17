@@ -1210,7 +1210,8 @@ mod tests {
         // the Ember deep's, each in its own measure; the darks that fall to
         // black are all of theirs but the crypt's: every other look
         // leaves them all alone (no steps, all of its light kept), so it
-        // draws as it always did.
+        // draws as it always did, but for the fallen keep's dark near
+        // frame (its light still smooth).
         let crypt = Look::stage(Theme::Crypt).grade;
         let haunted = Look::stage(Theme::Haunted).grade;
         let tombs = Look::stage(Theme::Tombs).grade;
@@ -1319,11 +1320,21 @@ mod tests {
                 })
                 .map(Look::stage),
         );
+        let keep = Look::stage(Theme::FallenKeep).sky;
         for look in others {
             let g = look.grade;
-            assert_eq!(g.light, Vec4::ZERO, "{:?} steps its light", look.sky);
-            assert_eq!(g.ink, Vec4::ZERO, "{:?} inks its darks", look.sky);
-            assert_eq!(g.tint.w, 1.0, "{:?} frames its view", look.sky);
+            assert_eq!(g.light.xy(), Vec2::ZERO, "{:?} steps its light", look.sky);
+            assert_eq!(g.ink.x, 0.0, "{:?} inks its darks", look.sky);
+            if look.sky == keep {
+                // The fallen keep's light stays smooth, as in the corridor
+                // the owner holds up, but it frames its view: what stands
+                // beside you is dark (its members no harder than its
+                // walls).
+                assert!(g.tint.w < 1.0, "the keep frames its view");
+            } else {
+                assert_eq!(g.light, Vec4::ZERO, "{:?} frames its view", look.sky);
+                assert_eq!(g.tint.w, 1.0, "{:?} frames its view", look.sky);
+            }
             assert!(!look.frames_members, "{:?} frames its members", look.sky);
         }
         // Distance drains less of the haunted halls' colour than of the
@@ -1356,9 +1367,8 @@ mod tests {
         member.frame_harder();
         let hard = member.frame();
         assert!(hard.0 < wall.0 && hard.2 < wall.2 && hard.1 == 1.0);
-        let mut other = Look::stage(Theme::FallenKeep)
-            .graded(StandardMaterial::default())
-            .extension;
+        // (A place that frames nothing: the original dungeon.)
+        let mut other = Look::DUNGEON.graded(StandardMaterial::default()).extension;
         let before = other.frame();
         other.frame_harder();
         assert_eq!(other.frame(), before);
@@ -1389,7 +1399,8 @@ mod tests {
      {
         // The light baked round the flames on the haunted halls' walls is
         // the candles' colour, round the tombs' fires the braziers', round
-        // the catacombs' torches the torches'; no other look bakes any. The haunted halls' creatures take most of
+        // the catacombs' torches the torches', round the fallen keep's
+        // torches left burning its lanterns'; no other look bakes any. The haunted halls' creatures take most of
         // the place's split tone, a little drained; every other place's
         // keep about a third of it and their own colours.
         let haunted = Look::stage(Theme::Haunted);
@@ -1413,12 +1424,17 @@ mod tests {
         let ember = Look::stage(Theme::EmberDeep);
         let bake = ember.grade.ink.yzw();
         assert!(bake.x > bake.y && bake.y > bake.z, "hot: {bake:?}");
+        // The fallen keep's torches left burning bake its lanterns' amber.
+        let keep = Look::stage(Theme::FallenKeep);
+        let candle = crate::rig::CANDLE.to_linear();
+        let bake = keep.grade.ink.yzw();
+        assert!((bake - Vec3::new(candle.red, candle.green, candle.blue)).length() < 1e-6);
         for look in every_look() {
             if look.sky == haunted.sky {
                 continue;
             }
             assert_eq!(look.actor, ACTOR, "{:?}", look.sky);
-            if look.sky == tombs.sky || look.sky == catacombs.sky || look.sky == ember.sky {
+            if [tombs.sky, catacombs.sky, ember.sky, keep.sky].contains(&look.sky) {
                 continue;
             }
             assert_eq!(

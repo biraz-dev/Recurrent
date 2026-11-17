@@ -6339,15 +6339,19 @@ mod tests {
     #[test]
     fn only_the_haunted_halls_hang_candelabra_and_their_flames_stand_on_the_wicks() {
         // Candelabra (the rig's and the votives') hang only in the haunted
-        // halls. Their picture's candles: each wick's column holds wax
-        // whose top row is where `rig::wicks` stands its flame, within a
-        // texel.
+        // halls; the fallen keep's votives are torches in sconces. Their
+        // picture's candles: each wick's column holds wax whose top row is
+        // where `rig::wicks` stands its flame, within a texel.
         for theme in Theme::ALL {
             for seed in 0..6 {
                 let (_, geo) = rigged(theme, seed);
                 let hung = !geo.candelabra.is_empty();
                 if theme != Theme::Haunted {
-                    assert!(!hung && geo.votives.is_empty(), "{theme:?}");
+                    assert!(!hung, "{theme:?}");
+                    assert_eq!(geo.votive_torches, theme == Theme::FallenKeep, "{theme:?}");
+                    if theme != Theme::FallenKeep {
+                        assert!(geo.votives.is_empty(), "{theme:?}");
+                    }
                 }
             }
         }

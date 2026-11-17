@@ -7003,12 +7003,23 @@ mod tests {
         // stepping stones with dark between. A shrine lays a smaller pool
         // before it. Only the catacombs' lanterns lay pools too
         // (`the_catacombs_lanterns_pool_on_the_flags_and_light_their_rock`),
-        // and the Ember deep's vents (`the_ember_deeps_vents_light_it_from_below`).
+        // the Ember deep's vents (`the_ember_deeps_vents_light_it_from_below`)
+        // and the fallen keep's torches left burning, before their walls
+        // (`the_keeps_rooms_end_on_torches_left_burning_by_their_doors`).
         let mut seen = 0;
         for case in cases() {
             let map = &case.floor.map;
             let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
             if matches!(case.theme, Theme::Catacombs | Theme::EmberDeep) {
+                continue;
+            }
+            if case.theme == Theme::FallenKeep {
+                assert_eq!(
+                    shade.pools.len(),
+                    case.bays.votives.len(),
+                    "{}",
+                    case.name()
+                );
                 continue;
             }
             if case.theme != Theme::Tombs {
@@ -7053,7 +7064,19 @@ mod tests {
                 let under = f.anchor().with_y(0.0);
                 let beside = f.anchor().with_y(WALL_HEIGHT) + Vec3::X * 0.45;
                 if case.theme != Theme::Catacombs {
-                    assert_eq!(shade.pool_light(under), 0.0, "{}", case.name());
+                    // (The keep's flags may lie in a torch's pool, never
+                    // its lantern's.)
+                    assert!(
+                        !shade
+                            .pools
+                            .iter()
+                            .any(|&(at, _)| (at - under).length() < 0.1),
+                        "{}",
+                        case.name()
+                    );
+                    if case.theme != Theme::FallenKeep {
+                        assert_eq!(shade.pool_light(under), 0.0, "{}", case.name());
+                    }
                     continue;
                 }
                 let near = shade.pool_light(under);
