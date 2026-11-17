@@ -827,55 +827,21 @@ fn sync_roster(
     // dungeon, the ruins and the dreams are as they were.
     let grounded = run.floor.place == Place::Dungeon && run.floor.stage.is_some();
     for enemy in &run.enemies {
-        let art = assets.art(enemy.kind, &mut meshes, &mut images);
-        // One material each so a blow bends only the enemy that was hit.
-        let material = materials.add(actor_material(&look, art.texture.clone()));
-        let at = cell_center(enemy.pos);
-        let stance = Stance::of(
-            &art.outline,
-            art.sheet.is_some_and(Sheet::hovers),
-            &headroom,
+        let (drawn, height, hovers) = sprite_of(
+            enemy,
+            enemy.id,
+            &look,
+            headroom,
+            player,
+            (&mut assets, &mut meshes, &mut images, &mut materials),
         );
-        let height = art.sheet.map_or(SPRITE_HEIGHT, |s| s.height) * stance.scale;
-        let mut sprite = commands.spawn((
-            EnemySprite {
-                id: enemy.id,
-                sheet: art.sheet,
-                from: at,
-                to: at,
-                move_t: STEP_ANIM_SECS,
-                move_secs: STEP_ANIM_SECS,
-                shoved: false,
-                // Sentries stand watching the way the player comes in.
-                heading: (player - at).normalize_or(Vec3::Z),
-                view: View::Front,
-                cycle_t: 0.0,
-                attack: None,
-                attacks_made: 0,
-                lead_in: 0.0,
-                wind: 0.0,
-                impact: None,
-                flash: 0.0,
-                lunge: 0.0,
-                dying: None,
-                steps: 0,
-                stance,
-                outline: art.outline,
-                headroom,
-                material: material.clone(),
-            },
-            Mesh3d(art.mesh.clone()),
-            MeshMaterial3d(material),
-            Transform::from_translation(at),
-            // A billboard's shadow would swing with the camera.
-            NotShadowCaster,
-        ));
+        let mut sprite = commands.spawn(drawn);
         if grounded {
             sprite.insert(ContactShadow::new(height * SHADOW_REACH));
             // In the haunted halls what hovers glows: its pale light lies
             // on the flags under it, so it is in the place, not on it.
             let haunted = run.floor.stage.is_some_and(|s| s.theme == Theme::Haunted);
-            if haunted && art.sheet.is_some_and(Sheet::hovers) {
+            if haunted && hovers {
                 sprite.insert(GlowPool {
                     radius: height * SHADOW_REACH,
                     color: HOVER_GLOW,
@@ -889,6 +855,118 @@ fn sync_roster(
     assets
         .kinds
         .retain(|kind, _| run.enemies.iter().any(|e| e.kind == *kind));
+}
+
+/// What a resident is drawn as, standing as it does when its area comes
+/// into view: its sprite (as `id`), mesh, material and place; and its
+/// height and whether it hovers.
+#[allow(clippy::type_complexity)]
+fn sprite_of(
+    enemy: &Enemy,
+    id: EnemyId,
+    look: &Look,
+    headroom: Headroom,
+    player: Vec3,
+    (assets, meshes, images, materials): (
+        &mut EnemyAssets,
+        &mut Assets<Mesh>,
+        &mut Assets<Image>,
+        &mut Assets<GradedMaterial>,
+    ),
+) -> (
+    (
+        EnemySprite,
+        Mesh3d,
+        MeshMaterial3d<GradedMaterial>,
+        Transform,
+        NotShadowCaster,
+    ),
+    f32,
+    bool,
+) {
+    let art = assets.art(enemy.kind, meshes, images);
+    // One material each so a blow bends only the enemy that was hit.
+    let material = materials.add(actor_material(look, art.texture.clone()));
+    let at = cell_center(enemy.pos);
+    let hovers = art.sheet.is_some_and(Sheet::hovers);
+    let stance = Stance::of(&art.outline, hovers, &headroom);
+    let height = art.sheet.map_or(SPRITE_HEIGHT, |s| s.height) * stance.scale;
+    let sprite = EnemySprite {
+        id,
+        sheet: art.sheet,
+        from: at,
+        to: at,
+        move_t: STEP_ANIM_SECS,
+        move_secs: STEP_ANIM_SECS,
+        shoved: false,
+        // Sentries stand watching the way the player comes in.
+        heading: (player - at).normalize_or(Vec3::Z),
+        view: View::Front,
+        cycle_t: 0.0,
+        attack: None,
+        attacks_made: 0,
+        lead_in: 0.0,
+        wind: 0.0,
+        impact: None,
+        flash: 0.0,
+        lunge: 0.0,
+        dying: None,
+        steps: 0,
+        stance,
+        outline: art.outline,
+        headroom,
+        material: material.clone(),
+    };
+    (
+        (
+            sprite,
+            Mesh3d(art.mesh.clone()),
+            MeshMaterial3d(material),
+            Transform::from_translation(at),
+            // A billboard's shadow would swing with the camera.
+            NotShadowCaster,
+        ),
+        height,
+        hovers,
+    )
+}
+
+/// The ids of residents of the next area seen through the arch: set apart
+/// from every id in the area in view, so nothing that happens here moves
+/// them.
+const BEYOND_ID: EnemyId = 1 << 31;
+
+/// Spawn under `parent` the residents of the next area (`next`, as it will
+/// be walked into) as they stand when it comes into view: for the next
+/// area seen through the arch (`beyond.rs`). Nothing of this area moves
+/// them; they turn to the eye that sees them. (No pool of shade under
+/// them: the pools lie in the world in view, `contact.rs`.)
+pub(crate) fn spawn_beyond(
+    parent: &mut ChildSpawnerCommands,
+    next: &zrpg_core::Game,
+    residents: &[Enemy],
+    made: (
+        &mut EnemyAssets,
+        &mut Assets<Mesh>,
+        &mut Assets<Image>,
+        &mut Assets<GradedMaterial>,
+    ),
+) {
+    let (assets, meshes, images, materials) = made;
+    let look = Look::of(&next.floor);
+    let headroom = Headroom::of(&next.floor);
+    let player = cell_center(next.player.pos);
+    for enemy in residents {
+        let (drawn, _, _) = sprite_of(
+            enemy,
+            enemy.id | BEYOND_ID,
+            &look,
+            headroom,
+            player,
+            (&mut *assets, &mut *meshes, &mut *images, &mut *materials),
+        );
+        parent.spawn(drawn);
+    }
 }
 
 /// UV transform selecting one cell of a sheet (or the whole of a still).
@@ -1012,33 +1090,44 @@ fn pick_view(heading: Vec3, to_cam: Vec3, cam_right: Vec3, current: View) -> Vie
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn animate(
     mut commands: Commands,
     time: Res<Time>,
     run: Res<Run>,
     ground_heights: Res<GroundHeights>,
     cams: Query<&Transform, (With<PlayerCamera>, Without<EnemySprite>)>,
+    eyes: Option<Res<crate::beyond::Eyes>>,
     mut sprites: Query<(
         Entity,
         &mut EnemySprite,
         &mut Transform,
         Option<&mut ContactShadow>,
+        Option<&bevy::camera::visibility::RenderLayers>,
     )>,
     mut materials: ResMut<Assets<GradedMaterial>>,
 ) {
-    let Ok(cam) = cams.single() else {
+    let Ok(main) = cams.single() else {
         return;
     };
     let dt = time.delta_secs();
     let now = time.elapsed_secs();
-    // Face the camera's heading (ignoring pitch/roll) so sprites stay upright.
-    let (cam_yaw, _, _) = cam.rotation.to_euler(EulerRot::YXZ);
-    let facing = Quat::from_rotation_y(cam_yaw);
-    let cam_right = facing * Vec3::X;
-    let player = cell_center(run.player.pos);
+    let player_here = cell_center(run.player.pos);
 
-    for (entity, mut s, mut t, shadow) in &mut sprites {
+    for (entity, mut s, mut t, shadow, layers) in &mut sprites {
+        // Face the heading of the eye that sees it (yours, or the next
+        // area's through the arch; ignoring pitch/roll) so sprites stay
+        // upright.
+        let beyond = crate::beyond::Eyes::beyond(layers);
+        let cam = eyes.as_ref().and_then(|e| e.of(layers)).unwrap_or(*main);
+        let (cam_yaw, _, _) = cam.rotation.to_euler(EulerRot::YXZ);
+        let facing = Quat::from_rotation_y(cam_yaw);
+        let cam_right = facing * Vec3::X;
+        let player = if beyond {
+            cam.translation.with_y(0.0)
+        } else {
+            player_here
+        };
         s.move_t += dt;
         if let Some((_, age)) = s.impact.as_mut() {
             *age += dt;
@@ -1050,7 +1139,7 @@ fn animate(
         let impact = force * impact_fade(impact_age);
         s.lunge = (s.lunge - dt).max(0.0);
         s.flash = (s.flash - dt).max(0.0);
-        let enemy = run.enemies.iter().find(|e| e.id == s.id);
+        let enemy = run.enemies.iter().find(|e| e.id == s.id && !beyond);
         if let Some(e) = enemy
             && let EnemyState::WindUp { left } = e.state
         {

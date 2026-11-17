@@ -42,6 +42,7 @@ use zrpg_core::{Command, Event, Facing, Game, GridPos, Step, Tile, Turn};
 use crate::arch::{self, CrossingBegan, Grade};
 use crate::atmosphere::Look;
 use crate::auto::Bot;
+use crate::beyond::DoorMap;
 use crate::input::{Action, Actions};
 use crate::level::{GroundHeights, WALL_HEIGHT, cell_center, grid_dir};
 use crate::screen::{LowResTarget, world_target};
@@ -160,7 +161,29 @@ struct Crossing {
     /// glide (the rest is made by the dither after it): as the glide's
     /// time is to the whole.
     split: f32,
+    /// Into an area seen live through the arch (`beyond.rs`): the way
+    /// through it, as one walk from this cell into the cell you arrive in.
+    through: Option<Through>,
 }
+
+/// A walk through a doorway into an area seen live beyond it: the map
+/// between the two doorways, the doorway here, and, once the glide is
+/// under way, where it began and how far along it the eye reaches the
+/// swap ([`SWAP_SHORT`] short of the doorway). The glide runs on past the
+/// doorway, in this area's coordinates, to where the eye comes to rest in
+/// the next (the middle of the cell you arrive in); at the swap it is
+/// mapped across and goes on there, at the same pace.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Through {
+    map: DoorMap,
+    door: (Vec3, Vec3),
+    from: Vec3,
+    swap: f32,
+}
+
+/// How far short of the doorway the eye goes through: there the opening
+/// fills the view, and the area beyond is all there is to see.
+pub(crate) const SWAP_SHORT: f32 = 0.08;
 
 /// How this area came into view, over `out` seconds: come into through an
 /// arch (`through`), the area left behind dissolving away into it, leaning
@@ -176,6 +199,9 @@ struct Arrival {
     through: bool,
     /// Made ahead: not held, and never cleared in fewer than four frames.
     made: bool,
+    /// Seen live through the arch and walked straight into: nothing lies
+    /// over it, and nothing clears.
+    seamless: bool,
     /// Come through an arch: the place left, and the share of the look's
     /// move already made by the glide (see [`Crossing::split`]).
     from: Option<(Whereabouts, f32)>,
@@ -190,6 +216,7 @@ impl Arrival {
             announce: false,
             through: false,
             made: false,
+            seamless: false,
             from: None,
         }
     }
@@ -210,6 +237,10 @@ struct Handoff {
     speed: f32,
     overshoot: f32,
     queued: Option<Command>,
+    /// Walked straight through into an area seen live: the glide mapped
+    /// across the doorway (its motion, how far it has run and how long
+    /// it takes), and whether it is a walk.
+    through: Option<(Motion, f32, f32, bool)>,
 }
 
 /// Camera pose: position on the grid plane and yaw in radians (unwrapped, so
@@ -408,6 +439,9 @@ impl Animator {
     /// How much of this area's coming into view is left: 1 not yet begun
     /// (held), 0 done.
     fn arriving_left(&self) -> f32 {
+        if self.arrival.seamless {
+            return 0.0;
+        }
         (1.0 - self.arrived_for / self.arrival.out.max(1e-3)).clamp(0.0, 1.0)
     }
 
@@ -428,6 +462,7 @@ impl Animator {
     /// through, held while the new area is not yet up, then dithering away.
     fn dissolve(&self) -> (f32, Color) {
         let (left, toward) = match self.crossing {
+            Some(c) if c.through.is_some() => return (0.0, Color::NONE),
             Some(c) if c.applied => (1.0, c.tint),
             _ if self.arrival.through => (self.arriving_left(), self.arrival.field),
             _ => return (0.0, Color::NONE),
@@ -460,6 +495,8 @@ impl Animator {
             // How far into the glide: by how much of its reach is left.
             let e = if c.applied {
                 1.0
+            } else if let (true, Some(t)) = (c.gliding, c.through) {
+                self.pose().pos.distance(t.from) / t.swap.max(1e-6)
             } else if c.gliding {
                 1.0 - self.pose().pos.distance(self.rest.pos) / c.reach.max(1e-6)
             } else {
@@ -789,6 +826,10 @@ pub(crate) fn drive_player(
     told: Option<Res<arch::ArchLeadsTo>>,
     arrived: Option<ResMut<arch::Arrived>>,
     ahead: Option<Res<crate::ahead::Ahead>>,
+    seen: (
+        Option<Res<crate::beyond::Beyond>>,
+        Option<Res<crate::beyond::Doorway>>,
+    ),
     mut buf: Local<Vec<Event>>,
 ) {
     let Ok(mut anim) = cams.single_mut() else {
@@ -804,35 +845,34 @@ pub(crate) fn drive_player(
         })
         .filter(|_| arrived.as_ref().is_none_or(|a| a.drawable));
 
+    // The area beyond the arch, seen live through it, ready to walk
+    // straight into (`beyond.rs`): the map between the doorways, and the
+    // doorway here.
+    let floor_id = (run.run_seed, run.depth);
+    let (beyond, doorway) = seen;
+    let live = beyond
+        .as_ref()
+        .and_then(|b| b.live(floor_id))
+        .filter(|_| ready == Some((run.run_seed, run.depth + 1)))
+        .zip(
+            doorway
+                .as_ref()
+                .filter(|d| d.floor == Some(floor_id))
+                .and_then(|d| d.door.as_ref())
+                .map(|d| (d.at, d.f)),
+        );
     // A new floor or a restart: snap to the new start, forget pending input.
     // Come through an arch, the area dissolves in out of the one left
     // behind, and the walk goes on: the press made on the way through is
     // kept, and a step on made this frame leaves at the speed the glide came
     // through at, as far along as the glide ran past its end. Anything else
     // dithers in out of the place's colour, from rest.
-    let floor_id = (run.run_seed, run.depth);
     let mut lead_in = None;
     if anim.synced_to != floor_id {
-        let handoff = anim.handoff.filter(|h| h.floor == floor_id);
-        let arrival = handoff.map(|h| Arrival {
-            out: h.out,
-            field: h.field,
-            announce: h.announce,
-            through: true,
-            made: h.made,
-            from: Some(h.from),
-        });
-        let swaps = anim.swaps;
-        *anim = Animator::arriving(&run, arrival);
-        anim.swaps = swaps;
-        let Some(h) = handoff else {
-            if run.still {
-                hold_residents(&anim, &mut run);
-            }
+        let Some(h) = arrive(&mut anim, &mut run, dt) else {
             return;
         };
-        anim.queued = h.queued;
-        lead_in = Some((h.speed, h.overshoot + dt));
+        lead_in = Some(h);
     }
     // (Read first: `Run` is touched only while its residents hold still.)
     if run.still {
@@ -887,7 +927,7 @@ pub(crate) fn drive_player(
         let lead = arch::lead(&run, told.as_deref().and_then(|t| t.0));
         // A held walk glides on in at its pace, from as far as its step ran
         // past the cell; a step that eased into the cell glides in from rest.
-        begin_crossing(&mut anim, &mut run, &lead, arriving, &mut crossings);
+        begin_crossing(&mut anim, &mut run, &lead, arriving, live, &mut crossings);
         anim.elapsed = carry;
     }
     // Going through: a beat, the glide in, then through, once. Blows wait
@@ -899,6 +939,13 @@ pub(crate) fn drive_player(
         }
         cross(&mut anim, &mut run, dt, &actions, ready, &mut buf);
         came_through(&anim, &run, arrived);
+        // Walked straight through into the area seen beyond: the eye is
+        // there now, the same frame.
+        if anim.synced_to != (run.run_seed, run.depth)
+            && anim.handoff.is_some_and(|h| h.through.is_some())
+        {
+            arrive(&mut anim, &mut run, dt);
+        }
         publish(&mut buf, &mut writer);
         return;
     }
@@ -949,7 +996,7 @@ pub(crate) fn drive_player(
         if next_move == Some(Command::Step(Step::Forward)) && run.facing_the_way_on() {
             anim.queued = None;
             let lead = arch::lead(&run, told.as_deref().and_then(|t| t.0));
-            begin_crossing(&mut anim, &mut run, &lead, 0.0, &mut crossings);
+            begin_crossing(&mut anim, &mut run, &lead, 0.0, live, &mut crossings);
             cross(&mut anim, &mut run, 0.0, &actions, ready, &mut buf);
             came_through(&anim, &run, arrived);
             publish(&mut buf, &mut writer);
@@ -997,6 +1044,56 @@ pub(crate) fn drive_player(
     publish(&mut buf, &mut writer);
 }
 
+/// Snap to the area `run` is in now (a new floor, a restart): come
+/// through an arch, as the crossing handed it on; else out of the place's
+/// own colour, from rest. Returns the walk going on (its speed, and how far
+/// it ran past the glide's end) for a step on made this frame; none if it
+/// does not go on, or (walked straight through into an area seen live)
+/// goes on as the glide mapped across the doorway.
+fn arrive(anim: &mut Animator, run: &mut Game, dt: f32) -> Option<(f32, f32)> {
+    let floor_id = (run.run_seed, run.depth);
+    let handoff = anim.handoff.filter(|h| h.floor == floor_id);
+    let arrival = handoff.map(|h| Arrival {
+        out: h.out,
+        field: h.field,
+        announce: h.announce,
+        through: true,
+        made: h.made,
+        seamless: h.through.is_some(),
+        from: Some(h.from),
+    });
+    let swaps = anim.swaps;
+    *anim = Animator::arriving(run, arrival);
+    anim.swaps = swaps;
+    let Some(h) = handoff else {
+        if run.still {
+            hold_residents(anim, run);
+        }
+        return None;
+    };
+    anim.queued = h.queued;
+    if let Some((motion, elapsed, duration, walk)) = h.through {
+        // The glide goes on from where it was, as it was, into the cell
+        // you arrive in, as the last step of a walk.
+        anim.motion = motion;
+        anim.elapsed = elapsed;
+        anim.duration = duration;
+        if let Motion::Glide { to, .. } = motion {
+            anim.rest = to;
+        }
+        anim.stride = Some(Stride {
+            cmd: Command::Step(Step::Forward),
+            to: run.player.pos,
+            dir: run.player.facing,
+            held: walk,
+            coast: false,
+            age: 0.0,
+        });
+        return None;
+    }
+    Some((h.speed, h.overshoot + dt))
+}
+
 /// A new area's residents hold still until it is wholly in view, then
 /// settle (`Game::settle`: a moment's grace before they notice you).
 fn hold_residents(anim: &Animator, run: &mut Game) {
@@ -1037,6 +1134,7 @@ fn begin_crossing(
     run: &mut Game,
     lead: &arch::Lead,
     u0: f32,
+    live: Option<(DoorMap, (Vec3, Vec3))>,
     crossings: &mut MessageWriter<CrossingBegan>,
 ) {
     run.begin_crossing();
@@ -1054,6 +1152,12 @@ fn begin_crossing(
         here: lead.here,
         next: lead.next,
         split: 0.5,
+        through: live.map(|(map, door)| Through {
+            map,
+            door,
+            from: Vec3::ZERO,
+            swap: 0.0,
+        }),
     });
     crossings.write(CrossingBegan {
         next: lead.next,
@@ -1088,18 +1192,36 @@ fn cross(
     if !c.gliding && c.since >= c.grade.beat {
         c.gliding = true;
         let from = anim.rest;
+        // Through a doorway seen live, the glide runs on past it to where
+        // the eye comes to rest in the next area (as far, mapped back
+        // here), and the swap comes as the eye reaches the doorway.
+        let reach = match c.through.as_mut() {
+            Some(t) => {
+                let (at, f) = t.door;
+                let to_door = (at - from.pos).dot(f);
+                t.from = from.pos;
+                t.swap = to_door + EYE_BACK - SWAP_SHORT;
+                to_door + EYE_BACK + (t.map.rest_in() - EYE_BACK) / t.map.scale()
+            }
+            None => c.reach,
+        };
         let to = Pose {
-            pos: from.pos + grid_dir(run.floor.stairs_dir) * c.reach,
+            pos: from.pos + grid_dir(run.floor.stairs_dir) * reach,
             yaw: from.yaw,
         };
         let (u1, secs) = if c.u0 > 0.0 {
-            (c.u0, c.reach / c.u0)
+            (c.u0, reach / c.u0)
         } else {
-            (0.0, c.grade.glide)
+            (0.0, c.grade.glide * reach / arch::REACH_PASSAGE)
         };
         // A walk goes on from as far as its step ran past the cell.
         let ran_on = if c.u0 > 0.0 { anim.elapsed } else { 0.0 };
-        c.split = secs / (secs + arch::MADE_OUT);
+        // Through a doorway seen live the look has all moved by the swap.
+        c.split = if c.through.is_some() {
+            1.0
+        } else {
+            secs / (secs + arch::MADE_OUT)
+        };
         anim.start(
             Motion::Glide {
                 from,
@@ -1123,7 +1245,11 @@ fn cross(
     if on && anim.arriving_speed() < PACE {
         anim.retarget(PACE);
     }
-    if anim.elapsed >= anim.duration {
+    // Through a doorway seen live: at the doorway.
+    let at_door = c
+        .through
+        .is_some_and(|t| anim.pose().pos.distance(t.from) >= t.swap - 1e-4);
+    if at_door || anim.elapsed >= anim.duration {
         c.applied = true;
         let (speed, overshoot) = (anim.arriving_speed(), anim.elapsed - anim.duration);
         let first = buf.len();
@@ -1134,16 +1260,39 @@ fn cross(
             .iter()
             .any(|e| matches!(e, Event::Descended { .. }));
         if through {
-            anim.swaps = anim.swaps.wrapping_add(1);
             let floor = (run.run_seed, run.depth);
             let made = ready == Some(floor);
+            // Into an area seen live: the glide, mapped across the doorway
+            // (the eye mapped, so it stands as far back as it does here).
+            let seamless = c.through.filter(|_| made && at_door).and_then(|t| {
+                let Motion::Glide { from, to, u0, u1 } = anim.motion else {
+                    return None;
+                };
+                let map = |p: Pose| {
+                    let (pos, yaw) = crate::beyond::map_pose(&t.map, p.pos, p.yaw);
+                    Pose { pos, yaw }
+                };
+                let s = t.map.scale();
+                let motion = Motion::Glide {
+                    from: map(from),
+                    to: map(to),
+                    u0: u0 * s,
+                    u1: u1 * s,
+                };
+                Some((motion, anim.elapsed, anim.duration, c.u0 > 0.0 || on))
+            });
+            // Anything else holds the last picture over the next area.
+            if seamless.is_none() {
+                anim.swaps = anim.swaps.wrapping_add(1);
+                c.through = None;
+            }
             info!(
                 "through the arch into floor {}: {}",
                 run.depth,
-                if made {
-                    "made ahead, not held"
-                } else {
-                    "held until it shows"
+                match (seamless.is_some(), made) {
+                    (true, _) => "seen live, walked straight into",
+                    (false, true) => "made ahead, not held",
+                    (false, false) => "held until it shows",
                 }
             );
             anim.handoff = Some(Handoff {
@@ -1156,6 +1305,7 @@ fn cross(
                 speed,
                 overshoot,
                 queued: anim.queued,
+                through: seamless,
             });
         } else {
             // Nowhere to go: it stays where it is, and blows land again.
@@ -2025,6 +2175,139 @@ mod tests {
         assert!(held > 1, "held {held} frames");
     }
 
+    /// Through the arch of `g`, into an area seen live beyond it (made
+    /// ahead and standing behind its window, `beyond.rs`): pressed on from
+    /// rest, or walked into (`walk`). Every frame's [`Shown`] and the eye,
+    /// and the map between the two doorways.
+    fn cross_live(g: Game, dt: f32, walk: bool) -> (Vec<Shown>, Vec<Vec3>, DoorMap) {
+        let mut g = g;
+        if !walk {
+            g.player.pos = g.floor.stairs;
+            g.player.facing = g.floor.stairs_dir;
+        }
+        let here = (g.run_seed, g.depth);
+        let next = (g.run_seed, g.depth + 1);
+        let mut ahead = g.clone();
+        ahead.prepare_next();
+        let next_floor = ahead.made_ahead(g.depth + 1).unwrap().clone();
+        let f = grid_dir(g.floor.stairs_dir);
+        let door = crate::beyond::Door {
+            at: cell_center(g.floor.stairs) + f * 0.5,
+            f,
+            outline: vec![],
+        };
+        let map = crate::beyond::door_map(&door, &g.floor, &next_floor);
+        let mut app = testing::app(g);
+        app.insert_resource(crate::ahead::Ahead::made_for(next))
+            .insert_resource(crate::beyond::Beyond::seen_live(here, next, map))
+            .insert_resource(crate::beyond::Doorway {
+                floor: Some(here),
+                door: Some(door),
+                window: None,
+                card: None,
+            });
+        testing::run_for(&mut app, &[], 1.0);
+        let (mut frames, mut eyes) = (vec![], vec![]);
+        let held = [Action::Forward];
+        for i in 0..(1.2 / dt).round() as usize {
+            let keys: &[Action] = if walk || i == 0 { &held } else { &[] };
+            testing::frame_of(&mut app, keys, dt);
+            frames.push(shown(&mut app));
+            eyes.push(eye_now(app.world_mut()));
+        }
+        (frames, eyes, map)
+    }
+
+    #[test]
+    fn walked_straight_into_an_area_seen_live_nothing_is_held_or_dithered() {
+        for g in [testing::corridor(6), stage_corridor(6)] {
+            for walk in [false, true] {
+                let from = g.depth;
+                let (frames, _, _) = cross_live(g.clone(), testing::DT, walk);
+                assert!(frames.iter().any(|f| f.depth == from + 1), "through");
+                // No picture is held over the next area, nothing dithers,
+                // and no field shows: from the press to well after.
+                assert!(frames.iter().all(|f| f.swaps == 0), "walk {walk}");
+                assert!(frames.iter().all(|f| f.dissolve == 0.0), "walk {walk}");
+                assert!(frames.iter().all(|f| f.field == 0.0), "walk {walk}");
+            }
+        }
+        // Not seen live (made ahead, but no window open on it), it holds
+        // and dithers as it did.
+        let (_, frames) = cross_made(testing::corridor(6), testing::DT, 0.0, true);
+        assert!(frames.iter().any(|f| f.swaps == 1 && f.dissolve == 1.0));
+    }
+
+    #[test]
+    fn the_swap_comes_as_the_eye_reaches_the_doorway_and_the_walk_goes_on() {
+        for g in [testing::corridor(6), stage_corridor(6)] {
+            for walk in [false, true] {
+                let from = g.depth;
+                let (frames, eyes, map) = cross_live(g.clone(), testing::DT, walk);
+                let swap = frames
+                    .iter()
+                    .position(|f| f.depth == from + 1)
+                    .expect("through");
+                // The frame before, the eye stood short of the doorway, and
+                // within a frame's walk of the swap point; the frame of the
+                // swap it stands as far past it, mapped across.
+                let door =
+                    map.point(cell_center(g.floor.stairs) + grid_dir(g.floor.stairs_dir) * 0.5);
+                let way = map.dir(grid_dir(g.floor.stairs_dir));
+                let short = |eye: Vec3| (door - eye).with_y(0.0).dot(way) / map.scale();
+                let before = map.point(eyes[swap - 1].with_y(0.0));
+                let step = PACE * testing::DT * 1.5;
+                assert!(
+                    short(before) > SWAP_SHORT - 1e-3,
+                    "walk {walk}: {}",
+                    short(before)
+                );
+                assert!(
+                    short(before) < SWAP_SHORT + step,
+                    "walk {walk}: {}",
+                    short(before)
+                );
+                assert!(
+                    short(eyes[swap]) <= SWAP_SHORT + 1e-3,
+                    "walk {walk}: {}",
+                    short(eyes[swap])
+                );
+                // No jump across it: mapped, the eye moves on as it did,
+                // never farther a frame than a walk's pace takes it.
+                let mapped: Vec<Vec3> = eyes
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &e)| {
+                        let e = e.with_y(0.0);
+                        if i < swap { map.point(e) } else { e }
+                    })
+                    .collect();
+                // (A press from rest glides in a touch quicker than a
+                // walk, easing in and out.)
+                let most = if walk { step } else { step * 1.5 };
+                let steps: Vec<f32> = mapped.windows(2).map(|w| w[0].distance(w[1])).collect();
+                for (i, &d) in steps.iter().enumerate() {
+                    assert!(d <= most, "walk {walk}: frame {i}: {d}");
+                }
+                // The step across the swap is as long as those either side.
+                let (a, b, c) = (steps[swap - 2], steps[swap - 1], steps[swap]);
+                assert!(
+                    (b - (a + c) * 0.5).abs() <= 0.25 * (a + c) * 0.5 + 1e-3,
+                    "walk {walk}: {a} {b} {c}"
+                );
+                // A walk keeps its pace through the doorway; a press comes
+                // to rest in the cell it arrives in.
+                if walk {
+                    let pace = mapped[swap + 2].distance(mapped[swap + 1]);
+                    assert!(pace > PACE * testing::DT * 0.5, "walk: {pace}");
+                } else {
+                    let last = mapped.len() - 1;
+                    assert!(mapped[last].distance(mapped[last - 1]) < 1e-4);
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_look_moves_steadily_from_one_place_to_the_next() {
         // From the press on until the next area is clear, the look's share
@@ -2384,6 +2667,7 @@ mod tests {
                 announce: true,
                 through: true,
                 made,
+                seamless: false,
                 from: None,
             };
             if made {

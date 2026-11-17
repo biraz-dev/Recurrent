@@ -840,6 +840,14 @@ impl Plugin for LevelPlugin {
             .init_resource::<Bays>()
             .init_resource::<rig::FloorRig>()
             .add_systems(Startup, (load_materials, ruins::load, dreamscape::load))
+            // Built the frame the floor changes, before that frame is
+            // presented (the eye may walk straight into it, `beyond.rs`).
+            .configure_sets(
+                Update,
+                Rebuild
+                    .after(crate::Frame::Command)
+                    .before(crate::Frame::Present),
+            )
             .add_systems(
                 Update,
                 (
@@ -2743,6 +2751,7 @@ pub(crate) fn rebuild_level(
     mut built_for: Local<Option<arch::ArchLeadsTo>>,
     mut arrived: Option<ResMut<arch::Arrived>>,
     mut doorway: ResMut<crate::beyond::Doorway>,
+    mut retire: Option<ResMut<crate::beyond::Beyond>>,
 ) {
     let _span = crate::spans::span("level:rebuild_level");
     let told = told.map(|t| *t).unwrap_or_default();
@@ -2755,9 +2764,20 @@ pub(crate) fn rebuild_level(
         return;
     }
     *built_for = Some(told);
+    // The level left behind goes from view at once, and is taken down a
+    // few pieces a frame (`beyond.rs`).
     crate::spans::flush_begin(&mut commands, "flush:level despawn");
     for (entity, _) in &roots {
-        commands.entity(entity).despawn();
+        match retire.as_mut() {
+            Some(beyond) => {
+                commands
+                    .entity(entity)
+                    .remove::<LevelRoot>()
+                    .insert(Visibility::Hidden);
+                beyond.let_go(entity);
+            }
+            None => commands.entity(entity).despawn(),
+        }
     }
     crate::spans::flush_end(&mut commands, "flush:level despawn");
     crate::spans::flush_begin(&mut commands, "flush:level spawn");

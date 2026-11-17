@@ -122,6 +122,9 @@ pub struct DoorMap {
     turn: Quat,
     angle: f32,
     scale: f32,
+    /// How far past the far doorway the eye comes to rest (the middle of
+    /// the cell you arrive in), in its units.
+    rest_in: f32,
 }
 
 impl DoorMap {
@@ -138,7 +141,13 @@ impl DoorMap {
             turn: Quat::from_rotation_y(angle),
             angle,
             scale,
+            rest_in: 0.5,
         }
+    }
+
+    /// How far past the far doorway the eye comes to rest.
+    pub fn rest_in(&self) -> f32 {
+        self.rest_in
     }
 
     pub fn point(&self, p: Vec3) -> Vec3 {
@@ -180,19 +189,35 @@ impl DoorMap {
             turn: self.turn.inverse(),
             angle: -self.angle,
             scale: 1.0 / self.scale,
+            rest_in: 0.5,
         }
     }
 }
 
 /// Where you arrive on `floor`: the doorway of the arch you arrive through
 /// (its middle on the floor, and the way through it, into the room).
+///
+/// A dream's arch you arrive through stands before its room's wall, the
+/// kit's wall a little proud of the cell's edge behind it
+/// (`ways::BLIND_OUT`), so its doorway is taken at the arch's front, clear
+/// of both: nothing of the wall behind it is ever seen from behind.
 pub fn arrival_door(floor: &Floor) -> (Vec3, Vec3) {
-    match crate::ways::arrival_face(floor) {
+    let (at, f) = match crate::ways::arrival_face(floor) {
         Some(p) => (p.mid.with_y(0.0), -p.f),
         None => {
             let f = grid_dir(floor.start_facing);
             (cell_center(floor.start) - f * 0.5, f)
         }
+    };
+    (at + f * arrival_out(floor), f)
+}
+
+/// How far into the room the doorway you arrive through stands from the
+/// cell's edge (see [`arrival_door`]).
+fn arrival_out(floor: &Floor) -> f32 {
+    match floor.place {
+        Place::Dream(_) => crate::ways::BLIND_OUT + crate::ways::GATE_DEPTH + 0.01,
+        _ => 0.0,
     }
 }
 
@@ -200,7 +225,9 @@ pub fn arrival_door(floor: &Floor) -> (Vec3, Vec3) {
 /// on `next`.
 pub fn door_map(door: &Door, here: &Floor, next: &Floor) -> DoorMap {
     let scale = Look::of(next).eye_height / Look::of(here).eye_height.max(1e-3);
-    DoorMap::new((door.at, door.f), arrival_door(next), scale)
+    let mut map = DoorMap::new((door.at, door.f), arrival_door(next), scale);
+    map.rest_in = 0.5 - arrival_out(next);
+    map
 }
 
 /// The next area as built: its root, which floor it is and which it is
@@ -230,12 +257,13 @@ pub struct Beyond {
 }
 
 impl Beyond {
-    /// Seen from `from` through its open window, wholly: the map between
-    /// the two doorways.
+    /// Seen from `from` through its window (open, or opening: a walk
+    /// through opens it the rest of the way by the doorway): the map
+    /// between the two doorways.
     pub fn live(&self, from: (u64, u32)) -> Option<DoorMap> {
         self.area
             .as_ref()
-            .filter(|a| a.from == from && a.age > SHOWN_AFTER && a.reveal >= 1.0)
+            .filter(|a| a.from == from && a.age > SHOWN_AFTER)
             .map(|a| a.map)
     }
 
@@ -257,6 +285,33 @@ impl Beyond {
     /// Areas let go, still being taken down.
     pub fn retiring(&self) -> usize {
         self.retiring.len()
+    }
+
+    /// As if the area `floor` stood seen live from `from` through its
+    /// window, mapped by `map` (for tests of the walk through).
+    #[cfg(test)]
+    pub(crate) fn seen_live(from: (u64, u32), floor: (u64, u32), map: DoorMap) -> Beyond {
+        Beyond {
+            area: Some(Area {
+                root: Entity::PLACEHOLDER,
+                floor,
+                from,
+                map,
+                to: (Vec3::ZERO, Vec3::Z),
+                look: CameraLook::of(&Look::DUNGEON),
+                far: Look::DUNGEON.view_distance,
+                mip_bias: 0.0,
+                torch: Look::DUNGEON,
+                reveal: 1.0,
+                age: SHOWN_AFTER + 1,
+            }),
+            retiring: Vec::new(),
+        }
+    }
+
+    /// Take `root` down a few pieces a frame (hide it first).
+    pub fn let_go(&mut self, root: Entity) {
+        self.retiring.push(root);
     }
 }
 
@@ -457,6 +512,7 @@ fn build(
     mut beyond: ResMut<Beyond>,
     mut make: LevelMaking,
     mut building: Building,
+    mut creatures: Option<ResMut<crate::enemies::EnemyAssets>>,
     eyes: Res<Eyes>,
 ) {
     if beyond.area.is_some() || !run.player.is_alive() || !enabled() {
@@ -526,6 +582,15 @@ fn build(
             crate::dream_sky::spawn_beyond(parent, &game.floor, sky.as_deref(), skies);
         }
         crate::mist::spawn_drawn(parent, &game.floor, id, mist.as_deref(), meshes, graded);
+        // Its residents, as they stand when it comes into view.
+        if let Some(creatures) = creatures.as_deref_mut() {
+            crate::enemies::spawn_beyond(
+                parent,
+                &game,
+                &run.next_residents(),
+                (creatures, meshes, images, graded),
+            );
+        }
     });
     let root = root.id();
     // Opened at once where you cannot see the arch; else it gives way.
@@ -560,6 +625,7 @@ fn build(
 #[allow(clippy::too_many_arguments)]
 fn open(
     time: Res<Time>,
+    passage: Option<Res<arch::Passage>>,
     mut beyond: ResMut<Beyond>,
     doorway: Res<Doorway>,
     mut shown: Query<&mut Visibility>,
@@ -578,6 +644,10 @@ fn open(
     }
     if doorway.floor != Some(area.from) {
         return;
+    }
+    // A walk through opens it the rest of the way by the doorway.
+    if let Some(p) = passage.as_ref().filter(|p| p.way.is_some()) {
+        area.reveal = area.reveal.max(p.look);
     }
     if area.reveal < 1.0 && area.age > SHOWN_AFTER + 1 {
         area.reveal =
@@ -976,7 +1046,8 @@ mod tests {
         testing::frame(&mut app, &[]);
         testing::frame(&mut app, &[]);
         assert_eq!(beyond(&app).built(), None);
-        assert_eq!(beyond(&app).retiring(), 0);
+        // Only the level left behind is taken down.
+        assert!(beyond(&app).retiring() <= 1);
     }
 
     #[test]
@@ -1034,7 +1105,18 @@ mod tests {
             assert!(frames < 200, "still standing");
         }
         assert!(frames > 1, "taken down over a few frames, not at once");
-        assert_eq!(beyond(&app).retiring(), 0);
+        // And the level left behind, hidden at once, after it.
+        while beyond(&app).retiring() > 0 {
+            testing::frame(&mut app, &[]);
+            frames += 1;
+            assert!(frames < 400, "still standing");
+        }
+        let world = app.world_mut();
+        let roots = world
+            .query_filtered::<Entity, With<crate::level::LevelRoot>>()
+            .iter(world)
+            .count();
+        assert_eq!(roots, 1, "one level");
     }
 
     fn door(at: Vec3, f: Vec3) -> Door {
