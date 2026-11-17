@@ -54,6 +54,21 @@ pub fn embedded(png: &[u8]) -> Image {
     decode(png, true)
 }
 
+/// [`embedded`], a few rows a step (`steps.rs`): the very same picture
+/// ([`PngRows`]).
+pub async fn embedded_steps(png: &'static [u8]) -> Image {
+    let Some(mut rows) = PngRows::new(png) else {
+        return embedded(png);
+    };
+    while !rows.step(DECODE_ROWS_A_STEP) {
+        crate::steps::pause().await;
+    }
+    rows.finish()
+}
+
+/// Rows of a picture decoded between two pauses ([`embedded_steps`]).
+const DECODE_ROWS_A_STEP: u32 = 32;
+
 /// Decode an embedded data PNG (normals, roughness): linear, not sRGB.
 pub fn embedded_linear(png: &[u8]) -> Image {
     decode(png, false)
@@ -312,15 +327,28 @@ pub fn sprite_mipmaps(image: Image, cell: UVec2) -> Image {
     mips.finish()
 }
 
+/// [`sprite_mipmaps`], a stretch of pixels a step (`steps.rs`).
+pub async fn sprite_mipmaps_steps(image: Image, cell: UVec2) -> Image {
+    let mut mips = SpriteMips::new(image, cell);
+    while !mips.step(MIP_PIXELS_A_STEP) {
+        crate::steps::pause().await;
+    }
+    mips.finish()
+}
+
+/// Pixels of a level worked out between two pauses ([`SpriteMips`]).
+pub const MIP_PIXELS_A_STEP: usize = 1 << 11;
+
 /// [`sprite_mipmaps`] a little at a time ([`SpriteMips::step`]), to the
-/// very same picture: a sheet's pixels into linear light a stretch a step,
-/// then each level's a stretch a step.
+/// very same picture: each level's pixels a stretch a step, the first
+/// from the sheet's own pixels, each into linear light as it is read.
 pub struct SpriteMips {
     image: Image,
     /// The full-size pixels as decoded, then every level after them.
     all: Vec<u8>,
-    /// Premultiplied linear colour and coverage of the last level made,
-    /// and of the one being made.
+    /// Premultiplied linear colour and coverage of the last level made
+    /// (none for the sheet itself: its pixels are read from `all`), and of
+    /// the one being made.
     level: Vec<[f32; 4]>,
     next: Vec<[f32; 4]>,
     /// The last level made's size, and how many levels there are so far,
@@ -342,7 +370,7 @@ impl SpriteMips {
         assert_eq!(all.len(), w * h * 4, "RGBA8");
         SpriteMips {
             image,
-            level: Vec::with_capacity(w * h),
+            level: Vec::new(),
             next: Vec::new(),
             all,
             lw: w,
@@ -357,23 +385,16 @@ impl SpriteMips {
         let to_linear = |c: u8| (c as f32 / 255.0).powf(2.2);
         let to_srgb = |c: f32| (c.max(0.0).powf(1.0 / 2.2) * 255.0).round() as u8;
         let pixels = pixels.max(1);
-        let full = self.lw * self.lh;
         // Premultiplied linear colour and coverage.
-        if self.levels == 1 && self.level.len() < full {
-            let from = self.level.len();
-            let to = from.saturating_add(pixels).min(full);
-            self.level
-                .extend(self.all[from * 4..to * 4].chunks_exact(4).map(|p| {
-                    let a = p[3] as f32 / 255.0;
-                    [
-                        to_linear(p[0]) * a,
-                        to_linear(p[1]) * a,
-                        to_linear(p[2]) * a,
-                        a,
-                    ]
-                }));
-            return false;
-        }
+        let linear = |p: &[u8]| {
+            let a = p[3] as f32 / 255.0;
+            [
+                to_linear(p[0]) * a,
+                to_linear(p[1]) * a,
+                to_linear(p[2]) * a,
+                a,
+            ]
+        };
         if self.levels >= self.most {
             return true;
         }
@@ -382,8 +403,14 @@ impl SpriteMips {
         let to = from.saturating_add(pixels).min(hw * hh);
         for i in from..to {
             let (x, y) = (i % hw * 2, i / hw * 2);
-            let px = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)]
-                .map(|(x, y)| self.level[y * lw + x]);
+            let px = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)].map(|(x, y)| {
+                if self.levels == 1 {
+                    let k = (y * lw + x) * 4;
+                    linear(&self.all[k..k + 4])
+                } else {
+                    self.level[y * lw + x]
+                }
+            });
             let p: [f32; 4] = core::array::from_fn(|c| px.iter().map(|p| p[c]).sum::<f32>() / 4.0);
             let a = p[3];
             let un = |c: f32| if a > 0.0 { to_srgb(c / a) } else { 0 };
@@ -583,16 +610,23 @@ pub const PROP_MIPS: u32 = 4;
 /// keeps its coverage: at every level the mask passes as much of it as it
 /// does at full size, as [`cutout_mipmaps`] does for a whole picture, so a
 /// chain far off is still a chain.
+#[cfg(test)]
 pub fn prop_mipmaps(image: Image, rects: &[(URect, bool)]) -> Image {
+    crate::steps::now(prop_mipmaps_steps(image, rects))
+}
+
+/// [`prop_mipmaps`], a stretch of pixels or a prop a step (`steps.rs`).
+pub async fn prop_mipmaps_steps(image: Image, rects: &[(URect, bool)]) -> Image {
     let (w, h) = (image.width() as usize, image.height() as usize);
     let step = 1u32 << (PROP_MIPS - 1);
-    let mut image = sprite_mipmaps(image, UVec2::splat(step));
+    let mut image = sprite_mipmaps_steps(image, UVec2::splat(step)).await;
     assert_eq!(image.texture_descriptor.mip_level_count, PROP_MIPS);
-    let data = image.data.as_mut().expect("mipmapped image has data");
     for &(rect, cut) in rects {
         if !cut {
             continue;
         }
+        crate::steps::pause().await;
+        let data = image.data.as_mut().expect("mipmapped image has data");
         let [x0, y0, x1, y1] = [rect.min.x, rect.min.y, rect.max.x, rect.max.y].map(|v| v as usize);
         // Its colours first (the coverage is still the plain average).
         let (mut above, mut at, mut lw, mut lh) = (0, w * h * 4, w / 2, h / 2);
@@ -663,13 +697,15 @@ fn commonest(four: &[[u8; 4]; 4]) -> Option<[u8; 3]> {
 /// glow) the paint that is both bright and strongly coloured (a lava
 /// seam's cracks, a fungus's caps, gilt) in its own colour, and black
 /// everywhere else. With the sheet's mips and sampler.
-pub fn glow_mask(image: &Image, rects: &[URect]) -> Image {
+/// (A prop or a stretch of pixels a step, `steps.rs`.)
+pub async fn glow_mask_steps(image: &Image, rects: &[URect]) -> Image {
     let (w, h) = (image.width() as usize, image.height() as usize);
     let paint = image.data.as_ref().expect("decoded image has data");
     let to_linear = |c: f32| c.powf(2.2);
     let to_srgb = |l: f32| (l.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
     let mut data = [0, 0, 0, 255].repeat(w * h);
     for rect in rects {
+        crate::steps::pause().await;
         for y in rect.min.y as usize..rect.max.y as usize {
             for x in rect.min.x as usize..rect.max.x as usize {
                 let i = (y * w + x) * 4;
@@ -684,7 +720,7 @@ pub fn glow_mask(image: &Image, rects: &[URect]) -> Image {
     let mut mask = image.clone();
     mask.data = Some(data);
     let step = 1u32 << (PROP_MIPS - 1);
-    kit_sampler(sprite_mipmaps(mask, UVec2::splat(step)), false)
+    kit_sampler(sprite_mipmaps_steps(mask, UVec2::splat(step)).await, false)
 }
 
 /// How much of a painted colour (sRGB, 0 to 1) glows: nothing of what is
@@ -724,7 +760,7 @@ mod tests {
         assert_eq!(decoded.texture_descriptor, embedded(png).texture_descriptor);
         let mut mips = SpriteMips::new(decoded, cell);
         let mut steps = 0;
-        while !mips.step(50_000) {
+        while !mips.step(10_000) {
             steps += 1;
         }
         assert!(steps > 100, "a stretch at a time: {steps}");
@@ -732,6 +768,52 @@ mod tests {
         assert_eq!(made.texture_descriptor, at_once.texture_descriptor);
         assert_eq!(made.sampler, at_once.sampler);
         assert!(made.data == at_once.data, "the same levels");
+    }
+
+    /// The levels as they were made before the sheet's own pixels were
+    /// read for the first (its whole picture first turned into linear
+    /// light, then each level from the one before): the very same bytes.
+    #[test]
+    fn a_sheets_levels_are_made_to_the_bit_as_they_always_were() {
+        let to_linear = |c: u8| (c as f32 / 255.0).powf(2.2);
+        let to_srgb = |c: f32| (c.max(0.0).powf(1.0 / 2.2) * 255.0).round() as u8;
+        let png: &'static [u8] = include_bytes!("../assets/creatures/wraith.png");
+        let cell = UVec2::new(256, 160);
+        let image = embedded(png);
+        let (mut lw, mut lh) = (image.width() as usize, image.height() as usize);
+        let mut all = image.data.clone().unwrap();
+        let mut level: Vec<[f32; 4]> = all
+            .chunks_exact(4)
+            .map(|p| {
+                let a = p[3] as f32 / 255.0;
+                [
+                    to_linear(p[0]) * a,
+                    to_linear(p[1]) * a,
+                    to_linear(p[2]) * a,
+                    a,
+                ]
+            })
+            .collect();
+        let most = 1 + cell.x.trailing_zeros().min(cell.y.trailing_zeros());
+        for _ in 1..most {
+            let (hw, hh) = (lw / 2, lh / 2);
+            let mut next = Vec::with_capacity(hw * hh);
+            for i in 0..hw * hh {
+                let (x, y) = (i % hw * 2, i / hw * 2);
+                let px = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)]
+                    .map(|(x, y)| level[y * lw + x]);
+                let p: [f32; 4] =
+                    core::array::from_fn(|c| px.iter().map(|p| p[c]).sum::<f32>() / 4.0);
+                let a = p[3];
+                let un = |c: f32| if a > 0.0 { to_srgb(c / a) } else { 0 };
+                all.extend_from_slice(&[un(p[0]), un(p[1]), un(p[2]), (a * 255.0).round() as u8]);
+                next.push(p);
+            }
+            (level, lw, lh) = (next, hw, hh);
+        }
+        let made = sprite_mipmaps(image, cell);
+        assert_eq!(made.texture_descriptor.mip_level_count, most);
+        assert!(made.data.unwrap() == all, "the very same levels");
     }
 
     fn rgba(w: u32, h: u32, pixels: &[[u8; 4]]) -> Image {

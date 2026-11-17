@@ -533,8 +533,8 @@ enum ArtJob {
 /// How much of a sheet a step of making it ahead takes on: rows decoded,
 /// or pixels of its levels worked out (about a millisecond's worth on a
 /// desktop either way).
-const ROWS_A_STEP: u32 = 12;
-const PIXELS_A_STEP: usize = 1 << 14;
+const ROWS_A_STEP: u32 = 6;
+const PIXELS_A_STEP: usize = textures::MIP_PIXELS_A_STEP;
 
 impl EnemyAssets {
     fn art(
@@ -594,10 +594,12 @@ impl EnemyAssets {
             return true;
         }
         let Some(sheet) = sheets::sheet(kind) else {
+            let _span = crate::spans::span("residents:whole");
             self.art(kind, meshes, images);
             return true;
         };
         if self.making.as_ref().is_none_or(|(k, _)| *k != kind) {
+            let _span = crate::spans::span("residents:open");
             let Some(rows) = textures::PngRows::new(sheet.png) else {
                 self.art(kind, meshes, images);
                 return true;
@@ -610,6 +612,7 @@ impl EnemyAssets {
         };
         let made = match job {
             ArtJob::Rows(rows) => {
+                let _span = crate::spans::span("residents:rows");
                 if rows.step(ROWS_A_STEP)
                     && let Some((_, ArtJob::Rows(rows))) = self.making.take()
                 {
@@ -618,9 +621,13 @@ impl EnemyAssets {
                 }
                 false
             }
-            ArtJob::Mips(mips) => mips.step(PIXELS_A_STEP),
+            ArtJob::Mips(mips) => {
+                let _span = crate::spans::span("residents:mips");
+                mips.step(PIXELS_A_STEP)
+            }
         };
         if made {
+            let _span = crate::spans::span("residents:art");
             self.art(kind, meshes, images);
         }
         made
@@ -1200,6 +1207,41 @@ fn animate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A kind's art made ahead a step at a time (`ahead.rs`) is its art
+    /// made at once, to the bit, over many short steps.
+    #[test]
+    fn a_kinds_art_made_in_steps_is_its_art_made_at_once() {
+        let (mut meshes, mut images) = (Assets::<Mesh>::default(), Assets::<Image>::default());
+        let kind = EnemyKind::Mummy;
+        let mut ahead = EnemyAssets::default();
+        let mut took = Vec::new();
+        loop {
+            let began = std::time::Instant::now();
+            let made = ahead.make_ahead(kind, &mut meshes, &mut images);
+            took.push(began.elapsed());
+            // What a long step was spent on (`ZRPG_SPANS=1`).
+            let spans = crate::spans::take();
+            if began.elapsed().as_secs_f32() > 0.002 && !spans.is_empty() {
+                eprintln!("  step {}: {spans:?}", took.len() - 1);
+            }
+            if made {
+                break;
+            }
+        }
+        eprintln!(
+            "{kind:?}: {} steps; {}",
+            took.len(),
+            crate::synth::tests::longest(&took)
+        );
+        let mut once = EnemyAssets::default();
+        let stepped = ahead.made(kind).expect("made").1;
+        let at_once = once.art(kind, &mut meshes, &mut images).texture.clone();
+        let (a, b) = (images.get(&stepped).unwrap(), images.get(&at_once).unwrap());
+        assert_eq!(a.texture_descriptor, b.texture_descriptor);
+        assert!(a.data == b.data, "the very same sheet and levels");
+        assert!(took.len() > 100, "{} steps", took.len());
+    }
 
     #[test]
     fn views_follow_heading_relative_to_the_camera() {
