@@ -153,6 +153,10 @@ PAINTED = {
         ("ceiling", "arch", "wall2", "rug", "window", "candelabrum", "grate"),
     ),
 }
+# Kits that wear the kit's paint but for a texture or two set again for
+# them by a tool of their own, which this leaves as it stands: the keep's
+# flags, their pale joints sunk and each flag its own stone.
+DRAWN = {"armory": ("tools/make_keep_stage.py", ("ground",))}
 # ...and the band of their structure their trims and members show (its
 # bottom V): drawn for it, not looked for. Those tools read it here too.
 OWN_BAND = {
@@ -663,6 +667,9 @@ def main() -> None:
             for role in ROLES:
                 dst = OUT / f"{kid}/{role}.png"
                 dst.parent.mkdir(parents=True, exist_ok=True)
+                if role in DRAWN.get(kid, ("", ()))[1]:
+                    assert dst.exists(), f"{kid}: run {DRAWN[kid][0]} first"
+                    continue
                 if role in calmed:
                     save_png(Image.fromarray(calmed[role]), dst)
                 elif not (dst.exists() and filecmp.cmp(files[role], dst, shallow=False)):

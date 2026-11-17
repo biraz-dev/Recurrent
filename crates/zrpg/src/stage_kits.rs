@@ -257,4 +257,29 @@ mod tests {
         let flags = grain(KITS[Theme::Crypt as usize].textures[1]);
         assert!((1.0..=1.1).contains(&flags), "{flags:.3}");
     }
+
+    #[test]
+    fn the_keeps_flags_sit_in_dark_joints_and_keep_their_grain() {
+        // The keep's flags, set again (`tools/make_keep_stage.py`): their
+        // joints sunk below the stones (the kit's were twice as light as
+        // them and read as a net of orange lines), the flags as gritty as
+        // the kit painted them, and the floor as light as it was, so its
+        // gain still holds.
+        let png = KITS[Theme::FallenKeep as usize].textures[1];
+        let g = grain(png);
+        assert!(g >= 0.6, "grain {g:.3}");
+        let colors = crate::textures::opaque_colors(png);
+        let mut l: Vec<f32> = colors
+            .iter()
+            .map(|c| c.dot(bevy::math::Vec3::new(0.2126, 0.7152, 0.0722)))
+            .collect();
+        let mean = l.iter().sum::<f32>() / l.len() as f32;
+        assert!((0.055..0.07).contains(&mean), "mean {mean:.4}");
+        l.sort_by(f32::total_cmp);
+        // Its lightest twentieth is the flags' own pale grains, not a pale
+        // joint: under three times the floor's middle (the kit's mortar
+        // put it at over four).
+        let (mid, light) = (l[l.len() / 2], l[l.len() * 95 / 100]);
+        assert!(light < mid * 3.0, "lightest {light:.3} against {mid:.3}");
+    }
 }
