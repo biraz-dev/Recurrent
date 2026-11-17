@@ -658,7 +658,7 @@ impl Look {
                 // the dim fill (a stronger one turned the wall before you
                 // one rose), the lit rock is what the lava and the far
                 // torches reach: warm light against cool rock.
-                hand: (1900.0, 4.0),
+                hand: (2000.0, 4.0),
                 hood: HOODED,
                 // Its light is laid in steps, three to a halving, dithered
                 // where two meet: a vent's pool on the plates is rings of
