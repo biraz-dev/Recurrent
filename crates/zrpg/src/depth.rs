@@ -937,13 +937,16 @@ fn style(theme: Theme) -> Style {
         Theme::Catacombs => Style {
             form: Form::Rough,
             surface: Surface::Dressed,
-            thick: [0.2, 0.15],
-            // Squared blocks stood upright, their faces plumb: a post that
-            // tapers stair-steps down the frame's edge at the game's size.
-            proud: [0.09, 0.09],
-            half: [0.11, 0.11],
+            // A lip of the rock left round a tunnel's mouth, not a built
+            // frame: shallow and slight, its faces plumb (a post that
+            // tapers stair-steps down the frame's edge at the game's
+            // size). A deep one, met a step from the eye, filled the
+            // view's edges with flat slabs of rock.
+            thick: [0.12, 0.1],
+            proud: [0.05, 0.05],
+            half: [0.07, 0.07],
             capital: false,
-            post: 0.11,
+            post: 0.07,
             post_taper: 1.0,
             recess: RecessKind::Shelf,
             recesses: 5,
@@ -977,9 +980,9 @@ fn style(theme: Theme) -> Style {
             // one clear bright mass in a view of dark rock.
             pool: CATACOMBS_POOL,
             lantern_pool: 1.0,
-            rib_every: 2,
+            rib_every: CATACOMBS_NO_RIBS,
             through_frame: false,
-            room_beams: true,
+            room_beams: false,
         },
         // Sandstone: heavy lintels on battered piers, offering niches,
         // half of them lit from within; sand-dark low on the walls. Its
@@ -3203,6 +3206,10 @@ const SHRINE_POOL: f32 = 0.8;
 /// heart, half of it this far off, and none past `POOL_REACH` (in cells).
 const TOMBS_POOL: f32 = 3.0;
 const CATACOMBS_POOL: f32 = 2.4;
+/// The catacombs' tunnels are cut through the rock, not built: no rib of
+/// rock stands across them between their mouths (a run is never this
+/// long), and their rooms carry no beams. Only the mouths are framed.
+const CATACOMBS_NO_RIBS: i32 = 1000;
 /// The Ember deep's vents lay a pool on the plates round them as a
 /// brazier does (`Style::pool`), a little weaker: the light rises from
 /// below and falls away into black rock.

@@ -460,7 +460,7 @@ const STYLES: [SkinStyle; 6] = [
             // (soot and its own shade) and kept a step under them: one
             // hewn face over the view, its facets and pick strokes read in
             // the lantern's light, never a black band nor a pale lid.
-            ceiling: 1.75,
+            ceiling: 1.5,
             stairs: 1.45,
         },
         roughness: [0.9, 0.82, 0.88, 0.88],
