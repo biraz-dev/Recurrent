@@ -5,7 +5,7 @@
 //!   corridor mouth (a door frame), and at intervals across a room, in each
 //!   stage's own form: timber joists in the fallen keep, round stone ribs
 //!   in the crypt, slender pointed ones in the haunted halls, heavy lintels
-//!   in the tombs, rough rock in the catacombs, basalt teeth in the ember
+//!   in the tombs, rough rock in the catacombs, basalt coves in the ember
 //!   deep. They are built members, a tenth to a quarter of a cell thick:
 //!   their undersides are baked dark and the lower edge of each face
 //!   light, the ceiling beside them is in their shade, so against the
@@ -95,16 +95,15 @@ pub const MIDDLE_HALF: f32 = 0.2;
 /// this: between the lanes of a room, where nothing walks, a beam's
 /// pendants come down this far at most.
 pub const HEAD_ROOM: f32 = 0.84;
-/// The Ember deep's beams over the lane: their soffit, from the lane's
+/// The Ember deep's coves over the lane: their soffit, from the lane's
 /// edge to its middle, just over the clearance (its creatures' headroom is
 /// taken from it, `enemies::Headroom::stage`).
 const COLUMNAR_SOFFIT: f32 = CLEAR_MIDDLE + 0.004;
-/// An Ember deep doorway's lintel: where it bears on its jambs, how far
-/// out from the wall it bears, and where the chamfer cut back from there
-/// meets its soffit.
-const COLUMNAR_DOOR: f32 = 0.84;
-const COLUMNAR_BEARING: f32 = 0.035;
-const COLUMNAR_CHAMFER: f32 = 0.12;
+/// An Ember deep passage's cove: where its outline breaks, out from the
+/// wall to the lane's middle, and how far up or down each break may lie
+/// from a smooth curve.
+const COLUMNAR_COVE: [f32; 7] = [0.0, 0.035, 0.075, 0.12, WALL_REACH, LANE_HALF, 0.5];
+const COLUMNAR_BREAK: f32 = 0.05;
 /// The most of a creature's height a rib may hide below the ceiling: a
 /// pixel of the 240 the view is tall, two cells off.
 pub const HIDDEN_MOST: f32 = 0.012;
@@ -348,8 +347,8 @@ enum Form {
     Lintel,
     /// Rough rock, uneven, sagging to the walls.
     Rough,
-    /// Squared basalt: at each wall a corbel of drums steps out in two
-    /// flat steps to carry a beam of blocks over the lane.
+    /// Basalt columns of many breadths, the rock closing over the lane
+    /// from them in a rough, broken cove.
     Columnar,
 }
 
@@ -804,7 +803,7 @@ impl Style {
     /// The most a pilaster stands out from its wall, and half the most it
     /// spans along it: its capital and its lumps included.
     fn pilaster_reach(&self) -> (f32, f32) {
-        let lump = if self.form == Form::Rough {
+        let lump = if matches!(self.form, Form::Rough | Form::Columnar) {
             1.0 + LUMP
         } else {
             1.0
@@ -823,7 +822,7 @@ impl Style {
         if y > height {
             return 0.0;
         }
-        let lump = if self.form == Form::Rough {
+        let lump = if matches!(self.form, Form::Rough | Form::Columnar) {
             1.0 + LUMP
         } else {
             1.0
@@ -1049,12 +1048,15 @@ fn style(theme: Theme) -> Style {
             through_frame: true,
             room_beams: true,
         },
-        // Black columnar basalt, broken into drums: plain beams of its
-        // squared blocks across the passages, laid over plumb posts of
-        // drums stood one on another (post and lintel), so a member is the
-        // walls' own rock cut square at the walls' grain, never a tooth
-        // stuck on them. Its members are those blocks (`Surface::Dressed`,
-        // tools/make_ember_stage.py's structure). Its rooms are caverns,
+        // A lava flow cut through, black basalt cooled into columns:
+        // across the passages and through their mouths the rock closes
+        // over the lane in rough coves that spring low from columns of
+        // many breadths (no beam on posts, no lintel on jambs: those read
+        // as fortress masonry set before the rock), each of the walls'
+        // rock laid along the member, broken by the same curved, leaning
+        // fractures at the walls' grain, never squared blocks and never a
+        // tooth stuck on them (`Surface::Dressed`, tools/make_ember_stage.py's
+        // structure). Its rooms are caverns,
         // no beams across them. No fissures cut into its walls (a lit slot
         // read as a cutout): its lava wells up through the rock's own
         // joints (its carved panel, laid flush, on most of the walls that
@@ -1071,10 +1073,9 @@ fn style(theme: Theme) -> Style {
             // Drums stood plumb, as wide as a wall's columns are: a post
             // that tapered stair-stepped down its edge at the game's size.
             // Standing as far out of the wall as a column of it does, no
-            // further: what hangs from the rock beside the lane hangs
-            // clear of it (`props::HANG_CLEAR`), now that the posts run up
-            // to the beams.
-            proud: [0.055, 0.055],
+            // further, however broad its lump: what hangs from the rock
+            // beside the lane hangs clear of it (`props::HANG_CLEAR`).
+            proud: [0.05, 0.05],
             half: [0.11, 0.11],
             capital: false,
             post: 0.11,
@@ -1088,10 +1089,11 @@ fn style(theme: Theme) -> Style {
             lancet_spill: 0.0,
             grime: (0.5, [0.62, 0.56, 0.55]),
             damp: 0.0,
-            // Its honeycomb overhead is baked nearly as light as the walls'
-            // tops: the columns' ends read cell by cell over the view, a
-            // built ceiling, never a black band.
-            ceiling: 0.72,
+            // Its roof, the flow's cracked underside, is baked darker than
+            // the walls' tops: a rough mass of rock overhead that shows
+            // piece by piece near a fire and falls away into the dark
+            // between, never a lit pattern of tiles over the view.
+            ceiling: 0.56,
             paintings: Paintings {
                 wall: 4,
                 ground: 2,
@@ -1418,6 +1420,15 @@ impl Rib {
         // A number in -1..1 for the rib's `k`th point.
         let jitter =
             |k: usize| roll(seed, cell, SALT_FORM + self.across as u64 + 8 * k as u64) * 2.0 - 1.0;
+        // ...and by where in its cell it stands, to an eighth of a cell:
+        // the two mouths of a passage a cell long stand in one cell, and
+        // seen down it together they must not be one cove twice.
+        let at = GridPos::new(
+            (self.from.x * 8.0).round() as i32,
+            (self.from.z * 8.0).round() as i32,
+        );
+        let placed =
+            |k: usize| roll(seed, at, SALT_FORM + self.across as u64 + 8 * k as u64) * 2.0 - 1.0;
         // A corridor's lintels alternate, deep frame and plain beam: ribs
         // stand `rib_every` cells apart down a run, so every other one is
         // plain.
@@ -1435,7 +1446,7 @@ impl Rib {
             Form::Pointed => (if room { 0.72 } else { 0.66 }, 0.86),
             Form::Lintel => (if room { 0.8 } else { 0.72 }, 0.885),
             Form::Rough => (if room { 0.78 } else { 0.68 }, 0.885),
-            Form::Columnar => (if room { 0.76 } else { 0.68 }, 0.88),
+            Form::Columnar => (if room { 0.76 } else { 0.72 }, 0.88),
         };
         // The underside over half a cell: from one of its sides, where a
         // wall stands (`at_wall`) or the beam's next cell begins, to its
@@ -1508,27 +1519,36 @@ impl Rib {
                     ],
                     0.992,
                 ),
-                // A doorway's head: the lintel bears on its jambs and is cut
-                // back from them in one short chamfer, the room's wall
-                // carried down over it.
-                Form::Columnar if self.weight == Weight::Doorway => vec![
-                    (0.0, COLUMNAR_DOOR),
-                    (COLUMNAR_BEARING, COLUMNAR_DOOR),
-                    (COLUMNAR_CHAMFER, COLUMNAR_SOFFIT),
-                    (0.5, COLUMNAR_SOFFIT),
-                ],
-                // Post and lintel down a passage: a beam of squared basalt
-                // laid over the posts' drums with a short haunch, its
-                // soffit a little over the clearance (`Headroom::stage`),
-                // and no corbels (stepped blocks at the head of a post,
-                // seen close, read as slabs jutting from the rock; a long
-                // chamfer cut back from the post, as a brace laid across
-                // the view).
-                Form::Columnar => vec![
-                    (0.0, spring.max(PLAIN_SPRING)),
-                    (PLAIN_HAUNCH, COLUMNAR_SOFFIT),
-                    (0.5, COLUMNAR_SOFFIT),
-                ],
+                // Down a passage, and through a doorway at its mouth, the
+                // rock closes over the lane as a rough cove, never a beam
+                // on posts or a lintel on jambs: from low on the wall it
+                // rises in a broken, uneven curve, never the same twice,
+                // to the soffit a little over the clearance
+                // (`Headroom::stage`). A beam squared over plumb posts
+                // read as a frame of fortress masonry set before the rock,
+                // its seams hard against the walls and the roof.
+                // Each break on the wall's side rises at least a little from
+                // the one before it, out from the wall: a deeper break than
+                // that would hang the cove's underside back over the wall it
+                // springs from.
+                Form::Columnar => {
+                    let mut floor = f32::MIN;
+                    COLUMNAR_COVE
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, d)| {
+                            let j = placed(8 * n + i);
+                            if d < WALL_REACH - 1e-4 {
+                                let y = up(smoothstep(0.0, WALL_REACH, d).powf(0.8))
+                                    + j * COLUMNAR_BREAK;
+                                floor = y.max(floor + 0.01).min(0.993);
+                                (d, floor)
+                            } else {
+                                (d, (COLUMNAR_SOFFIT + (j * 0.5 + 0.5) * 0.012).min(0.993))
+                            }
+                        })
+                        .collect()
+                }
                 // Rock that sags to the walls, never the same twice.
                 Form::Rough => [0.0, 0.07, 0.135, WALL_REACH, LANE_HALF, 0.4, 0.5]
                     .into_iter()
@@ -2748,9 +2768,11 @@ fn add_block(
 
 fn add_pilaster(into: &mut QuadBuilder, p: &Pilaster, style: &Style, seed: u64, room: Option<f32>) {
     let (f, r) = (grid_dir(p.wall), grid_dir(p.wall.right()));
-    // Rough rock is never the same lump twice.
     let cell = GridPos::new(p.foot.x.floor() as i32, p.foot.z.floor() as i32);
-    let lump = if style.form == Form::Rough {
+    // Rough rock is never the same lump twice, nor is a column of basalt
+    // (but for a basalt doorway's jambs, which keep their breadth so they
+    // lap its room's wall and stand no further into the room).
+    let lump = if style.form == Form::Rough || (style.form == Form::Columnar && room.is_none()) {
         1.0 + LUMP * (roll(seed, cell, SALT_FORM + 3 + p.wall as u64) * 2.0 - 1.0)
     } else {
         1.0
@@ -3236,9 +3258,10 @@ const VENT_HEAT_ABOVE: f32 = 0.1;
 /// A seam of lava's heat (`Style::seam_heat`): baked from this far out of
 /// its wall and this high over the floor (low: its lava burns hottest at
 /// its foot), and the share of a brazier's pool it lays before it, from
-/// this far out.
+/// this far out. Enough to light the columns either side of it in steps,
+/// not so much that the rock round it turns one warm field.
 const SEAM_HEAT: f32 = 1.6;
-const SEAM_POOL: f32 = 0.75;
+const SEAM_POOL: f32 = 1.0;
 const SEAM_OUT: f32 = 0.14;
 const SEAM_UP: f32 = 0.16;
 const SEAM_POOL_OUT: f32 = 0.3;
@@ -5294,12 +5317,15 @@ mod tests {
     }
 
     #[test]
-    fn the_ember_deeps_members_are_its_rock_squared() {
-        // The Ember deep's members are its basalt cut square, never teeth:
-        // plumb posts of drums, beams on corbels that step out from the
-        // wall in two flat steps, the way on ringed in its basalt; and it
-        // cuts no slot into its walls, its lava a seam drawn into a wall's
-        // drums and laid flush, so the drums run on into the walls beside.
+    fn the_ember_deeps_members_are_its_rock_closing_over_the_lane() {
+        // The Ember deep's members are its basalt, never squared work laid
+        // before it: down a passage and through a doorway at its mouth the
+        // rock closes over the lane as a rough cove that springs from low
+        // on each wall and rises, broken and uneven, to the soffit over the
+        // lane, never the same twice; its posts are columns of many
+        // breadths. The way on is ringed in its basalt; and it cuts no slot
+        // into its walls, its lava a seam drawn into a wall's columns and
+        // laid flush, so the rock runs on into the walls beside.
         let s = style(Theme::EmberDeep);
         assert_eq!(s.form, Form::Columnar);
         assert_eq!((s.proud[0], s.half[0]), (s.proud[1], s.half[1]));
@@ -5308,22 +5334,59 @@ mod tests {
         assert_eq!(panel_form(Theme::EmberDeep), PanelForm::Flush);
         let way = way_style(Some(Theme::EmberDeep));
         assert_eq!((way.form, way.surface), (WayForm::Rough, Surface::Dressed));
+        let mut outlines: Vec<Vec<(i32, i32)>> = Vec::new();
+        let mut breadths: Vec<i32> = Vec::new();
         for case in cases().filter(|c| c.theme == Theme::EmberDeep).take(3) {
             for rib in case
                 .bays
                 .ribs
                 .iter()
-                .filter(|r| r.weight == Weight::Corridor)
+                .filter(|r| matches!(r.weight, Weight::Corridor | Weight::Doorway))
             {
                 let pts = rib.profile(&s, case.seed);
-                // Two flat steps by each wall, under the lane's clearance.
+                let (first, last) = (pts[0], pts[pts.len() - 1]);
+                // Low on the wall at either side...
+                for end in [first, last] {
+                    assert!(end.y < 0.8, "{}: springs at {end:?}", case.name());
+                }
+                // ...up to the soffit by the lane's edge, and over it.
+                for p in &pts {
+                    let from_wall = p.x.min(rib.span as f32 - p.x);
+                    if from_wall >= WALL_REACH - 1e-4 {
+                        assert!(p.y >= COLUMNAR_SOFFIT - 1e-4, "{}: {p:?}", case.name());
+                    }
+                }
+                // No flat step anywhere under the clearance: no lintel
+                // bearing on a jamb, no corbel.
                 let flats = pts
                     .windows(2)
                     .filter(|w| (w[1].y - w[0].y).abs() < 1e-4 && w[1].y < CLEAR_MIDDLE - 0.05)
                     .count();
-                assert!(flats >= 4, "{}: {flats} flat steps", case.name());
+                assert_eq!(flats, 0, "{}: {pts:?}", case.name());
+                outlines.push(
+                    pts.iter()
+                        .map(|p| ((p.x * 1000.0) as i32, (p.y * 1000.0) as i32))
+                        .collect(),
+                );
+            }
+            for p in &case.bays.pilasters {
+                let cell = GridPos::new(p.foot.x.floor() as i32, p.foot.z.floor() as i32);
+                let lump =
+                    1.0 + LUMP * (roll(case.seed, cell, SALT_FORM + 3 + p.wall as u64) * 2.0 - 1.0);
+                breadths.push((s.half[0] * lump * 1000.0) as i32);
             }
         }
+        let n = outlines.len();
+        outlines.sort();
+        outlines.dedup();
+        assert!(
+            n > 10 && outlines.len() * 10 >= n * 9,
+            "{} outlines of {n}",
+            outlines.len()
+        );
+        breadths.sort();
+        breadths.dedup();
+        assert!(breadths.len() > 5, "{breadths:?}");
     }
 
     #[test]
@@ -7429,11 +7492,11 @@ mod tests {
 
     #[test]
     fn the_ember_deeps_posts_leave_room_for_what_hangs_by_its_walls() {
-        // Its posts run up to the beams (post and lintel, no corbels), so
-        // they stand out of the wall no further than what hangs from the
-        // rock beside the lane keeps off it (`props::HANG_CLEAR`); its
-        // rooms are caverns, no beam across them (as the catacombs' rooms
-        // are chambers cut in the rock); every built place spans its rooms.
+        // Its posts, of many breadths, stand out of the wall no further
+        // than what hangs from the rock beside the lane keeps off it
+        // (`props::HANG_CLEAR`); its rooms are caverns, no beam across
+        // them (as the catacombs' rooms are chambers cut in the rock);
+        // every built place spans its rooms.
         let s = style(Theme::EmberDeep);
         assert!(s.pilaster_reach().0 < crate::props::HANG_CLEAR);
         assert!(!s.room_beams);
@@ -7451,11 +7514,13 @@ mod tests {
             weight: Weight::Corridor,
         };
         let pts = rib.profile(&s, 1);
-        // A beam over its posts down a passage: no step under it on the
-        // way out from the wall but its one short haunch.
-        assert!(pts[0].y >= PLAIN_SPRING - 1e-4, "{pts:?}");
+        // The rock closes over a passage from low on its walls, and is up
+        // to the clearance by the lane's edge.
+        assert!(pts[0].y < 0.8, "{pts:?}");
         assert!(
-            pts[1].x <= PLAIN_HAUNCH + 1e-4 && pts[1].y >= CLEAR_MIDDLE,
+            pts.iter()
+                .filter(|p| p.x >= WALL_REACH - 1e-4 && p.x <= 1.0 - WALL_REACH + 1e-4)
+                .all(|p| p.y >= CLEAR_MIDDLE),
             "{pts:?}"
         );
     }

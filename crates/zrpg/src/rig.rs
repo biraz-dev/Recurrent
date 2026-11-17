@@ -854,14 +854,17 @@ pub fn motif(theme: Theme) -> Motif {
                 key: vent,
                 // Fires where the long lines end: the wall a passage ends
                 // on is the lit thing you walk toward, its drums lit block
-                // by block. The way on takes one, so there are more.
-                focal: torch(14000.0, 3.8),
+                // by block, bright enough to show through the smoke at the
+                // end of a long passage, never so bright that the wall it
+                // lights blows out to a flat gold. The way on takes one, so
+                // there are more.
+                focal: torch(12500.0, 4.0),
                 max_focal: MAX_FOCAL + 2,
                 accent: accent(Crystal, ICE, 1500.0, None),
                 // Many fires: torches down the passages and in the rooms,
                 // each a pool on its wall and the plates below it, with
                 // black rock between.
-                fill: Some(torch(9000.0, 3.6)),
+                fill: Some(torch(8500.0, 3.6)),
                 max_fill: MAX_LIGHTS,
                 fill_corridors_only: false,
             }

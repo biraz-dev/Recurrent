@@ -64,6 +64,10 @@ Per place, over all its props together:
     is lighter than "hanging_max" is darkened as a whole until it is not.
     A prop's own "desaturate": k takes that share of its colour away
     (0 = as painted, 1 = grey), for paint the game colours with its light.
+    A prop's own "crust": k cools that share of its hot paint (lava and
+    embers painted bright on a piece that does not glow, which no light
+    in the place explains) to the black-red of a crust gone cold, after
+    the lightness is matched; what is not hot (rock, ash, iron) is left.
   - Palette. One palette of at most 32 colours for the place, found in
     Oklab from all its props (median cut, then k-means; every prop counts
     for the same whatever its size, small details count for more than their
@@ -389,6 +393,17 @@ def match_lightness(props: list, place: dict, cfg: dict) -> str:
             p["lab"] *= limit / q  # L, a and b alike: darker, and no more vivid
             note += f"; {p['name']} x{limit / q:.2f}"
     return note
+
+
+def cool_hot_paint(lab: np.ndarray, k: float) -> None:
+    """Cool a prop's hot paint (in place, Oklab): what is vivid and on the
+    red-to-yellow side (a > 0, b > 0: lava, embers) goes the share `k` of
+    the way to a crust gone cold, darker and nearly grey with a red cast;
+    the rest of the prop is left as it is."""
+    chroma = np.hypot(lab[..., 1], lab[..., 2])
+    hot = np.clip((chroma - 0.06) / 0.06, 0, 1) * (lab[..., 1] > 0) * (lab[..., 2] > -0.01) * k
+    lab[..., 0] *= 1.0 - 0.55 * hot
+    lab[..., 1:] *= (1.0 - 0.8 * hot)[..., None]
 
 
 # --- Palette: median cut, then k-means, in Oklab ----------------------------------
@@ -775,6 +790,9 @@ def main() -> None:
             p["lab"][..., 1:] *= 1.0 - p.get("desaturate", 0.0)
 
         note = match_lightness(props, place, manifest)
+        for p in props:
+            if p.get("crust"):
+                cool_hot_paint(p["lab"], p["crust"])
 
         # One palette for the place, from every painted pixel of its props.
         # A prop's pixels count by their alpha, and every prop for the same

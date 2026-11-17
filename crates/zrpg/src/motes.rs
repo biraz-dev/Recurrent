@@ -104,14 +104,16 @@ impl Air {
                 twinkle: 1.2,
                 wisps: false,
             },
+            // A little dust drifting on the warm air: dull gold, never a
+            // white pixel; it shows where the sun catches it.
             (Place::Ruins, _) => Air {
-                count: 40,
-                color: [1.2, 1.15, 1.0],
-                opacity: 0.8,
+                count: 16,
+                color: [0.9, 0.7, 0.42],
+                opacity: 0.55,
                 size: 0.018,
                 flow: Vec3::new(0.06, 0.01, 0.03),
                 wander: 0.07,
-                twinkle: 2.0,
+                twinkle: 1.0,
                 wisps: false,
             },
             // Gilded dust: a few dull gold specks turning slowly, never
