@@ -568,7 +568,7 @@ def heat_halo(out: np.ndarray, width: np.ndarray, reach: float, seed: int) -> np
     out[lip] = LAVA[0]
     out[core] = LAVA[lava[core]]
     # The crust: plates of black skin on the thinner melt.
-    skin = core & (heat < 0.75) & (rock.noise(rng, h, w, 3) > 0.05)
+    skin = core & (heat < 0.6) & (rock.noise(rng, h, w, 3) > 0.3)
     out[skin] = np.where(rock.noise(rng, h, w, 2)[skin, None] > 0.2, (52, 18, 12), (30, 13, 11)).astype(np.uint8)
     return out
 
@@ -756,7 +756,7 @@ def blocks() -> np.ndarray:
 
 # The seam rising through a metre of the wall (`detail.png`): its runs.
 SEAM = [
-    (60.0, PX - 1, 8, 4.2, 0.8, 0.05),
+    (60.0, PX - 1, 8, 5.0, 1.1, 0.05),
     (63.0, 74, 36, 1.8, 0.3, -0.35),
     (64.0, 44, 4, 1.4, 0.3, 0.3),
     (58.0, PX - 1, 100, 2.4, 1.0, -0.6),

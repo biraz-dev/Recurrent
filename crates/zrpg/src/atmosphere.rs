@@ -635,15 +635,16 @@ impl Look {
                 // basalt and the members into slate).
                 ambient: [0.74, 0.75, 0.8],
                 brightness: 100.0,
-                // Its fires burn an ember orange.
-                torch: [1.0, 0.56, 0.24],
+                // Its torches burn an ember orange, a little short of the
+                // lava's own (paler, a lit far wall blew out to cream).
+                torch: [1.0, 0.58, 0.3],
                 // The shade stays near neutral, a breath cool, so the
                 // unlit rock is black-grey basalt; the lit rock turns gold
                 // where the fire lights it, and only there. A warm shade
                 // (maroon, umber) turned every unlit face the fire's
                 // colour: one wash from edge to edge.
                 shade: [0.94, 0.95, 1.0, 0.5],
-                key: [1.18, 0.98, 0.68, 0.45],
+                key: [1.12, 0.98, 0.78, 0.4],
                 // Far colours drain toward a dark ember grey, red over
                 // green over blue, so a far seam or torch dims through
                 // orange and red and never turns salmon (a drain with as
@@ -654,10 +655,10 @@ impl Look {
                 // the smoke, the lit thing you walk toward.
                 drained: 0.45,
                 // A low torch: the walls at your shoulders stay basalt in
-                // the cold fill (a stronger one turned the wall before you
+                // the dim fill (a stronger one turned the wall before you
                 // one rose), the lit rock is what the lava and the far
                 // torches reach: warm light against cool rock.
-                hand: (2300.0, 4.0),
+                hand: (1900.0, 4.0),
                 hood: HOODED,
                 // Its light is laid in steps, three to a halving, dithered
                 // where two meet: a vent's pool on the plates is rings of
@@ -671,7 +672,7 @@ impl Look {
                 // grey slabs, panels of another place beside the firelit
                 // rock, and a seam of lava at your shoulder went salmon pink.
                 frame: Frame {
-                    keep: 0.8,
+                    keep: 0.74,
                     hue: 0.0,
                     most: 0.24,
                     reach: (0.4, 1.3),

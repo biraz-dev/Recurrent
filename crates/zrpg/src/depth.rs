@@ -3240,8 +3240,8 @@ const VENT_HEAT_ABOVE: f32 = 0.1;
 /// its foot), and the share of a brazier's pool it lays before it, from
 /// this far out. Enough to light the columns either side of it in steps,
 /// not so much that the rock round it turns one warm field.
-const SEAM_HEAT: f32 = 2.1;
-const SEAM_POOL: f32 = 1.4;
+const SEAM_HEAT: f32 = 1.6;
+const SEAM_POOL: f32 = 1.0;
 const SEAM_OUT: f32 = 0.14;
 const SEAM_UP: f32 = 0.16;
 const SEAM_POOL_OUT: f32 = 0.3;
