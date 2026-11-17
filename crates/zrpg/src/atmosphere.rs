@@ -706,10 +706,8 @@ impl Look {
                     members: false,
                 },
                 // Its darks fall toward black: a joint in the fill goes to
-                // ink while the faces either side keep their light, so the
-                // rock reads in hard darks and lit faces, never a lifted
-                // grey murk (the fill is bright enough to carry the faces).
-                ink: 0.011,
+                // ink while the faces either side keep their light.
+                ink: 0.004,
                 // The heat its vents and torches bake into the rock round
                 // them burns the lava's orange.
                 baked: Some(Color::srgb(1.0, 0.46, 0.18)),
