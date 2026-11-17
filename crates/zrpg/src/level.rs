@@ -3315,7 +3315,7 @@ async fn glimpse_scene_steps(
 /// (a passage out of a stage: [`card_value`]; else its stone); a gate's,
 /// standing free, this light.
 const CARD_LIFT: f32 = 1.04;
-const GATE_CARD: f32 = 0.45;
+const GATE_CARD: f32 = 0.3;
 /// A dream's glimpse is painted this light against the paint of the stone
 /// of the portal round it, the room's light (and your torch's, from its way
 /// on's cell) baked in: seen from that cell, a little under the portal as
