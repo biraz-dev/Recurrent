@@ -18,6 +18,10 @@ again, nothing else touched:
   between flags, in the place's one warm family, never a line drawn on
   them. Where a joint widens it is darkest in its middle, a hair lighter
   at its lips (`LIP`), as mortar worn below its stones is.
+- Every flag is cut: the texel row along its edge toward the light
+  (`ARRIS`) catches it and the row along its far edge falls into shade
+  (`SHADED`), so each flag reads as a stone with an arris, crisp at the
+  pixel, and the joints as cuts between stones.
 - Every flag is its own stone. Each one (found by its joints, wrapping
   round the tile as the floor does) takes its own value, a step lighter or
   darker than the next (`FLAG_STEP`), and a slight lean warmer or cooler
@@ -61,7 +65,7 @@ JOINT_KEEP = 0.35
 LIP = 1.25
 # Each flag's value lies within this much either way of the stones' own,
 # and leans this far warmer or cooler.
-FLAG_STEP = 0.13
+FLAG_STEP = 0.17
 FLAG_LEAN = 0.025
 # The kit's slate is a cool neutral; its pale mortar was what warmed the
 # floor. With the joints sunk, the flags themselves take a little of the
@@ -70,6 +74,13 @@ FLAG_LEAN = 0.025
 FLAG_WARM = np.array([1.12, 1.0, 0.84])
 # Flags smaller than this (texels) are chips in the joint, set as it is.
 SMALLEST = 6
+# Each flag is cut, not printed: the texel row along its edge toward the
+# light (the joint above or left of it) catches it, this much lighter, and
+# the row along its far edge (the joint below or right) falls into the
+# joint's shade, so a flag reads as a stone with an arris and the joints as
+# cuts between stones, crisp at the pixel.
+ARRIS = 1.1
+SHADED = 0.75
 
 
 def joints(a: np.ndarray) -> np.ndarray:
@@ -127,6 +138,13 @@ def set_again(src: np.ndarray) -> np.ndarray:
         k = 1.0 + FLAG_STEP * unit("value" + key)
         lean = FLAG_LEAN * unit("lean" + key)
         out[where] = a[where] * FLAG_WARM * k + np.array([lean, 0.0, -lean])
+    # The arrises: lit along the edge toward the light, shaded along the
+    # far one (a texel with both keeps the light).
+    stone_at = ~joint
+    lit = stone_at & (np.roll(joint, 1, 0) | np.roll(joint, 1, 1))
+    shaded = stone_at & ~lit & (np.roll(joint, -1, 0) | np.roll(joint, -1, 1))
+    out[lit] *= ARRIS
+    out[shaded] *= SHADED
     # The joints: dark, their own grain kept, umber; lighter at the lips.
     near_stone = np.zeros_like(joint)
     for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
