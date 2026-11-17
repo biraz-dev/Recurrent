@@ -189,6 +189,7 @@ fn build(saves: bool) -> App {
     if start.stays_awake() {
         app.insert_resource(pause::StayAwake);
     }
+    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
     let mut plugins = DefaultPlugins
         .set(WindowPlugin {
             primary_window: Some(Window {

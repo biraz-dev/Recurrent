@@ -586,6 +586,14 @@ fn warm(
     ahead.shown_for > WARM_FRAMES && arrived.is_none_or(|a| a.drawable)
 }
 
+/// Whether `e` belongs to the hidden copy being warmed (so a system that
+/// gives the place's things their sound or behaviour can leave it alone).
+pub fn in_copy(ahead: Option<&Ahead>, e: Entity, parents: &Query<&ChildOf>) -> bool {
+    ahead
+        .and_then(|a| a.copy)
+        .is_some_and(|copy| under(e, copy, parents))
+}
+
 /// Whether `e` stands under `copy`.
 fn under(mut e: Entity, copy: Entity, parents: &Query<&ChildOf>) -> bool {
     for _ in 0..8 {
@@ -929,6 +937,49 @@ mod tests {
         assert!(app.world().get_entity(copy).is_err(), "dropped");
         assert_eq!(ahead(&app).last_swap(), Some(0));
         assert!(!level_meshes(&mut app).is_empty());
+    }
+
+    #[test]
+    fn what_belongs_to_the_copy_is_told_apart_so_its_torches_stay_silent() {
+        // `audio::crackle_torches` asks this of every new flame: those of
+        // the hidden copy get no crackle.
+        let mut world = World::new();
+        let copy = world.spawn(WarmCopy).id();
+        let flame = world.spawn(ChildOf(copy)).id();
+        let deeper = world.spawn(ChildOf(flame)).id();
+        let elsewhere = world.spawn_empty().id();
+        let ahead = Ahead {
+            copy: Some(copy),
+            ..default()
+        };
+        let mut check = |e| {
+            world
+                .run_system_cached_with(
+                    |In((e, a)): In<(Entity, Option<Entity>)>, parents: Query<&ChildOf>| {
+                        let ahead = Ahead {
+                            copy: a,
+                            ..default()
+                        };
+                        in_copy(Some(&ahead), e, &parents)
+                    },
+                    (e, ahead.copy),
+                )
+                .unwrap()
+        };
+        assert!(check(flame) && check(deeper));
+        assert!(!check(elsewhere));
+        assert!(!in_copy_none());
+    }
+
+    fn in_copy_none() -> bool {
+        let mut world = World::new();
+        let e = world.spawn_empty().id();
+        world
+            .run_system_cached_with(
+                |In(e): In<Entity>, parents: Query<&ChildOf>| in_copy(None, e, &parents),
+                e,
+            )
+            .unwrap()
     }
 
     #[test]

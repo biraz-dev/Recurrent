@@ -609,8 +609,15 @@ fn crackle_torches(
     sounds: Res<Sounds>,
     muted: Res<Muted>,
     mut count: Local<u32>,
+    ahead: Option<Res<crate::ahead::Ahead>>,
+    parents: Query<&ChildOf>,
 ) {
-    for (flame, _) in flames.iter().filter(|(_, f)| f.crackles()) {
+    // The next area's hidden copy (warming its drawing) stays silent.
+    let ahead = ahead.as_deref();
+    for (flame, _) in flames
+        .iter()
+        .filter(|(e, f)| f.crackles() && !crate::ahead::in_copy(ahead, *e, &parents))
+    {
         *count = count.wrapping_add(1);
         let offset = (zrpg_core::rng::mix64(*count as u64) % 2000) as f32 / 1000.0;
         let mut settings = PlaybackSettings {
