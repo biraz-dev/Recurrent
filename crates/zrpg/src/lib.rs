@@ -50,6 +50,7 @@ mod script;
 mod sheets;
 pub mod spans;
 mod spells;
+mod steps;
 // Generated: the kits' painted arch pictures are retired (the arches are
 // built from each place's own walls, `ways.rs`) until the tool drops them.
 #[allow(dead_code)]
