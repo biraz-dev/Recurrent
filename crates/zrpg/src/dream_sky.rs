@@ -13,8 +13,14 @@
 //! down behind the walls. It stands in the north, where you face on
 //! arriving, leaning a little toward the way on, rising over the rooms'
 //! copings, and breathes slowly. Its light is the room's one accent, from
-//! across the hue wheel from its sky; its core burns white, the sky round
-//! it takes that light in three flat rings, and thin rays run out from it.
+//! across the hue wheel from its sky; the sky round it takes that light in
+//! three flat rings, and thin rays run out from it. It hangs far off in the
+//! sky's own air: drawn through it, it keeps the sky's values and only
+//! leans to its accent, its core burning pale, and a bank of cloud strata
+//! lies across it in two flat strengths, a step deeper than the sky, their
+//! edges catching the horizon's glow below and, near the wheel, its light,
+//! so the wheel sinks behind them and its light falls on them. The bank
+//! lies its own way on each floor, as the wheel's bearing does.
 //!
 //! Each room has its own sky; crossing into the next, the colours ease
 //! into its own as the haze does (`dreamscape::thresholds`). Nothing of

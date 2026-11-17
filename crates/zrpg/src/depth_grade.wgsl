@@ -89,7 +89,8 @@ struct DepthGrade {
     // y: how much light an open sky (the haze's colour) lets fall on a
     // room open to it (0: none, as everywhere but the dreams); z: how high
     // its walls stand, so their tops take the most and their feet the
-    // least. w: spare.
+    // least. w: the mean of a dream room's paint (linear luma), whose
+    // drawing then stays in its far haze (0: none, as everywhere else).
     fill: vec4<f32>,
 }
 
@@ -139,6 +140,14 @@ const RIM_GLOW: vec3<f32> = vec3<f32>(1.5, 0.52, 0.07);
 const RIM_PX: f32 = 1.5;
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> grade: DepthGrade;
+
+// Far off in a dream room's stepped haze (`fill.w`): from this band on
+// the mist lies thicker at a wall's foot than at its top, by `FAR_MIST`
+// bands either way, and the stone keeps its drawing, `FAR_DRAWN` of it
+// (as a power) where the haze begins, less with every band.
+const FAR_BAND: f32 = 2.0;
+const FAR_MIST: f32 = 1.5;
+const FAR_DRAWN: f32 = 2.5;
 
 #ifndef PREPASS_PIPELINE
 #ifndef BINDLESS
@@ -396,10 +405,35 @@ fn fragment(
     // dithered into the next, so far walls fall back plane by plane into
     // the glow, as a painter lays distance, never an airbrushed ramp.
     if (grade.reach.z > 0.0 && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT) == 0u) {
-        let haze = clamp((d - fog.be.x) / max(fog.be.y - fog.be.x, 1e-3), 0.0, 1.0) * grade.reach.z;
+        var haze = clamp((d - fog.be.x) / max(fog.be.y - fog.be.x, 1e-3), 0.0, 1.0) * grade.reach.z;
+        // A room's stone (`fill.w`: the mean of its paint) stands back in
+        // the glow plane by plane, as distant buildings stand in a
+        // luminous ground mist: from the third band on, the mist lies
+        // thicker at a wall's foot and thinner at its top (`FAR_MIST`),
+        // so a far wall's top stands a step or two out of the glow its
+        // foot dissolves in; and the haze falls on the stone as light
+        // does, over its paint, so its courses and joints still draw it,
+        // fainter with every band, and only the last band is the glow
+        // alone. A far wall seen through a doorway reads as a place
+        // standing back in the air, never a pale card. Nearer than the
+        // third band the haze is as it always was.
+        var far = 0.0;
+        if (grade.fill.w > 0.0) {
+            far = clamp(2.0 * (haze - FAR_BAND), 0.0, 1.0);
+            let low = clamp(1.0 - in.world_position.y / max(grade.fill.z, 1e-3), 0.0, 1.0);
+            haze = clamp(haze + far * FAR_MIST * (2.0 * low - 1.0), 0.0, grade.reach.z);
+        }
         let up = smoothstep(0.75, 1.0, fract(haze));
         let band = min(floor(haze) + step(bayer4(in.position.xy), up), grade.reach.z);
-        out.color = vec4<f32>(mix(out.color.rgb, fog.base_color.rgb, band / grade.reach.z), out.color.a);
+        let k = band / grade.reach.z;
+        var hazed = mix(out.color.rgb, fog.base_color.rgb, k);
+        if (far > 0.0) {
+            let painted = max(dot(pbr_input.material.base_color.rgb, weights), 1e-3);
+            let drawing = clamp(painted / grade.fill.w, 0.2, 3.0);
+            let kept = mix(1.0, FAR_DRAWN, far) * (1.0 - k);
+            hazed = mix(out.color.rgb / drawing, fog.base_color.rgb, k) * pow(drawing, kept);
+        }
+        out.color = vec4<f32>(hazed, out.color.a);
     }
 
     // Fog, alpha handling and in-shader tonemapping, as in the standard shader.

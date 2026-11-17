@@ -920,6 +920,16 @@ impl Look {
         }
     }
 
+    /// For a dream room's stone, under the stepped haze: `paint` is the
+    /// mean of its paint (linear luma, as the material gives it), so far
+    /// off the haze falls on the stone over its drawing, which stays,
+    /// fainter with every band (`depth_grade.wgsl`).
+    pub fn graded_drawn_far(&self, base: StandardMaterial, paint: f32) -> GradedMaterial {
+        let mut material = self.graded(base);
+        material.extension.grade.fill.w = paint;
+        material
+    }
+
     /// For light itself (what glows at the back of a recess, added over the
     /// stone behind it): graded with distance as the brightest lit pixels
     /// are, which resist the grade (`surface.w`), whatever its own value.
@@ -1318,7 +1328,9 @@ pub struct DepthGradeUniform {
     reach: Vec4,
     /// For a prop drawn as a card (`prop_view`): x is how much of the light
     /// on its card's own face it keeps where its rounded sides turn away
-    /// from that light (0: none, as everywhere else).
+    /// from that light (0: none, as everywhere else). y, z: the open sky's
+    /// light on a dream room. w: the mean of a dream room's paint, whose
+    /// drawing then stays in its far haze (0: none, as everywhere else).
     fill: Vec4,
 }
 
