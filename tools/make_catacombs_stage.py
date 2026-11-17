@@ -119,9 +119,10 @@ def _bed(gain: tuple[float, float, float], lift: float = 0.0) -> np.ndarray:
 
 
 # Three beds of the rock: the main grey-brown, a colder grey, a warmer,
-# yellower tufa. The same values; the rock differs by bed, never by a
-# separate hue.
-BEDS = (ROCK, _bed((0.95, 0.99, 1.07)), _bed((1.05, 1.02, 0.94)))
+# rustier tufa. The same values; the rock differs by bed, never by a
+# separate hue. (A yellower tufa went olive under the cold fill, where no
+# flame reached it: green is the fungus's alone.)
+BEDS = (ROCK, _bed((0.95, 0.99, 1.07)), _bed((1.06, 0.98, 0.91)))
 BED_SHARES = np.array([0.66, 0.2, 0.14])
 # Earth packed into the joints, two tones: what shows of it.
 EARTH = np.array([(22, 18, 16), (33, 27, 23)], dtype=np.uint8)
@@ -571,7 +572,9 @@ def _rows(tier: tuple[float, float]) -> tuple[int, int]:
     return int(round((1 - head) * PX)), int(round((1 - sill) * PX))
 
 
-def cut_loculus(s: Hewn, x0: int, x1: int, y0: int, y1: int, kind: str, rng: np.random.Generator, remains: bool = False) -> None:
+def cut_loculus(
+    s: Hewn, x0: int, x1: int, y0: int, y1: int, kind: str, rng: np.random.Generator, remains: bool = False, shelf: bool = False
+) -> None:
     """Cut one grave into the face, columns `x0` to `x1` and rows `y0`
     (its head) to `y1` (its sill): its mouth a little irregular, rounded
     at the corners as a pick leaves it; then open (a void with its sill's
@@ -657,8 +660,15 @@ def cut_loculus(s: Hewn, x0: int, x1: int, y0: int, y1: int, kind: str, rng: np.
         tv = np.where(jamb & edge_r, tv + 1, tv)
         # The left reveal in shade, the head's soffit black.
         tv = np.where(void & (edge_l | np.roll(edge_l, 1, 1)) & (depth_y < 0.9), 1, tv)
-        tv = np.where(void & (edge_top | np.roll(edge_top, 1, 0) | np.roll(edge_top, 2, 0)), 1, tv)
-        tv = np.where(void & np.roll(edge_top, 3, 0) & (back > 0), 1, tv)
+        tv = np.where(void & (edge_top | np.roll(edge_top, 1, 0)), 1, tv)
+        tv = np.where(void & np.roll(edge_top, 2, 0) & (back > 0), 1, tv)
+        if shelf:
+            # A grave of the row the game cuts its shelves in (`shelf`):
+            # deep, its back and floor in black shade but for the lit lip
+            # of its sill and a mottle of the rock, as a cut shelf's own
+            # inside is, so a cut one and a painted one read alike.
+            deep = void & ~edge_bot & ~(jamb & edge_r)
+            tv = np.where(deep, np.where(back > 0.3, 3, np.minimum(tv, 2)), tv)
         t[void] = tv[void]
         s.hole |= void
         if remains:
@@ -734,8 +744,8 @@ def _plaster(s: Hewn, where: np.ndarray, rng, edge_top, edge_l, edge_bot, edge_r
     # Set back in the mouth: the head's overhang and the left reveal throw
     # their shade over it, two texels under the head; its foot and right
     # edge catch the light.
-    tv = np.where(edge_top | edge_l | np.roll(edge_top, 1, 0) | np.roll(edge_l, 1, 1), 0, tv)
-    tv = np.where(np.roll(edge_top, 2, 0) & ~edge_l, np.minimum(tv, 1), tv)
+    tv = np.where(edge_top | edge_l, 0, tv)
+    tv = np.where((np.roll(edge_top, 1, 0) | np.roll(edge_l, 1, 1)) & ~edge_top & ~edge_l, np.minimum(tv, 1), tv)
     tv = np.where(edge_bot | edge_r, 4, tv)
     # Hairline cracks.
     cracks = np.zeros((h, w), dtype=bool)
@@ -775,7 +785,7 @@ def _plaster(s: Hewn, where: np.ndarray, rng, edge_top, edge_l, edge_bot, edge_r
             word = int(rng.integers(2, 6))
             for i in range(word):
                 if x + i < x_hi - 3 and rng.random() < 0.7:
-                    tv[cy, x + i] = 0
+                    tv[cy, x + i] = 1
             x += word + 2
     s.plaster |= where
     s.seal |= where
@@ -811,7 +821,7 @@ def graves(s: Hewn, plan, seed: int, *, remains: tuple[int, ...] = ()) -> None:
             else:
                 spans = ((left, right, what),)
             for a, b, kind in spans:
-                cut_loculus(s, a, b, y0, y1, kind, rng, remains=n in remains)
+                cut_loculus(s, a, b, y0, y1, kind, rng, remains=n in remains, shelf=tier == TIERS[1])
                 n += 1
 
 
@@ -861,16 +871,17 @@ def weathered_rock(s: Hewn, px: np.ndarray, seed: int) -> np.ndarray:
 
 # The wall's beds from the top of its metre, for `bedrock`: a height in
 # texels, which of `BEDS` it is, its tone and its relief (1 proud, 0
-# flush, -1 worn back). Beds of every thickness, a thin soft one worn back
-# between two hard ones, never a course repeated: the rock as it was laid
-# down, then cut through.
+# flush, -1 worn back). Beds of every thickness, never a course repeated:
+# the rock as it was laid down, then cut through. (No overhang's shade
+# falls on a row of graves' heads: the two together ran dark along the
+# wall as a course's joint.)
 WALL_STRATA = (
     (10, 0, 6, 0),
     (15, 2, 7, 1),
-    (7, 0, 5, -1),
+    (7, 0, 5, 1),
     (19, 1, 6, 1),
     (12, 0, 7, 0),
-    (9, 2, 5, -1),
+    (9, 2, 5, 0),
     (17, 0, 6, 1),
     (13, 1, 7, 0),
     (26, 0, 6, 1),
@@ -998,11 +1009,15 @@ def bedrock(
     t = np.where(np.roll(ledge, 1, 0), t + 1, t)
     # The overhang: its soffit faces down, a tone dark; under it a black
     # line of shade and a shaded row or two.
+    # The shade is black only in stretches, where the overhang is
+    # deepest; elsewhere a tone or two down: a black line the length of
+    # the wall read as a course's joint.
+    deep_hang = hang & (noise(rng, h, w, 9) > 0.05)
     t = np.where(np.roll(hang, -1, 0), t - 1, t)
-    t = np.where(hang, 1, t)
-    t = np.where(np.roll(hang, 1, 0), t - 2, t)
+    t = np.where(deep_hang, 1, np.where(hang, t - 2, t))
+    t = np.where(np.roll(hang, 1, 0), t - np.where(np.roll(deep_hang, 1, 0), 2, 1), t)
     t = np.where(np.roll(hang, 2, 0) & (noise(rng, h, w, 3) > 0), t - 1, t)
-    t = np.where(flush & seam_open, 2, t)
+    t = np.where(flush & seam_open, np.maximum(t - 3, 2), t)
     t = np.where(np.roll(flush & seam_open, 1, 0), t + 1, t)
     # The bed's foot over a ledge: its last row a tone down.
     t = np.where(np.roll(ledge, -1, 0), t - 1, t)
@@ -1023,7 +1038,7 @@ def bedrock(
         scoop = (d < 1.0) & (ys >= cy) & (band == k)
         foot = scoop & ~np.roll(scoop, -1, 0)
         t = np.where(scoop, t - 2, t)
-        t = np.where(scoop & ~np.roll(scoop, 1, 0), 1, t)
+        t = np.where(scoop & ~np.roll(scoop, 1, 0), np.maximum(t - 3, 1), t)
         t = np.where(foot, t + 3, t)
     # Pits: two dark texels with a lit one under them.
     n = int(pits * w * h / 900)
@@ -1046,7 +1061,7 @@ def wall_rock() -> Hewn:
     light, softer beds worn back under the harder, the rock's own
     fractures, the pick's strokes across every block; graves cut into it
     in rows."""
-    s = bedrock(4 * PX, PX, 3143, WALL_STRATA, frac=(26, 90), spalls=28)
+    s = bedrock(4 * PX, PX, 3144, WALL_STRATA, frac=(26, 90), spalls=28)
     # What lies on a shelf shows only off the middle row: a shelf the game
     # cuts there opens its grave anyway.
     graves(s, WALL_GRAVES, 3103, remains=(0, 3, 8, 10))
@@ -1115,7 +1130,7 @@ def ground() -> np.ndarray:
     drift = np.clip((noise(rng, n, n, 40) - 0.45) * 1.2 + noise(rng, n, n, 6) * 0.1, 0, 1)
     drift = np.where(s.joint, 0, drift)
     px = stepped(px, drift, (100, 95, 88), (0.14, 0.26))
-    return grit(px, grit_field(3211, n, n), amount=0.13)
+    return grit(px, grit_field(3211, n, n), amount=0.17)
 
 
 def hewn_roof(n: int, seed: int, *, cell: float = 34.0, base: int = 5) -> Hewn:
@@ -1195,13 +1210,15 @@ def ceiling() -> np.ndarray:
     """The rock overhead, hewn (`hewn_roof`): facets of the pick's blows,
     each lit by its own tilt with its strokes across it, the creases
     between them dark under a lit arris; a tone or two under the walls,
-    the colder grey and the main grey-brown in broad patches. No soot:
-    blotches read as a smear."""
+    each facet of the main grey-brown or, one in four, the colder grey.
+    No soot, and no broad patches of one bed or the other: blotches
+    across the facets read as a smear."""
     n = 2 * PX
     s = hewn_roof(n, 3307)
     rng = np.random.default_rng(3311)
-    s.bed = np.where(noise(rng, n, n, 70) > 0.1, 1, 0)
-    return grit(hewn_colour(s), grit_field(3313, n, n), amount=0.1, specks=0.006)
+    cold = rng.random(int(s.facet.max()) + 1) < 0.25
+    s.bed = np.where(cold[s.facet], 1, 0)
+    return grit(hewn_colour(s), grit_field(3313, n, n), amount=0.13, specks=0.006)
 
 
 # The band of the structure the members show (its bottom V).

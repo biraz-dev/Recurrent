@@ -3116,6 +3116,17 @@ const WALL_UP: [(f32, f32); 6] = [
 /// hook, and the lid's underside, right over the flame.
 const COFFER_GLOW: f32 = 1.6;
 const COFFER_REACH: (f32, f32) = (0.1, 0.75);
+/// How far into shade a pooling lantern's coffer falls
+/// (`Style::lantern_pool`), its far side most: its cone is turned down.
+const COFFER_SHADE: f32 = 0.7;
+
+/// What share of its light a lantern's coffer keeps where its flame's
+/// warmth reaches it `near` (1 at the flame, 0 out of reach), the lantern
+/// pooling `pooled` of its light on the flags (`Style::lantern_pool`): all
+/// of it where it pools none, as every lantern but the catacombs' does.
+fn coffer_pocket(pooled: f32, near: f32) -> f32 {
+    1.0 - COFFER_SHADE * pooled.clamp(0.0, 1.0) * (1.0 - 0.5 * near.clamp(0.0, 1.0))
+}
 /// A candle ring's flames burn about this high, up in the mouth of its
 /// coffer, in its first band of light (`RING_BANDS`).
 const RING_FLAMES: f32 = 1.05;
@@ -4672,7 +4683,13 @@ impl<'a> Shade<'a> {
             let near = 1.0 - smoothstep(COFFER_REACH.0, reach, to.length());
             let facing = (to.normalize_or_zero().dot(n)).max(0.0);
             let warm = glow * near * (0.35 + 0.65 * facing);
-            (self.drift(q, 1) * self.style.ceiling * self.sooted(q) * (Vec3::ONE + warm))
+            // A lantern that pools its light (the catacombs') hangs in a
+            // pocket cut up into the rock, its cone turned down: the
+            // pocket over the flame is in shade, the flame's warmth on it,
+            // never a pale face of the fill's cold over the warm rock
+            // round it.
+            let pocket = coffer_pocket(pooled, near);
+            (self.drift(q, 1) * self.style.ceiling * self.sooted(q) * pocket * (Vec3::ONE + warm))
                 .min(Vec3::splat(BAKE_MOST))
         };
         // The cuts of the cell that fall on the coffer, about its middle.
@@ -6933,6 +6950,25 @@ mod tests {
     }
 
     #[test]
+    fn a_pooling_lanterns_coffer_is_a_pocket_in_shade() {
+        // A lantern that pools its light on the flags (the catacombs')
+        // hangs its cone down, so the pocket it hangs in falls into shade,
+        // most where its flame's warmth does not reach; no other lantern's
+        // coffer changes at all.
+        for near in [0.0, 0.3, 0.7, 1.0] {
+            assert_eq!(coffer_pocket(0.0, near), 1.0);
+        }
+        let pooled = style(Theme::Catacombs).lantern_pool;
+        assert!(pooled > 0.0);
+        let (far, close) = (coffer_pocket(pooled, 0.0), coffer_pocket(pooled, 1.0));
+        assert!(far < close && close < 1.0, "{far} {close}");
+        assert!(far <= 0.5, "{far}");
+        for theme in Theme::ALL.into_iter().filter(|&t| t != Theme::Catacombs) {
+            assert_eq!(style(theme).lantern_pool, 0.0, "{theme:?}");
+        }
+    }
+
+    #[test]
     fn props_can_ask_where_the_bays_are() {
         let case = cases()
             .find(|c| !c.bays.posts.is_empty() && !c.bays.pilasters.is_empty())
@@ -7396,14 +7432,16 @@ mod tests {
         // Its posts run up to the beams (post and lintel, no corbels), so
         // they stand out of the wall no further than what hangs from the
         // rock beside the lane keeps off it (`props::HANG_CLEAR`); its
-        // rooms are caverns, no beam across them.
+        // rooms are caverns, no beam across them (as the catacombs' rooms
+        // are chambers cut in the rock); every built place spans its rooms.
         let s = style(Theme::EmberDeep);
         assert!(s.pilaster_reach().0 < crate::props::HANG_CLEAR);
         assert!(!s.room_beams);
+        assert!(!spans_rooms(Theme::Catacombs));
         assert!(
             Theme::ALL
                 .into_iter()
-                .filter(|&t| t != Theme::EmberDeep)
+                .filter(|&t| !matches!(t, Theme::EmberDeep | Theme::Catacombs))
                 .all(spans_rooms)
         );
         let rib = Rib {

@@ -452,7 +452,11 @@ const STYLES: [SkinStyle; 6] = [
         gain: Gains {
             wall: 1.7,
             ground: 1.45,
-            structure: 1.5,
+            // The rock left standing for the mouths' frames sits back in
+            // its own shade, a step under the walls: lighter, a frame's
+            // underside seen from right below read as a pale slab laid
+            // across the warm rock overhead.
+            structure: 1.15,
             detail: 1.7,
             inset: 1.45,
             trim: 1.35,

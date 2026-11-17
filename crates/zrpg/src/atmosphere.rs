@@ -523,7 +523,7 @@ impl Look {
                 sky: [0.07, 0.072, 0.08],
                 density: 0.16,
                 ambient: [0.6, 0.7, 0.86],
-                brightness: 165.0,
+                brightness: 170.0,
                 torch: CATACOMBS_TORCH,
                 shade: [0.78, 0.9, 1.32, 0.6],
                 key: [1.15, 1.0, 0.78, 0.4],
@@ -543,13 +543,18 @@ impl Look {
                 frame: Frame {
                     keep: 0.95,
                     hue: 0.15,
-                    most: 0.0,
+                    // The hand torch may light the rock at your shoulder up
+                    // to a lit grey, no further: never a pale slab at the
+                    // view's edge.
+                    most: 0.4,
                     reach: (0.4, 1.3),
                     members: false,
                 },
                 // Its darks fall toward black: a joint in the fill goes to
-                // ink while the faces either side keep their light.
-                ink: 0.004,
+                // ink while the faces either side keep their light, so the
+                // rock reads in hard darks and lit faces, never a lifted
+                // grey murk (the fill is bright enough to carry the faces).
+                ink: 0.011,
                 // The light its torches bake into the rock round them burns
                 // the torches' colour.
                 baked: Some(Color::srgb(
@@ -654,8 +659,10 @@ impl Look {
                     members: false,
                 },
                 // Its darks fall toward black: a joint in the fill goes to
-                // ink while the faces either side keep their light.
-                ink: 0.004,
+                // ink while the faces either side keep their light, so the
+                // rock reads in hard darks and lit faces, never a lifted
+                // grey murk (the fill is bright enough to carry the faces).
+                ink: 0.011,
                 // The heat its vents and torches bake into the rock round
                 // them burns the lava's orange.
                 baked: Some(Color::srgb(1.0, 0.46, 0.18)),
