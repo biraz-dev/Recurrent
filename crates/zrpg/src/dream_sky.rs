@@ -152,7 +152,7 @@ impl Material for SkyMaterial {
 }
 
 #[derive(Resource)]
-struct SkyAssets {
+pub(crate) struct SkyAssets {
     dome: Handle<Mesh>,
     wheel: Handle<Mesh>,
     wheel_image: Handle<Image>,
@@ -309,6 +309,7 @@ fn keep_sky(
     mut materials: ResMut<Assets<SkyMaterial>>,
     mut shown: Local<Option<Sky>>,
 ) {
+    let _span = crate::spans::span("dream_sky:keep_sky");
     let floor_key = (run.run_seed, run.depth);
     let dreaming = matches!(run.floor.place, Place::Dream(_));
     for (entity, root, _, _) in &roots {
@@ -394,6 +395,27 @@ fn keep_sky(
                 wheel_place(bearing),
             ));
         });
+}
+
+/// Spawn under `parent` what a dream's sky draws (its dome and its wheel,
+/// in a material of their own), for warming their pipelines ahead of the
+/// step into a dream (`ahead.rs`).
+pub(crate) fn spawn_drawn(
+    parent: &mut ChildSpawnerCommands,
+    assets: Option<&SkyAssets>,
+    materials: &mut Assets<SkyMaterial>,
+) {
+    let Some(assets) = assets else {
+        return;
+    };
+    let sky = uniform(&SANCTUM_SKY, 1.0, false, 0.0);
+    let material = materials.add(SkyMaterial {
+        sky,
+        picture: assets.wheel_image.clone(),
+    });
+    for mesh in [&assets.dome, &assets.wheel] {
+        parent.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
+    }
 }
 
 fn dream_id(run: &Run) -> zrpg_core::dream::DreamId {

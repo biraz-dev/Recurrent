@@ -9,6 +9,7 @@ use bevy::image::{
     ImageSamplerDescriptor, ImageType,
 };
 use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 /// One surface's maps: colour (sRGB), tangent-space normals and packed
 /// occlusion/roughness/metallic (both linear).
@@ -305,52 +306,189 @@ fn reduce_mipmaps(mut image: Image, keep: &[f32]) -> Image {
 /// its neighbour.
 /// Colours are averaged in linear light and weighted by coverage, so the
 /// transparent surround never darkens a silhouette's edge.
-pub fn sprite_mipmaps(mut image: Image, cell: UVec2) -> Image {
-    let (w, h) = (image.width() as usize, image.height() as usize);
-    assert!(
-        w % cell.x as usize == 0 && h % cell.y as usize == 0,
-        "whole frames"
-    );
-    let data = image.data.take().expect("decoded image has data");
-    assert_eq!(data.len(), w * h * 4, "RGBA8");
-    let to_linear = |c: u8| (c as f32 / 255.0).powf(2.2);
-    let to_srgb = |c: f32| (c.max(0.0).powf(1.0 / 2.2) * 255.0).round() as u8;
-    // Premultiplied linear colour and coverage.
-    let mut level: Vec<[f32; 4]> = data
-        .chunks_exact(4)
-        .map(|p| {
-            let a = p[3] as f32 / 255.0;
-            [
-                to_linear(p[0]) * a,
-                to_linear(p[1]) * a,
-                to_linear(p[2]) * a,
-                a,
-            ]
-        })
-        .collect();
-    let mut all = data;
-    let (mut lw, mut lh, mut levels) = (w, h, 1);
-    for _ in 0..cell.x.trailing_zeros().min(cell.y.trailing_zeros()) {
-        let (hw, hh) = (lw / 2, lh / 2);
-        level = (0..hw * hh)
-            .map(|i| {
-                let (x, y) = (i % hw * 2, i / hw * 2);
-                let px = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)]
-                    .map(|(x, y)| level[y * lw + x]);
-                core::array::from_fn(|c| px.iter().map(|p| p[c]).sum::<f32>() / 4.0)
-            })
-            .collect();
-        for p in &level {
+pub fn sprite_mipmaps(image: Image, cell: UVec2) -> Image {
+    let mut mips = SpriteMips::new(image, cell);
+    while !mips.step(usize::MAX) {}
+    mips.finish()
+}
+
+/// [`sprite_mipmaps`] a little at a time ([`SpriteMips::step`]), to the
+/// very same picture: a sheet's pixels into linear light a stretch a step,
+/// then each level's a stretch a step.
+pub struct SpriteMips {
+    image: Image,
+    /// The full-size pixels as decoded, then every level after them.
+    all: Vec<u8>,
+    /// Premultiplied linear colour and coverage of the last level made,
+    /// and of the one being made.
+    level: Vec<[f32; 4]>,
+    next: Vec<[f32; 4]>,
+    /// The last level made's size, and how many levels there are so far,
+    /// and are to be.
+    lw: usize,
+    lh: usize,
+    levels: u32,
+    most: u32,
+}
+
+impl SpriteMips {
+    pub fn new(mut image: Image, cell: UVec2) -> Self {
+        let (w, h) = (image.width() as usize, image.height() as usize);
+        assert!(
+            w % cell.x as usize == 0 && h % cell.y as usize == 0,
+            "whole frames"
+        );
+        let all = image.data.take().expect("decoded image has data");
+        assert_eq!(all.len(), w * h * 4, "RGBA8");
+        SpriteMips {
+            image,
+            level: Vec::with_capacity(w * h),
+            next: Vec::new(),
+            all,
+            lw: w,
+            lh: h,
+            levels: 1,
+            most: 1 + cell.x.trailing_zeros().min(cell.y.trailing_zeros()),
+        }
+    }
+
+    /// Work on through up to `pixels` more pixels. True once done.
+    pub fn step(&mut self, pixels: usize) -> bool {
+        let to_linear = |c: u8| (c as f32 / 255.0).powf(2.2);
+        let to_srgb = |c: f32| (c.max(0.0).powf(1.0 / 2.2) * 255.0).round() as u8;
+        let pixels = pixels.max(1);
+        let full = self.lw * self.lh;
+        // Premultiplied linear colour and coverage.
+        if self.levels == 1 && self.level.len() < full {
+            let from = self.level.len();
+            let to = from.saturating_add(pixels).min(full);
+            self.level
+                .extend(self.all[from * 4..to * 4].chunks_exact(4).map(|p| {
+                    let a = p[3] as f32 / 255.0;
+                    [
+                        to_linear(p[0]) * a,
+                        to_linear(p[1]) * a,
+                        to_linear(p[2]) * a,
+                        a,
+                    ]
+                }));
+            return false;
+        }
+        if self.levels >= self.most {
+            return true;
+        }
+        let (lw, hw, hh) = (self.lw, self.lw / 2, self.lh / 2);
+        let from = self.next.len();
+        let to = from.saturating_add(pixels).min(hw * hh);
+        for i in from..to {
+            let (x, y) = (i % hw * 2, i / hw * 2);
+            let px = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)]
+                .map(|(x, y)| self.level[y * lw + x]);
+            let p: [f32; 4] = core::array::from_fn(|c| px.iter().map(|p| p[c]).sum::<f32>() / 4.0);
             let a = p[3];
             let un = |c: f32| if a > 0.0 { to_srgb(c / a) } else { 0 };
-            all.extend_from_slice(&[un(p[0]), un(p[1]), un(p[2]), (a * 255.0).round() as u8]);
+            self.all
+                .extend_from_slice(&[un(p[0]), un(p[1]), un(p[2]), (a * 255.0).round() as u8]);
+            self.next.push(p);
         }
-        (lw, lh) = (hw, hh);
-        levels += 1;
+        if self.next.len() == hw * hh {
+            self.level = std::mem::take(&mut self.next);
+            (self.lw, self.lh) = (hw, hh);
+            self.levels += 1;
+        }
+        self.levels >= self.most
     }
-    image.texture_descriptor.mip_level_count = levels;
-    image.data = Some(all);
-    image
+
+    /// The sheet with its levels (finishing whatever is left first).
+    pub fn finish(mut self) -> Image {
+        while !self.step(usize::MAX) {}
+        self.image.texture_descriptor.mip_level_count = self.levels;
+        self.image.data = Some(self.all);
+        self.image
+    }
+}
+
+/// An sRGB PNG decoded a few rows at a time ([`PngRows::step`]), to the
+/// very image [`embedded`] decodes at once (as the engine's decoder does:
+/// palettes and transparency expanded, into 8-bit RGBA).
+pub struct PngRows {
+    reader: png::Reader<std::io::Cursor<&'static [u8]>>,
+    data: Vec<u8>,
+    /// Bytes a pixel has as decoded (3 or 4), rows done, and the size.
+    channels: usize,
+    rows: u32,
+    width: u32,
+    height: u32,
+}
+
+impl PngRows {
+    /// `None` if it is not an 8-bit RGB(A) or palette picture, laid out
+    /// row by row, which [`embedded`] must decode instead.
+    pub fn new(png: &'static [u8]) -> Option<Self> {
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+        decoder.set_transformations(png::Transformations::EXPAND);
+        let reader = decoder.read_info().ok()?;
+        let info = reader.info();
+        if info.interlaced {
+            return None;
+        }
+        let (width, height) = (info.width, info.height);
+        let channels = match reader.output_color_type() {
+            (png::ColorType::Rgba, png::BitDepth::Eight) => 4,
+            (png::ColorType::Rgb, png::BitDepth::Eight) => 3,
+            _ => return None,
+        };
+        Some(PngRows {
+            reader,
+            data: Vec::with_capacity((width * height * 4) as usize),
+            channels,
+            rows: 0,
+            width,
+            height,
+        })
+    }
+
+    /// Decode up to `rows` more rows. True once all are.
+    pub fn step(&mut self, rows: u32) -> bool {
+        for _ in 0..rows.max(1) {
+            if self.rows >= self.height {
+                break;
+            }
+            let row = self
+                .reader
+                .next_row()
+                .ok()
+                .flatten()
+                .expect("embedded textures are valid PNGs");
+            if self.channels == 4 {
+                self.data.extend_from_slice(row.data());
+            } else {
+                for p in row.data().chunks_exact(3) {
+                    self.data.extend_from_slice(&[p[0], p[1], p[2], 255]);
+                }
+            }
+            self.rows += 1;
+        }
+        self.rows >= self.height
+    }
+
+    /// The picture, as [`embedded`] gives it (finishing whatever is left).
+    pub fn finish(mut self) -> Image {
+        while !self.step(u32::MAX) {}
+        let mut image = Image::new(
+            Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            self.data,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::RENDER_WORLD,
+        );
+        image.sampler = ImageSampler::Default;
+        image
+    }
 }
 
 /// Add mip levels to an sRGB RGBA cutout drawn alpha-masked at 0.5 (vines,
@@ -573,7 +711,28 @@ pub(crate) const BAYER: [[u8; 4]; 4] =
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+
+    #[test]
+    fn a_sheet_made_a_few_rows_at_a_time_is_the_one_made_at_once() {
+        let png: &'static [u8] = include_bytes!("../assets/creatures/mummy.png");
+        let cell = UVec2::new(256, 160);
+        let at_once = sprite_mipmaps(embedded(png), cell);
+        let mut rows = PngRows::new(png).expect("an 8-bit sheet");
+        while !rows.step(7) {}
+        let decoded = rows.finish();
+        assert_eq!(decoded.data, embedded(png).data, "decoded alike");
+        assert_eq!(decoded.texture_descriptor, embedded(png).texture_descriptor);
+        let mut mips = SpriteMips::new(decoded, cell);
+        let mut steps = 0;
+        while !mips.step(50_000) {
+            steps += 1;
+        }
+        assert!(steps > 100, "a stretch at a time: {steps}");
+        let made = mips.finish();
+        assert_eq!(made.texture_descriptor, at_once.texture_descriptor);
+        assert_eq!(made.sampler, at_once.sampler);
+        assert!(made.data == at_once.data, "the same levels");
+    }
 
     fn rgba(w: u32, h: u32, pixels: &[[u8; 4]]) -> Image {
         Image::new(

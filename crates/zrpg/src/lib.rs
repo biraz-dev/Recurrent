@@ -5,6 +5,7 @@
 //! can wrap it in its own entry point: `main.rs` on desktop and the web,
 //! `zrpg_android` on Android.
 
+pub mod ahead;
 pub mod arch;
 mod archery;
 mod atmosphere;
@@ -39,7 +40,6 @@ mod picker;
 #[cfg(test)]
 pub(crate) mod piece_rule;
 mod platform;
-mod prewarm;
 mod prop_sheets;
 pub mod prop_view;
 pub mod props;
@@ -48,6 +48,7 @@ mod ruins;
 mod screen;
 mod script;
 mod sheets;
+pub mod spans;
 mod spells;
 // Generated: the kits' painted arch pictures are retired (the arches are
 // built from each place's own walls, `ways.rs`) until the tool drops them.
@@ -64,6 +65,7 @@ use bevy::prelude::*;
 use zrpg_core::{Event, Game};
 
 use crate::input::{Action, Actions};
+pub use crate::view::ScreenFade;
 
 /// The running game, owned by Bevy as a resource.
 #[derive(Resource, Deref, DerefMut)]
@@ -187,70 +189,82 @@ fn build(saves: bool) -> App {
     if start.stays_awake() {
         app.insert_resource(pause::StayAwake);
     }
-    app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: "ZRPG".into(),
-                    resolution: platform::window_resolution(),
-                    ..platform::window()
-                }),
+    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+    let mut plugins = DefaultPlugins
+        .set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "ZRPG".into(),
+                resolution: platform::window_resolution(),
+                ..platform::window()
+            }),
+            ..default()
+        })
+        .set(ImagePlugin::default_nearest());
+    // Measuring as a browser draws: one thread, each pipeline made on the
+    // frame that first wants it.
+    #[cfg(not(target_arch = "wasm32"))]
+    if platform::web_like() {
+        plugins = plugins
+            .set(bevy::render::RenderPlugin {
+                synchronous_pipeline_compilation: true,
                 ..default()
             })
-            .set(ImagePlugin::default_nearest()),
-    )
-    .insert_resource(ClearColor(Color::BLACK))
-    .add_message::<GameEvent>()
-    .configure_sets(
-        Update,
-        (Frame::Command, Frame::Simulate, Frame::Present).chain(),
-    )
-    .add_plugins((
-        screen::ScreenPlugin,
-        input::InputPlugin,
-        atmosphere::AtmospherePlugin,
-        audio::SoundPlugin,
-        level::LevelPlugin,
-        lighting::LightingPlugin,
-        view::ViewPlugin,
-        enemies::EnemiesPlugin,
-        auto::AutoPlugin,
-        hud::HudPlugin,
-        picker::PickerPlugin,
-        automap::AutomapPlugin,
-        loot::LootPlugin,
-        persist::PersistPlugin,
-        script::ScriptPlugin,
-    ))
-    .add_plugins((
-        spells::SpellsPlugin,
-        equipment::EquipmentPlugin,
-        motes::MotesPlugin,
-        mist::MistPlugin,
-        contact::ContactPlugin,
-        archery::ArcheryPlugin,
-        weapon_view::WeaponViewPlugin,
-        controls::ControlsPlugin,
-        notice::NoticePlugin,
-        pause::PausePlugin,
-    ))
-    .add_plugins((
-        arch::ArchPlugin,
-        prop_view::PropViewPlugin,
-        props::PropsPlugin,
-        ruins::RuinsPlugin,
-        dream_sky::DreamSkyPlugin,
-        dream_dressing::DreamDressingPlugin,
-        life::LifePlugin,
-        prewarm::PrewarmPlugin,
-    ))
-    .add_systems(
-        Update,
-        (
-            restart.before(Frame::Command),
-            simulate.in_set(Frame::Simulate),
-        ),
-    );
+            .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>();
+    }
+    app.add_plugins(plugins)
+        .insert_resource(ClearColor(Color::BLACK))
+        .add_message::<GameEvent>()
+        .configure_sets(
+            Update,
+            (Frame::Command, Frame::Simulate, Frame::Present).chain(),
+        )
+        .add_plugins((
+            screen::ScreenPlugin,
+            input::InputPlugin,
+            atmosphere::AtmospherePlugin,
+            audio::SoundPlugin,
+            level::LevelPlugin,
+            lighting::LightingPlugin,
+            view::ViewPlugin,
+            enemies::EnemiesPlugin,
+            auto::AutoPlugin,
+            hud::HudPlugin,
+            picker::PickerPlugin,
+            automap::AutomapPlugin,
+            loot::LootPlugin,
+            persist::PersistPlugin,
+            script::ScriptPlugin,
+        ))
+        .add_plugins((
+            spells::SpellsPlugin,
+            equipment::EquipmentPlugin,
+            motes::MotesPlugin,
+            mist::MistPlugin,
+            contact::ContactPlugin,
+            archery::ArcheryPlugin,
+            weapon_view::WeaponViewPlugin,
+            controls::ControlsPlugin,
+            notice::NoticePlugin,
+            pause::PausePlugin,
+        ))
+        .add_plugins((
+            arch::ArchPlugin,
+            prop_view::PropViewPlugin,
+            props::PropsPlugin,
+            ruins::RuinsPlugin,
+            dream_sky::DreamSkyPlugin,
+            dream_dressing::DreamDressingPlugin,
+            life::LifePlugin,
+            spans::SpansPlugin,
+            ahead::AheadPlugin,
+        ))
+        .add_systems(
+            Update,
+            (
+                restart.before(Frame::Command),
+                simulate.in_set(Frame::Simulate),
+            ),
+        );
     app
 }
 

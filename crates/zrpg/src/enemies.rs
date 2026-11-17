@@ -515,9 +515,26 @@ struct KindArt {
 }
 
 #[derive(Resource, Default)]
-struct EnemyAssets {
+pub(crate) struct EnemyAssets {
     kinds: HashMap<EnemyKind, KindArt>,
+    /// A kind's sheet being decoded ahead of the area it stands in
+    /// (`ahead.rs`), a few rows or a stretch of its levels at a time.
+    making: Option<(EnemyKind, ArtJob)>,
 }
+
+/// A sheet on its way: decoding, then its levels. (One at a time, ahead
+/// of an area: its size does not matter.)
+#[allow(clippy::large_enum_variant)]
+enum ArtJob {
+    Rows(textures::PngRows),
+    Mips(textures::SpriteMips),
+}
+
+/// How much of a sheet a step of making it ahead takes on: rows decoded,
+/// or pixels of its levels worked out (about a millisecond's worth on a
+/// desktop either way).
+const ROWS_A_STEP: u32 = 12;
+const PIXELS_A_STEP: usize = 1 << 14;
 
 impl EnemyAssets {
     fn art(
@@ -526,33 +543,132 @@ impl EnemyAssets {
         meshes: &mut Assets<Mesh>,
         images: &mut Assets<Image>,
     ) -> &KindArt {
-        self.kinds.entry(kind).or_insert_with(|| {
+        if !self.kinds.contains_key(&kind) {
             let sheet = sheets::sheet(kind);
-            let image = match sheet {
-                Some(s) => textures::sprite_mipmaps(textures::embedded(s.png), CELL_PX.as_uvec2()),
-                None => textures::embedded(ZOMBIE_PNG),
-            };
-            let outline = match sheet {
-                Some(s) => Outline::of_sheet(s),
-                None => Outline::of_still(&image, SPRITE_HEIGHT),
-            };
-            // Every mesh has its origin at the creature's feet: the soles,
-            // not the pivot a little under them.
-            let mesh = match sheet {
-                Some(s) => sheet_card(s),
-                None => {
-                    let aspect = image.width() as f32 / image.height() as f32;
-                    Mesh::from(Rectangle::new(SPRITE_HEIGHT * aspect, SPRITE_HEIGHT))
-                        .translated_by(Vec3::Y * SPRITE_HEIGHT * 0.5)
+            // Begun ahead: finished now; else made whole here.
+            let image = match self.making.take() {
+                Some((k, job)) if k == kind => match job {
+                    ArtJob::Rows(rows) => {
+                        textures::sprite_mipmaps(rows.finish(), CELL_PX.as_uvec2())
+                    }
+                    ArtJob::Mips(mips) => mips.finish(),
+                },
+                other => {
+                    self.making = other;
+                    match sheet {
+                        Some(s) => {
+                            textures::sprite_mipmaps(textures::embedded(s.png), CELL_PX.as_uvec2())
+                        }
+                        None => textures::embedded(ZOMBIE_PNG),
+                    }
                 }
             };
-            KindArt {
-                mesh: meshes.add(mesh),
-                texture: images.add(image),
-                sheet,
-                outline,
+            self.kinds
+                .insert(kind, kind_art(sheet, image, meshes, images));
+        }
+        &self.kinds[&kind]
+    }
+
+    /// Whether `kind`'s art is made.
+    pub(crate) fn has(&self, kind: EnemyKind) -> bool {
+        self.kinds.contains_key(&kind)
+    }
+
+    /// `kind`'s card and sheet, once made.
+    pub(crate) fn made(&self, kind: EnemyKind) -> Option<(Handle<Mesh>, Handle<Image>)> {
+        self.kinds
+            .get(&kind)
+            .map(|a| (a.mesh.clone(), a.texture.clone()))
+    }
+
+    /// One step of making `kind`'s art ahead of the area it stands in (a
+    /// few rows of its sheet decoded, or a stretch of its levels): true
+    /// once it is made. To the very art [`EnemyAssets::art`] makes at once.
+    pub(crate) fn make_ahead(
+        &mut self,
+        kind: EnemyKind,
+        meshes: &mut Assets<Mesh>,
+        images: &mut Assets<Image>,
+    ) -> bool {
+        if self.has(kind) {
+            return true;
+        }
+        let Some(sheet) = sheets::sheet(kind) else {
+            self.art(kind, meshes, images);
+            return true;
+        };
+        if self.making.as_ref().is_none_or(|(k, _)| *k != kind) {
+            let Some(rows) = textures::PngRows::new(sheet.png) else {
+                self.art(kind, meshes, images);
+                return true;
+            };
+            self.making = Some((kind, ArtJob::Rows(rows)));
+            return false;
+        }
+        let Some((_, job)) = self.making.as_mut() else {
+            return false;
+        };
+        let made = match job {
+            ArtJob::Rows(rows) => {
+                if rows.step(ROWS_A_STEP)
+                    && let Some((_, ArtJob::Rows(rows))) = self.making.take()
+                {
+                    let mips = textures::SpriteMips::new(rows.finish(), CELL_PX.as_uvec2());
+                    self.making = Some((kind, ArtJob::Mips(mips)));
+                }
+                false
             }
-        })
+            ArtJob::Mips(mips) => mips.step(PIXELS_A_STEP),
+        };
+        if made {
+            self.art(kind, meshes, images);
+        }
+        made
+    }
+}
+
+/// What a creature is drawn in, in `look`'s place: its sheet, cut out.
+pub(crate) fn actor_material(look: &Look, texture: Handle<Image>) -> GradedMaterial {
+    look.graded_actor(StandardMaterial {
+        base_color_texture: Some(texture),
+        alpha_mode: AlphaMode::Mask(0.5),
+        // Lit like the walls: enemies loom out of the dark as torchlight
+        // finds them. The wind-up and hit tells also glow (emissive), so
+        // they read even outside the light.
+        reflectance: 0.2,
+        perceptual_roughness: 0.9,
+        cull_mode: None,
+        uv_transform: cell_transform(0, 0),
+        ..default()
+    })
+}
+
+/// A kind's art from its sheet's picture, decoded and with its levels.
+fn kind_art(
+    sheet: Option<&'static Sheet>,
+    image: Image,
+    meshes: &mut Assets<Mesh>,
+    images: &mut Assets<Image>,
+) -> KindArt {
+    let outline = match sheet {
+        Some(s) => Outline::of_sheet(s),
+        None => Outline::of_still(&image, SPRITE_HEIGHT),
+    };
+    // Every mesh has its origin at the creature's feet: the soles,
+    // not the pivot a little under them.
+    let mesh = match sheet {
+        Some(s) => sheet_card(s),
+        None => {
+            let aspect = image.width() as f32 / image.height() as f32;
+            Mesh::from(Rectangle::new(SPRITE_HEIGHT * aspect, SPRITE_HEIGHT))
+                .translated_by(Vec3::Y * SPRITE_HEIGHT * 0.5)
+        }
+    };
+    KindArt {
+        mesh: meshes.add(mesh),
+        texture: images.add(image),
+        sheet,
+        outline,
     }
 }
 
@@ -687,11 +803,13 @@ fn sync_roster(
     sprites: Query<Entity, With<EnemySprite>>,
     mut roster: Local<Roster>,
 ) {
+    let _span = crate::spans::span("creatures:sync_roster");
     let id = Some((run.run_seed, run.depth));
     if roster.0 == id {
         return;
     }
     roster.0 = id;
+    crate::spans::flush_begin(&mut commands, "flush:creatures");
     for e in &sprites {
         commands.entity(e).despawn();
     }
@@ -704,18 +822,7 @@ fn sync_roster(
     for enemy in &run.enemies {
         let art = assets.art(enemy.kind, &mut meshes, &mut images);
         // One material each so a blow bends only the enemy that was hit.
-        let material = materials.add(look.graded_actor(StandardMaterial {
-            base_color_texture: Some(art.texture.clone()),
-            alpha_mode: AlphaMode::Mask(0.5),
-            // Lit like the walls: enemies loom out of the dark as torchlight
-            // finds them. The wind-up and hit tells also glow (emissive), so
-            // they read even outside the light.
-            reflectance: 0.2,
-            perceptual_roughness: 0.9,
-            cull_mode: None,
-            uv_transform: cell_transform(0, 0),
-            ..default()
-        }));
+        let material = materials.add(actor_material(&look, art.texture.clone()));
         let at = cell_center(enemy.pos);
         let stance = Stance::of(
             &art.outline,
@@ -769,6 +876,7 @@ fn sync_roster(
             }
         }
     }
+    crate::spans::flush_end(&mut commands, "flush:creatures");
     // Keep only this floor's sheets decoded: each is a few megabytes of
     // texture, which matters on phones and in the browser.
     assets

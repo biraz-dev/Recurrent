@@ -379,55 +379,117 @@ fn shoulder(c: Vec3, most: f32) -> Vec3 {
 }
 
 /// Paint the glimpse: `px` square, sRGB, white-based (its material adds
-/// nothing).
+/// nothing). (The game paints it a step at a time: [`Painter`].)
+#[cfg(test)]
 pub fn paint(scene: &Scene) -> Image {
-    let px = scene.px.max(1);
-    let raw: Vec<(Vec3, f32)> = (0..px)
-        .flat_map(|j| (0..px).map(move |i| (i, j)))
-        .map(|(i, j)| shade(scene, i, j))
-        .collect();
-    // Through the opening it is, on the mean, exactly `value`, whatever the
-    // stone and the light it was painted from; what is lit in it eases to
-    // a few steps over that, and nothing passes them. Its grain is laid on
-    // after the light has eased, so the lit turn keeps it too.
-    let most = (scene.value * MOST_OVER).min(1.0);
-    let scaled = |k: f32| -> Vec<Vec3> {
-        raw.iter()
+    let mut painter = Painter::new(scene.clone());
+    while !painter.step(usize::MAX) {}
+    painter.finish()
+}
+
+/// The glimpse painted a little at a time ([`Painter::step`]), to the very
+/// picture [`paint`] makes at once: its texels shaded a row or so a step,
+/// then its light eased to its value a search step a step.
+pub struct Painter {
+    scene: Scene,
+    raw: Vec<(Vec3, f32)>,
+    /// How light it may get, and the search for how far to scale it to
+    /// show exactly its value through its opening (`None` until shaded).
+    most: f32,
+    search: Option<(f32, f32, u32)>,
+}
+
+/// The search for the scale halves its range this many times.
+const SEARCH_STEPS: u32 = 24;
+
+impl Painter {
+    pub fn new(scene: Scene) -> Self {
+        let px = scene.px.max(1) as usize;
+        Painter {
+            scene,
+            raw: Vec::with_capacity(px * px),
+            most: 0.0,
+            search: None,
+        }
+    }
+
+    /// Texels at `scale`: shouldered into `most`, then grained.
+    fn scaled(&self, k: f32) -> Vec<Vec3> {
+        let most = self.most;
+        self.raw
+            .iter()
             .map(|&(c, g)| {
                 let c = shoulder(c * k, most / GRAIN_RANGE.1) * g;
                 c * (most / c.max_element().max(most))
             })
             .collect()
-    };
-    let first = scene.value / opening_value(scene, &scaled(1.0)).max(1e-4);
-    let (mut lo, mut hi) = (first, first * 1000.0);
-    for _ in 0..24 {
+    }
+
+    /// Work on: shade up to `texels` more texels, or once all are, take
+    /// one step of the search. True once there is no more to do.
+    pub fn step(&mut self, texels: usize) -> bool {
+        let scene = &self.scene;
+        let px = scene.px.max(1);
+        let total = (px * px) as usize;
+        if self.raw.len() < total {
+            let from = self.raw.len();
+            let to = from.saturating_add(texels.max(1)).min(total);
+            self.raw.extend((from..to).map(|k| {
+                let (i, j) = (k as u32 % px, k as u32 / px);
+                shade(scene, i, j)
+            }));
+            if self.raw.len() < total {
+                return false;
+            }
+        }
+        // Through the opening it is, on the mean, exactly `value`, whatever
+        // the stone and the light it was painted from; what is lit in it
+        // eases to a few steps over that, and nothing passes them. Its
+        // grain is laid on after the light has eased, so the lit turn keeps
+        // it too.
+        let Some((lo, hi, done)) = self.search else {
+            self.most = (scene.value * MOST_OVER).min(1.0);
+            let first = scene.value / opening_value(scene, &self.scaled(1.0)).max(1e-4);
+            self.search = Some((first, first * 1000.0, 0));
+            return false;
+        };
+        if done >= SEARCH_STEPS {
+            return true;
+        }
         let mid = (lo + hi) * 0.5;
-        if opening_value(scene, &scaled(mid)) < scene.value {
-            lo = mid;
+        self.search = Some(if opening_value(scene, &self.scaled(mid)) < scene.value {
+            (mid, hi, done + 1)
         } else {
-            hi = mid;
-        }
+            (lo, mid, done + 1)
+        });
+        done + 1 >= SEARCH_STEPS
     }
-    let texels = scaled(hi);
-    let mut data = Vec::with_capacity((px * px * 4) as usize);
-    for c in texels {
-        for ch in [c.x, c.y, c.z] {
-            data.push((ch.clamp(0.0, 1.0) * 255.0).round() as u8);
+
+    /// The picture (finishing whatever is left first).
+    pub fn finish(mut self) -> Image {
+        while !self.step(usize::MAX) {}
+        let px = self.scene.px.max(1);
+        let hi = self.search.map_or(1.0, |s| s.1);
+        let texels = self.scaled(hi);
+        let mut data = Vec::with_capacity((px * px * 4) as usize);
+        for c in texels {
+            for ch in [c.x, c.y, c.z] {
+                data.push((ch.clamp(0.0, 1.0) * 255.0).round() as u8);
+            }
+            data.push(255);
         }
-        data.push(255);
+        Image::new(
+            Extent3d {
+                width: px,
+                height: px,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            data,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
+        )
     }
-    Image::new(
-        Extent3d {
-            width: px,
-            height: px,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
-    )
 }
 
 /// How light a picture is through its opening (what the frame round the
@@ -1174,5 +1236,22 @@ mod tests {
         assert_eq!(a.data, b.data);
         assert_eq!((a.width(), a.height()), (PX, PX));
         assert!(PX.is_power_of_two());
+    }
+
+    #[test]
+    fn a_glimpse_painted_a_step_at_a_time_is_the_one_painted_at_once() {
+        for gate in [false, true] {
+            let mut s = scene();
+            if gate {
+                s.px = GATE_PX;
+            }
+            let mut painter = Painter::new(s.clone());
+            let mut steps = 0;
+            while !painter.step(97) {
+                steps += 1;
+            }
+            assert!(steps > (s.px * s.px / 97) as usize, "a step at a time");
+            assert_eq!(painter.finish().data, paint(&s).data);
+        }
     }
 }
