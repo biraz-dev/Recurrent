@@ -1765,6 +1765,7 @@ pub(crate) struct Plan {
     niche_flames: Vec<Vec3>,
     stubs: Vec<Vec3>,
     votives: Vec<(GridPos, Facing)>,
+    votive_torches: bool,
 }
 
 /// The glimpse, on its way.
@@ -1892,11 +1893,12 @@ pub(crate) fn plan_level(game: &Game, told: arch::ArchLeadsTo, make: &mut LevelM
                         way.grand = lead.grand;
                     }
                     info!(
-                        "bays: {} ribs, {} pilasters, {} posts, {} recesses",
+                        "bays: {} ribs, {} pilasters, {} posts, {} recesses, {} votives",
                         planned.ribs.len(),
                         planned.pilasters.len(),
                         planned.posts.len(),
-                        planned.recesses.len()
+                        planned.recesses.len(),
+                        planned.votives.len()
                     );
                     let rig::Census {
                         keys,
@@ -2085,6 +2087,7 @@ pub(crate) fn plan_level(game: &Game, told: arch::ArchLeadsTo, make: &mut LevelM
         niche_flames,
         stubs,
         votives,
+        votive_torches,
         ..
     } = geo;
     let parts = walls
@@ -2184,6 +2187,7 @@ pub(crate) fn plan_level(game: &Game, told: arch::ArchLeadsTo, make: &mut LevelM
         niche_flames,
         stubs,
         votives,
+        votive_torches,
     }
 }
 
@@ -2355,7 +2359,13 @@ impl Plan {
         small(&self.lamps, lighting::Small::Lamp);
         small(&self.niche_flames, lighting::Small::NicheStub);
         small(&self.stubs, lighting::Small::ShelfStub);
-        lighting::spawn_votives(parent, torch_assets, plain, &self.votives);
+        lighting::spawn_votives(
+            parent,
+            torch_assets,
+            plain,
+            &self.votives,
+            self.votive_torches,
+        );
     }
 }
 
@@ -2428,6 +2438,7 @@ pub(crate) fn rebuild_level(
         niche_flames,
         stubs,
         votives,
+        votive_torches,
         ..
     } = plan;
     commands.insert_resource(props.unwrap_or_default());
@@ -2538,7 +2549,7 @@ pub(crate) fn rebuild_level(
             small(&lamps, lighting::Small::Lamp);
             small(&niche_flames, lighting::Small::NicheStub);
             small(&stubs, lighting::Small::ShelfStub);
-            lighting::spawn_votives(parent, &torch_assets, plain, &votives);
+            lighting::spawn_votives(parent, &torch_assets, plain, &votives, votive_torches);
         });
     crate::spans::flush_end(&mut commands, "flush:level spawn");
 }
@@ -3273,8 +3284,10 @@ struct LevelGeometry {
     lamps: Vec<Vec3>,
     /// The walls a candelabrum burns on with no light of its own
     /// (`depth::Bays::votives`): its flames, and the stone round it baked
-    /// with their light.
+    /// with their light...
     votives: Vec<(GridPos, Facing)>,
+    /// ...or a torch in a sconce (the fallen keep's).
+    votive_torches: bool,
     /// The flames on the candle stubs in a blind arcade's niches (their
     /// feet; `depth::Bays::niche_flames`).
     niche_flames: Vec<Vec3>,
@@ -3993,8 +4006,17 @@ impl LevelGeometry {
                     shade.door_head(&mut geo.walls[0], m);
                 }
             }
+            // The votives: candelabra, or (the fallen keep's) torches in
+            // sconces, which keep the props off their walls as the rig's
+            // torches do.
+            geo.votive_torches = bays.votive_torches();
             for &(p, dir) in &bays.votives {
-                geo.add_candelabrum(p, dir);
+                if geo.votive_torches {
+                    geo.add_sconce(p, dir);
+                    geo.taken.lights.push((p, dir));
+                } else {
+                    geo.add_candelabrum(p, dir);
+                }
                 geo.votives.push((p, dir));
             }
             geo.niche_flames.extend(&bays.niche_flames);

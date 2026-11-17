@@ -198,6 +198,17 @@ const NICHE_HEAT: f32 = 0.45;
 /// manhattan), and this far from any of the rig's fixtures.
 const VOTIVE_SPACING: i32 = 2;
 const VOTIVE_CLEAR: i32 = 2;
+/// A torch left burning (`Style::votive_torches`) stands at least this far
+/// from another and from the rig's flames, so its pool has dark round it...
+const TORCH_VOTIVE_SPACING: i32 = 4;
+const TORCH_VOTIVE_CLEAR: i32 = 3;
+/// ...bakes this much of a candelabrum's heat into the stone round it...
+const TORCH_VOTIVE_HEAT: f32 = 1.6;
+/// ...and lays this share of a brazier's pool (`Style::pool`) on the flags
+/// before it.
+const TORCH_VOTIVE_POOL: f32 = 0.55;
+/// The heart of that pool: this far from its cell's middle toward the wall.
+const VOTIVE_POOL_AT: f32 = 0.3;
 
 /// Which of a stage's surfaces its ribs, pilasters and posts are cut from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -642,6 +653,18 @@ struct Style {
     /// beam along a room's edge seen at a slant read as a pipe laid across
     /// the view).
     room_beams: bool,
+    /// Its votives are torches left burning in sconces (the fallen keep's:
+    /// [`Bays::votives`]), not candelabra: each the lit thing a room's or a
+    /// passage's view ends on, its wall and the flags under it baked with
+    /// its fire (`TORCH_VOTIVE_HEAT`, `TORCH_VOTIVE_POOL`), set further
+    /// apart (`TORCH_VOTIVE_SPACING`) so the pools have dark between them.
+    votive_torches: bool,
+    /// How far the light its flames bake reaches, against `FLAME_REACH`
+    /// (and its heart, `FLAME_CORE`, and its cuts, `FLAME_CUTS`, with it):
+    /// 1 for most; wider in the fallen keep, whose torches are the lit
+    /// things its rooms' views end on, a pool of wall and flags a cell or
+    /// two across.
+    flame_reach: f32,
 }
 
 /// How a stage lays its wall, ground and ceiling paintings: how many cells
@@ -928,6 +951,8 @@ fn style(theme: Theme) -> Style {
             rib_every: 2,
             through_frame: false,
             room_beams: true,
+            votive_torches: false,
+            flame_reach: 1.0,
         },
         // Rubble-lined rock: rough ribs on lumps of it, rough burial
         // shelves (a stub of candle left in some, a small lit place in the
@@ -978,6 +1003,8 @@ fn style(theme: Theme) -> Style {
             rib_every: 2,
             through_frame: false,
             room_beams: true,
+            votive_torches: false,
+            flame_reach: 1.0,
         },
         // Sandstone: heavy lintels on battered piers, offering niches,
         // half of them lit from within; sand-dark low on the walls. Its
@@ -1043,6 +1070,8 @@ fn style(theme: Theme) -> Style {
             rib_every: 3,
             through_frame: true,
             room_beams: true,
+            votive_torches: false,
+            flame_reach: 1.0,
         },
         // Black columnar basalt, broken into drums: plain beams of its
         // squared blocks across the passages, laid over plumb posts of
@@ -1110,6 +1139,8 @@ fn style(theme: Theme) -> Style {
             rib_every: 2,
             through_frame: false,
             room_beams: false,
+            votive_torches: false,
+            flame_reach: 1.0,
         },
         // Silver-blue ashlar: pointed ribs on tall pilasters, built of the
         // walls' own stone in drums and voussoirs, barred grates with the
@@ -1156,6 +1187,8 @@ fn style(theme: Theme) -> Style {
             rib_every: 2,
             through_frame: false,
             room_beams: true,
+            votive_torches: false,
+            flame_reach: 1.0,
         },
         // Slate and oak: joists on posts with knee braces, barred cells.
         Theme::FallenKeep => Style {
@@ -1179,18 +1212,20 @@ fn style(theme: Theme) -> Style {
             // Its planks are its best surface.
             ceiling: 0.65,
             paintings: Paintings::CELL,
-            votives: 0,
-            flame_bake: 0.0,
+            votives: 8,
+            flame_bake: 1.0,
             rib_soffit: RIB_UNDER,
             niche_candles: false,
             grate_spill: 0.0,
             fires: 0.0,
             seam_heat: (0.0, 0.0),
-            pool: 0.0,
+            pool: 2.0,
             lantern_pool: 0.0,
             rib_every: 2,
             through_frame: false,
             room_beams: true,
+            votive_torches: true,
+            flame_reach: KEEP_FLAME_REACH,
         },
     }
 }
@@ -2002,6 +2037,11 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
     // cloth is lit by them and the window framed), then the luckiest in
     // rooms.
     if style.votives > 0 {
+        let (spacing, clear) = if style.votive_torches {
+            (TORCH_VOTIVE_SPACING, TORCH_VOTIVE_CLEAR)
+        } else {
+            (VOTIVE_SPACING, VOTIVE_CLEAR)
+        };
         // Other flames keep their distance; a window does not: candles
         // either side of a lancet frame it.
         let flames: Vec<GridPos> = rig
@@ -2056,7 +2096,7 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
                     && plain
                     && bays.recess(p, dir).is_none()
                     && !held(p, dir)
-                    && !flames.iter().any(|&q| q.manhattan(p) < VOTIVE_CLEAR)
+                    && !flames.iter().any(|&q| q.manhattan(p) < clear)
             })
             .filter_map(|(p, dir)| {
                 // A hanging or a lancet beside it (the candles light the
@@ -2071,19 +2111,35 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
                     .filter(|&q| ends(q))
                     .map(|q| reach(q, dir) + if q == p { 50 } else { 0 })
                     .max();
-                let class = if far.is_some() {
+                // A torch left burning (the fallen keep's) stands first by
+                // a doorway out of a room, on the room's wall beside it:
+                // what a view across the room ends on is the way out, lit,
+                // never a dark hole in a dark wall.
+                let by_door = style.votive_torches
+                    && rooms_cells.contains(&p)
+                    && sides
+                        .iter()
+                        .any(|&q| open(q) && rooms_cells.contains(&q) && open(q + dir));
+                let class = if by_door {
                     0
-                } else if !beside.is_empty() {
+                } else if far.is_some() {
                     1
-                } else if rooms_cells.contains(&p) {
+                } else if !beside.is_empty() {
                     2
+                } else if rooms_cells.contains(&p) {
+                    3
                 } else {
                     return None;
                 };
-                // The ends of the longest views (down a hall first) first.
+                // The ends of the longest views (down a hall first) first;
+                // by a door, the deepest room's view first.
                 Some((
                     class,
-                    far.unwrap_or(0),
+                    if by_door {
+                        reach(p, dir)
+                    } else {
+                        far.unwrap_or(0)
+                    },
                     roll(seed, p, SALT_VOTIVE + dir as u64),
                     p,
                     dir,
@@ -2103,7 +2159,7 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
             if bays
                 .votives
                 .iter()
-                .any(|&(q, _)| q.manhattan(cell) < VOTIVE_SPACING)
+                .any(|&(q, _)| q.manhattan(cell) < spacing)
             {
                 continue;
             }
@@ -2257,6 +2313,12 @@ impl AbsFacing for Facing {
 impl Bays {
     fn style(&self) -> Option<Style> {
         self.theme.map(style)
+    }
+
+    /// Whether its votives are torches in sconces (`Style::votive_torches`),
+    /// not candelabra.
+    pub(crate) fn votive_torches(&self) -> bool {
+        self.style().is_some_and(|s| s.votive_torches)
     }
 
     /// The jambs of the doorway at a corridor's mouth (`Mouth`), as the
@@ -3186,6 +3248,8 @@ const FLAME_CORE: f32 = 0.13;
 const FLAME_REACH: f32 = 1.0;
 const FLAME_ALONG: f32 = 0.55;
 const FLAME_CUTS: [f32; 8] = [0.03, 0.07, 0.12, 0.18, 0.25, 0.34, 0.46, 0.62];
+/// The fallen keep's flames bake this much further (`Style::flame_reach`).
+const KEEP_FLAME_REACH: f32 = 1.7;
 /// The most light a vertex is baked with.
 const FLAME_MOST: f32 = 12.0;
 /// A wall torch's share of a brazier's baked heat (`Style::fires`).
@@ -3572,7 +3636,8 @@ impl WallBake<'_, '_> {
         let near = |fl: Vec3| {
             let off = (fl - left).dot(f).abs();
             let along = (fl - left).dot(r);
-            off < FLAME_REACH && (-FLAME_REACH..1.0 + FLAME_REACH).contains(&along)
+            let reach = FLAME_REACH * shade.style.flame_reach;
+            off < reach && (-reach..1.0 + reach).contains(&along)
         };
         across.extend(shade.flame_cuts(near, |fl| (fl - left).dot(r)));
         up.extend(shade.flame_cuts(near, |fl| fl.y));
@@ -3758,10 +3823,14 @@ impl<'a> Shade<'a> {
                 _ => None,
             });
             let votives = bays.votives.iter().map(|&(cell, dir)| {
-                (
-                    rig::wicks(cell, dir)[1] + Vec3::Y * rig::at::FLAME_BASE,
-                    1.0,
-                )
+                if style.votive_torches {
+                    (rig::sconce_flame(cell, dir), TORCH_VOTIVE_HEAT)
+                } else {
+                    (
+                        rig::wicks(cell, dir)[1] + Vec3::Y * rig::at::FLAME_BASE,
+                        1.0,
+                    )
+                }
             });
             let niches = bays
                 .niche_flames
@@ -3813,6 +3882,17 @@ impl<'a> Shade<'a> {
                     .iter()
                     .filter(|r| r.shrine && style.pool > 0.0)
                     .map(|r| (r.shelf().with_y(0.0), SHRINE_POOL)),
+            )
+            // A torch left burning lays its pool on the flags before its
+            // wall.
+            .chain(
+                bays.votives
+                    .iter()
+                    .filter(|_| style.votive_torches && style.pool > 0.0)
+                    .map(|&(cell, dir)| {
+                        let at = cell_center(cell) + grid_dir(dir) * VOTIVE_POOL_AT;
+                        (at.with_y(0.0), TORCH_VOTIVE_POOL)
+                    }),
             )
             .chain(seams.iter().filter(|_| style.pool > 0.0).map(|&(p, dir)| {
                 (
@@ -4072,14 +4152,16 @@ impl<'a> Shade<'a> {
             .map(|&(at, heat)| {
                 let to = at - q;
                 let d = to.length();
-                if d >= FLAME_REACH {
+                let wide = self.style.flame_reach;
+                let reach = FLAME_REACH * wide;
+                if d >= reach {
                     return 0.0;
                 }
                 let facing = (to / d.max(1e-4)).dot(n).max(0.0);
                 let k = FLAME_ALONG + (1.0 - FLAME_ALONG) * facing;
-                let core = FLAME_CORE * FLAME_CORE;
+                let core = (FLAME_CORE * wide).powi(2);
                 FLAME_HEAT * heat * core / (d * d + core)
-                    * (1.0 - smoothstep(FLAME_REACH * 0.45, FLAME_REACH, d))
+                    * (1.0 - smoothstep(reach * 0.45, reach, d))
                     * k
             })
             .sum();
@@ -4100,6 +4182,7 @@ impl<'a> Shade<'a> {
     /// side of each flame near enough to light it, at `at(flame)` along the
     /// surface's own axis (0 to 1), within the cut's span.
     fn flame_cuts(&self, near: impl Fn(Vec3) -> bool, at: impl Fn(Vec3) -> f32) -> Vec<f32> {
+        let wide = self.style.flame_reach;
         self.flames
             .iter()
             .map(|&(f, _)| f)
@@ -4108,6 +4191,7 @@ impl<'a> Shade<'a> {
                 let mid = at(f);
                 FLAME_CUTS
                     .iter()
+                    .map(move |d| d * wide)
                     .flat_map(move |d| [mid - d, mid + d])
                     .chain([mid])
             })
@@ -4286,7 +4370,7 @@ impl<'a> Shade<'a> {
             // Where flames on the walls bake their light (no stage that
             // integrates), finer round each flame near enough to light
             // this floor, and nothing else.
-            let near = |f: Vec3| rig::distance_to_cell(f, p) < FLAME_REACH;
+            let near = |f: Vec3| rig::distance_to_cell(f, p) < FLAME_REACH * self.style.flame_reach;
             let cuts = |extra: Vec<f32>| {
                 let mut cuts: Vec<f32> = CELL_CUTS.iter().copied().chain(extra).collect();
                 cuts.sort_by(f32::total_cmp);
@@ -5947,20 +6031,32 @@ mod tests {
     }
 
     #[test]
-    fn only_the_haunted_halls_burn_votives_and_they_keep_their_place() {
-        // Candelabra with no light of their own: only in the haunted halls,
-        // a dozen a floor at most, on plain wall (or the second wall) that
-        // holds nothing else, never two side by side, never next to a
-        // flame of the rig's; and most haunted floors have some.
+    fn only_the_haunted_halls_and_the_keep_burn_votives_and_they_keep_their_place() {
+        // Flames with no light of their own: candelabra in the haunted
+        // halls, torches in sconces in the fallen keep; a dozen a floor at
+        // most, on plain wall (or the second wall) that holds nothing else,
+        // never two side by side (the keep's further apart), never next to
+        // a flame of the rig's; and most floors of either have some.
         let dressing = |t: Theme| Dressing::for_theme(t);
         let (mut floors, mut with) = (0, 0);
         for case in cases() {
             let (map, bays) = (&case.floor.map, &case.bays);
-            if case.theme != Theme::Haunted {
+            if !matches!(case.theme, Theme::Haunted | Theme::FallenKeep) {
                 assert!(bays.votives.is_empty(), "{}", case.name());
                 assert!(bays.niche_flames.is_empty(), "{}", case.name());
                 continue;
             }
+            assert_eq!(
+                bays.votive_torches(),
+                case.theme == Theme::FallenKeep,
+                "{}",
+                case.name()
+            );
+            let (spacing, clear) = if bays.votive_torches() {
+                (TORCH_VOTIVE_SPACING, TORCH_VOTIVE_CLEAR)
+            } else {
+                (VOTIVE_SPACING, VOTIVE_CLEAR)
+            };
             floors += 1;
             with += usize::from(!bays.votives.is_empty());
             assert!(
@@ -5997,10 +6093,10 @@ mod tests {
                     .iter()
                     .filter(|f| f.kind.motion() == rig::Motion::Flicker)
                 {
-                    assert!(f.cell.manhattan(p) >= VOTIVE_CLEAR, "{}", case.name());
+                    assert!(f.cell.manhattan(p) >= clear, "{}", case.name());
                 }
                 for &(q, _) in &bays.votives[i + 1..] {
-                    assert!(q.manhattan(p) >= VOTIVE_SPACING, "{}", case.name());
+                    assert!(q.manhattan(p) >= spacing, "{}", case.name());
                 }
                 // Props keep clear of it.
                 assert!(!bays.wall_clear(p, dir, 0.0, 0.05), "{}", case.name());
@@ -6009,6 +6105,50 @@ mod tests {
         assert!(
             with * 10 >= floors * 9,
             "votives on only {with} of {floors} floors"
+        );
+    }
+
+    #[test]
+    fn the_keeps_rooms_end_on_torches_left_burning_by_their_doors() {
+        // The fallen keep's torches left burning stand first by a doorway
+        // out of a room, on the room's wall beside it (on most floors one
+        // does), so a view across a room ends on the way out, lit. Each
+        // bakes its fire into the slate round it and lays a pool on the
+        // flags before it: hot by the torch, still warm a stride along the
+        // wall, little two cells off.
+        let (mut floors, mut by_door) = (0, 0);
+        for case in cases().filter(|c| c.theme == Theme::FallenKeep) {
+            let (map, bays) = (&case.floor.map, &case.bays);
+            floors += 1;
+            let rooms: Vec<GridPos> = rig::rooms(map).concat();
+            let beside_door = |p: GridPos, dir: Facing| {
+                rooms.contains(&p)
+                    && [dir.left(), dir.right()]
+                        .iter()
+                        .any(|&s| rooms.contains(&(p + s)) && map.is_walkable(p + s + dir))
+            };
+            by_door += usize::from(bays.votives.iter().any(|&(p, d)| beside_door(p, d)));
+            let shade = Shade::new(map, bays, case.seed, &case.rig).unwrap();
+            for &(p, dir) in &bays.votives {
+                let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
+                let flame = rig::sconce_flame(p, dir);
+                let wall = cell_center(p) + f * 0.5;
+                let n = -f;
+                let hot = shade.flame_light(wall + Vec3::Y * (flame.y - 0.15), n);
+                let along = shade.flame_light(wall + r * 0.6 + Vec3::Y * 0.4, n);
+                let off = shade.flame_light(wall + r * 2.0 + Vec3::Y * 0.4, n);
+                assert!(hot > 2.0, "{}: {hot}", case.name());
+                assert!(along > 0.3, "{}: {along}", case.name());
+                // (Another torch's light may reach there, round a corner.)
+                assert!(off < hot * 0.15, "{}: {off} against {hot}", case.name());
+                let before = cell_center(p) + f * VOTIVE_POOL_AT;
+                assert!(shade.pool_light(before) > 0.5, "{}", case.name());
+            }
+        }
+        assert!(floors > 0);
+        assert!(
+            by_door * 10 >= floors * 6,
+            "a torch by a room's door on only {by_door} of {floors} floors"
         );
     }
 
@@ -6034,9 +6174,10 @@ mod tests {
         // an alpha of 1 (no light baked in); in the haunted halls (their
         // candles), the tombs (their braziers, torches and the stubs in
         // their offering niches) and the catacombs (their torches and the
-        // stubs in their burial shelves) and the Ember deep (its vents and
-        // torches) the stone and the flags right by a flame are baked hot,
-        // and those far from any are not.
+        // stubs in their burial shelves), the Ember deep (its vents and
+        // torches) and the fallen keep (its torches left burning) the stone
+        // and the flags right by a flame are baked hot, and those far from
+        // any are not.
         for case in cases() {
             let map = &case.floor.map;
             let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
@@ -6057,7 +6198,11 @@ mod tests {
             let baked = all.colors.iter().filter(|c| c[3] > 1.0).count();
             if !matches!(
                 case.theme,
-                Theme::Haunted | Theme::Tombs | Theme::Catacombs | Theme::EmberDeep
+                Theme::Haunted
+                    | Theme::Tombs
+                    | Theme::Catacombs
+                    | Theme::EmberDeep
+                    | Theme::FallenKeep
             ) {
                 assert_eq!(baked, 0, "{}", case.name());
                 continue;

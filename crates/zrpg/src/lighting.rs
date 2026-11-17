@@ -1039,12 +1039,22 @@ pub fn spawn_votives(
     assets: &TorchAssets,
     materials: &mut Assets<StandardMaterial>,
     walls: &[(zrpg_core::GridPos, zrpg_core::Facing)],
+    torches: bool,
 ) {
     if walls.is_empty() {
         return;
     }
-    let flame = materials.add(flame_material(&assets.flame_images, rig::CANDLE));
-    let glow = materials.add(halo_material(&assets.halo_image, rig::CANDLE));
+    // A torch left burning in its sconce (the fallen keep's) burns as the
+    // place's torches do, in their shared materials: its flame on the cup's
+    // rim and its glow, with no light of its own.
+    let (flame, glow) = if torches {
+        (assets.flame_material.clone(), assets.torch_halo.clone())
+    } else {
+        (
+            materials.add(flame_material(&assets.flame_images, rig::CANDLE)),
+            materials.add(halo_material(&assets.halo_image, rig::CANDLE)),
+        )
+    };
     for (i, &(cell, dir)) in walls.iter().enumerate() {
         let phase = 0.9 + i as f32 * 3.7;
         // Its glow keeps clear of its wall, as a wall fixture's does.
@@ -1052,7 +1062,24 @@ pub fn spawn_votives(
             let f = grid_dir(dir);
             [Some((-f, 0.5 - (at - cell_center(cell)).dot(f))), None]
         };
-        for part in candelabrum_parts(rig::wicks(cell, dir)) {
+        let parts = if torches {
+            let at = rig::sconce_flame(cell, dir);
+            vec![
+                Part::Flame {
+                    at,
+                    size: 1.0,
+                    pace: 1.0,
+                    crackles: true,
+                },
+                Part::Halo {
+                    at,
+                    radius: TORCH_HALO_RADIUS,
+                },
+            ]
+        } else {
+            candelabrum_parts(rig::wicks(cell, dir))
+        };
+        for part in parts {
             match part {
                 Part::Flame {
                     at,

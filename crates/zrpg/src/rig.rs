@@ -574,10 +574,7 @@ impl Fixture {
         match self.kind {
             // A sconce: its flame stands on the cup's rim, out from the
             // wall (the torch leans out to it).
-            Kind::WallTorch | Kind::Candles => {
-                sconce_foot(c, f()) + up(SCONCE_SIZE.y * SCONCE_RIM + at::FLAME_BASE)
-                    - f() * (at::FLAME_OUT - DECAL_OFFSET * 2.0)
-            }
+            Kind::WallTorch | Kind::Candles => sconce_flame(self.cell, self.wall()),
             // The tallest candle's flame (the cluster's heart).
             Kind::CandleLedge => {
                 let (_, tall, size) = at::LEDGE_CANDLES[2];
@@ -662,6 +659,15 @@ impl Fixture {
 /// centre `c` (a hair in front of the wall, so it never flickers).
 pub fn sconce_foot(c: Vec3, f: Vec3) -> Vec3 {
     c + f * (0.5 - DECAL_OFFSET * 2.0) + Vec3::Y * SCONCE_BOTTOM
+}
+
+/// Where the flame of a torch in a sconce on the wall of `cell` toward
+/// `dir` burns: on the cup's rim, out from the wall (the torch leans out
+/// to it).
+pub fn sconce_flame(cell: GridPos, dir: Facing) -> Vec3 {
+    let f = grid_dir(dir);
+    sconce_foot(cell_center(cell), f) + Vec3::Y * (SCONCE_SIZE.y * SCONCE_RIM + at::FLAME_BASE)
+        - f * (at::FLAME_OUT - DECAL_OFFSET * 2.0)
 }
 
 /// Where the wicks of a candelabrum on the wall of `cell` toward `dir`
