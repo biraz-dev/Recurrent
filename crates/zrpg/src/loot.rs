@@ -50,6 +50,7 @@ pub struct LootPlugin;
 impl Plugin for LootPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, load)
+            .init_resource::<LootLooks>()
             .add_systems(
                 Update,
                 use_items.after(crate::auto::think).before(Frame::Command),
@@ -207,7 +208,93 @@ struct LootMaterials {
     pool: Handle<GradedMaterial>,
     items: Vec<Handle<GradedMaterial>>,
     arrows: Handle<GradedMaterial>,
-    look: (zrpg_core::Place, Option<zrpg_core::Theme>),
+    look: LookKey,
+}
+
+/// A floor's look, as the loot's materials go by it: its place and stage.
+type LookKey = (zrpg_core::Place, Option<zrpg_core::Theme>);
+
+fn look_key(floor: &zrpg_core::Floor) -> LookKey {
+    (floor.place, floor.stage.map(|s| s.theme))
+}
+
+impl LootMaterials {
+    /// Loot's materials on `floor`: graded like it, so loot sits in the
+    /// same light and haze.
+    fn new(
+        floor: &zrpg_core::Floor,
+        assets: &LootAssets,
+        materials: &mut Assets<GradedMaterial>,
+    ) -> Self {
+        let look = Look::of(floor);
+        let mut make = |texture: &Handle<Image>, glint, metallic| {
+            materials.add(look.graded_actor(StandardMaterial {
+                base_color_texture: Some(texture.clone()),
+                alpha_mode: AlphaMode::Mask(0.5),
+                emissive: glint,
+                perceptual_roughness: 0.4,
+                metallic,
+                cull_mode: None,
+                ..default()
+            }))
+        };
+        LootMaterials {
+            pool: make(&assets.pool_texture, LinearRgba::BLACK, 0.6),
+            items: assets
+                .icons
+                .iter()
+                .map(|i| make(i, ITEM_GLINT, 0.0))
+                .collect(),
+            arrows: make(&assets.arrows_icon, ITEM_GLINT, 0.2),
+            look: look_key(floor),
+        }
+    }
+}
+
+/// The loot's materials for the floor shown, and those made ahead for the
+/// next area's (`ahead.rs`), whose pipelines are warmed with the rest of
+/// it: the first kill there shows its gold with nothing left to make.
+#[derive(Resource, Default)]
+pub(crate) struct LootLooks {
+    shown: Option<LootMaterials>,
+    ahead: Option<LootMaterials>,
+}
+
+impl LootLooks {
+    /// Spawn under `parent` what loot on `floor` draws (a pool, arrows and
+    /// an item), in its materials, made now for it unless they are: for
+    /// warming their pipelines ahead of the step into it.
+    pub(crate) fn spawn_drawn(
+        &mut self,
+        parent: &mut ChildSpawnerCommands,
+        floor: &zrpg_core::Floor,
+        assets: &LootAssets,
+        materials: &mut Assets<GradedMaterial>,
+    ) {
+        let key = look_key(floor);
+        let made = |m: &Option<LootMaterials>| m.as_ref().is_some_and(|m| m.look == key);
+        if !made(&self.shown) && !made(&self.ahead) {
+            self.ahead = Some(LootMaterials::new(floor, assets, materials));
+        }
+        let Some(mats) = [&self.shown, &self.ahead]
+            .into_iter()
+            .flatten()
+            .find(|m| m.look == key)
+        else {
+            return;
+        };
+        let pieces = [
+            (assets.pool_mesh.clone(), mats.pool.clone()),
+            (assets.item_mesh.clone(), mats.arrows.clone()),
+        ];
+        let items = mats
+            .items
+            .iter()
+            .map(|m| (assets.item_mesh.clone(), m.clone()));
+        for (mesh, material) in pieces.into_iter().chain(items) {
+            parent.spawn((Mesh3d(mesh), MeshMaterial3d(material), NotShadowCaster));
+        }
+    }
 }
 
 /// Keep a pool for each pile of gold and a sprite for each item lying.
@@ -222,36 +309,19 @@ fn sync(
     lying: Query<(Entity, &Lying)>,
     bundles: Query<(Entity, &Arrows)>,
     hands: Res<crate::weapon_view::WeaponView>,
-    mut cached: Local<Option<LootMaterials>>,
+    mut looks: ResMut<LootLooks>,
 ) {
     let _span = crate::spans::span("loot:sync");
-    // Graded like their floor, so loot sits in the same light and haze.
-    let key = (run.floor.place, run.floor.stage.map(|s| s.theme));
-    if cached.as_ref().is_none_or(|m| m.look != key) {
-        let look = Look::of(&run.floor);
-        let mut make = |texture: &Handle<Image>, glint, metallic| {
-            materials.add(look.graded_actor(StandardMaterial {
-                base_color_texture: Some(texture.clone()),
-                alpha_mode: AlphaMode::Mask(0.5),
-                emissive: glint,
-                perceptual_roughness: 0.4,
-                metallic,
-                cull_mode: None,
-                ..default()
-            }))
-        };
-        *cached = Some(LootMaterials {
-            pool: make(&assets.pool_texture, LinearRgba::BLACK, 0.6),
-            items: assets
-                .icons
-                .iter()
-                .map(|i| make(i, ITEM_GLINT, 0.0))
-                .collect(),
-            arrows: make(&assets.arrows_icon, ITEM_GLINT, 0.2),
-            look: key,
+    // Graded like their floor: made ahead for it, or made now.
+    let key = look_key(&run.floor);
+    let looks = &mut *looks;
+    if looks.shown.as_ref().is_none_or(|m| m.look != key) {
+        looks.shown = Some(match looks.ahead.take() {
+            Some(ahead) if ahead.look == key => ahead,
+            _ => LootMaterials::new(&run.floor, &assets, &mut materials),
         });
     }
-    let Some(mats) = cached.as_ref() else {
+    let Some(mats) = looks.shown.as_ref() else {
         return;
     };
 

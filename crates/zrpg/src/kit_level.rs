@@ -292,6 +292,9 @@ pub fn parse_placed(
     (out, r)
 }
 
+/// Instances placed between two pauses in placing a floor ahead.
+const PLACED_A_STEP: usize = 8;
+
 /// A library of modules shared by several floors (`modules.bin`, written by
 /// `tools/make_patchwork.py`): each module once per material remap.
 pub struct Library(Vec<Module>);
@@ -309,14 +312,25 @@ impl Library {
     /// its theme, and its placement), merging into `themes` x 4 meshes, one
     /// per theme and role. Returns them and the reader, at the floor's
     /// lights.
+    #[cfg(test)]
     pub fn place<'a>(&self, floor: &'a [u8], themes: usize) -> (Vec<MeshData>, Reader<'a>) {
+        crate::steps::now(self.place_steps(floor, themes))
+    }
+
+    /// [`Library::place`], a few instances a step (`steps.rs`).
+    pub async fn place_steps<'a>(
+        &self,
+        floor: &'a [u8],
+        themes: usize,
+    ) -> (Vec<MeshData>, Reader<'a>) {
         let mut r = Reader {
             bytes: floor,
             at: 0,
         };
         assert_eq!(r.take(4), b"ZRV1", "dream floor header");
         let mut out: Vec<MeshData> = (0..themes * 4).map(|_| MeshData::default()).collect();
-        for _ in 0..r.u32() {
+        for k in 0..r.u32() as usize {
+            crate::steps::tick(k, PLACED_A_STEP).await;
             let module = r.u32() as usize;
             let theme = r.u32() as usize;
             let (linear, translation) = read_placement(&mut r);

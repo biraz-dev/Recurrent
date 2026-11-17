@@ -21,6 +21,7 @@ use zrpg_core::{Blow, EnemyKind, Event, Floor, Gear, GridPos, Met, Place, Spell,
 use crate::input::{Action, Actions};
 use crate::level::cell_center;
 use crate::lighting::Flame;
+use crate::steps::Steps;
 use crate::synth::{self, Bed, Schedule, Shot};
 use crate::view::PlayerCamera;
 use crate::weapon_view::Shown;
@@ -847,11 +848,12 @@ pub(crate) struct Ambience {
     ahead: BedAhead,
 }
 
-/// A bed made ahead, a part a step ([`Ambience::make_ahead`]).
+/// A bed made ahead, a stretch of samples a step ([`Ambience::make_ahead`]).
 #[derive(Default)]
 struct BedAhead {
     bed: Option<Bed>,
-    layer: Option<Vec<f32>>,
+    /// Its making, under way.
+    making: Option<Steps<BedMade>>,
     cues: Option<Vec<synth::Cue>>,
     /// Its loop and its one-shots, as sounds, once made.
     made: Option<BedSounds>,
@@ -860,11 +862,33 @@ struct BedAhead {
 /// A bed's loop and its one-shots (by cue, then take), as sounds.
 type BedSounds = (Handle<AudioSource>, Vec<Vec<Handle<AudioSource>>>);
 
+/// A bed as made ahead: its one-shots, and its loop and the one-shots'
+/// takes (by cue) as WAV files.
+type BedMade = (Vec<synth::Cue>, Vec<u8>, Vec<Vec<Vec<u8>>>);
+
+/// Make `bed` a stretch at a time: its loop, its one-shots, then each as a
+/// WAV file, as `play_beds` would make them at once.
+async fn make_bed(bed: Bed) -> BedMade {
+    let layer = synth::bed_layer_steps(bed).await;
+    let cues = synth::bed_cues_steps(bed).await;
+    let layer = synth::wav_steps(&layer).await;
+    let mut takes = Vec::with_capacity(cues.len());
+    for cue in &cues {
+        let mut wavs = Vec::with_capacity(cue.takes.len());
+        for take in &cue.takes {
+            wavs.push(synth::wav_steps(take).await);
+        }
+        takes.push(wavs);
+    }
+    (cues, layer, takes)
+}
+
 impl Ambience {
     /// One step of making `floor`'s bed ahead of the step into it, unless
-    /// it is the one playing: its loop, its one-shots, then each made into
-    /// a sound. True once there is nothing more to do. (A bed takes a few
-    /// hundredths of a second to make, too much for one frame at once.)
+    /// it is the one playing: a stretch of its loop's samples, or of a
+    /// one-shot's, or of one made into a sound. True once there is nothing
+    /// more to do. (A bed takes a few hundredths of a second to make, too
+    /// much for one frame at once.)
     pub(crate) fn make_ahead(&mut self, floor: &Floor, sources: &mut Assets<AudioSource>) -> bool {
         let bed = bed_of(floor);
         if self.playing.as_ref().is_some_and(|p| p.bed == bed) {
@@ -880,28 +904,25 @@ impl Ambience {
         if ahead.made.is_some() {
             return true;
         }
-        if ahead.layer.is_none() {
-            let _span = crate::spans::span("ahead:bed layer");
-            ahead.layer = Some(synth::bed_layer(bed));
-            return false;
-        }
-        let Some(cues) = &ahead.cues else {
-            let _span = crate::spans::span("ahead:bed cues");
-            ahead.cues = Some(synth::bed_cues(bed));
+        let _span = crate::spans::span("ahead:bed");
+        let making = ahead
+            .making
+            .get_or_insert_with(|| Steps::new(make_bed(bed)));
+        let Some((cues, layer, takes)) = making.step() else {
             return false;
         };
-        let _span = crate::spans::span("ahead:bed sounds");
-        let mut add = |samples: &[f32]| {
+        ahead.making = None;
+        let mut add = |bytes: Vec<u8>| {
             sources.add(AudioSource {
-                bytes: synth::wav(samples).into(),
+                bytes: bytes.into(),
             })
         };
-        let layer = add(ahead.layer.as_deref().unwrap_or_default());
-        let takes = cues
-            .iter()
-            .map(|cue| cue.takes.iter().map(|take| add(take)).collect())
+        let layer = add(layer);
+        let takes = takes
+            .into_iter()
+            .map(|cue| cue.into_iter().map(&mut add).collect())
             .collect();
-        ahead.layer = None;
+        ahead.cues = Some(cues);
         ahead.made = Some((layer, takes));
         true
     }

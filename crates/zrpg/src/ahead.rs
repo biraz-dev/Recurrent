@@ -3,21 +3,27 @@
 //!
 //! From the moment an area is in view (its first picture up, any dither
 //! into it done), the next is made, in small steps under a few
-//! milliseconds a frame ([`BUDGET_MS`]), each step a small piece of work:
+//! milliseconds a frame ([`BUDGET_MS`]), each step a small piece of work
+//! (a millisecond or so; a frame takes no step that, as long as its
+//! longest yet, would run over):
 //!
 //! 1. its floor, as the core will make it (`Game::prepare_next`), and the
 //!    floor after it, as data only (`Game::prepare_ahead`: what the next
 //!    area's glimpse shows, and what a very quick player finds made);
 //! 2. its residents' art: each kind's sheet decoded a few rows a step and
 //!    its levels worked out a stretch a step (`EnemyAssets::make_ahead`);
-//! 3. its level worked out (`level::plan_level`): the rig, the bays, the
-//!    dressing, the props' plan;
+//! 3. its level worked out a part a step (`level::Planning`): the rig, the
+//!    bays, the dressing a stretch of cells at a time, the props' plan a
+//!    pass at a time;
 //! 4. its glimpse painted a few rows a step, and its meshes made a couple
 //!    a step (`level::Plan::step`): their upload to the renderer follows;
-//!    its props' pictures and materials; its sound bed, a part a step;
+//!    its props' pictures and materials, one a step
+//!    (`prop_view::Furnishing`); its sound bed, a stretch of samples a
+//!    step (`Ambience::make_ahead`);
 //! 5. built, hidden: everything it draws (its level, its dream room or
 //!    ruins, its fixtures' flames and halos, its props, its residents, its
-//!    sky and mist), spawned under one hidden root ([`WarmCopy`]) far
+//!    sky and mist, the loot a kill leaves there), spawned under one
+//!    hidden root ([`WarmCopy`]) far
 //!    under the floor and shrunk to nothing, every light of it stripped
 //!    the frame it comes (no light of it burns), nothing of it acting (no
 //!    creature of it is in the game, no rule of the game sees it);
@@ -55,10 +61,11 @@ use crate::audio::Ambience;
 use crate::contact::ContactAssets;
 use crate::dream_sky::{SkyAssets, SkyMaterial};
 use crate::enemies::{EnemyAssets, actor_material};
-use crate::level::{self, LevelMaking, Plan};
+use crate::level::{self, LevelMaking, Plan, Planning};
 use crate::lighting::TorchAssets;
+use crate::loot::{LootAssets, LootLooks};
 use crate::mist::MistAssets;
-use crate::prop_view::{self, PropPictures, pictures_for};
+use crate::prop_view::{self, Furnishing, PropPictures};
 use crate::view::PlayerCamera;
 use crate::{Frame, Run, ScreenFade, arch};
 
@@ -142,8 +149,12 @@ pub struct Ahead {
     /// The kinds of its residents, and those whose art is still to make.
     residents: Vec<EnemyKind>,
     kinds: Vec<EnemyKind>,
+    /// Its level being worked out, then worked out.
+    planning: Option<Planning>,
     level: Option<Plan>,
-    /// Its props' pictures (`prop_view::pictures_for`).
+    /// Its props' pictures, being made (`prop_view::Furnishing`), then
+    /// made.
+    furnishing: Option<Furnishing>,
     pictures: Option<PropPictures>,
     /// It built, hidden ([`WarmCopy`]); what of it is still to show, one
     /// of each kind; and frames since the last was shown.
@@ -229,7 +240,9 @@ impl Ahead {
         };
         self.residents.clear();
         self.kinds.clear();
+        self.planning = None;
         self.level = None;
+        self.furnishing = None;
         self.pictures = None;
         self.drop_copy(commands);
         self.steps_here = 0;
@@ -288,6 +301,8 @@ pub(crate) struct Building<'w, 's> {
     skies: Option<ResMut<'w, Assets<SkyMaterial>>>,
     mist: Option<Res<'w, MistAssets>>,
     contact: Option<Res<'w, ContactAssets>>,
+    loot: Option<Res<'w, LootAssets>>,
+    loot_looks: Option<ResMut<'w, LootLooks>>,
     ambience: Option<ResMut<'w, Ambience>>,
     sounds: Option<ResMut<'w, Assets<AudioSource>>>,
     #[allow(clippy::type_complexity)]
@@ -354,10 +369,22 @@ fn make_ahead(
     let ms = if near { budget.catch_up_ms } else { budget.ms };
     let began = Instant::now();
     let mut steps = 0;
-    while steps < budget.steps && began.elapsed().as_secs_f32() * 1000.0 < ms {
+    // When the last step ended, and the longest step this frame.
+    let (mut last, mut longest) = (0.0f32, 0.0f32);
+    while steps < budget.steps {
+        let at = began.elapsed().as_secs_f32() * 1000.0;
+        longest = longest.max(at - last);
+        last = at;
+        // No step is begun that, as long as the longest yet, would run
+        // over.
+        if at + longest >= ms {
+            break;
+        }
         steps += 1;
         ahead.steps += 1;
         ahead.steps_here += 1;
+        // Each step on its own, for the longest of them.
+        let _step = crate::spans::span("ahead:step");
         match ahead.stage {
             Stage::Waiting | Stage::Made => break,
             Stage::Floor => {
@@ -389,18 +416,19 @@ fn make_ahead(
                 }
             }
             Stage::Level => {
-                let Some(next) = next_game(&run) else {
-                    ahead.stage = Stage::Floor;
-                    continue;
-                };
-                ahead.level = Some(level::plan_level(
-                    &next,
-                    arch::ArchLeadsTo::default(),
-                    &mut make,
-                ));
-                ahead.stage = Stage::Making;
-                // A long step: the rest waits for the next frame.
-                break;
+                let _span = crate::spans::span("ahead:plan");
+                if ahead.planning.is_none() {
+                    let Some(next) = next_game(&run) else {
+                        ahead.stage = Stage::Floor;
+                        continue;
+                    };
+                    ahead.planning = Some(Planning::new(next, arch::ArchLeadsTo::default(), &make));
+                }
+                if let Some(plan) = ahead.planning.as_mut().and_then(|p| p.step(&mut make)) {
+                    ahead.planning = None;
+                    ahead.level = Some(plan);
+                    ahead.stage = Stage::Making;
+                }
             }
             Stage::Making => {
                 let _span = crate::spans::span("ahead:level");
@@ -411,15 +439,30 @@ fn make_ahead(
             }
             Stage::Furnishing => {
                 let _span = crate::spans::span("ahead:furnish");
-                let next = next_game(&run);
-                if let (Some(plan), Some(next)) = (&ahead.level, &next)
-                    && !plan.orders().is_empty()
-                {
-                    let (images, graded, plain) = make.materials();
-                    let pictures = pictures_for(plan.orders(), &next.floor, images, graded, plain);
-                    ahead.pictures = Some(pictures);
+                if ahead.furnishing.is_none() {
+                    let next = next_game(&run);
+                    let (Some(plan), Some(next)) = (&ahead.level, &next) else {
+                        ahead.stage = Stage::Sound;
+                        continue;
+                    };
+                    if plan.orders().is_empty() {
+                        ahead.stage = Stage::Sound;
+                        continue;
+                    }
+                    ahead.furnishing = Some(Furnishing::new(plan.orders(), &next.floor));
                 }
-                ahead.stage = Stage::Sound;
+                let (images, graded, plain) = make.materials();
+                if ahead
+                    .furnishing
+                    .as_mut()
+                    .is_none_or(|f| f.step(images, graded, plain))
+                {
+                    ahead.pictures = ahead
+                        .furnishing
+                        .take()
+                        .map(|f| f.finish(images, graded, plain));
+                    ahead.stage = Stage::Sound;
+                }
             }
             Stage::Sound => {
                 let floor = run.made_ahead(run.depth + 1);
@@ -511,6 +554,8 @@ fn build_copy(
         skies,
         mist,
         contact,
+        loot,
+        loot_looks,
         ..
     } = building;
     root.with_children(|parent| {
@@ -547,6 +592,10 @@ fn build_copy(
         // What lies under the creatures and the props: their pools and
         // glows.
         crate::contact::spawn_drawn(parent, contact.as_deref(), plain);
+        // What a kill there leaves: its gold, arrows and items.
+        if let (Some(loot), Some(looks)) = (loot.as_deref(), loot_looks.as_mut()) {
+            looks.spawn_drawn(parent, &next.floor, loot, graded);
+        }
     });
     root.id()
 }

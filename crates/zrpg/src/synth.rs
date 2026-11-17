@@ -12,6 +12,8 @@
 
 use std::f32::consts::{PI, TAU};
 
+use crate::steps;
+
 /// Sample rate. Low, like the picture; plenty for these sounds.
 pub const RATE: u32 = 22_050;
 
@@ -616,7 +618,7 @@ pub fn through(seed: u64) -> Vec<f32> {
 
 /// The draught through an arch, as you go: a rush of air.
 pub fn draught(seed: u64) -> Vec<f32> {
-    swell(seed, 1.2, 180.0, 1400.0, 0.25)
+    steps::now(swell(seed, 1.2, 180.0, 1400.0, 0.25))
 }
 
 /// The one note every arch sounds as you go through it, the same in every
@@ -629,7 +631,7 @@ pub const THRESHOLD_HZ: f32 = 110.0;
 pub fn threshold(_seed: u64) -> Vec<f32> {
     let len = 2.2;
     let f = THRESHOLD_HZ;
-    let mut buf = tones(len, &[(f, 1.0), (f * 2.0, 0.22), (f * 3.0, 0.06)]);
+    let mut buf = steps::now(tones(len, &[(f, 1.0), (f * 2.0, 0.22), (f * 3.0, 0.06)]));
     let n = buf.len() as f32;
     for (i, x) in buf.iter_mut().enumerate() {
         let t = i as f32 / n * len;
@@ -1161,33 +1163,72 @@ pub fn bed(bed: Bed) -> BedSound {
 
 /// [`bed`]'s loop alone.
 pub fn bed_layer(bed: Bed) -> Vec<f32> {
+    steps::now(bed_layer_steps(bed))
+}
+
+/// [`bed_layer`], made a stretch of samples a step (`steps.rs`): to the
+/// very same samples.
+pub async fn bed_layer_steps(bed: Bed) -> Vec<f32> {
     let seed = bed.seed();
     let layer = match bed {
-        Bed::Ruins => ruins_layer(seed),
-        Bed::Tombs => tombs_layer(seed),
-        Bed::Crypt => crypt_layer(seed),
-        Bed::Catacombs => catacombs_layer(seed),
-        Bed::Haunted => haunted_layer(seed),
-        Bed::Keep => keep_layer(seed),
-        Bed::Ember => ember_layer(seed),
-        Bed::Sanctum => sanctum_layer(seed),
+        Bed::Ruins => ruins_layer(seed).await,
+        Bed::Tombs => tombs_layer(seed).await,
+        Bed::Crypt => crypt_layer(seed).await,
+        Bed::Catacombs => catacombs_layer(seed).await,
+        Bed::Haunted => haunted_layer(seed).await,
+        Bed::Keep => keep_layer(seed).await,
+        Bed::Ember => ember_layer(seed).await,
+        Bed::Sanctum => sanctum_layer(seed).await,
     };
-    level(layer, BED_RMS)
+    level(layer, BED_RMS).await
 }
 
 /// [`bed`]'s one-shots alone.
 pub fn bed_cues(bed: Bed) -> Vec<Cue> {
+    steps::now(bed_cues_steps(bed))
+}
+
+/// [`bed_cues`], made a stretch of samples (or a short take) a step: to
+/// the very same takes.
+pub async fn bed_cues_steps(bed: Bed) -> Vec<Cue> {
     let seed = bed.seed();
     match bed {
-        Bed::Ruins => ruins_cues(seed),
-        Bed::Tombs => tombs_cues(seed),
-        Bed::Crypt => crypt_cues(seed),
-        Bed::Catacombs => catacombs_cues(seed),
-        Bed::Haunted => haunted_cues(seed),
-        Bed::Keep => keep_cues(seed),
-        Bed::Ember => ember_cues(seed),
-        Bed::Sanctum => sanctum_cues(seed),
+        Bed::Ruins => ruins_cues(seed).await,
+        Bed::Tombs => tombs_cues(seed).await,
+        Bed::Crypt => crypt_cues(seed).await,
+        Bed::Catacombs => catacombs_cues(seed).await,
+        Bed::Haunted => haunted_cues(seed).await,
+        Bed::Keep => keep_cues(seed).await,
+        Bed::Ember => ember_cues(seed).await,
+        Bed::Sanctum => sanctum_cues(seed).await,
     }
+}
+
+/// Samples made between two pauses in a bed's making: well under a
+/// millisecond's work.
+const SAMPLES_A_STEP: usize = 4096;
+
+/// `(0..n).map(make).collect()`, a pause every [`SAMPLES_A_STEP`].
+async fn made(n: usize, mut make: impl FnMut(usize) -> f32) -> Vec<f32> {
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        steps::tick(i, SAMPLES_A_STEP).await;
+        out.push(make(i));
+    }
+    out
+}
+
+/// A take of each of `items`, made by `make`, a pause after each.
+async fn each<I, Take: Future<Output = Vec<f32>>>(
+    items: impl IntoIterator<Item = I>,
+    mut make: impl FnMut(I) -> Take,
+) -> Vec<Vec<f32>> {
+    let mut takes = Vec::new();
+    for item in items {
+        takes.push(make(item).await);
+        steps::pause().await;
+    }
+    takes
 }
 
 // The parts beds are made of.
@@ -1281,10 +1322,12 @@ fn lean(u: f32) -> f32 {
     (PI * u.clamp(0.0, 1.0).powf(0.75)).sin().powi(2)
 }
 
-/// Run a whole buffer through a low-pass: how a sound dulls with distance.
-fn dull(buf: &mut [f32], cutoff: f32) {
+/// Run a whole buffer through a low-pass: how a sound dulls with distance
+/// (a pause every [`SAMPLES_A_STEP`]).
+async fn dull(buf: &mut [f32], cutoff: f32) {
     let mut lp = LowPass::new(cutoff);
-    for x in buf {
+    for (i, x) in buf.iter_mut().enumerate() {
+        steps::tick(i, SAMPLES_A_STEP).await;
         *x = lp.run(*x);
     }
 }
@@ -1301,10 +1344,11 @@ fn tail(buf: &mut [f32], secs: f32) {
 
 /// Make a loop of noise seamless: cross-fade its tail into its head at equal
 /// power (the two are unrelated, so a straight cross-fade would dip).
-fn seamless_noise(mut buf: Vec<f32>, overlap: f32) -> Vec<f32> {
+async fn seamless_noise(mut buf: Vec<f32>, overlap: f32) -> Vec<f32> {
     let n = samples(overlap).min(buf.len() / 2);
     let len = buf.len() - n;
     for i in 0..n {
+        steps::tick(i, SAMPLES_A_STEP).await;
         let a = i as f32 / n as f32 * PI / 2.0;
         buf[i] = buf[i] * a.sin() + buf[len + i] * a.cos();
     }
@@ -1315,22 +1359,30 @@ fn seamless_noise(mut buf: Vec<f32>, overlap: f32) -> Vec<f32> {
 /// `secs` of loop from a recipe for noise: steady stuff only, so the join
 /// (and the loop coming round) is not heard.
 fn looped(secs: f32, recipe: impl FnMut(usize) -> f32) -> Vec<f32> {
-    seamless_noise(
-        (0..samples(secs + BED_OVERLAP)).map(recipe).collect(),
-        BED_OVERLAP,
-    )
+    steps::now(looped_steps(secs, recipe))
+}
+
+/// [`looped`], a pause every [`SAMPLES_A_STEP`].
+async fn looped_steps(secs: f32, recipe: impl FnMut(usize) -> f32) -> Vec<f32> {
+    seamless_noise(made(samples(secs + BED_OVERLAP), recipe).await, BED_OVERLAP).await
 }
 
 /// Add a steady tone to a loop, near `freq` but making whole turns over the
 /// loop, so it joins itself exactly. `beats` more turns than that: a second
 /// tone a few turns off the first beats against it that many times a loop.
 fn hum(buf: &mut [f32], freq: f32, beats: i32, gain: f32) {
+    steps::now(hum_steps(buf, freq, beats, gain));
+}
+
+/// [`hum`], a pause every [`SAMPLES_A_STEP`].
+async fn hum_steps(buf: &mut [f32], freq: f32, beats: i32, gain: f32) {
     let len = buf.len() as f64;
     let turns = (freq as f64 * len / RATE as f64).round() + beats as f64;
     let (sin_w, cos_w) = (std::f64::consts::TAU * turns / len).sin_cos();
     // Start each tone somewhere of its own.
     let (mut s, mut c) = (freq as f64 * 0.37 + beats as f64).sin_cos();
-    for x in buf.iter_mut() {
+    for (i, x) in buf.iter_mut().enumerate() {
+        steps::tick(i, SAMPLES_A_STEP).await;
         *x += s as f32 * gain;
         (s, c) = (s * cos_w + c * sin_w, c * cos_w - s * sin_w);
     }
@@ -1339,12 +1391,13 @@ fn hum(buf: &mut [f32], freq: f32, beats: i32, gain: f32) {
 /// Steady tones laid over one another from a common start: each a
 /// `(frequency, loudness)`. (A tone turns by the same step from sample to
 /// sample, which costs far less than asking for a sine each time.)
-fn tones(len: f32, partials: &[(f32, f32)]) -> Vec<f32> {
+async fn tones(len: f32, partials: &[(f32, f32)]) -> Vec<f32> {
     let mut buf = vec![0.0; samples(len)];
     for &(freq, gain) in partials {
         let (sin_w, cos_w) = (std::f64::consts::TAU * freq as f64 / RATE as f64).sin_cos();
         let (mut s, mut c) = (0.0f64, 1.0f64);
-        for x in buf.iter_mut() {
+        for (i, x) in buf.iter_mut().enumerate() {
+            steps::tick(i, SAMPLES_A_STEP).await;
             *x += s as f32 * gain;
             (s, c) = (s * cos_w + c * sin_w, c * cos_w - s * sin_w);
         }
@@ -1353,12 +1406,24 @@ fn tones(len: f32, partials: &[(f32, f32)]) -> Vec<f32> {
 }
 
 /// Scale to a loudness (RMS), short of clipping.
-fn level(mut buf: Vec<f32>, rms: f32) -> Vec<f32> {
-    let now = (buf.iter().map(|x| x * x).sum::<f32>() / buf.len().max(1) as f32).sqrt();
-    let peak = buf.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+/// (Its sums run in the very order an iterator's would, so the loudness,
+/// and so every sample, comes out to the bit the same made in steps.)
+async fn level(mut buf: Vec<f32>, rms: f32) -> Vec<f32> {
+    let mut squares = -0.0f32;
+    for (i, x) in buf.iter().enumerate() {
+        steps::tick(i, SAMPLES_A_STEP).await;
+        squares += x * x;
+    }
+    let now = (squares / buf.len().max(1) as f32).sqrt();
+    let mut peak = 0.0f32;
+    for (i, s) in buf.iter().enumerate() {
+        steps::tick(i, SAMPLES_A_STEP).await;
+        peak = peak.max(s.abs());
+    }
     if now > 0.0 {
         let k = (rms / now).min(0.95 / peak);
-        for s in &mut buf {
+        for (i, s) in buf.iter_mut().enumerate() {
+            steps::tick(i, SAMPLES_A_STEP).await;
             *s *= k;
         }
     }
@@ -1369,77 +1434,75 @@ fn level(mut buf: Vec<f32>, rms: f32) -> Vec<f32> {
 /// little brighter at its height, coming up and dying away once over `len`.
 /// It is slow and broad: most of `len` is spent near its height, so even
 /// played fast it lasts far longer than any breath.
-fn swell(seed: u64, len: f32, low: f32, high: f32, bright: f32) -> Vec<f32> {
+async fn swell(seed: u64, len: f32, low: f32, high: f32, bright: f32) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let mut body = Air::new(low, high);
     let mut top = Air::new(high * 1.5, (high * 5.0).min(9500.0));
     let mut stir = Flutter::new(2.0, 0.15);
     finish(
-        (0..samples(len))
-            .map(|i| {
-                let env = lean(time(i) / len).sqrt();
-                let n = noise.next();
-                (body.run(n) + bright * env * top.run(n)) * env * stir.run(noise.next())
-            })
-            .collect(),
+        made(samples(len), |i| {
+            let env = lean(time(i) / len).sqrt();
+            let n = noise.next();
+            (body.run(n) + bright * env * top.run(n)) * env * stir.run(noise.next())
+        })
+        .await,
     )
 }
 
 /// A water drip in a stone room: a plink and its echo, `delay` apart, duller
 /// the farther off (`cutoff`). The plink drops to its pitch in a few
 /// hundredths of a second and stays there: a drop's snap, nothing slower.
-fn drip(pitch: f32, delay: f32, feedback: f32, len: f32, cutoff: f32) -> Vec<f32> {
+async fn drip(pitch: f32, delay: f32, feedback: f32, len: f32, cutoff: f32) -> Vec<f32> {
     let mut osc = Osc::default();
-    let mut buf: Vec<f32> = (0..samples(len))
-        .map(|i| {
-            let t = time(i);
-            osc.sine(pitch * (1.0 + 1.5 * decay(t, 0.008))) * decay(t, 0.05)
-        })
-        .collect();
+    let mut buf: Vec<f32> = made(samples(len), |i| {
+        let t = time(i);
+        osc.sine(pitch * (1.0 + 1.5 * decay(t, 0.008))) * decay(t, 0.05)
+    })
+    .await;
     echo(&mut buf, delay, feedback);
-    dull(&mut buf, cutoff);
+    dull(&mut buf, cutoff).await;
     tail(&mut buf, len * 0.3);
     finish(buf)
 }
 
 /// Metal struck: a few partials that share no harmony, so it rings like
 /// iron, not like a note.
-fn clink(buf: &mut [f32], at: f32, base: f32, tau: f32, gain: f32) {
+async fn clink(buf: &mut [f32], at: f32, base: f32, tau: f32, gain: f32) {
     const PARTIALS: [(f32, f32); 4] = [(1.0, 1.0), (1.47, 0.7), (2.09, 0.5), (2.93, 0.3)];
-    let ring: Vec<f32> = (0..samples(tau * 7.0))
-        .map(|i| {
-            let t = time(i);
-            PARTIALS
-                .iter()
-                .enumerate()
-                .map(|(k, &(ratio, g))| {
-                    (TAU * base * ratio * t).sin() * g * decay(t, tau * (1.0 - 0.15 * k as f32))
-                })
-                .sum::<f32>()
-        })
-        .collect();
+    let ring: Vec<f32> = made(samples(tau * 7.0), |i| {
+        let t = time(i);
+        PARTIALS
+            .iter()
+            .enumerate()
+            .map(|(k, &(ratio, g))| {
+                (TAU * base * ratio * t).sin() * g * decay(t, tau * (1.0 - 0.15 * k as f32))
+            })
+            .sum::<f32>()
+    })
+    .await;
     mix_in(buf, &ring, at, gain);
 }
 
 // Ruins: open sky. A light wind, steady; gusts, a dry rustle and the pool
 // lapping come and go.
 
-fn ruins_layer(seed: u64) -> Vec<f32> {
+async fn ruins_layer(seed: u64) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let (mut wind, mut leaves) = (Air::new(140.0, 800.0), Air::new(2400.0, 7000.0));
     let mut stir = Flutter::new(0.8, 0.3);
-    looped(Bed::Ruins.secs(), |_| {
+    looped_steps(Bed::Ruins.secs(), |_| {
         wind.run(noise.next()) + 0.2 * leaves.run(noise.next()) * stir.run(noise.next())
     })
+    .await
 }
 
-fn ruins_cues(seed: u64) -> Vec<Cue> {
+async fn ruins_cues(seed: u64) -> Vec<Cue> {
     vec![
         Cue {
             name: "gust",
             takes: vec![
-                swell(seed + 1, 7.5, 150.0, 1000.0, 0.5),
-                swell(seed + 2, 8.5, 130.0, 900.0, 0.35),
+                swell(seed + 1, 7.5, 150.0, 1000.0, 0.5).await,
+                swell(seed + 2, 8.5, 130.0, 900.0, 0.35).await,
             ],
             gap: (10.0, 24.0),
             bunch: 1.0,
@@ -1449,9 +1512,7 @@ fn ruins_cues(seed: u64) -> Vec<Cue> {
         },
         Cue {
             name: "rustle",
-            takes: (0..3)
-                .map(|k| rustle(seed + 10 + k, 0.9 + 0.25 * k as f32))
-                .collect(),
+            takes: each(0..3, |k| rustle(seed + 10 + k, 0.9 + 0.25 * k as f32)).await,
             gap: (5.0, 15.0),
             bunch: 1.5,
             gain: (0.45, 0.65),
@@ -1460,7 +1521,7 @@ fn ruins_cues(seed: u64) -> Vec<Cue> {
         },
         Cue {
             name: "lap",
-            takes: (0..3).map(|k| lap(seed + 20 + k)).collect(),
+            takes: each(0..3, |k| lap(seed + 20 + k)).await,
             gap: (6.0, 17.0),
             bunch: 1.5,
             gain: (0.7, 1.0),
@@ -1471,69 +1532,67 @@ fn ruins_cues(seed: u64) -> Vec<Cue> {
 }
 
 /// Dry leaves and grass stirring: a patter of bright grains.
-fn rustle(seed: u64, len: f32) -> Vec<f32> {
+async fn rustle(seed: u64, len: f32) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let mut air = Air::new(2600.0, 8000.0);
     let mut grains = Grains::new(140.0, 0.006);
     finish(
-        (0..samples(len))
-            .map(|i| air.run(noise.next()) * grains.run(&mut noise) * lean(time(i) / len))
-            .collect(),
+        made(samples(len), |i| {
+            air.run(noise.next()) * grains.run(&mut noise) * lean(time(i) / len)
+        })
+        .await,
     )
 }
 
 /// Water lapping at stone, far off: a soft slap and a bubble or two.
-fn lap(seed: u64) -> Vec<f32> {
+async fn lap(seed: u64) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let mut slap = Air::new(300.0, 1200.0);
-    let mut buf: Vec<f32> = (0..samples(0.8))
-        .map(|i| {
-            let t = time(i);
-            slap.run(noise.next()) * (t / 0.012).min(1.0) * decay(t, 0.11)
-        })
-        .collect();
+    let mut buf: Vec<f32> = made(samples(0.8), |i| {
+        let t = time(i);
+        slap.run(noise.next()) * (t / 0.012).min(1.0) * decay(t, 0.11)
+    })
+    .await;
     for _ in 0..2 + seed % 2 {
         let (at, pitch) = (noise.range(0.03, 0.4), noise.range(420.0, 760.0));
         let mut osc = Osc::default();
-        let bubble: Vec<f32> = (0..samples(0.09))
-            .map(|i| {
-                let t = time(i);
-                osc.sine(pitch * (1.0 + 0.7 * (t / 0.05).min(1.0))) * bell(t, 0.09)
-            })
-            .collect();
+        let bubble: Vec<f32> = made(samples(0.09), |i| {
+            let t = time(i);
+            osc.sine(pitch * (1.0 + 0.7 * (t / 0.05).min(1.0))) * bell(t, 0.09)
+        })
+        .await;
         mix_in(&mut buf, &bubble, at, noise.range(0.2, 0.4));
     }
-    dull(&mut buf, 1500.0);
+    dull(&mut buf, 1500.0).await;
     finish(buf)
 }
 
 // Tombs: dry and still. A very low tone in the air; sand trickles now and
 // then, and the stone itself sounds, deep and rare.
 
-fn tombs_layer(seed: u64) -> Vec<f32> {
+async fn tombs_layer(seed: u64) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let (mut air, mut dry) = (rumble(90.0), Air::new(3500.0, 9000.0));
-    let mut buf = looped(Bed::Tombs.secs(), |_| {
+    let mut buf = looped_steps(Bed::Tombs.secs(), |_| {
         0.3 * air.run(noise.next()) + 0.2 * dry.run(noise.next())
-    });
-    hum(&mut buf, 41.2, 0, 0.5);
-    hum(&mut buf, 41.2, 2, 0.05);
-    hum(&mut buf, 61.8, 0, 0.25);
-    hum(&mut buf, 82.4, 0, 0.2);
-    hum(&mut buf, 82.4, -3, 0.03);
-    hum(&mut buf, 123.6, 0, 0.25);
-    hum(&mut buf, 164.8, 0, 0.15);
-    hum(&mut buf, 247.2, 0, 0.06);
+    })
+    .await;
+    hum_steps(&mut buf, 41.2, 0, 0.5).await;
+    hum_steps(&mut buf, 41.2, 2, 0.05).await;
+    hum_steps(&mut buf, 61.8, 0, 0.25).await;
+    hum_steps(&mut buf, 82.4, 0, 0.2).await;
+    hum_steps(&mut buf, 82.4, -3, 0.03).await;
+    hum_steps(&mut buf, 123.6, 0, 0.25).await;
+    hum_steps(&mut buf, 164.8, 0, 0.15).await;
+    hum_steps(&mut buf, 247.2, 0, 0.06).await;
     buf
 }
 
-fn tombs_cues(seed: u64) -> Vec<Cue> {
+async fn tombs_cues(seed: u64) -> Vec<Cue> {
     vec![
         Cue {
             name: "sand",
-            takes: (0..3)
-                .map(|k| sand(seed + 1 + k, 1.0 + 0.4 * k as f32))
-                .collect(),
+            takes: each(0..3, |k| sand(seed + 1 + k, 1.0 + 0.4 * k as f32)).await,
             gap: (6.0, 18.0),
             bunch: 1.5,
             gain: (0.35, 0.5),
@@ -1542,7 +1601,7 @@ fn tombs_cues(seed: u64) -> Vec<Cue> {
         },
         Cue {
             name: "stone",
-            takes: vec![stone(seed + 10, 49.0), stone(seed + 11, 58.0)],
+            takes: each([(10, 49.0), (11, 58.0)], |(k, base)| stone(seed + k, base)).await,
             gap: (22.0, 48.0),
             bunch: 1.0,
             gain: (0.8, 1.0),
@@ -1553,23 +1612,22 @@ fn tombs_cues(seed: u64) -> Vec<Cue> {
 }
 
 /// Sand running from a crack: a gritty hiss of grains that thins away.
-fn sand(seed: u64, len: f32) -> Vec<f32> {
+async fn sand(seed: u64, len: f32) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let mut air = Air::new(3400.0, 9500.0);
     let mut grains = Grains::new(320.0, 0.001);
     finish(
-        (0..samples(len))
-            .map(|i| {
-                let t = time(i);
-                let pour = (t / 0.08).min(1.0) * bell(t + len, 2.0 * len).powf(1.5);
-                air.run(noise.next()) * grains.run(&mut noise) * pour
-            })
-            .collect(),
+        made(samples(len), |i| {
+            let t = time(i);
+            let pour = (t / 0.08).min(1.0) * bell(t + len, 2.0 * len).powf(1.5);
+            air.run(noise.next()) * grains.run(&mut noise) * pour
+        })
+        .await,
     )
 }
 
 /// Stone sounding somewhere deep: a low, slow ring with no harmony in it.
-fn stone(seed: u64, base: f32) -> Vec<f32> {
+async fn stone(seed: u64, base: f32) -> Vec<f32> {
     const PARTIALS: [(f32, f32, f32); 4] = [
         (1.0, 1.0, 1.5),
         (1.52, 0.5, 1.1),
@@ -1578,17 +1636,16 @@ fn stone(seed: u64, base: f32) -> Vec<f32> {
     ];
     let mut noise = Noise::new(seed);
     let mut thud = rumble(160.0);
-    let mut buf: Vec<f32> = (0..samples(4.5))
-        .map(|i| {
-            let t = time(i);
-            let ring: f32 = PARTIALS
-                .iter()
-                .map(|&(ratio, gain, tau)| (TAU * base * ratio * t).sin() * gain * decay(t, tau))
-                .sum();
-            let rise = (t / 0.2).min(1.0).powi(2);
-            ring * rise + 0.3 * thud.run(noise.next()) * decay(t, 0.25)
-        })
-        .collect();
+    let mut buf: Vec<f32> = made(samples(4.5), |i| {
+        let t = time(i);
+        let ring: f32 = PARTIALS
+            .iter()
+            .map(|&(ratio, gain, tau)| (TAU * base * ratio * t).sin() * gain * decay(t, tau))
+            .sum();
+        let rise = (t / 0.2).min(1.0).powi(2);
+        ring * rise + 0.3 * thud.run(noise.next()) * decay(t, 0.25)
+    })
+    .await;
     echo(&mut buf, 0.21, 0.3);
     tail(&mut buf, 1.5);
     finish(buf)
@@ -1597,28 +1654,33 @@ fn stone(seed: u64, base: f32) -> Vec<f32> {
 // Crypt: cold stone air and a faint low drone; single drips, slow, with a
 // short echo.
 
-fn crypt_layer(seed: u64) -> Vec<f32> {
+async fn crypt_layer(seed: u64) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let (mut cold, mut thin) = (Air::new(100.0, 500.0), Air::new(3800.0, 9000.0));
-    let mut buf = looped(Bed::Crypt.secs(), |_| {
+    let mut buf = looped_steps(Bed::Crypt.secs(), |_| {
         cold.run(noise.next()) + 0.08 * thin.run(noise.next())
-    });
-    hum(&mut buf, 55.0, 0, 0.35);
-    hum(&mut buf, 55.0, 2, 0.06);
-    hum(&mut buf, 82.5, 0, 0.1);
+    })
+    .await;
+    hum_steps(&mut buf, 55.0, 0, 0.35).await;
+    hum_steps(&mut buf, 55.0, 2, 0.06).await;
+    hum_steps(&mut buf, 82.5, 0, 0.1).await;
     buf
 }
 
-fn crypt_cues(_seed: u64) -> Vec<Cue> {
+async fn crypt_cues(_seed: u64) -> Vec<Cue> {
     vec![Cue {
         name: "drip",
         // From the nearest to the farthest, which is duller.
-        takes: vec![
-            drip(900.0, 0.09, 0.3, 0.6, 6000.0),
-            drip(1180.0, 0.085, 0.28, 0.6, 5000.0),
-            drip(760.0, 0.1, 0.32, 0.65, 3200.0),
-            drip(1010.0, 0.095, 0.3, 0.6, 1800.0),
-        ],
+        takes: each(
+            [
+                (900.0, 0.09, 0.3, 0.6, 6000.0),
+                (1180.0, 0.085, 0.28, 0.6, 5000.0),
+                (760.0, 0.1, 0.32, 0.65, 3200.0),
+                (1010.0, 0.095, 0.3, 0.6, 1800.0),
+            ],
+            |(pitch, delay, feedback, len, cutoff)| drip(pitch, delay, feedback, len, cutoff),
+        )
+        .await,
         gap: (4.0, 11.0),
         bunch: 1.0,
         gain: (0.4, 0.6),
@@ -1630,27 +1692,29 @@ fn crypt_cues(_seed: u64) -> Vec<Cue> {
 // Catacombs: wetter. A low cave resonance and a trickle far off; drips at
 // uneven intervals with long tails, and now and then one into water.
 
-fn catacombs_layer(seed: u64) -> Vec<f32> {
+async fn catacombs_layer(seed: u64) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let secs = Bed::Catacombs.secs();
-    let water = trickle(&mut noise, secs + BED_OVERLAP, 22.0);
+    let water = trickle(&mut noise, secs + BED_OVERLAP, 22.0).await;
     let mut cave = Air::new(40.0, 300.0);
     // The cave's two resonances stay put, well below where a mouth's are.
     let (mut deep, mut hollow) = (BandPass::new(0.5), BandPass::new(0.6));
     let mut wet = Air::new(180.0, 1400.0);
-    looped(secs, |i| {
+    looped_steps(secs, |i| {
         let rumble = cave.run(noise.next());
         0.2 * deep.run(rumble, 95.0)
             + 0.14 * hollow.run(rumble, 143.0)
             + 0.15 * wet.run(noise.next())
             + 0.5 * water[i]
     })
+    .await
 }
 
 /// Water running over stone a long way off: a scatter of tiny rising blips.
-fn trickle(noise: &mut Noise, secs: f32, rate: f32) -> Vec<f32> {
+async fn trickle(noise: &mut Noise, secs: f32, rate: f32) -> Vec<f32> {
     let mut buf = vec![0.0; samples(secs)];
-    for _ in 0..(secs * rate) as usize {
+    for k in 0..(secs * rate) as usize {
+        steps::tick(k, BLIPS_A_STEP).await;
         let at = noise.unit() * (secs - 0.1);
         let (pitch, tau) = (noise.range(1300.0, 3400.0), noise.range(0.004, 0.011));
         let (rise, gain) = (noise.range(0.1, 0.5), noise.range(0.3, 1.0));
@@ -1664,22 +1728,29 @@ fn trickle(noise: &mut Noise, secs: f32, rate: f32) -> Vec<f32> {
             .collect();
         mix_in(&mut buf, &blip, at, gain);
     }
-    dull(&mut buf, 2600.0);
+    dull(&mut buf, 2600.0).await;
     buf
 }
 
-fn catacombs_cues(seed: u64) -> Vec<Cue> {
+/// A trickle's blips made between two pauses.
+const BLIPS_A_STEP: usize = 32;
+
+async fn catacombs_cues(seed: u64) -> Vec<Cue> {
     vec![
         Cue {
             name: "drip",
             // From the nearest to the farthest, which is duller.
-            takes: vec![
-                drip(820.0, 0.17, 0.5, 1.4, 5500.0),
-                drip(1090.0, 0.16, 0.48, 1.4, 4500.0),
-                drip(690.0, 0.19, 0.52, 1.5, 3200.0),
-                drip(960.0, 0.18, 0.5, 1.4, 2200.0),
-                drip(1240.0, 0.15, 0.45, 1.3, 1600.0),
-            ],
+            takes: each(
+                [
+                    (820.0, 0.17, 0.5, 1.4, 5500.0),
+                    (1090.0, 0.16, 0.48, 1.4, 4500.0),
+                    (690.0, 0.19, 0.52, 1.5, 3200.0),
+                    (960.0, 0.18, 0.5, 1.4, 2200.0),
+                    (1240.0, 0.15, 0.45, 1.3, 1600.0),
+                ],
+                |(pitch, delay, feedback, len, cutoff)| drip(pitch, delay, feedback, len, cutoff),
+            )
+            .await,
             gap: (1.3, 6.0),
             bunch: 2.0,
             gain: (0.4, 0.6),
@@ -1688,7 +1759,7 @@ fn catacombs_cues(seed: u64) -> Vec<Cue> {
         },
         Cue {
             name: "plop",
-            takes: (0..3).map(|k| plop(seed + 1 + k)).collect(),
+            takes: each(0..3, |k| plop(seed + 1 + k)).await,
             gap: (6.0, 16.0),
             bunch: 1.5,
             gain: (0.6, 0.85),
@@ -1700,21 +1771,19 @@ fn catacombs_cues(seed: u64) -> Vec<Cue> {
 
 /// A drop into standing water: a quick rising bubble, a speck of splash,
 /// and the tunnel's echo.
-fn plop(seed: u64) -> Vec<f32> {
+async fn plop(seed: u64) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let pitch = noise.range(330.0, 520.0);
     let mut osc = Osc::default();
     let mut splash = Air::new(1500.0, 5000.0);
-    let mut buf: Vec<f32> = (0..samples(1.3))
-        .map(|i| {
-            let t = time(i);
-            let rise = 1.0 + 1.3 * (t / 0.06).min(1.0).powi(2);
-            osc.sine(pitch * rise) * bell(t, 0.08)
-                + 0.15 * splash.run(noise.next()) * decay(t, 0.02)
-        })
-        .collect();
+    let mut buf: Vec<f32> = made(samples(1.3), |i| {
+        let t = time(i);
+        let rise = 1.0 + 1.3 * (t / 0.06).min(1.0).powi(2);
+        osc.sine(pitch * rise) * bell(t, 0.08) + 0.15 * splash.run(noise.next()) * decay(t, 0.02)
+    })
+    .await;
     echo(&mut buf, 0.19, 0.45);
-    dull(&mut buf, 2200.0);
+    dull(&mut buf, 2200.0).await;
     tail(&mut buf, 0.4);
     finish(buf)
 }
@@ -1723,28 +1792,29 @@ fn plop(seed: u64) -> Vec<f32> {
 // the draught swells and sinks, and rarely iron sounds a long way off: a
 // chain, something settling.
 
-fn haunted_layer(seed: u64) -> Vec<f32> {
+async fn haunted_layer(seed: u64) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let (mut draught, mut under) = (Air::new(1900.0, 6000.0), Air::new(60.0, 220.0));
-    let mut buf = looped(Bed::Haunted.secs(), |_| {
+    let mut buf = looped_steps(Bed::Haunted.secs(), |_| {
         draught.run(noise.next()) + 0.3 * under.run(noise.next())
-    });
+    })
+    .await;
     // The shimmer: pairs of very high tones a few turns apart, so each
     // comes and goes at its own slow pace. Their pitches hold still.
     for (freq, beats) in [(3187.0, 3), (4273.0, -4), (5119.0, 5), (6421.0, -7)] {
-        hum(&mut buf, freq, 0, 0.012);
-        hum(&mut buf, freq, beats, 0.01);
+        hum_steps(&mut buf, freq, 0, 0.012).await;
+        hum_steps(&mut buf, freq, beats, 0.01).await;
     }
     buf
 }
 
-fn haunted_cues(seed: u64) -> Vec<Cue> {
+async fn haunted_cues(seed: u64) -> Vec<Cue> {
     vec![
         Cue {
             name: "draught",
             takes: vec![
-                swell(seed + 1, 9.0, 1500.0, 5500.0, 0.2),
-                swell(seed + 2, 10.5, 1700.0, 5000.0, 0.15),
+                swell(seed + 1, 9.0, 1500.0, 5500.0, 0.2).await,
+                swell(seed + 2, 10.5, 1700.0, 5000.0, 0.15).await,
             ],
             gap: (9.0, 22.0),
             bunch: 1.0,
@@ -1754,7 +1824,7 @@ fn haunted_cues(seed: u64) -> Vec<Cue> {
         },
         Cue {
             name: "chain",
-            takes: (0..3).map(|k| chain_links(seed + 10 + k)).collect(),
+            takes: each(0..3, |k| chain_links(seed + 10 + k)).await,
             gap: (28.0, 60.0),
             bunch: 1.0,
             gain: (1.0, 1.4),
@@ -1763,7 +1833,7 @@ fn haunted_cues(seed: u64) -> Vec<Cue> {
         },
         Cue {
             name: "iron",
-            takes: vec![iron(seed + 20, 290.0), iron(seed + 21, 345.0)],
+            takes: each([(20, 290.0), (21, 345.0)], |(k, base)| iron(seed + k, base)).await,
             gap: (45.0, 90.0),
             bunch: 1.0,
             gain: (1.1, 1.6),
@@ -1774,7 +1844,7 @@ fn haunted_cues(seed: u64) -> Vec<Cue> {
 }
 
 /// A chain shifting far off: a handful of links knocking together.
-fn chain_links(seed: u64) -> Vec<f32> {
+async fn chain_links(seed: u64) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let mut buf = vec![0.0; samples(1.8)];
     let mut at = 0.03;
@@ -1784,10 +1854,10 @@ fn chain_links(seed: u64) -> Vec<f32> {
         let size = ((k * 3 + seed) % 4) as i32;
         let base = 1700.0 * 1.13f32.powi(size) * noise.range(0.98, 1.02);
         let tau = noise.range(0.015, 0.04);
-        clink(&mut buf, at, base, tau, noise.range(0.3, 1.0));
+        clink(&mut buf, at, base, tau, noise.range(0.3, 1.0)).await;
         at += noise.range(0.05, 0.22);
     }
-    dull(&mut buf, 3000.0);
+    dull(&mut buf, 3000.0).await;
     echo(&mut buf, 0.14, 0.35);
     tail(&mut buf, 0.5);
     finish(buf)
@@ -1796,14 +1866,15 @@ fn chain_links(seed: u64) -> Vec<f32> {
 /// Old iron taking the cold: one dull knock that rings a moment. Its
 /// partials are a bar's, sharing no harmony, so it has no pitch to speak
 /// of.
-fn iron(seed: u64, base: f32) -> Vec<f32> {
+async fn iron(seed: u64, base: f32) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let mut knock = Air::new(80.0, 400.0);
-    let mut buf: Vec<f32> = (0..samples(1.8))
-        .map(|i| 0.5 * knock.run(noise.next()) * decay(time(i), 0.02))
-        .collect();
-    clink(&mut buf, 0.0, base, 0.22, 0.7);
-    dull(&mut buf, 1400.0);
+    let mut buf: Vec<f32> = made(samples(1.8), |i| {
+        0.5 * knock.run(noise.next()) * decay(time(i), 0.02)
+    })
+    .await;
+    clink(&mut buf, 0.0, base, 0.22, 0.7).await;
+    dull(&mut buf, 1400.0).await;
     echo(&mut buf, 0.17, 0.3);
     tail(&mut buf, 0.5);
     finish(buf)
@@ -1812,23 +1883,24 @@ fn iron(seed: u64, base: f32) -> Vec<f32> {
 // Fallen keep: a soft wind through the gaps; timbers creak and settle, the
 // wind gusts, and rarely metal clinks far off.
 
-fn keep_layer(seed: u64) -> Vec<f32> {
+async fn keep_layer(seed: u64) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let (mut gaps, mut high) = (Air::new(500.0, 2200.0), Air::new(3000.0, 7000.0));
     let mut under = rumble(100.0);
     let mut stir = Flutter::new(0.6, 0.3);
-    looped(Bed::Keep.secs(), |_| {
+    looped_steps(Bed::Keep.secs(), |_| {
         gaps.run(noise.next())
             + 0.1 * high.run(noise.next()) * stir.run(noise.next())
             + 0.6 * under.run(noise.next())
     })
+    .await
 }
 
-fn keep_cues(seed: u64) -> Vec<Cue> {
+async fn keep_cues(seed: u64) -> Vec<Cue> {
     vec![
         Cue {
             name: "creak",
-            takes: (0..4).map(|k| creak(seed + 1 + k)).collect(),
+            takes: each(0..4, |k| creak(seed + 1 + k)).await,
             gap: (7.0, 20.0),
             bunch: 1.5,
             gain: (1.0, 1.4),
@@ -1837,7 +1909,7 @@ fn keep_cues(seed: u64) -> Vec<Cue> {
         },
         Cue {
             name: "settle",
-            takes: (0..3).map(|k| settle(seed + 10 + k)).collect(),
+            takes: each(0..3, |k| settle(seed + 10 + k)).await,
             gap: (14.0, 36.0),
             bunch: 1.0,
             gain: (0.8, 1.0),
@@ -1846,7 +1918,7 @@ fn keep_cues(seed: u64) -> Vec<Cue> {
         },
         Cue {
             name: "clink",
-            takes: (0..2).map(|k| far_clink(seed + 20 + k)).collect(),
+            takes: each(0..2, |k| far_clink(seed + 20 + k)).await,
             gap: (32.0, 70.0),
             bunch: 1.0,
             gain: (0.7, 1.0),
@@ -1856,8 +1928,8 @@ fn keep_cues(seed: u64) -> Vec<Cue> {
         Cue {
             name: "gust",
             takes: vec![
-                swell(seed + 30, 6.5, 500.0, 2400.0, 0.3),
-                swell(seed + 31, 7.5, 450.0, 2000.0, 0.25),
+                swell(seed + 30, 6.5, 500.0, 2400.0, 0.3).await,
+                swell(seed + 31, 7.5, 450.0, 2000.0, 0.25).await,
             ],
             gap: (12.0, 28.0),
             bunch: 1.0,
@@ -1872,16 +1944,14 @@ fn keep_cues(seed: u64) -> Vec<Cue> {
 /// ticks of wood, unevenly spaced, each heard apart. The ticks are clicks,
 /// high and dead: nothing in them rings long enough, low enough or evenly
 /// enough to pass for a throat.
-fn creak(seed: u64) -> Vec<f32> {
+async fn creak(seed: u64) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let len = 1.1;
     let mut buf = vec![0.0; samples(len)];
     let (wood, knot) = (noise.range(900.0, 1300.0), noise.range(2100.0, 2900.0));
     let mut osc = Osc::default();
     let pitch = noise.range(120.0, 160.0);
-    let knock: Vec<f32> = (0..samples(0.12))
-        .map(|i| osc.sine(pitch) * decay(time(i), 0.02))
-        .collect();
+    let knock: Vec<f32> = made(samples(0.12), |i| osc.sine(pitch) * decay(time(i), 0.02)).await;
     mix_in(&mut buf, &knock, 0.02, 0.5);
     let mut click = LowPass::new(4000.0);
     let mut at = 0.02;
@@ -1890,39 +1960,37 @@ fn creak(seed: u64) -> Vec<f32> {
             break;
         }
         let grain = noise.range(0.94, 1.06);
-        let tick: Vec<f32> = (0..samples(0.03))
-            .map(|i| {
-                let t = time(i);
-                let n = noise.next();
-                (TAU * wood * grain * t).sin() * decay(t, 0.003)
-                    + 0.5 * (TAU * knot * grain * t).sin() * decay(t, 0.002)
-                    + 0.4 * (n - click.run(n)) * decay(t, 0.001)
-            })
-            .collect();
+        let tick: Vec<f32> = made(samples(0.03), |i| {
+            let t = time(i);
+            let n = noise.next();
+            (TAU * wood * grain * t).sin() * decay(t, 0.003)
+                + 0.5 * (TAU * knot * grain * t).sin() * decay(t, 0.002)
+                + 0.4 * (n - click.run(n)) * decay(t, 0.001)
+        })
+        .await;
         mix_in(&mut buf, &tick, at, noise.range(0.4, 1.0));
         at += noise.range(0.06, 0.15);
     }
-    dull(&mut buf, 3500.0);
+    dull(&mut buf, 3500.0).await;
     echo(&mut buf, 0.07, 0.22);
     tail(&mut buf, 0.15);
     finish(buf)
 }
 
 /// A beam settling: a low knock, sometimes a second, in a stone room.
-fn settle(seed: u64) -> Vec<f32> {
+async fn settle(seed: u64) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let mut buf = vec![0.0; samples(0.6)];
     let mut at = 0.0;
     for k in 0..1 + seed % 2 {
         let pitch = noise.range(85.0, 110.0);
         let (mut osc, mut body) = (Osc::default(), Air::new(150.0, 500.0));
-        let knock: Vec<f32> = (0..samples(0.25))
-            .map(|i| {
-                let t = time(i);
-                osc.sine(pitch * (1.0 + 0.3 * decay(t, 0.01))) * decay(t, 0.045)
-                    + 0.5 * body.run(noise.next()) * decay(t, 0.02)
-            })
-            .collect();
+        let knock: Vec<f32> = made(samples(0.25), |i| {
+            let t = time(i);
+            osc.sine(pitch * (1.0 + 0.3 * decay(t, 0.01))) * decay(t, 0.045)
+                + 0.5 * body.run(noise.next()) * decay(t, 0.02)
+        })
+        .await;
         mix_in(&mut buf, &knock, at, 1.0 - 0.6 * k as f32);
         at += noise.range(0.11, 0.2);
     }
@@ -1932,13 +2000,13 @@ fn settle(seed: u64) -> Vec<f32> {
 }
 
 /// Metal knocking on metal a long way off: one clink and its bounce.
-fn far_clink(seed: u64) -> Vec<f32> {
+async fn far_clink(seed: u64) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let mut buf = vec![0.0; samples(1.0)];
     let base = noise.range(2100.0, 2700.0);
-    clink(&mut buf, 0.0, base, 0.07, 1.0);
-    clink(&mut buf, noise.range(0.09, 0.16), base * 1.02, 0.05, 0.35);
-    dull(&mut buf, 2600.0);
+    clink(&mut buf, 0.0, base, 0.07, 1.0).await;
+    clink(&mut buf, noise.range(0.09, 0.16), base * 1.02, 0.05, 0.35).await;
+    dull(&mut buf, 2600.0).await;
     echo(&mut buf, 0.17, 0.4);
     tail(&mut buf, 0.3);
     finish(buf)
@@ -1948,26 +2016,27 @@ fn far_clink(seed: u64) -> Vec<f32> {
 // slowly, a vent lets go, and cooling rock ticks and pops. (No fire: the
 // torches crackle for themselves.)
 
-fn ember_layer(seed: u64) -> Vec<f32> {
+async fn ember_layer(seed: u64) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let (mut deep, mut hiss) = (rumble(110.0), Air::new(4500.0, 9500.0));
     let mut stir = Flutter::new(1.5, 0.35);
-    let mut buf = looped(Bed::Ember.secs(), |_| {
+    let mut buf = looped_steps(Bed::Ember.secs(), |_| {
         deep.run(noise.next()) + 0.12 * hiss.run(noise.next()) * stir.run(noise.next())
-    });
-    hum(&mut buf, 36.7, 0, 0.25);
-    hum(&mut buf, 36.7, 2, 0.06);
-    hum(&mut buf, 55.0, -3, 0.1);
+    })
+    .await;
+    hum_steps(&mut buf, 36.7, 0, 0.25).await;
+    hum_steps(&mut buf, 36.7, 2, 0.06).await;
+    hum_steps(&mut buf, 55.0, -3, 0.1).await;
     buf
 }
 
-fn ember_cues(seed: u64) -> Vec<Cue> {
+async fn ember_cues(seed: u64) -> Vec<Cue> {
     vec![
         Cue {
             name: "swell",
             takes: vec![
-                rumble_swell(seed + 1, 8.0, 44.0),
-                rumble_swell(seed + 2, 9.0, 39.0),
+                rumble_swell(seed + 1, 8.0, 44.0).await,
+                rumble_swell(seed + 2, 9.0, 39.0).await,
             ],
             gap: (14.0, 30.0),
             bunch: 1.0,
@@ -1977,7 +2046,7 @@ fn ember_cues(seed: u64) -> Vec<Cue> {
         },
         Cue {
             name: "vent",
-            takes: vec![vent(seed + 10, 3.2), vent(seed + 11, 4.2)],
+            takes: vec![vent(seed + 10, 3.2).await, vent(seed + 11, 4.2).await],
             gap: (16.0, 38.0),
             bunch: 1.0,
             gain: (0.5, 0.7),
@@ -1987,7 +2056,7 @@ fn ember_cues(seed: u64) -> Vec<Cue> {
         Cue {
             name: "tick",
             // Sharp ticks, then duller pops: the far ones.
-            takes: (0..5).map(|k| rock_tick(seed + 20 + k, k >= 3)).collect(),
+            takes: each(0..5, |k| rock_tick(seed + 20 + k, k >= 3)).await,
             gap: (1.5, 7.0),
             bunch: 2.0,
             gain: (0.7, 1.1),
@@ -1998,42 +2067,41 @@ fn ember_cues(seed: u64) -> Vec<Cue> {
 }
 
 /// The deep rumble rising and sinking once.
-fn rumble_swell(seed: u64, len: f32, pitch: f32) -> Vec<f32> {
+async fn rumble_swell(seed: u64, len: f32, pitch: f32) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let mut deep = rumble(120.0);
     let mut osc = Osc::default();
     finish(
-        (0..samples(len))
-            .map(|i| (deep.run(noise.next()) + 0.5 * osc.sine(pitch)) * lean(time(i) / len))
-            .collect(),
+        made(samples(len), |i| {
+            (deep.run(noise.next()) + 0.5 * osc.sine(pitch)) * lean(time(i) / len)
+        })
+        .await,
     )
 }
 
 /// A vent letting go: a knock as it opens and a burst of steam, loudest at
 /// once, that sputters, then runs and thins. All of it sits far above any
 /// voice, and it starts too sharply for a breath.
-fn vent(seed: u64, len: f32) -> Vec<f32> {
+async fn vent(seed: u64, len: f32) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let (mut hiss, mut knock) = (Air::new(4200.0, 9800.0), Air::new(200.0, 700.0));
     let mut sputter = Flutter::new(25.0, 0.6);
     finish(
-        (0..samples(len))
-            .map(|i| {
-                let t = time(i);
-                let spit = sputter.run(noise.next());
-                // The sputter settles into a steady run.
-                let steady = (t / 0.5).min(1.0);
-                let steam = hiss.run(noise.next()) * (spit + (1.0 - spit) * steady);
-                let burst = decay(t, len * 0.3) + 0.8 * decay(t, 0.1);
-                steam * (t / 0.01).min(1.0) * burst
-                    + 0.6 * knock.run(noise.next()) * decay(t, 0.012)
-            })
-            .collect(),
+        made(samples(len), |i| {
+            let t = time(i);
+            let spit = sputter.run(noise.next());
+            // The sputter settles into a steady run.
+            let steady = (t / 0.5).min(1.0);
+            let steam = hiss.run(noise.next()) * (spit + (1.0 - spit) * steady);
+            let burst = decay(t, len * 0.3) + 0.8 * decay(t, 0.1);
+            steam * (t / 0.01).min(1.0) * burst + 0.6 * knock.run(noise.next()) * decay(t, 0.012)
+        })
+        .await,
     )
 }
 
 /// Rock cooling: one sharp tick (or two), or a duller pop.
-fn rock_tick(seed: u64, pop: bool) -> Vec<f32> {
+async fn rock_tick(seed: u64, pop: bool) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let mut buf = vec![0.0; samples(0.4)];
     let mut click = LowPass::new(5000.0);
@@ -2044,14 +2112,12 @@ fn rock_tick(seed: u64, pop: bool) -> Vec<f32> {
         } else {
             (noise.range(1400.0, 2900.0), 0.003)
         };
-        let tick: Vec<f32> = (0..samples(tau * 8.0))
-            .map(|i| {
-                let t = time(i);
-                let n = noise.next();
-                (TAU * pitch * t).sin() * decay(t, tau)
-                    + 0.4 * (n - click.run(n)) * decay(t, 0.0008)
-            })
-            .collect();
+        let tick: Vec<f32> = made(samples(tau * 8.0), |i| {
+            let t = time(i);
+            let n = noise.next();
+            (TAU * pitch * t).sin() * decay(t, tau) + 0.4 * (n - click.run(n)) * decay(t, 0.0008)
+        })
+        .await;
         mix_in(&mut buf, &tick, at, 1.0 - 0.5 * k as f32);
         at += noise.range(0.05, 0.14);
     }
@@ -2064,10 +2130,10 @@ fn rock_tick(seed: u64, pop: bool) -> Vec<f32> {
 // of glass above it, never in the same order, and now and then the tone
 // swells.
 
-fn sanctum_layer(seed: u64) -> Vec<f32> {
+async fn sanctum_layer(seed: u64) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let mut air = Air::new(80.0, 320.0);
-    let mut buf = looped(Bed::Sanctum.secs(), |_| 0.25 * air.run(noise.next()));
+    let mut buf = looped_steps(Bed::Sanctum.secs(), |_| 0.25 * air.run(noise.next())).await;
     // An open, warm chord low down, all of it under where a voice's
     // colour lies. Each tone has a quieter twin a few turns off, so it
     // swells and sinks a little at its own pace; none moves in pitch.
@@ -2077,21 +2143,24 @@ fn sanctum_layer(seed: u64) -> Vec<f32> {
         (146.83, 5, 0.2),
         (185.0, -4, 0.07),
     ] {
-        hum(&mut buf, freq, 0, gain);
-        hum(&mut buf, freq, beats, gain * 0.12);
+        hum_steps(&mut buf, freq, 0, gain).await;
+        hum_steps(&mut buf, freq, beats, gain * 0.12).await;
     }
     buf
 }
 
-fn sanctum_cues(seed: u64) -> Vec<Cue> {
+async fn sanctum_cues(seed: u64) -> Vec<Cue> {
     vec![
         Cue {
             name: "glint",
             // A whole-tone row: no key, so no tune.
-            takes: [587.33, 659.26, 739.99, 830.61, 932.33]
-                .into_iter()
-                .map(glint)
-                .collect(),
+            takes: vec![
+                glint(587.33).await,
+                glint(659.26).await,
+                glint(739.99).await,
+                glint(830.61).await,
+                glint(932.33).await,
+            ],
             gap: (6.0, 17.0),
             bunch: 1.5,
             gain: (0.32, 0.5),
@@ -2100,7 +2169,10 @@ fn sanctum_cues(seed: u64) -> Vec<Cue> {
         },
         Cue {
             name: "swell",
-            takes: vec![warm_swell(seed + 1, 110.0), warm_swell(seed + 2, 98.0)],
+            takes: vec![
+                warm_swell(seed + 1, 110.0).await,
+                warm_swell(seed + 2, 98.0).await,
+            ],
             gap: (18.0, 40.0),
             bunch: 1.0,
             gain: (0.7, 1.0),
@@ -2112,14 +2184,15 @@ fn sanctum_cues(seed: u64) -> Vec<Cue> {
 
 /// A soft tone of glass: it blooms slowly and rings away, with a twin a
 /// hair off each partial so it shimmers. It holds its pitch.
-fn glint(freq: f32) -> Vec<f32> {
+async fn glint(freq: f32) -> Vec<f32> {
     const PARTIALS: [(f32, f32); 3] = [(1.0, 1.0), (2.76, 0.22), (5.4, 0.05)];
     let partials: Vec<(f32, f32)> = PARTIALS
         .iter()
         .flat_map(|&(ratio, gain)| [(freq * ratio, gain), (freq * ratio + 1.3, 0.6 * gain)])
         .collect();
-    let mut buf = tones(3.6, &partials);
+    let mut buf = tones(3.6, &partials).await;
     for (i, x) in buf.iter_mut().enumerate() {
+        steps::tick(i, SAMPLES_A_STEP).await;
         let t = time(i);
         let bloom = (PI / 2.0 * (t / 0.4).min(1.0)).sin().powi(2);
         *x *= bloom * decay(t, 1.1);
@@ -2129,12 +2202,13 @@ fn glint(freq: f32) -> Vec<f32> {
 }
 
 /// The warm tone swelling once: a low fifth, in and out.
-fn warm_swell(seed: u64, freq: f32) -> Vec<f32> {
+async fn warm_swell(seed: u64, freq: f32) -> Vec<f32> {
     let mut noise = Noise::new(seed);
     let mut air = Air::new(80.0, 320.0);
     let len = 7.5;
-    let mut buf = tones(len, &[(freq, 1.0), (freq * 1.5, 0.5), (freq * 2.0, 0.25)]);
+    let mut buf = tones(len, &[(freq, 1.0), (freq * 1.5, 0.5), (freq * 2.0, 0.25)]).await;
     for (i, x) in buf.iter_mut().enumerate() {
+        steps::tick(i, SAMPLES_A_STEP).await;
         *x = (*x + 0.15 * air.run(noise.next())) * lean(time(i) / len);
     }
     finish(buf)
@@ -2274,6 +2348,17 @@ pub fn wav(samples: &[f32]) -> Vec<u8> {
     pcm(1, samples.len(), samples.iter().copied())
 }
 
+/// [`wav`], a stretch of samples a step (`steps.rs`): to the very same
+/// bytes.
+pub async fn wav_steps(samples: &[f32]) -> Vec<u8> {
+    let mut out = pcm_header(1, samples.len());
+    for (i, &s) in samples.iter().enumerate() {
+        steps::tick(i, 4 * SAMPLES_A_STEP).await;
+        out.extend_from_slice(&pcm16(s));
+    }
+    out
+}
+
 /// Wrap two channels as a 16-bit stereo PCM WAV file (the shorter channel
 /// sets the length).
 pub fn wav_stereo(left: &[f32], right: &[f32]) -> Vec<u8> {
@@ -2286,6 +2371,20 @@ pub fn wav_stereo(left: &[f32], right: &[f32]) -> Vec<u8> {
 }
 
 fn pcm(channels: u16, frames: usize, samples: impl Iterator<Item = f32>) -> Vec<u8> {
+    let mut out = pcm_header(channels, frames);
+    for s in samples.take(frames * channels as usize) {
+        out.extend_from_slice(&pcm16(s));
+    }
+    out
+}
+
+/// A sample as 16 bits.
+fn pcm16(s: f32) -> [u8; 2] {
+    ((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()
+}
+
+/// A WAV file's header, room made for its samples.
+fn pcm_header(channels: u16, frames: usize) -> Vec<u8> {
     let frame = channels as u32 * 2;
     let data_len = frames as u32 * frame;
     let mut out = Vec::with_capacity(44 + data_len as usize);
@@ -2301,9 +2400,6 @@ fn pcm(channels: u16, frames: usize, samples: impl Iterator<Item = f32>) -> Vec<
     out.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
     out.extend_from_slice(b"data");
     out.extend_from_slice(&data_len.to_le_bytes());
-    for s in samples.take(frames * channels as usize) {
-        out.extend_from_slice(&((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
-    }
     out
 }
 
@@ -2360,7 +2456,7 @@ pub fn all() -> Vec<(&'static str, Vec<f32>)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -2761,4 +2857,150 @@ mod tests {
             assert!(related.abs() < 0.3, "{bed:?}: {related} at one loop's lag");
         }
     }
+
+    /// FNV-1a over bytes.
+    fn digest(bytes: impl IntoIterator<Item = u8>) -> u64 {
+        bytes.into_iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+            (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)
+        })
+    }
+
+    fn samples_digest(s: &[f32]) -> u64 {
+        digest(s.iter().flat_map(|x| x.to_bits().to_le_bytes()))
+    }
+
+    /// Each bed's loop, one-shots and their sounds, to the bit, as they
+    /// were made before any of it was made a step at a time.
+    #[test]
+    fn every_bed_is_made_to_the_bit_as_it_always_was() {
+        let mut got = Vec::new();
+        for (bed, sound) in beds() {
+            let takes: Vec<f32> = sound
+                .cues
+                .iter()
+                .flat_map(|c| c.takes.iter().flatten().copied())
+                .collect();
+            let wavs = digest(
+                std::iter::once(wav(&sound.layer))
+                    .chain(
+                        sound
+                            .cues
+                            .iter()
+                            .flat_map(|c| c.takes.iter().map(|t| wav(t))),
+                    )
+                    .flatten(),
+            );
+            got.push((
+                bed.name(),
+                samples_digest(&sound.layer),
+                samples_digest(&takes),
+                wavs,
+            ));
+        }
+        eprintln!("{got:x?}");
+        assert_eq!(got, PINNED_BEDS);
+    }
+
+    /// A bed made a stretch at a time, as the game makes it ahead of the
+    /// step into its place, is the bed made at once: its loop, its takes
+    /// and their WAV files, to the bit, over many short steps.
+    #[test]
+    fn a_bed_made_in_steps_is_the_bed_made_at_once() {
+        use crate::steps::Steps;
+        let wavs = |takes: &[Vec<f32>]| takes.iter().map(|t| wav(t)).collect::<Vec<_>>();
+        for (bed, sound) in beds() {
+            let bed = *bed;
+            let mut making = Steps::new(async move {
+                let layer = bed_layer_steps(bed).await;
+                let cues = bed_cues_steps(bed).await;
+                let wav = wav_steps(&layer).await;
+                (layer, cues, wav)
+            });
+            let mut took = Vec::new();
+            let (layer, cues, layer_wav) = loop {
+                let began = std::time::Instant::now();
+                let done = making.step();
+                took.push(began.elapsed());
+                if let Some(done) = done {
+                    break done;
+                }
+            };
+            let steps = took.len();
+            eprintln!("{}: {steps} steps; {}", bed.name(), longest(&took));
+            assert!(layer == sound.layer, "{bed:?}'s loop");
+            assert_eq!(layer_wav, wav(&sound.layer), "{bed:?}'s loop as a sound");
+            assert_eq!(cues.len(), sound.cues.len());
+            for (a, b) in cues.iter().zip(&sound.cues) {
+                assert!(a.takes == b.takes, "{bed:?}'s {}", a.name);
+                assert_eq!(wavs(&a.takes), wavs(&b.takes));
+                assert_eq!((a.gap, a.bunch, a.gain), (b.gap, b.bunch, b.gain));
+                assert_eq!((a.speed, a.distance, a.name), (b.speed, b.distance, b.name));
+            }
+            // A step is a stretch of samples, not the bed: a loop of half a
+            // minute takes hundreds.
+            assert!(steps > 300, "{bed:?}: {steps} steps");
+        }
+    }
+
+    /// The longest few of `took`, and which steps they were.
+    pub(crate) fn longest(took: &[std::time::Duration]) -> String {
+        let mut by: Vec<(usize, &std::time::Duration)> = took.iter().enumerate().collect();
+        by.sort_by(|a, b| b.1.cmp(a.1));
+        by.iter()
+            .take(4)
+            .map(|(i, t)| format!("#{i} {:.2} ms", t.as_secs_f64() * 1000.0))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    const PINNED_BEDS: [(&str, u64, u64, u64); 8] = [
+        (
+            "ruins",
+            0x1544f87572aa7cb0,
+            0x6b35fd07f436240,
+            0xfe48a3d31bd4ba,
+        ),
+        (
+            "tombs",
+            0xbc8d0998292dd147,
+            0xd97419e6748840fa,
+            0xde783f08c3b130ce,
+        ),
+        (
+            "crypt",
+            0x12560745b0b552ac,
+            0xc3134da5c0d19716,
+            0xb6b12770881ed6d9,
+        ),
+        (
+            "catacombs",
+            0x747961df9180f864,
+            0xc147fa89657219b0,
+            0x781af6e3cfdd61ef,
+        ),
+        (
+            "haunted",
+            0x195b335cf2774036,
+            0xf8210b8f328f205f,
+            0xbb803bf390500162,
+        ),
+        (
+            "keep",
+            0x40d8ca70f3751d76,
+            0x3de5d80a33e0ff4,
+            0xc2b8c1acd23762b3,
+        ),
+        (
+            "ember",
+            0xd9c7578b8a15cf9b,
+            0xbe2129d9a4af9a92,
+            0xa504c51ccb495918,
+        ),
+        (
+            "sanctum",
+            0x9ff6c883cd13bb95,
+            0x902ae284de179692,
+            0xd817ee7cd3d70ee9,
+        ),
+    ];
 }

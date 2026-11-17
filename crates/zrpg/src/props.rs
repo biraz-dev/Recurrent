@@ -1093,16 +1093,43 @@ pub fn plan(
     bays: &Bays,
     taken: &Taken,
 ) -> Props {
+    crate::steps::now(plan_steps(floor, seed, theme, rig, bays, taken))
+}
+
+/// [`plan`], a part a step (`steps.rs`): to the very same props.
+pub(crate) async fn plan_steps(
+    floor: &Floor,
+    seed: u64,
+    theme: Theme,
+    rig: &[Fixture],
+    bays: &Bays,
+    taken: &Taken,
+) -> Props {
+    use crate::steps::pause;
     let map = &floor.map;
-    let rooms = rig::rooms(map);
+    let rooms = {
+        let _span = crate::spans::span("props:rooms");
+        rig::rooms(map)
+    };
     let mut room_of = vec![None; (map.width() * map.height()) as usize];
     for (i, room) in rooms.iter().enumerate() {
         for &p in room {
             room_of[map.index(p)] = Some(i);
         }
     }
-    let path = path(floor);
-    let looks = looks(floor, &path);
+    pause().await;
+    let (path, looks) = {
+        let _span = crate::spans::span("props:path");
+        let path = path(floor);
+        let looks = looks(floor, &path);
+        (path, looks)
+    };
+    pause().await;
+    let solids = {
+        let _span = crate::spans::span("props:solids");
+        bays.solids(seed)
+    };
+    pause().await;
     let mut planner = Planner {
         floor,
         map,
@@ -1112,7 +1139,7 @@ pub fn plan(
         rig,
         bays,
         taken,
-        solids: bays.solids(seed),
+        solids,
         ribs: bays.ribs.len(),
         empty: vec![false; rooms.len()],
         rooms,
@@ -1129,17 +1156,54 @@ pub fn plan(
         clears: RefCell::new(HashMap::new()),
         flames: Vec::new(),
     };
-    planner.flames = flame_lines(map, rig, bays, &planner.looks);
-    planner.signature();
-    planner.vignette();
-    planner.rows();
-    planner.start_slot();
-    planner.finds();
-    planner.accents();
-    planner.empty_rooms();
-    planner.loose();
-    planner.thin();
-    planner.wide_view();
+    planner.flames = {
+        let _span = crate::spans::span("props:flames");
+        flame_lines(map, rig, bays, &planner.looks)
+    };
+    pause().await;
+    planner.signature().await;
+    pause().await;
+    planner.vignette().await;
+    pause().await;
+    {
+        let _span = crate::spans::span("props:rows");
+        planner.rows();
+    }
+    pause().await;
+    {
+        let _span = crate::spans::span("props:start_slot");
+        planner.start_slot();
+    }
+    pause().await;
+    {
+        let _span = crate::spans::span("props:finds");
+        planner.finds();
+    }
+    pause().await;
+    {
+        let _span = crate::spans::span("props:accents");
+        planner.accents();
+    }
+    pause().await;
+    {
+        let _span = crate::spans::span("props:empty_rooms");
+        planner.empty_rooms();
+    }
+    pause().await;
+    {
+        let _span = crate::spans::span("props:loose");
+        planner.loose();
+    }
+    pause().await;
+    {
+        let _span = crate::spans::span("props:thin");
+        planner.thin();
+    }
+    pause().await;
+    {
+        let _span = crate::spans::span("props:wide_view");
+        planner.wide_view();
+    }
     let fullest = fullest(map, &planner.pieces);
     Props {
         pieces: planner.pieces,
@@ -2371,7 +2435,8 @@ impl Planner<'_> {
     /// host that has room. Its chief piece always stands where its host's
     /// light falls: it is drawn as the stone round it is, so out of the
     /// pool it is murk against a dark wall.
-    fn signature(&mut self) {
+    /// (A host tried a step, `steps.rs`.)
+    async fn signature(&mut self) {
         let hosts = self.hosts();
         let names = self.cast.signature[0].names.len();
         for (seen, whole) in [(true, true), (true, false), (false, true), (false, false)] {
@@ -2379,7 +2444,7 @@ impl Planner<'_> {
             // at any host before its stand-in at the best.
             for name in 0..names {
                 for host in &hosts {
-                    if self.arrange(host, seen, whole, name) {
+                    if self.arrange(host, seen, whole, name).await {
                         return;
                     }
                 }
@@ -2390,7 +2455,8 @@ impl Planner<'_> {
     /// Set the signature out at `host`, about the `name`th of its chief
     /// piece's names. With `seen`, only where the chief piece is seen from
     /// your way; with `whole`, only where the arrangement is whole.
-    fn arrange(&mut self, host: &Fixture, seen: bool, whole: bool, name: usize) -> bool {
+    /// (Each reach, and each way of setting it out, a step: `steps.rs`.)
+    async fn arrange(&mut self, host: &Fixture, seen: bool, whole: bool, name: usize) -> bool {
         let chief = &self.cast.signature[0];
         let hero_part = &Part {
             names: &chief.names[name..=name],
@@ -2428,10 +2494,12 @@ impl Planner<'_> {
             lit.then_some(far + view + if alone { 0.3 } else { 0.0 })
         };
         for reach in [1, 2] {
+            crate::steps::pause().await;
             let cells = self.around(host.cell, reach);
             let heroes = self.ranked(hero_part, &cells, Role::Signature, &|c| rate(self, c));
             self.under.set(None);
             for hero in heroes.into_iter().take(4) {
+                crate::steps::pause().await;
                 if self.set_out(host, hero, &cells, whole) {
                     return true;
                 }
@@ -2929,13 +2997,14 @@ impl Planner<'_> {
     /// blade nor the interface covers it, and never along its wall. A
     /// vignette that needs its second piece (a cairn its lamp) stands
     /// with it or not at all.
-    fn vignette(&mut self) {
+    /// (A way of placing it tried a step, `steps.rs`.)
+    async fn vignette(&mut self) {
         let cast = self.cast;
         let n = self.path.len();
         if n < 5 {
             return;
         }
-        if self.niche_vignette() {
+        if self.niche_vignette().await {
             return;
         }
         let Some(chief) = cast.vignette.first() else {
@@ -2943,41 +3012,47 @@ impl Planner<'_> {
         };
         // By the middle of your way, a cell off it at most; failing
         // that, by more of it, and (in a room) two cells off it.
-        let span = |lo: f32, hi: f32, wide: bool| {
-            let (lo, hi) = (
-                (n as f32 * lo).floor() as usize,
-                (n as f32 * hi).ceil() as usize,
-            );
-            let mut cells: Vec<GridPos> = Vec::new();
-            for &p in &self.path[lo..hi.min(n)] {
-                let mut about = self.around_any(p);
-                if wide && self.room(p).is_some() {
-                    about.extend(self.around(p, 2));
-                }
-                for q in about {
-                    if !cells.contains(&q) {
-                        cells.push(q);
+        let spans = {
+            let span = |lo: f32, hi: f32, wide: bool| {
+                let (lo, hi) = (
+                    (n as f32 * lo).floor() as usize,
+                    (n as f32 * hi).ceil() as usize,
+                );
+                let mut cells: Vec<GridPos> = Vec::new();
+                for &p in &self.path[lo..hi.min(n)] {
+                    let mut about = self.around_any(p);
+                    if wide && self.room(p).is_some() {
+                        about.extend(self.around(p, 2));
+                    }
+                    for q in about {
+                        if !cells.contains(&q) {
+                            cells.push(q);
+                        }
                     }
                 }
-            }
-            cells
+                cells
+            };
+            [
+                span(0.4, 0.7, false),
+                span(VIGNETTE_SPAN.0, VIGNETTE_SPAN.1, true),
+            ]
         };
-        let spans = [
-            span(0.4, 0.7, false),
-            span(VIGNETTE_SPAN.0, VIGNETTE_SPAN.1, true),
-        ];
         // The best place there is: right by a light and looked at face
         // on; failing that, further into its pool; from along its wall;
         // from a cell further off.
         // (All of that left of the middle of its view, before any of
         // it just right of the middle.)
         let spans = &spans;
-        let tries = [false, true].into_iter().flat_map(|right| {
-            LOOSER
-                .into_iter()
-                .flat_map(move |loose| spans.iter().map(move |cells| (loose, cells, right)))
-        });
+        let tries: Vec<_> = [false, true]
+            .into_iter()
+            .flat_map(|right| {
+                LOOSER
+                    .into_iter()
+                    .flat_map(move |loose| spans.iter().map(move |cells| (loose, cells, right)))
+            })
+            .collect();
         for (loose, cells, right) in tries {
+            crate::steps::pause().await;
             let rate = |me: &Planner, c: &Cand| {
                 let at = c.at();
                 if !me.apart(at, GROUP_VIGNETTE) {
@@ -3005,6 +3080,7 @@ impl Planner<'_> {
             };
             let chiefs = self.ranked(chief, cells, Role::Vignette, &|c| rate(self, c));
             for cand in chiefs.into_iter().take(6) {
+                crate::steps::pause().await;
                 let (mark, at, home) = (self.pieces.len(), cand.at(), cand.cell);
                 let light = self.light_on(at).map(Fixture::light_at);
                 let look = self.vignette_look(&cand, loose, right);
@@ -3042,7 +3118,8 @@ impl Planner<'_> {
     /// with a flower on the sill of a real niche (the bays') by the
     /// middle of your way, in the light, seen face on as you come (a lit
     /// niche before a dark one). Returns whether it was placed.
-    fn niche_vignette(&mut self) -> bool {
+    /// (A niche a step, `steps.rs`.)
+    async fn niche_vignette(&mut self) -> bool {
         if self.theme != Theme::Tombs {
             return false;
         }
@@ -3057,6 +3134,7 @@ impl Planner<'_> {
             if !span.iter().any(|&p| chebyshev(p, r.cell) <= 1) {
                 continue;
             }
+            crate::steps::pause().await;
             let Some(cand) = self.niche_cand(NICHE_BOWL, r) else {
                 continue;
             };

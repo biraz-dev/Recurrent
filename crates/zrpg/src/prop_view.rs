@@ -60,6 +60,7 @@ use crate::lighting::{self, TorchAssets};
 pub use crate::prop_sheets::{Kind, PropArt};
 use crate::prop_sheets::{PropSheet, SHEETS};
 use crate::stage_kits::KITS;
+use crate::steps::{self, Steps};
 use crate::view::PlayerCamera;
 use crate::{Frame, Run, depth, life, mist, textures};
 
@@ -1040,22 +1041,38 @@ fn rects(sheet: &PropSheet) -> Vec<(URect, bool)> {
 
 /// A sheet's picture, with its mips ([`painted`]).
 fn sheet_image(sheet: &PropSheet) -> Image {
-    textures::prop_mipmaps(painted(sheet), &rects(sheet))
+    steps::now(sheet_image_steps(sheet))
+}
+
+/// [`sheet_image`], a piece of its paint or a stretch of its levels a step
+/// (`steps.rs`).
+async fn sheet_image_steps(sheet: &PropSheet) -> Image {
+    let painted = painted_steps(sheet).await;
+    textures::prop_mipmaps_steps(painted, &rects(sheet)).await
 }
 
 /// A sheet's paint as it is drawn: as painted, but for what is painted as
 /// dust ([`DUST`]) on the walls of its stage, and on a sheet painted into
 /// its stone ([`INTO_STONE`]) every other piece, into its wall's stone or
 /// (floor art) its ground's.
+#[cfg(test)]
 fn painted(sheet: &PropSheet) -> Image {
+    steps::now(painted_steps(sheet))
+}
+
+/// [`painted`], a piece a step (`steps.rs`).
+async fn painted_steps(sheet: &PropSheet) -> Image {
     let mut image = textures::embedded(sheet.png);
+    steps::pause().await;
     if let Some(stone) = stone_light(sheet.place) {
+        steps::pause().await;
         for art in sheet.props.iter().filter(|a| DUST.contains(&a.name)) {
             dust(&mut image, art, stone * WEB_LIFT);
         }
     }
     if INTO_STONE.contains(&sheet.place) {
         for art in sheet.props.iter().filter(|a| !DUST.contains(&a.name)) {
+            steps::pause().await;
             if let Some(stone) = stone_paint(sheet.place, art.kind == Kind::Floor) {
                 let most = if PALE.contains(&art.name) {
                     PALE_MOST
@@ -1070,6 +1087,9 @@ fn painted(sheet: &PropSheet) -> Image {
         let one = INTO_STONE_PIECES
             .iter()
             .find(|&&(place, name, _, _)| place == sheet.place && name == art.name);
+        if one.is_some() || INTO_ITSELF.contains(&(sheet.place, art.name)) {
+            steps::pause().await;
+        }
         if let Some(&(_, _, most, hue)) = one
             && let Some(stone) = piece_stone(sheet.place, hue)
         {
@@ -1302,6 +1322,11 @@ fn glow_drains(place: &str) -> bool {
 /// What glows of a sheet (`textures::glow_mask`), if any of its props do:
 /// in its paint's own colours, or all in the place's one ([`glow_tint`]).
 fn sheet_glow(sheet: &PropSheet) -> Option<Image> {
+    steps::now(sheet_glow_steps(sheet))
+}
+
+/// [`sheet_glow`], a piece or a stretch of its levels a step (`steps.rs`).
+async fn sheet_glow_steps(sheet: &PropSheet) -> Option<Image> {
     let glowing: Vec<URect> = rects(sheet)
         .into_iter()
         .zip(sheet.props)
@@ -1311,7 +1336,9 @@ fn sheet_glow(sheet: &PropSheet) -> Option<Image> {
     if glowing.is_empty() {
         return None;
     }
-    let mut mask = textures::glow_mask(&textures::embedded(sheet.png), &glowing);
+    let decoded = textures::embedded(sheet.png);
+    steps::pause().await;
+    let mut mask = textures::glow_mask_steps(&decoded, &glowing).await;
     if let Some(tint) = glow_tint(sheet.place) {
         let tint = tint.to_linear();
         let to_linear = |c: u8| (c as f32 / 255.0).powf(2.2);
@@ -1333,7 +1360,13 @@ fn sheet_glow(sheet: &PropSheet) -> Option<Image> {
 /// A sheet repainted for silhouettes: [`SILHOUETTE_PAINT`] of its paint
 /// (in linear light) over [`SILHOUETTE_DARK`], its cut-outs as they were.
 fn silhouette_image(sheet: &PropSheet) -> Image {
+    steps::now(silhouette_image_steps(sheet))
+}
+
+/// [`silhouette_image`], a stretch of its levels a step (`steps.rs`).
+async fn silhouette_image_steps(sheet: &PropSheet) -> Image {
     let mut image = textures::embedded(sheet.png);
+    steps::pause().await;
     let to_linear = |c: u8| (c as f32 / 255.0).powf(2.2);
     let to_srgb = |l: f32| (l.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
     for p in image
@@ -1349,13 +1382,15 @@ fn silhouette_image(sheet: &PropSheet) -> Image {
         let dark = paint * SILHOUETTE_PAINT + SILHOUETTE_DARK;
         p[..3].copy_from_slice(&[to_srgb(dark.x), to_srgb(dark.y), to_srgb(dark.z)]);
     }
-    textures::prop_mipmaps(image, &rects(sheet))
+    steps::pause().await;
+    textures::prop_mipmaps_steps(image, &rects(sheet)).await
 }
 
 /// One place's pictures and the materials made from them so far.
 struct PlacePictures {
     sheet: Handle<Image>,
-    glow: Option<Handle<Image>>,
+    /// Its glow mask, once made (none if nothing on it glows).
+    glow: Option<Option<Handle<Image>>>,
     graded: HashMap<PaintKey, Handle<GradedMaterial>>,
     silhouette: Option<Handle<StandardMaterial>>,
 }
@@ -1392,7 +1427,7 @@ impl PropPictures {
             .entry(key.place)
             .or_insert_with(|| PlacePictures {
                 sheet: images.add(sheet_image(sheet)),
-                glow: sheet_glow(sheet).map(|mask| images.add(mask)),
+                glow: Some(sheet_glow(sheet).map(|mask| images.add(mask))),
                 graded: HashMap::default(),
                 silhouette: None,
             });
@@ -1418,7 +1453,10 @@ impl PropPictures {
             _ => cut_material(place.sheet.clone(), gain),
         };
         let glow = f32::from_bits(key.glow);
-        if let (true, Some(mask)) = (glow > 0.0, &place.glow) {
+        let mask = place
+            .glow
+            .get_or_insert_with(|| sheet_glow(sheet).map(|mask| images.add(mask)));
+        if let (true, Some(mask)) = (glow > 0.0, mask) {
             base.emissive = LinearRgba::rgb(glow, glow, glow);
             base.emissive_texture = Some(mask.clone());
         }
@@ -1433,25 +1471,151 @@ impl PropPictures {
     }
 }
 
-/// The pictures what `orders` asks for wears on `floor`, made ahead of
-/// its level's building (`ahead.rs`): its sheets decoded and its materials
-/// made, as [`furnish`] would make them.
-pub(crate) fn pictures_for(
-    orders: &[Order],
-    floor: &Floor,
-    images: &mut Assets<Image>,
-    graded: &mut Assets<GradedMaterial>,
-    plain: &mut Assets<StandardMaterial>,
-) -> PropPictures {
-    let mut pictures = PropPictures::default();
-    let Layout { merged, pieces, .. } = lay_out(orders);
-    let look = Look::of(floor);
-    let gains = gains(floor);
-    let keys = merged.iter().map(|(key, _)| *key);
-    for key in keys.chain(pieces.iter().map(|p| p.paint)) {
-        pictures.wear(key, &look, gains, images, graded, plain);
+/// One of a place's pictures (`PropPictures`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Picture {
+    Sheet,
+    Glow,
+    Silhouette,
+}
+
+impl PropPictures {
+    /// The next of the pictures `key` wears that is not made yet, if any:
+    /// its place's sheet, its glow, its silhouettes, in that order, as
+    /// [`wear`] makes them (`Self::wear`).
+    fn wanting(&self, key: PaintKey) -> Option<Picture> {
+        sheet(key.place)?;
+        let Some(place) = self.places.get(key.place) else {
+            return Some(Picture::Sheet);
+        };
+        if place.glow.is_none() {
+            return Some(Picture::Glow);
+        }
+        (key.paint == Paint::Silhouette && place.silhouette.is_none())
+            .then_some(Picture::Silhouette)
     }
-    pictures
+
+    /// Put `made` in as `key`'s place's `picture`.
+    fn put(
+        &mut self,
+        key: PaintKey,
+        picture: Picture,
+        made: Option<Image>,
+        images: &mut Assets<Image>,
+        plain: &mut Assets<StandardMaterial>,
+    ) {
+        match (picture, self.places.get_mut(key.place)) {
+            (Picture::Sheet, _) => {
+                let Some(made) = made else {
+                    return;
+                };
+                self.places.insert(
+                    key.place,
+                    PlacePictures {
+                        sheet: images.add(made),
+                        glow: None,
+                        graded: HashMap::default(),
+                        silhouette: None,
+                    },
+                );
+            }
+            (Picture::Glow, Some(place)) => {
+                place.glow = Some(made.map(|mask| images.add(mask)));
+            }
+            (Picture::Silhouette, Some(place)) => {
+                if let Some(made) = made {
+                    place.silhouette = Some(plain.add(silhouette_material(images.add(made))));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Making `picture` of `sheet`, a stretch at a time (`steps.rs`).
+fn making(picture: Picture, sheet: &'static PropSheet) -> Steps<Option<Image>> {
+    Steps::new(async move {
+        match picture {
+            Picture::Sheet => Some(sheet_image_steps(sheet).await),
+            Picture::Glow => sheet_glow_steps(sheet).await,
+            Picture::Silhouette => Some(silhouette_image_steps(sheet).await),
+        }
+    })
+}
+
+/// The pictures what `orders` asks for wears on `floor`, made ahead of its
+/// level's building (`ahead.rs`) a picture or a material a step
+/// ([`Furnishing::step`]): its sheets decoded and its materials made, as
+/// [`furnish`] would make them.
+pub(crate) struct Furnishing {
+    keys: Vec<PaintKey>,
+    /// How many of `keys` wear what they wear, made.
+    worn: usize,
+    look: Look,
+    gains: Gains,
+    pictures: PropPictures,
+    /// A picture on its way.
+    making: Option<(Picture, Steps<Option<Image>>)>,
+}
+
+impl Furnishing {
+    pub(crate) fn new(orders: &[Order], floor: &Floor) -> Self {
+        let Layout { merged, pieces, .. } = lay_out(orders);
+        let keys = merged.iter().map(|(key, _)| *key);
+        Furnishing {
+            keys: keys.chain(pieces.iter().map(|p| p.paint)).collect(),
+            worn: 0,
+            look: Look::of(floor),
+            gains: gains(floor),
+            pictures: PropPictures::default(),
+            making: None,
+        }
+    }
+
+    /// One step: a stretch of a picture, or a material, made. True once
+    /// all are.
+    pub(crate) fn step(
+        &mut self,
+        images: &mut Assets<Image>,
+        graded: &mut Assets<GradedMaterial>,
+        plain: &mut Assets<StandardMaterial>,
+    ) -> bool {
+        let Some(&key) = self.keys.get(self.worn) else {
+            return true;
+        };
+        if let Some(picture) = self.pictures.wanting(key)
+            && let Some(sheet) = sheet(key.place)
+        {
+            let (_, steps) = self
+                .making
+                .get_or_insert_with(|| (picture, making(picture, sheet)));
+            if let Some(made) = steps.step() {
+                self.making = None;
+                self.pictures.put(key, picture, made, images, plain);
+            }
+            return false;
+        }
+        let Furnishing {
+            look,
+            gains,
+            pictures,
+            ..
+        } = self;
+        pictures.wear(key, look, *gains, images, graded, plain);
+        self.worn += 1;
+        self.worn == self.keys.len()
+    }
+
+    /// The pictures, all made.
+    pub(crate) fn finish(
+        mut self,
+        images: &mut Assets<Image>,
+        graded: &mut Assets<GradedMaterial>,
+        plain: &mut Assets<StandardMaterial>,
+    ) -> PropPictures {
+        while !self.step(images, graded, plain) {}
+        self.pictures
+    }
 }
 
 /// Spawn under `parent` one of each kind of thing what `orders` asks for
@@ -2687,4 +2851,101 @@ mod tests {
             .count();
         assert_eq!(count, 0);
     }
+
+    /// Every place's prop pictures (its sheet as drawn, its glow and its
+    /// silhouettes), to the bit as they were made before any of it was
+    /// made a step at a time.
+    #[test]
+    fn prop_pictures_are_made_to_the_bit_as_they_always_were() {
+        let digest = |image: &Image| {
+            let paint = image
+                .data
+                .iter()
+                .flatten()
+                .fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+                    (h ^ *b as u64).wrapping_mul(0x0100_0000_01b3)
+                });
+            (
+                image.size(),
+                image.texture_descriptor.mip_level_count,
+                paint,
+            )
+        };
+        let got: Vec<_> = SHEETS
+            .iter()
+            .map(|sheet| {
+                (
+                    sheet.place,
+                    digest(&sheet_image(sheet)),
+                    sheet_glow(sheet).map(|g| digest(&g)),
+                    digest(&silhouette_image(sheet)),
+                )
+            })
+            .collect();
+        eprintln!("{got:x?}");
+        assert_eq!(got, PINNED_PICTURES);
+    }
+
+    #[allow(clippy::type_complexity)]
+    const PINNED_PICTURES: [(
+        &str,
+        (UVec2, u32, u64),
+        Option<(UVec2, u32, u64)>,
+        (UVec2, u32, u64),
+    ); 9] = [
+        (
+            "tombs",
+            (UVec2::new(240, 280), 4, 0xf0d9afbf50ce678d),
+            None,
+            (UVec2::new(240, 280), 4, 0x72eec844d6b657a),
+        ),
+        (
+            "crypt",
+            (UVec2::new(232, 312), 4, 0xa714ec94a44fde7a),
+            None,
+            (UVec2::new(232, 312), 4, 0xfe50d9a5b7025a62),
+        ),
+        (
+            "catacombs",
+            (UVec2::new(304, 368), 4, 0x1b5678d7c69be105),
+            Some((UVec2::new(304, 368), 4, 0x42eb5a7fd8b48de3)),
+            (UVec2::new(304, 368), 4, 0xb25afcbf5a3ad708),
+        ),
+        (
+            "haunted",
+            (UVec2::new(312, 320), 4, 0x376bbe512aff2b09),
+            None,
+            (UVec2::new(312, 320), 4, 0x553d246301aba203),
+        ),
+        (
+            "keep",
+            (UVec2::new(320, 368), 4, 0xe8b282c2ffdf806c),
+            None,
+            (UVec2::new(320, 368), 4, 0xa2b48dd5d718c3bd),
+        ),
+        (
+            "ember",
+            (UVec2::new(296, 360), 4, 0xc1e053be1e955f07),
+            Some((UVec2::new(296, 360), 4, 0x7d7d0313bfb0cae7)),
+            (UVec2::new(296, 360), 4, 0xd98a992b4420b6be),
+        ),
+        (
+            "ruins",
+            (UVec2::new(320, 296), 4, 0x6e404e86c69a445f),
+            None,
+            (UVec2::new(320, 296), 4, 0x9c3c8a3cee6af1eb),
+        ),
+        (
+            "dream",
+            (UVec2::new(312, 288), 4, 0x97ec1bc7030539f),
+            Some((UVec2::new(312, 288), 4, 0x571a35ac5420c8c1)),
+            (UVec2::new(312, 288), 4, 0xaaa8384100198367),
+        ),
+        (
+            "critters",
+            (UVec2::new(96, 96), 4, 0x476d17f4d6d7d8a6),
+            None,
+            (UVec2::new(96, 96), 4, 0xaae5370d02391094),
+        ),
+    ];
 }
