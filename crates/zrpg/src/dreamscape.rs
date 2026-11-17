@@ -793,6 +793,7 @@ pub fn thresholds(
     >,
     mut air: Local<Option<Air>>,
 ) {
+    let _span = crate::spans::span("dream:thresholds");
     let Some(cells) =
         cells.filter(|_| matches!(run.floor.place, zrpg_core::Place::Dream(id) if id != SANCTUM))
     else {

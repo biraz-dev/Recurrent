@@ -955,6 +955,7 @@ pub(crate) fn apply_look(
         With<PlayerCamera>,
     >,
 ) {
+    let _span = crate::spans::span("look:apply_look");
     let place = (run.floor.place, run.floor.stage.map(|s| s.theme));
     if *current == Some(place) {
         return;

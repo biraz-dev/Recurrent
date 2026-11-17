@@ -431,6 +431,7 @@ fn refill(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut current: Local<Option<(Air, Handle<StandardMaterial>)>>,
 ) {
+    let _span = crate::spans::span("motes:refill");
     let Ok(cam) = cams.single() else {
         return;
     };
