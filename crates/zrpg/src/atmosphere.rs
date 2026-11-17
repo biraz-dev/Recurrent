@@ -615,35 +615,40 @@ impl Look {
                 actor: ACTOR,
             },
             // Black basalt lit from below by its lava: the vents and the
-            // seams are the one hot colour, and what they light turns red
-            // and orange; the fill is dim and of the smoke's colour, so the
-            // rock the fire does not reach is dark stone piece by piece,
-            // its shade falling to a maroon black (one hue family, as in
-            // the keep's corridor; the one cold note is the rare crystal). The
-            // haze is a smoky maroon-black, darker than the unlit rock, so
-            // a passage's far end is lost in smoke and a torch there still
-            // shows its colour.
+            // seams are the one hot colour, and only what they, the embers
+            // and the torches light turns red and orange, in the light's
+            // steps; the fill is dim and a little cool of neutral, so the
+            // rock the fire does not reach is black-grey stone piece by
+            // piece, never a warm field (a fill and a shade of the fire's
+            // own colour washed walls, roof and floor one orange-brown, the
+            // lava no longer the one hot colour, its seams lost in it). The
+            // haze is a smoke a little warm of black, darker than the unlit
+            // rock, so a passage's far end is lost in smoke and a torch
+            // there still shows its colour.
             Theme::EmberDeep => Air {
-                sky: [0.055, 0.03, 0.035],
+                sky: [0.042, 0.034, 0.033],
                 density: 0.09,
-                // A dim fill of the smoke's own colour, a little warm of
-                // grey: the rock no fire reaches still shows piece by
-                // piece, but in the place's one hue family, falling toward
-                // a warm black (a cold blue fill turned the unlit basalt
-                // and the members blue-grey, panels of another place).
-                ambient: [0.8, 0.69, 0.66],
-                brightness: 120.0,
+                // A dim fill a little cool of grey: the rock no fire
+                // reaches still shows piece by piece, dark and near
+                // neutral, but never the blue-grey of panels from another
+                // place (a fill as blue as the crypt's turned the unlit
+                // basalt and the members into slate).
+                ambient: [0.74, 0.75, 0.8],
+                brightness: 100.0,
                 // Its fires burn an ember orange.
                 torch: [1.0, 0.56, 0.24],
-                // The shade turns hard toward a deep ember red, the lit
-                // rock toward gold: two hues of the fire's one family, so
-                // the rock in shadow is maroon, never the brown of the lit
-                // rock darkened (a blind judge read one umber brown from
-                // edge to edge as mud). Never a magenta: a shade with more
-                // blue than green turned the lava-lit rock beside you pink.
-                shade: [1.0, 0.74, 0.72, 0.8],
-                key: [1.2, 0.98, 0.66, 0.6],
-                drain: [1.1, 0.8, 0.8],
+                // The shade stays near neutral, a breath cool, so the
+                // unlit rock is black-grey basalt; the lit rock turns gold
+                // where the fire lights it, and only there. A warm shade
+                // (maroon, umber) turned every unlit face the fire's
+                // colour: one wash from edge to edge.
+                shade: [0.94, 0.95, 1.0, 0.5],
+                key: [1.18, 0.98, 0.68, 0.45],
+                // Far colours drain toward a dark ember grey, red over
+                // green over blue, so a far seam or torch dims through
+                // orange and red and never turns salmon (a drain with as
+                // much blue as green turned far lava pink).
+                drain: [1.04, 0.84, 0.66],
                 // Distance drains less of its colour than most places':
                 // the fire a passage ends on still burns orange through
                 // the smoke, the lit thing you walk toward.

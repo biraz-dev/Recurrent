@@ -550,19 +550,21 @@ def heat_halo(out: np.ndarray, width: np.ndarray, reach: float, seed: int) -> np
     away = np.where(core, 0, away) + rock.noise(rng, h, w, 5) * 1.4
     d = np.tile(rock.BAYER, (h // 4 + 1, w // 4 + 1))[:h, :w]
     lip = ~core & (away < 1.8)
-    ring1 = ~core & ~lip & (away < reach * 0.45 + d * 1.5)
-    ring2 = ~core & ~lip & ~ring1 & (away < reach + d * 2.0)
+    ring1 = ~core & ~lip & (away < reach * 0.5 + d * 1.0)
+    ring2 = ~core & ~lip & ~ring1 & (away < reach + d * 1.5)
     luma = out.astype(float) @ [0.3, 0.59, 0.11]
     # The rock's own relief: a lit face or arris takes the heat, a joint
     # or a pit next to none.
     lifted = np.clip((luma - 14.0) / 70.0, 0.08, 1.25)[..., None]
-    # Orange rather than red: the game adds the rock's own light on top
-    # of the glow, and a red that burns past full turned salmon-pink
-    # where a torch lit it too.
-    glow1 = np.array((176, 92, 26), float) * lifted
-    glow2 = np.array((120, 60, 24), float) * lifted
-    out[ring2] = np.clip(out[ring2] * 0.5 + glow2[ring2] * 0.5, 0, 255).astype(np.uint8)
-    out[ring1] = np.clip(out[ring1] * 0.3 + glow1[ring1] * 0.7, 0, 255).astype(np.uint8)
+    # A deep red-orange a step down from the lip, then a dull ember a step
+    # down again, then the rock's own black-grey: the seam is crisp, its
+    # light a narrow stepped edge. A wide, strong orange ring glowed as a
+    # warm field round the seam, and the lava went diffuse inside it; a red
+    # that burns past full turned salmon-pink where a torch lit it too.
+    glow1 = np.array((150, 56, 16), float) * lifted
+    glow2 = np.array((96, 40, 18), float) * lifted
+    out[ring2] = np.clip(out[ring2] * 0.65 + glow2[ring2] * 0.35, 0, 255).astype(np.uint8)
+    out[ring1] = np.clip(out[ring1] * 0.45 + glow1[ring1] * 0.55, 0, 255).astype(np.uint8)
     out[lip] = LAVA[0]
     out[core] = LAVA[lava[core]]
     # The crust: plates of black skin on the thinner melt.
@@ -602,7 +604,7 @@ def wall() -> tuple[rock.Rubble, np.ndarray]:
     # and no row of the wall may read as a bed (`depth::coursing`).
     px = weathered(coloured(s.tone), 6107, soot_to=0.12)
     width = seam_width(PX, WALL_CELLS * PX, VEIN, 6111)
-    px = heat_halo(px, width, 9.0, 6113)
+    px = heat_halo(px, width, 6.0, 6113)
     return s, px
 
 
@@ -764,10 +766,10 @@ SEAM = [
 def fissure(wall_px: np.ndarray) -> np.ndarray:
     """A metre of the wall with a seam of lava rising through it: a ragged
     fissure from the floor up most of the wall, branching, molten at its
-    core, the drums round it lit by it in two rings a step apart."""
+    core, the rock round it lit by it in two narrow rings a step apart."""
     out = wall_px[:, :PX].copy()
     width = seam_width(PX, PX, SEAM, 6501)
-    return heat_halo(out, width, 21.0, 6503)
+    return heat_halo(out, width, 10.0, 6503)
 
 
 def arch(wall_px: np.ndarray) -> np.ndarray:
