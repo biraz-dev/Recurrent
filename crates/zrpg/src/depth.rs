@@ -103,7 +103,7 @@ const COLUMNAR_SOFFIT: f32 = CLEAR_MIDDLE + 0.004;
 /// wall to the lane's middle, and how far up or down each break may lie
 /// from a smooth curve.
 const COLUMNAR_COVE: [f32; 7] = [0.0, 0.035, 0.075, 0.12, WALL_REACH, LANE_HALF, 0.5];
-const COLUMNAR_BREAK: f32 = 0.025;
+const COLUMNAR_BREAK: f32 = 0.05;
 /// The most of a creature's height a rib may hide below the ceiling: a
 /// pixel of the 240 the view is tall, two cells off.
 pub const HIDDEN_MOST: f32 = 0.012;
@@ -3230,8 +3230,8 @@ const VENT_HEAT_ABOVE: f32 = 0.1;
 /// its wall and this high over the floor (low: its lava burns hottest at
 /// its foot), and the share of a brazier's pool it lays before it, from
 /// this far out.
-const SEAM_HEAT: f32 = 2.1;
-const SEAM_POOL: f32 = 0.95;
+const SEAM_HEAT: f32 = 2.6;
+const SEAM_POOL: f32 = 1.5;
 const SEAM_OUT: f32 = 0.14;
 const SEAM_UP: f32 = 0.16;
 const SEAM_POOL_OUT: f32 = 0.3;

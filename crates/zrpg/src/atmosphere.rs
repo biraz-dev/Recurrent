@@ -621,23 +621,28 @@ impl Look {
             // shows its colour.
             Theme::EmberDeep => Air {
                 sky: [0.055, 0.03, 0.035],
-                density: 0.12,
+                density: 0.09,
                 // A dim fill of the smoke's own colour, a little warm of
                 // grey: the rock no fire reaches still shows piece by
                 // piece, but in the place's one hue family, falling toward
                 // a warm black (a cold blue fill turned the unlit basalt
                 // and the members blue-grey, panels of another place).
                 ambient: [0.8, 0.69, 0.66],
-                brightness: 112.0,
+                brightness: 120.0,
                 // Its fires burn an ember orange.
                 torch: [1.0, 0.56, 0.24],
-                // The shade falls toward a warm umber black, never a
-                // magenta (a shade with more blue than green turned the
-                // lava-lit rock beside you pink).
-                shade: [1.0, 0.9, 0.82, 0.5],
+                // The shade turns toward a deep ember red, a hue apart
+                // from the gold of the lit rock (a blind judge read one
+                // umber brown from edge to edge as mud), never a magenta
+                // (a shade with more blue than green turned the lava-lit
+                // rock beside you pink).
+                shade: [1.0, 0.8, 0.78, 0.5],
                 key: [1.2, 0.98, 0.66, 0.4],
                 drain: [1.1, 0.8, 0.8],
-                drained: DRAINED,
+                // Distance drains less of its colour than most places':
+                // the fire a passage ends on still burns orange through
+                // the smoke, the lit thing you walk toward.
+                drained: 0.45,
                 // A low torch: the walls at your shoulders stay basalt in
                 // the cold fill (a stronger one turned the wall before you
                 // one rose), the lit rock is what the lava and the far

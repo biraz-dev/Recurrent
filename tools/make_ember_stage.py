@@ -453,10 +453,12 @@ def wall_sheet() -> rock.Rubble:
     # the entablature as well: a master joint of the flow.
     at = np.arange(w) % PX
     master = np.broadcast_to(((at == 0) | (at == PX - 1))[None, :], (h, w))
-    # The entablature: small pieces, long and narrow, fanning.
+    # The entablature: pieces of many sizes, longer than broad, fanning,
+    # with fine joints (broad black joints between small pieces read, near
+    # the eye, as a leopard's spots over the rock).
     angle = np.pi / 2 + rock.noise(rng, h, w, 40) * 1.2 + rock.noise(rng, h, w, 14) * 0.4
-    ent, ent_edge = fractured(h, w, 6107, 10.0, 2.6, angle, 0.25, 0.75, sizes=(0.6, 1.5))
-    ent_joint = ent_edge < 0.5
+    ent, ent_edge = fractured(h, w, 6107, 12.0, 1.9, angle, 0.25, 0.6, sizes=(0.6, 1.5))
+    ent_joint = ent_edge < 0.42
     # The column's broken end: a joint along it.
     rim = lower & ~np.roll(lower, 1, 0)
     joint = np.where(lower, cols["long"] | cols["crack"] | rim, ent_joint) | master
@@ -488,7 +490,10 @@ def wall_sheet() -> rock.Rubble:
     # a few dark threads crossing the columns too (they were cut from the
     # same flow).
     bands = banding(rng, h, w, 6.5, 7.0)
-    s.tone = np.where(stone & ~lower, s.tone + bands, s.tone)
+    # Only here and there: bands running unbroken through every piece of
+    # it read, near the eye, as the grain of wood.
+    patchy = rock.noise(rng, h, w, 18) > 0.05
+    s.tone = np.where(stone & ~lower & patchy, s.tone + bands, s.tone)
     s.tone = np.where(stone & lower & (bands < 0) & (rock.noise(rng, h, w, 30) > 0.1), s.tone - 1, s.tone)
     s.tone = np.clip(s.tone, 0, TOP)
     rock._marks(s, pits=0.8, chips=0.5, cracks=0.22)
@@ -554,8 +559,8 @@ def heat_halo(out: np.ndarray, width: np.ndarray, reach: float, seed: int) -> np
     # Orange rather than red: the game adds the rock's own light on top
     # of the glow, and a red that burns past full turned salmon-pink
     # where a torch lit it too.
-    glow1 = np.array((168, 76, 22), float) * lifted
-    glow2 = np.array((116, 50, 22), float) * lifted
+    glow1 = np.array((176, 92, 26), float) * lifted
+    glow2 = np.array((120, 60, 24), float) * lifted
     out[ring2] = np.clip(out[ring2] * 0.5 + glow2[ring2] * 0.5, 0, 255).astype(np.uint8)
     out[ring1] = np.clip(out[ring1] * 0.3 + glow1[ring1] * 0.7, 0, 255).astype(np.uint8)
     out[lip] = LAVA[0]
@@ -597,7 +602,7 @@ def wall() -> tuple[rock.Rubble, np.ndarray]:
     # and no row of the wall may read as a bed (`depth::coursing`).
     px = weathered(coloured(s.tone), 6107, soot_to=0.12)
     width = seam_width(PX, WALL_CELLS * PX, VEIN, 6111)
-    px = heat_halo(px, width, 7.0, 6113)
+    px = heat_halo(px, width, 9.0, 6113)
     return s, px
 
 
@@ -762,7 +767,7 @@ def fissure(wall_px: np.ndarray) -> np.ndarray:
     core, the drums round it lit by it in two rings a step apart."""
     out = wall_px[:, :PX].copy()
     width = seam_width(PX, PX, SEAM, 6501)
-    return heat_halo(out, width, 16.0, 6503)
+    return heat_halo(out, width, 21.0, 6503)
 
 
 def arch(wall_px: np.ndarray) -> np.ndarray:
