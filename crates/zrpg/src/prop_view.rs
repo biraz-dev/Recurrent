@@ -938,17 +938,6 @@ fn cut_material(sheet: Handle<Image>, gain: f32) -> StandardMaterial {
     }
 }
 
-/// One of each kind of material a stage's props are drawn in (pictureless):
-/// `prewarm.rs` warms their drawing before a stage is first come into.
-pub(crate) fn kinds() -> [StandardMaterial; 4] {
-    [
-        cut_material(Handle::default(), 1.0),
-        soft_material(Handle::default(), 1.0),
-        silhouette_material(Handle::default()),
-        shadow_material(Handle::default()),
-    ]
-}
-
 /// A floor decal's material: its sheet blended over the floor, lit as the
 /// floor is, and drawn before every other blended thing.
 fn soft_material(sheet: Handle<Image>, gain: f32) -> StandardMaterial {
@@ -1444,6 +1433,98 @@ impl PropPictures {
     }
 }
 
+/// The pictures what `orders` asks for wears on `floor`, made ahead of
+/// its level's building (`ahead.rs`): its sheets decoded and its materials
+/// made, as [`furnish`] would make them.
+pub(crate) fn pictures_for(
+    orders: &[Order],
+    floor: &Floor,
+    images: &mut Assets<Image>,
+    graded: &mut Assets<GradedMaterial>,
+    plain: &mut Assets<StandardMaterial>,
+) -> PropPictures {
+    let mut pictures = PropPictures::default();
+    let Layout { merged, pieces, .. } = lay_out(orders);
+    let look = Look::of(floor);
+    let gains = gains(floor);
+    let keys = merged.iter().map(|(key, _)| *key);
+    for key in keys.chain(pieces.iter().map(|p| p.paint)) {
+        pictures.wear(key, &look, gains, images, graded, plain);
+    }
+    pictures
+}
+
+/// Spawn under `parent` one of each kind of thing what `orders` asks for
+/// draws on `floor`, as [`furnish`] draws it (its merged stone, a piece of
+/// each picture, its shade, a halo), in the pictures made ahead: for
+/// warming the pipelines they need ahead of the step through
+/// (`ahead.rs`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_drawn(
+    parent: &mut ChildSpawnerCommands,
+    orders: &[Order],
+    floor: &Floor,
+    pictures: &mut PropPictures,
+    torch: &TorchAssets,
+    meshes: &mut Assets<Mesh>,
+    images: &mut Assets<Image>,
+    graded: &mut Assets<GradedMaterial>,
+    plain: &mut Assets<StandardMaterial>,
+) {
+    let Layout {
+        merged,
+        pieces,
+        halos,
+        shade,
+        ..
+    } = lay_out(orders);
+    let look = Look::of(floor);
+    let gains = gains(floor);
+    let mut wear = |key: PaintKey| pictures.wear(key, &look, gains, images, graded, plain);
+    let spawn = |parent: &mut ChildSpawnerCommands, wear: Option<Wear>, mesh: Handle<Mesh>| {
+        let mut entity = parent.spawn(Mesh3d(mesh));
+        match wear {
+            Some(Wear::Graded(m)) => entity.insert(MeshMaterial3d(m)),
+            Some(Wear::Plain(m)) => entity.insert(MeshMaterial3d(m)),
+            None => &mut entity,
+        };
+    };
+    for (key, quads) in merged {
+        let wear = wear(key);
+        spawn(parent, wear, meshes.add(quads.into_mesh()));
+    }
+    let mut seen = Vec::new();
+    for piece in pieces {
+        if seen.contains(&piece.paint) {
+            continue;
+        }
+        seen.push(piece.paint);
+        let mut quads = Quads::default();
+        quads.push(&piece.quad, &Transform::IDENTITY);
+        let wear = wear(piece.paint);
+        spawn(parent, wear, meshes.add(quads.into_mesh()));
+    }
+    if !shade.is_empty() {
+        parent.spawn((
+            Mesh3d(meshes.add(shade.into_mesh())),
+            MeshMaterial3d(plain.add(shadow_material(images.add(shadow_image())))),
+            bevy::light::NotShadowCaster,
+        ));
+    }
+    if let Some(halo) = halos.first() {
+        lighting::spawn_halo(
+            parent,
+            torch,
+            plain,
+            halo.at,
+            halo.radius,
+            halo.color,
+            0.0,
+            lighting::Motion::Steady,
+        );
+    }
+}
+
 /// Everything built from the orders, under the level: replaced as a
 /// whole.
 #[derive(Component)]
@@ -1467,7 +1548,9 @@ fn furnish(
     mut graded: ResMut<Assets<GradedMaterial>>,
     mut plain: ResMut<Assets<StandardMaterial>>,
     mut furnished: Local<Option<Entity>>,
+    mut ahead: Option<ResMut<crate::ahead::Ahead>>,
 ) {
+    let _span = crate::spans::span("props:furnish");
     let Some(root) = roots.iter().next() else {
         return;
     };
@@ -1476,12 +1559,17 @@ fn furnish(
         return;
     }
     *furnished = Some(root);
+    crate::spans::flush_begin(&mut commands, "flush:props");
     for entity in &old {
         commands.entity(entity).try_despawn();
     }
     if rebuilt {
-        // Another floor: let go of the last one's pictures.
-        *pictures = PropPictures::default();
+        // Another floor: let go of the last one's pictures (taking those
+        // made ahead for it, `ahead.rs`).
+        *pictures = ahead
+            .as_mut()
+            .and_then(|a| a.take_pictures((run.run_seed, run.depth)))
+            .unwrap_or_default();
     }
     let Layout {
         placed: mut list,
@@ -1580,6 +1668,7 @@ fn furnish(
             });
     });
     placed.0 = list;
+    crate::spans::flush_end(&mut commands, "flush:props");
 }
 
 /// Turn every card toward the camera, as far as its swing lets it, then

@@ -109,7 +109,7 @@ impl Plugin for ContactPlugin {
 }
 
 #[derive(Resource)]
-struct ContactAssets {
+pub(crate) struct ContactAssets {
     mesh: Handle<Mesh>,
     /// From the faintest step to the full pool.
     materials: [Handle<StandardMaterial>; STEPS],
@@ -190,6 +190,38 @@ fn load(
         materials,
         glow_image: images.add(banded_image(255)),
     });
+}
+
+/// Spawn under `parent` what the pools and the glows draw (a pool, and a
+/// glow in a material of its own, as [`follow_glows`] makes one), for
+/// warming their pipelines ahead of the step into an area where they lie
+/// (`ahead.rs`).
+pub(crate) fn spawn_drawn(
+    parent: &mut ChildSpawnerCommands,
+    assets: Option<&ContactAssets>,
+    materials: &mut Assets<StandardMaterial>,
+) {
+    let Some(assets) = assets else {
+        return;
+    };
+    let glow = materials.add(StandardMaterial {
+        base_color_texture: Some(assets.glow_image.clone()),
+        alpha_mode: AlphaMode::Add,
+        unlit: true,
+        fog_enabled: false,
+        depth_bias: GLOWS_FIRST,
+        ..default()
+    });
+    parent.spawn((
+        Mesh3d(assets.mesh.clone()),
+        MeshMaterial3d(assets.materials[STEPS - 1].clone()),
+        NotShadowCaster,
+    ));
+    parent.spawn((
+        Mesh3d(assets.mesh.clone()),
+        MeshMaterial3d(glow),
+        NotShadowCaster,
+    ));
 }
 
 /// Keep a glow's pool under everything that throws one, and take away the

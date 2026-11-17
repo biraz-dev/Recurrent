@@ -2,7 +2,8 @@
 //! in response to game events. Zombie sounds and torch crackle come from
 //! where they happen, panned and fading with distance, so you can hear which
 //! way a zombie is coming and when it is about to strike. Under everything
-//! lies the place's own sound bed, synthesized when the place is entered
+//! lies the place's own sound bed, synthesized ahead of the step into the
+//! place (`ahead.rs`), or when it is entered at a run's start or a resume
 //! (see "Sound beds" below). `M` mutes.
 
 use std::f32::consts::FRAC_PI_2;
@@ -653,9 +654,11 @@ fn toggle_mute(
 // Under everything else lies the place's bed (`synth.rs`): a long loop of its
 // air and tone, and one-shots (drips, creaks, gusts) at random moments from
 // somewhere around you. A change of place cross-fades the beds, a pause
-// stops them and mute silences them. A bed is synthesized when its place is
-// entered and let go when the next is, so only one is held (and, while two
-// cross, what of the last is still sounding).
+// stops them and mute silences them. A bed is synthesized ahead of the step
+// into its place, a part a frame (`Ambience::make_ahead`), or when its place
+// is entered if it was not; it is let go when the next takes over, so at most
+// the one playing and the one made ahead are held (and, while two cross,
+// what of the last is still sounding).
 
 /// Seconds to cross from one place's bed to the next. (The old place's
 /// last picture dissolves into the new one meanwhile, under its name.)
@@ -823,7 +826,7 @@ impl Gesture<'_> {
 
 /// The beds' state.
 #[derive(Resource)]
-struct Ambience {
+pub(crate) struct Ambience {
     /// Sound waits for a first key or tap (the web).
     needs_gesture: bool,
     wake: Wake,
@@ -833,6 +836,68 @@ struct Ambience {
     playing: Option<Playing>,
     /// Beds started so far, so no two schedules are alike.
     started: u64,
+    /// The next place's bed, made ahead of the step into it (`ahead.rs`).
+    ahead: BedAhead,
+}
+
+/// A bed made ahead, a part a step ([`Ambience::make_ahead`]).
+#[derive(Default)]
+struct BedAhead {
+    bed: Option<Bed>,
+    layer: Option<Vec<f32>>,
+    cues: Option<Vec<synth::Cue>>,
+    /// Its loop and its one-shots, as sounds, once made.
+    made: Option<BedSounds>,
+}
+
+/// A bed's loop and its one-shots (by cue, then take), as sounds.
+type BedSounds = (Handle<AudioSource>, Vec<Vec<Handle<AudioSource>>>);
+
+impl Ambience {
+    /// One step of making `floor`'s bed ahead of the step into it, unless
+    /// it is the one playing: its loop, its one-shots, then each made into
+    /// a sound. True once there is nothing more to do. (A bed takes a few
+    /// hundredths of a second to make, too much for one frame at once.)
+    pub(crate) fn make_ahead(&mut self, floor: &Floor, sources: &mut Assets<AudioSource>) -> bool {
+        let bed = bed_of(floor);
+        if self.playing.as_ref().is_some_and(|p| p.bed == bed) {
+            return true;
+        }
+        let ahead = &mut self.ahead;
+        if ahead.bed != Some(bed) {
+            *ahead = BedAhead {
+                bed: Some(bed),
+                ..default()
+            };
+        }
+        if ahead.made.is_some() {
+            return true;
+        }
+        if ahead.layer.is_none() {
+            let _span = crate::spans::span("ahead:bed layer");
+            ahead.layer = Some(synth::bed_layer(bed));
+            return false;
+        }
+        let Some(cues) = &ahead.cues else {
+            let _span = crate::spans::span("ahead:bed cues");
+            ahead.cues = Some(synth::bed_cues(bed));
+            return false;
+        };
+        let _span = crate::spans::span("ahead:bed sounds");
+        let mut add = |samples: &[f32]| {
+            sources.add(AudioSource {
+                bytes: synth::wav(samples).into(),
+            })
+        };
+        let layer = add(ahead.layer.as_deref().unwrap_or_default());
+        let takes = cues
+            .iter()
+            .map(|cue| cue.takes.iter().map(|take| add(take)).collect())
+            .collect();
+        ahead.layer = None;
+        ahead.made = Some((layer, takes));
+        true
+    }
 }
 
 impl Default for Ambience {
@@ -844,6 +909,7 @@ impl Default for Ambience {
             clock: 0.0,
             playing: None,
             started: 0,
+            ahead: BedAhead::default(),
         }
     }
 }
@@ -931,21 +997,37 @@ fn play_beds(
     // while the screen is dark)...
     let wanted = bed_of(&run.floor);
     if ambience.playing.as_ref().is_none_or(|p| p.bed != wanted) {
-        let sound = synth::bed(wanted);
-        let mut add = |samples: &[f32]| {
-            sources.add(AudioSource {
-                bytes: synth::wav(samples).into(),
-            })
+        // Made ahead (`Ambience::make_ahead`), or made now.
+        let ahead = std::mem::take(&mut ambience.ahead);
+        let (layer, takes, cues) = match ahead {
+            BedAhead {
+                bed: Some(bed),
+                made: Some((layer, takes)),
+                cues: Some(cues),
+                ..
+            } if bed == wanted => (layer, takes, cues),
+            _ => {
+                let _span = crate::spans::span("audio:bed");
+                let sound = synth::bed(wanted);
+                let mut add = |samples: &[f32]| {
+                    sources.add(AudioSource {
+                        bytes: synth::wav(samples).into(),
+                    })
+                };
+                let layer = add(&sound.layer);
+                let takes = (sound.cues.iter())
+                    .map(|cue| cue.takes.iter().map(|take| add(take)).collect())
+                    .collect();
+                (layer, takes, sound.cues)
+            }
         };
         ambience.started += 1;
         let seed = run.run_seed ^ zrpg_core::rng::mix64(ambience.started);
         ambience.playing = Some(Playing {
             bed: wanted,
-            layer: Some(add(&sound.layer)),
-            takes: (sound.cues.iter())
-                .map(|cue| cue.takes.iter().map(|take| add(take)).collect())
-                .collect(),
-            schedule: Schedule::new(&sound.cues, seed),
+            layer: Some(layer),
+            takes,
+            schedule: Schedule::new(&cues, seed),
         });
     }
     // ...and starts as soon as sound can be heard: it comes in from

@@ -5879,6 +5879,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "js-sys",
+ "png",
  "web-sys",
  "zrpg_core",
 ]

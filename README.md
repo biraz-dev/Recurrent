@@ -379,11 +379,13 @@ next over a second and a half; a pause stops the bed and resuming brings it
 back; M mutes it with everything else. On the web it starts, from silence,
 with the first key or tap, as all sound does there.
 
-The effects are synthesized at startup. A bed is synthesized when its place
-is entered (10 to 50 ms on a desktop, 20 to 110 ms in a browser, while the
-last picture of the old area is held) and let go once the next has taken
-over, so only one is held: 26 to 65 seconds of sound, 2.3 to 5.7 MB as 32-bit
-samples.
+The effects are synthesized at startup. A bed is synthesized while you walk
+the area before its place (its loop, its one-shots and their sounds, a part
+a frame, with the rest of the next area: `ahead.rs`), or, at a run's start
+or a resume, when its place is entered (10 to 50 ms on a desktop, 20 to 110
+ms in a browser); it is let go once the next has taken over, so at most two
+are held, the one playing and the one made ahead: 26 to 65 seconds of sound
+each, 2.3 to 5.7 MB as 32-bit samples.
 
 `cargo run -p zrpg --example sfx` writes every effect to `target/sfx/` to
 listen to, with a minute of each bed as the game plays it (`bed_ruins.wav`

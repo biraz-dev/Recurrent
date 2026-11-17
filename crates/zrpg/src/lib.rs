@@ -5,6 +5,7 @@
 //! can wrap it in its own entry point: `main.rs` on desktop and the web,
 //! `zrpg_android` on Android.
 
+pub mod ahead;
 pub mod arch;
 mod archery;
 mod atmosphere;
@@ -39,7 +40,6 @@ mod picker;
 #[cfg(test)]
 pub(crate) mod piece_rule;
 mod platform;
-mod prewarm;
 mod prop_sheets;
 pub mod prop_view;
 pub mod props;
@@ -254,8 +254,8 @@ fn build(saves: bool) -> App {
             dream_sky::DreamSkyPlugin,
             dream_dressing::DreamDressingPlugin,
             life::LifePlugin,
-            prewarm::PrewarmPlugin,
             spans::SpansPlugin,
+            ahead::AheadPlugin,
         ))
         .add_systems(
             Update,

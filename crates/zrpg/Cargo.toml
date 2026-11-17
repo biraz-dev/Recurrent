@@ -8,6 +8,9 @@ description = "ZRPG - an RPG for busy people. Bevy front-end."
 
 [dependencies]
 zrpg_core = { path = "../zrpg_core" }
+# Already in Bevy's tree (its image decoder's); used to decode the creatures'
+# sheets a few rows at a time, ahead of the area they stand in.
+png = "0.18"
 
 # Already in Bevy's web dependency tree; we use them for the clock and URL.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

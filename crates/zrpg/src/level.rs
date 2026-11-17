@@ -37,7 +37,7 @@ use bevy::math::Affine2;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use zrpg_core::rng::mix64;
-use zrpg_core::{Facing, Floor, GridPos, Map, Place, Theme, Tile};
+use zrpg_core::{Facing, Floor, Game, GridPos, Map, Place, Theme, Tile};
 
 use crate::Run;
 use crate::arch;
@@ -841,6 +841,7 @@ impl Plugin for LevelPlugin {
 }
 
 /// One look's materials for everything `LevelGeometry` builds.
+#[derive(Clone)]
 struct Skin {
     walls: [Handle<GradedMaterial>; WALL_KINDS],
     floors: [Handle<GradedMaterial>; FLOOR_KINDS],
@@ -901,43 +902,7 @@ pub(crate) struct LevelMaterials {
     rug_shade: Handle<StandardMaterial>,
 }
 
-impl Skin {
-    fn all(&self) -> Vec<Handle<GradedMaterial>> {
-        let mut all: Vec<_> = self.walls.iter().chain(&self.floors).cloned().collect();
-        all.extend(
-            [
-                &self.inset,
-                &self.ceiling,
-                &self.stairs,
-                &self.trim,
-                &self.vines,
-                &self.fern,
-                &self.sconce,
-                &self.candelabrum,
-                &self.vent,
-                &self.grate,
-                &self.wax,
-                &self.candlelit,
-            ]
-            .map(Clone::clone),
-        );
-        all.extend(self.glow.iter().chain(&self.window).cloned());
-        all.dedup();
-        all
-    }
-}
-
 impl LevelMaterials {
-    /// Every material `floor`'s level may be built in: its skin's, and the
-    /// plain ones every level shares (for `prewarm.rs`).
-    pub(crate) fn drawn_in(
-        &self,
-        floor: &Floor,
-    ) -> (Vec<Handle<GradedMaterial>>, Vec<Handle<StandardMaterial>>) {
-        let plain = [&self.window, &self.lancet, &self.glow, &self.rug_shade];
-        (self.skin(floor).all(), plain.map(Clone::clone).to_vec())
-    }
-
     fn skin(&self, floor: &Floor) -> &Skin {
         match (floor.place, floor.stage) {
             (Place::Dungeon, Some(stage)) => &self.stages[stage.theme as usize],
@@ -1083,7 +1048,7 @@ impl ClassicImages {
 }
 
 /// Every PNG is decoded once, here: the classic set and the six stage kits.
-fn load_materials(
+pub(crate) fn load_materials(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<GradedMaterial>>,
@@ -1720,51 +1685,184 @@ fn inset_gain(ground_gain: f32, ground: f32, detail: f32) -> f32 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn rebuild_level(
-    mut commands: Commands,
-    run: Res<Run>,
-    told: Option<Res<arch::ArchLeadsTo>>,
-    roots: Query<(Entity, &LevelRoot)>,
-    mats: Res<LevelMaterials>,
-    torch_assets: Res<TorchAssets>,
-    ruins_assets: Res<RuinsAssets>,
-    dream_assets: Res<DreamAssets>,
-    mut ground: ResMut<GroundHeights>,
-    mut orders: ResMut<Orders>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut plain: ResMut<Assets<StandardMaterial>>,
-    mut room_cards: ResMut<Assets<GradedMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-    mut built_for: Local<Option<arch::ArchLeadsTo>>,
-    mut arrived: Option<ResMut<arch::Arrived>>,
-) {
-    let told = told.map(|t| *t).unwrap_or_default();
-    let current = roots
-        .iter()
-        .any(|(_, r)| r.run_seed == run.run_seed && r.depth == run.depth);
-    // A tool saying where the arch leads, changed on the same floor, builds
-    // it again (its glimpse and light change).
-    if current && *built_for == Some(told) {
-        return;
-    }
-    *built_for = Some(told);
-    for (entity, _) in &roots {
-        commands.entity(entity).despawn();
+/// What a level is drawn in: one of the place's graded materials, or a
+/// plain one.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Wears {
+    Graded(Handle<GradedMaterial>),
+    Plain(Handle<StandardMaterial>),
+}
+
+/// What a piece of a level is besides its shape and material.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PieceRole {
+    /// Casts shadows (where anything does).
+    Solid,
+    NoShadow,
+    /// The glimpse at the back of a passage: it breathes with the light
+    /// from beyond.
+    Threshold {
+        at: Vec3,
+        near: (f32, f32),
+        far: (f32, f32),
+    },
+    /// The glimpse in a dream room's portal.
+    Room {
+        at: Vec3,
+    },
+}
+
+/// A piece of a level: its shape (to be made into a mesh, or made), what
+/// it is drawn in, and what else it is.
+struct Piece {
+    shape: Shape,
+    wears: Wears,
+    role: PieceRole,
+}
+
+enum Shape {
+    Built(QuadBuilder),
+    Made(Handle<Mesh>),
+}
+
+/// How many of a level's meshes are made in one step of making it ahead.
+const MESHES_A_STEP: usize = 1;
+/// How many of the glimpse's texels are painted in one step.
+const TEXELS_A_STEP: usize = 256;
+
+/// A level worked out, to be spawned: everything [`rebuild_level`] makes
+/// before the first entity, made ahead of the step through (`ahead.rs`),
+/// a step at a time ([`Plan::step`]), or all at once when it is needed
+/// and was not ([`plan_level`] then [`Plan::finish`]): the very same level
+/// either way.
+pub(crate) struct Plan {
+    /// The run and floor it is for, and where a tool said its arch leads.
+    pub(crate) floor: (u64, u32),
+    pub(crate) told: arch::ArchLeadsTo,
+    /// The very floor it was worked out for (a tool may stand you on
+    /// another floor of the same number).
+    pub(crate) made_for: Floor,
+    place: Place,
+    props: Option<props::Props>,
+    bays: Bays,
+    ground: GroundHeights,
+    furnished: Vec<crate::prop_view::Order>,
+    fixtures: Vec<Fixture>,
+    dream: Option<dreamscape::Built>,
+    cells: Option<dreamscape::DreamCells>,
+    /// Its pieces, in the order they are spawned: those before the glimpse,
+    /// the glimpse, and those after the arch's air.
+    before: Vec<Piece>,
+    card: Glimpse,
+    after: Vec<Piece>,
+    /// Its way on's light (the afterglow burns as it does), where its
+    /// afterglow stands, and its lights and small flames.
+    afterglow_lumens: f32,
+    afterglow: Option<(Vec3, Vec3)>,
+    halos: bool,
+    lamps: Vec<Vec3>,
+    niche_flames: Vec<Vec3>,
+    stubs: Vec<Vec3>,
+    votives: Vec<(GridPos, Facing)>,
+}
+
+/// The glimpse, on its way.
+enum Glimpse {
+    None,
+    Painting {
+        painter: Box<glimpse::Painter>,
+        shape: QuadBuilder,
+        room: Option<usize>,
+        shows: ((f32, f32), (f32, f32)),
+    },
+    Done(Piece),
+}
+
+/// What making a level asks for.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct LevelMaking<'w> {
+    mats: Res<'w, LevelMaterials>,
+    ruins_assets: Res<'w, RuinsAssets>,
+    dream_assets: Res<'w, DreamAssets>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    plain: ResMut<'w, Assets<StandardMaterial>>,
+    room_cards: ResMut<'w, Assets<GradedMaterial>>,
+    images: ResMut<'w, Assets<Image>>,
+}
+
+impl LevelMaking<'_> {
+    /// Where meshes and pictures go.
+    pub(crate) fn meshes_and_images(&mut self) -> (&mut Assets<Mesh>, &mut Assets<Image>) {
+        (&mut self.meshes, &mut self.images)
     }
 
-    let seed = rig::floor_seed(run.run_seed, run.depth);
-    let place = run.floor.place;
-    let skin = mats.skin(&run.floor);
+    /// Where pictures and both kinds of material go.
+    pub(crate) fn materials(
+        &mut self,
+    ) -> (
+        &mut Assets<Image>,
+        &mut Assets<GradedMaterial>,
+        &mut Assets<StandardMaterial>,
+    ) {
+        (&mut self.images, &mut self.room_cards, &mut self.plain)
+    }
+
+    /// The ruins' assets, and where meshes, pictures and both kinds of
+    /// material go.
+    pub(crate) fn parts(
+        &mut self,
+    ) -> (
+        &RuinsAssets,
+        &mut Assets<Mesh>,
+        &mut Assets<Image>,
+        &mut Assets<GradedMaterial>,
+        &mut Assets<StandardMaterial>,
+    ) {
+        (
+            &self.ruins_assets,
+            &mut self.meshes,
+            &mut self.images,
+            &mut self.room_cards,
+            &mut self.plain,
+        )
+    }
+
+    /// The meshes and the materials made.
+    pub(crate) fn assets(
+        &self,
+    ) -> (
+        &Assets<Mesh>,
+        &Assets<StandardMaterial>,
+        &Assets<GradedMaterial>,
+    ) {
+        (&self.meshes, &self.plain, &self.room_cards)
+    }
+}
+
+/// Work out `game`'s floor's level (all but painting its glimpse and making
+/// its meshes: see [`Plan::step`]).
+pub(crate) fn plan_level(game: &Game, told: arch::ArchLeadsTo, make: &mut LevelMaking) -> Plan {
+    let _span = crate::spans::span("level:plan");
+    let LevelMaking {
+        mats,
+        ruins_assets,
+        dream_assets,
+        meshes,
+        ..
+    } = make;
+    let seed = rig::floor_seed(game.run_seed, game.depth);
+    let place = game.floor.place;
+    let skin = mats.skin(&game.floor);
     // Where the way on leads, and its colour.
-    let lead = arch::lead(&run, told.0);
+    let lead = arch::lead(game, told.0);
     let way_light = arch::way_light(lead.next);
     // What stands on this floor: a stage's props, planned below. Every
     // other floor is left bare here; a place that furnishes itself writes
     // its own orders after this (`Rebuild`).
     let mut furnished = Vec::new();
-    commands.insert_resource(props::Props::default());
+    let mut props_plan = None;
     let mut dream = match place {
-        Place::Dream(id) => Some(dreamscape::build(id, &dream_assets, &mut meshes)),
+        Place::Dream(id) => Some(dreamscape::build(id, dream_assets, meshes)),
         _ => None,
     };
     // A free-standing way on (the ruins' gate, a dream's portal): its
@@ -1778,25 +1876,26 @@ fn rebuild_level(
     // In a dream, the arch you arrive through, stood against the room's
     // wall behind you, in that room's structure.
     let mut blind: Vec<(QuadBuilder, Handle<GradedMaterial>)> = Vec::new();
+    let mut ground = GroundHeights::default();
+    let mut bays = Bays::default();
     let geo = match place {
         Place::Dungeon => {
-            *ground = GroundHeights::default();
-            let floor = &run.floor;
+            let floor = &game.floor;
             match floor.stage {
                 // A stage floor is lit by its rig.
                 Some(stage) => {
                     let mut rig = rig::plan(floor, seed, stage.theme);
                     arch::light_the_way(&mut rig, way_light);
-                    let mut bays = depth::plan(floor, seed, stage.theme, &rig);
-                    for way in bays.ways.iter_mut().filter(|w| w.exit) {
+                    let mut planned = depth::plan(floor, seed, stage.theme, &rig);
+                    for way in planned.ways.iter_mut().filter(|w| w.exit) {
                         way.grand = lead.grand;
                     }
                     info!(
                         "bays: {} ribs, {} pilasters, {} posts, {} recesses",
-                        bays.ribs.len(),
-                        bays.pilasters.len(),
-                        bays.posts.len(),
-                        bays.recesses.len()
+                        planned.ribs.len(),
+                        planned.pilasters.len(),
+                        planned.posts.len(),
+                        planned.recesses.len()
                     );
                     let rig::Census {
                         keys,
@@ -1806,29 +1905,30 @@ fn rebuild_level(
                     } = rig::census(&rig);
                     info!("rig: {keys} keys, {focal} focal, {fill} fill, {accents} accent");
                     let dressing = Dressing::for_theme(stage.theme);
-                    let ways = bays.ways.clone();
+                    let ways = planned.ways.clone();
                     let geo = LevelGeometry::dress(
                         &floor.map,
                         &ways,
                         seed,
                         &dressing,
                         Some(&rig),
-                        Some(&bays),
+                        Some(&planned),
                         Some(way_light),
                     );
                     // The stage's props stand where the rig, the bays and
                     // the dressing left room.
                     if props::shown() {
-                        let plan = props::plan(floor, seed, stage.theme, &rig, &bays, &geo.taken);
+                        let _span = crate::spans::span("level:props plan");
+                        let plan =
+                            props::plan(floor, seed, stage.theme, &rig, &planned, &geo.taken);
                         info!("props: {}", plan.census());
                         furnished = plan.orders();
-                        commands.insert_resource(plan);
+                        props_plan = Some(plan);
                     }
-                    commands.insert_resource(bays);
+                    bays = planned;
                     geo
                 }
                 None => {
-                    commands.insert_resource(Bays::default());
                     let ways = depth::ways_of(floor);
                     LevelGeometry::dress(
                         &floor.map,
@@ -1843,13 +1943,12 @@ fn rebuild_level(
             }
         }
         Place::Ruins => {
-            commands.insert_resource(Bays::default());
-            *ground = GroundHeights::new(&run.floor.map, ruins::surface);
+            ground = GroundHeights::new(&game.floor.map, ruins::surface);
             // The way on: a trilithon at the statue's feet, in the ruins'
             // sandstone, its back against the dais; and a slab under it.
             let mut geo = LevelGeometry::default();
             let (members, floor_under) =
-                standing_way(&mut geo, &run.floor, &ways::ruins_gate(), RUINS_GATE_BACK);
+                standing_way(&mut geo, &game.floor, &ways::ruins_gate(), RUINS_GATE_BACK);
             gate = Some((
                 members,
                 ruins_assets.sandstone(),
@@ -1859,37 +1958,39 @@ fn rebuild_level(
             geo
         }
         Place::Dream(id) => {
-            commands.insert_resource(Bays::default());
-            *ground = GroundHeights::default();
             let mut geo = LevelGeometry::default();
             let (ground_mat, structure) = dream
                 .as_ref()
-                .map(|b| b.way_skin(&dream_assets, run.floor.stairs))
+                .map(|b| b.way_skin(dream_assets, game.floor.stairs))
                 .unwrap_or((skin.floors[0].clone(), skin.walls[0].clone()));
             if id == zrpg_core::dream::SANCTUM {
                 // The astral ring is the way on: the glimpse fills its
                 // disc, and its light burns where it leads.
-                let floor_under = slab(&run.floor, DREAM_SLAB);
+                let floor_under = slab(&game.floor, DREAM_SLAB);
                 if let Some(ring) = dream_assets.ring() {
                     ways::add_disc(&mut geo.card, ring.centre, ring.normal, ring.radius);
                 }
                 if let Some(built) = dream.as_mut() {
-                    built.light_the_ring(&dream_assets, way_light);
+                    built.light_the_ring(dream_assets, way_light);
                 }
                 gate = Some((QuadBuilder::default(), structure, floor_under, ground_mat));
             } else {
                 // A patchwork: a portal of the room's own structure across
                 // the way on's far edge (closed in the rules).
-                let (members, floor_under) =
-                    standing_way(&mut geo, &run.floor, &ways::dream_portal(), DREAM_GATE_BACK);
+                let (members, floor_under) = standing_way(
+                    &mut geo,
+                    &game.floor,
+                    &ways::dream_portal(),
+                    DREAM_GATE_BACK,
+                );
                 gate = Some((members, structure, floor_under, ground_mat));
             }
-            if let Some(face) = ways::arrival_face(&run.floor) {
-                let start = run.floor.start;
+            if let Some(face) = ways::arrival_face(&game.floor) {
+                let start = game.floor.start;
                 let (o, style) = ways::dream_portal();
                 // Its opening walled up in the very wall round it, as the
                 // kit drew it (`dreamscape::build` cleared the kit from it).
-                let wall = dream.as_ref().and_then(|b| b.blind_wall(&dream_assets));
+                let wall = dream.as_ref().and_then(|b| b.blind_wall(dream_assets));
                 let (mut members, mut seal) = (QuadBuilder::default(), QuadBuilder::default());
                 ways::add_blind(
                     &mut members,
@@ -1903,7 +2004,7 @@ fn rebuild_level(
                 // Its frame in the room's structure.
                 let structure = dream
                     .as_ref()
-                    .map(|b| b.way_skin(&dream_assets, start).1)
+                    .map(|b| b.way_skin(dream_assets, start).1)
                     .unwrap_or(skin.walls[0].clone());
                 let wall = wall.map_or(skin.walls[0].clone(), |w| w.1);
                 blind = vec![(members, structure), (seal, wall)];
@@ -1911,27 +2012,20 @@ fn rebuild_level(
             geo
         }
     };
-    commands.insert_resource(rig::FloorRig(geo.fixtures.clone()));
-    if orders.0 != furnished {
-        orders.0 = furnished;
-    }
     // A patchwork tells the thresholds which room every cell is in.
-    match dream.as_mut().and_then(|d| d.cells.take()) {
-        Some(cells) => commands.insert_resource(cells),
-        None => commands.remove_resource::<dreamscape::DreamCells>(),
-    }
+    let cells = dream.as_mut().and_then(|d| d.cells.take());
     // The glimpse of where the way on leads, painted for this floor.
-    let card = (!geo.card.is_empty()).then(|| {
-        let scene = glimpse_scene(&run, &lead, told.0);
-        let painted = glimpse::paint(&scene);
-        let image = images.add(textures::kit_image_of(painted, false));
-        // A dream's, in the room's light and its look; else in this place's
-        // fog alone.
-        match room_stone(&run.floor, &lead) {
-            Some((_, theme)) => Card::Room(room_cards.add(dreamscape::room_picture(theme, image))),
-            None => Card::Unlit(plain.add(card_material(image)), card_shows(&lead)),
+    let card = if geo.card.is_empty() {
+        Glimpse::None
+    } else {
+        let scene = glimpse_scene(game, &lead, told.0);
+        Glimpse::Painting {
+            painter: Box::new(glimpse::Painter::new(scene)),
+            shape: QuadBuilder::default(),
+            room: room_stone(&game.floor, &lead).map(|(_, theme)| theme),
+            shows: card_shows(&lead),
         }
-    });
+    };
     // The afterglow burns as this place's own lights do: as its way on's
     // arch light, or a dream's middle light.
     let afterglow_lumens = geo
@@ -1945,10 +2039,411 @@ fn rebuild_level(
             l.get(l.len() / 2).copied()
         })
         .unwrap_or(AFTERGLOW_LUMENS);
+    // Its pieces, in the order they are spawned.
+    let piece = |builder: QuadBuilder, wears: Wears, role: PieceRole| Piece {
+        shape: Shape::Built(builder),
+        wears,
+        role,
+    };
+    let mut before = Vec::new();
+    for (part, material) in blind.into_iter().filter(|(b, _)| !b.is_empty()) {
+        before.push(piece(part, Wears::Graded(material), PieceRole::NoShadow));
+    }
+    if let Some((members, members_mat, floor_under, floor_mat)) = gate {
+        for (builder, material) in [(members, members_mat), (floor_under, floor_mat)] {
+            if !builder.is_empty() {
+                before.push(piece(builder, Wears::Graded(material), PieceRole::NoShadow));
+            }
+        }
+    }
+    let mut geo = geo;
+    let card_shape = std::mem::take(&mut geo.card);
+    let LevelGeometry {
+        walls,
+        floors,
+        insets,
+        rug_shadows,
+        ceilings,
+        sills,
+        afterglow,
+        gate: gate_geo,
+        trims,
+        vines,
+        ferns,
+        sconces,
+        candelabra,
+        vents,
+        grates,
+        windows,
+        wax,
+        candlelit,
+        lancets,
+        glows,
+        fixtures,
+        lamps,
+        niche_flames,
+        stubs,
+        votives,
+        ..
+    } = geo;
+    let parts = walls
+        .into_iter()
+        .zip(&skin.walls)
+        .chain(floors.into_iter().zip(&skin.floors))
+        .chain([
+            (insets, &skin.inset),
+            (ceilings, &skin.ceiling),
+            (sills, &skin.stairs),
+            (gate_geo, &skin.walls[0]),
+            (trims, &skin.trim),
+            (vines, &skin.vines),
+            (ferns, &skin.fern),
+            (sconces, &skin.sconce),
+            (candelabra, &skin.candelabrum),
+            (vents, &skin.vent),
+            (grates, &skin.grate),
+            (wax, &skin.wax),
+            (candlelit, &skin.candlelit),
+        ]);
+    for (builder, material) in parts {
+        if !builder.is_empty() {
+            before.push(piece(
+                builder,
+                Wears::Graded(material.clone()),
+                PieceRole::Solid,
+            ));
+        }
+    }
+    // Window glass makes its own light (unlit), and so does what glows in
+    // a recess; graded with the stone round them where the stage has its
+    // own (`Skin::glow`), else plain. Lancets wear their own leaded glass.
+    let (window_graded, window_plain) = if lancets {
+        (&None, &mats.lancet)
+    } else {
+        (&skin.window, &mats.window)
+    };
+    let mut after = Vec::new();
+    for (builder, graded, plain_one) in [
+        (windows, window_graded, window_plain),
+        (glows, &skin.glow, &mats.glow),
+    ] {
+        if builder.is_empty() {
+            continue;
+        }
+        let wears = match graded {
+            Some(m) => Wears::Graded(m.clone()),
+            None => Wears::Plain(plain_one.clone()),
+        };
+        after.push(piece(builder, wears, PieceRole::Solid));
+    }
+    if !rug_shadows.is_empty() {
+        after.push(piece(
+            rug_shadows,
+            Wears::Plain(mats.rug_shade.clone()),
+            PieceRole::Solid,
+        ));
+    }
+    let card = match card {
+        Glimpse::Painting {
+            painter,
+            room,
+            shows,
+            ..
+        } => Glimpse::Painting {
+            painter,
+            shape: card_shape,
+            room,
+            shows,
+        },
+        other => other,
+    };
+    // WebGL2 shades a dozen lights at most, the hand torch aside.
+    debug_assert!(fixtures.len() <= 12, "{} lights placed", fixtures.len());
+    Plan {
+        floor: (game.run_seed, game.depth),
+        told,
+        made_for: game.floor.clone(),
+        place,
+        props: props_plan,
+        bays,
+        ground,
+        furnished,
+        fixtures,
+        dream,
+        cells,
+        before,
+        card,
+        after,
+        afterglow_lumens,
+        afterglow,
+        // A window set back in its reveal wears no halo: the cold light
+        // on its reveal is its glow.
+        halos: skin.window.is_none(),
+        lamps,
+        niche_flames,
+        stubs,
+        votives,
+    }
+}
+
+impl Plan {
+    /// One step of making the level ahead: some of its glimpse painted,
+    /// or its glimpse's material made, or a mesh or two made. True once
+    /// all is made.
+    pub(crate) fn step(&mut self, make: &mut LevelMaking) -> bool {
+        self.work(make, TEXELS_A_STEP, MESHES_A_STEP)
+    }
+
+    /// Make whatever is left at once.
+    pub(crate) fn finish(&mut self, make: &mut LevelMaking) {
+        while !self.work(make, usize::MAX, usize::MAX) {}
+    }
+
+    /// What stands on it (its props' orders).
+    pub(crate) fn orders(&self) -> &[crate::prop_view::Order] {
+        &self.furnished
+    }
+
+    /// Whether it is all made.
+    pub(crate) fn made(&self) -> bool {
+        !matches!(self.card, Glimpse::Painting { .. })
+            && self
+                .before
+                .iter()
+                .chain(&self.after)
+                .all(|p| matches!(p.shape, Shape::Made(_)))
+    }
+
+    fn work(&mut self, make: &mut LevelMaking, texels: usize, meshes: usize) -> bool {
+        if let Glimpse::Painting { painter, .. } = &mut self.card {
+            if !painter.step(texels) {
+                return false;
+            }
+            let Glimpse::Painting {
+                painter,
+                shape,
+                room,
+                shows,
+            } = std::mem::replace(&mut self.card, Glimpse::None)
+            else {
+                unreachable!()
+            };
+            let image = make
+                .images
+                .add(textures::kit_image_of(painter.finish(), false));
+            // A dream's, in the room's light and its look; else in this
+            // place's fog alone.
+            let at = middle_of(&shape);
+            let (wears, role) = match room {
+                Some(theme) => (
+                    Wears::Graded(make.room_cards.add(dreamscape::room_picture(theme, image))),
+                    PieceRole::Room { at },
+                ),
+                None => {
+                    let (near, far) = shows;
+                    (
+                        Wears::Plain(make.plain.add(card_material(image))),
+                        PieceRole::Threshold { at, near, far },
+                    )
+                }
+            };
+            self.card = Glimpse::Done(Piece {
+                shape: Shape::Built(shape),
+                wears,
+                role,
+            });
+            if texels != usize::MAX {
+                return false;
+            }
+        }
+        let card = match &mut self.card {
+            Glimpse::Done(piece) => Some(piece),
+            _ => None,
+        };
+        let mut left = meshes;
+        for piece in self
+            .before
+            .iter_mut()
+            .chain(card)
+            .chain(self.after.iter_mut())
+        {
+            if left == 0 {
+                return false;
+            }
+            if let Shape::Built(builder) = &mut piece.shape {
+                let mesh = std::mem::take(builder).into_mesh();
+                piece.shape = Shape::Made(make.meshes.add(mesh));
+                left -= 1;
+            }
+        }
+        true
+    }
+}
+
+/// Spawn one piece of a level.
+fn spawn_piece(parent: &mut ChildSpawnerCommands, piece: Piece, meshes: &mut Assets<Mesh>) {
+    let mesh = Mesh3d(match piece.shape {
+        Shape::Made(mesh) => mesh,
+        Shape::Built(builder) => meshes.add(builder.into_mesh()),
+    });
+    let mut entity = match piece.wears {
+        Wears::Graded(m) => parent.spawn((mesh, MeshMaterial3d(m))),
+        Wears::Plain(m) => parent.spawn((mesh, MeshMaterial3d(m))),
+    };
+    match piece.role {
+        PieceRole::Solid => {}
+        PieceRole::NoShadow => {
+            entity.insert(bevy::light::NotShadowCaster);
+        }
+        PieceRole::Threshold { at, near, far } => {
+            entity.insert((
+                bevy::light::NotShadowCaster,
+                lighting::ThresholdCard { at, near, far },
+            ));
+        }
+        PieceRole::Room { at } => {
+            entity.insert((bevy::light::NotShadowCaster, RoomCard { at }));
+        }
+    }
+}
+
+impl Plan {
+    /// Spawn under `parent` all the level, made, will draw, as it will
+    /// draw it (its pieces, its dream room or ruins, its fixtures' flames
+    /// and halos, its small flames), for warming the pipelines it needs
+    /// ahead of the step through (`ahead.rs`). Its pieces keep only what
+    /// sets their pipelines apart (their meshes, their materials, whether
+    /// they cast shadows); the lights the fixtures spawn are for `ahead`
+    /// to strip at once.
+    pub(crate) fn spawn_drawn(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        torch_assets: &TorchAssets,
+        ruins_assets: &RuinsAssets,
+        plain: &mut Assets<StandardMaterial>,
+    ) {
+        match (&self.place, &self.dream) {
+            (Place::Ruins, _) => ruins::spawn(parent, ruins_assets),
+            (Place::Dream(_), Some(built)) => dreamscape::spawn(parent, built, torch_assets, plain),
+            _ => {}
+        }
+        let card = match &self.card {
+            Glimpse::Done(piece) => Some(piece),
+            _ => None,
+        };
+        for piece in self.before.iter().chain(card).chain(&self.after) {
+            let Shape::Made(mesh) = &piece.shape else {
+                continue;
+            };
+            let mesh = Mesh3d(mesh.clone());
+            let mut entity = match &piece.wears {
+                Wears::Graded(m) => parent.spawn((mesh, MeshMaterial3d(m.clone()))),
+                Wears::Plain(m) => parent.spawn((mesh, MeshMaterial3d(m.clone()))),
+            };
+            if piece.role != PieceRole::Solid {
+                entity.insert(bevy::light::NotShadowCaster);
+            }
+        }
+        for (i, fixture) in self.fixtures.iter().enumerate() {
+            let halo = self.halos || fixture.kind != Kind::ColdWindow;
+            lighting::spawn_fixture(parent, torch_assets, plain, fixture, i as f32 * 2.3, halo);
+        }
+        let mut small = |feet: &[Vec3], kind| {
+            lighting::spawn_small_flames(parent, torch_assets, plain, feet, kind);
+        };
+        small(&self.lamps, lighting::Small::Lamp);
+        small(&self.niche_flames, lighting::Small::NicheStub);
+        small(&self.stubs, lighting::Small::ShelfStub);
+        lighting::spawn_votives(parent, torch_assets, plain, &self.votives);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn rebuild_level(
+    mut commands: Commands,
+    run: Res<Run>,
+    told: Option<Res<arch::ArchLeadsTo>>,
+    roots: Query<(Entity, &LevelRoot)>,
+    torch_assets: Res<TorchAssets>,
+    mut make: LevelMaking,
+    mut ground: ResMut<GroundHeights>,
+    mut orders: ResMut<Orders>,
+    mut ahead: Option<ResMut<crate::ahead::Ahead>>,
+    mut built_for: Local<Option<arch::ArchLeadsTo>>,
+    mut arrived: Option<ResMut<arch::Arrived>>,
+) {
+    let _span = crate::spans::span("level:rebuild_level");
+    let told = told.map(|t| *t).unwrap_or_default();
+    let current = roots
+        .iter()
+        .any(|(_, r)| r.run_seed == run.run_seed && r.depth == run.depth);
+    // A tool saying where the arch leads, changed on the same floor, builds
+    // it again (its glimpse and light change).
+    if current && *built_for == Some(told) {
+        return;
+    }
+    *built_for = Some(told);
+    crate::spans::flush_begin(&mut commands, "flush:level despawn");
+    for (entity, _) in &roots {
+        commands.entity(entity).despawn();
+    }
+    crate::spans::flush_end(&mut commands, "flush:level despawn");
+    crate::spans::flush_begin(&mut commands, "flush:level spawn");
+    let floor_id = (run.run_seed, run.depth);
+    // Made ahead (`ahead.rs`): what was not yet made is made now; else it
+    // is all made now.
+    let made = ahead
+        .as_mut()
+        .and_then(|a| a.take_level(floor_id, told, &run.floor));
+    let mut plan = match made {
+        Some(plan) => plan,
+        None => plan_level(&run, told, &mut make),
+    };
+    {
+        let _span = crate::spans::span("level:finish");
+        let left = usize::from(!plan.made());
+        plan.finish(&mut make);
+        if let Some(a) = ahead.as_mut() {
+            a.note_swap_work(left);
+        }
+    }
+    let _spawning = crate::spans::span("level:spawn");
+    let Plan {
+        place,
+        props,
+        bays,
+        ground: heights,
+        furnished,
+        fixtures,
+        dream,
+        cells,
+        before,
+        card,
+        after,
+        afterglow_lumens,
+        afterglow,
+        halos,
+        lamps,
+        niche_flames,
+        stubs,
+        votives,
+        ..
+    } = plan;
+    commands.insert_resource(props.unwrap_or_default());
+    commands.insert_resource(bays);
+    *ground = heights;
+    commands.insert_resource(rig::FloorRig(fixtures.clone()));
+    if orders.0 != furnished {
+        orders.0 = furnished;
+    }
+    // A patchwork tells the thresholds which room every cell is in.
+    match cells {
+        Some(cells) => commands.insert_resource(cells),
+        None => commands.remove_resource::<dreamscape::DreamCells>(),
+    }
     // Came through an arch (not a resume, a restart or a tool's floor): the
     // light of the place you came from lingers a beat round the sealed arch
     // behind you.
-    let floor_id = (run.run_seed, run.depth);
     let came_through = arrived.as_ref().is_some_and(|a| a.came_through(floor_id));
     // The floor before this one: before the one a tool's arch leads from,
     // where a tool says.
@@ -1963,6 +2458,12 @@ fn rebuild_level(
     if let Some(a) = arrived.as_mut() {
         a.built = Some(floor_id);
     }
+    let LevelMaking {
+        ruins_assets,
+        meshes,
+        plain,
+        ..
+    } = &mut make;
     commands
         .spawn((
             LevelRoot {
@@ -1974,82 +2475,20 @@ fn rebuild_level(
         ))
         .with_children(|parent| {
             match (&place, &dream) {
-                (Place::Ruins, _) => ruins::spawn(parent, &ruins_assets),
+                (Place::Ruins, _) => ruins::spawn(parent, ruins_assets),
                 (Place::Dream(_), Some(built)) => {
-                    dreamscape::spawn(parent, built, &torch_assets, &mut plain)
+                    dreamscape::spawn(parent, built, &torch_assets, plain)
                 }
                 _ => {}
             }
-            for (part, material) in blind.into_iter().filter(|(b, _)| !b.is_empty()) {
-                parent.spawn((
-                    Mesh3d(meshes.add(part.into_mesh())),
-                    MeshMaterial3d(material),
-                    bevy::light::NotShadowCaster,
-                ));
-            }
-            if let Some((members, members_mat, floor_under, floor_mat)) = gate {
-                for (builder, material) in [(members, members_mat), (floor_under, floor_mat)] {
-                    if !builder.is_empty() {
-                        parent.spawn((
-                            Mesh3d(meshes.add(builder.into_mesh())),
-                            MeshMaterial3d(material),
-                            bevy::light::NotShadowCaster,
-                        ));
-                    }
-                }
-            }
-            let parts = geo
-                .walls
-                .into_iter()
-                .zip(&skin.walls)
-                .chain(geo.floors.into_iter().zip(&skin.floors))
-                .chain([
-                    (geo.insets, &skin.inset),
-                    (geo.ceilings, &skin.ceiling),
-                    (geo.sills, &skin.stairs),
-                    (geo.gate, &skin.walls[0]),
-                    (geo.trims, &skin.trim),
-                    (geo.vines, &skin.vines),
-                    (geo.ferns, &skin.fern),
-                    (geo.sconces, &skin.sconce),
-                    (geo.candelabra, &skin.candelabrum),
-                    (geo.vents, &skin.vent),
-                    (geo.grates, &skin.grate),
-                    (geo.wax, &skin.wax),
-                    (geo.candlelit, &skin.candlelit),
-                ]);
-            for (builder, material) in parts {
-                if !builder.is_empty() {
-                    parent.spawn((
-                        Mesh3d(meshes.add(builder.into_mesh())),
-                        MeshMaterial3d(material.clone()),
-                    ));
-                }
+            for piece in before {
+                spawn_piece(parent, piece, meshes);
             }
             // The glimpse: a view on, with nothing burning on it.
-            match card {
-                Some(Card::Unlit(card, (near, far))) => {
-                    let at = middle_of(&geo.card);
-                    parent.spawn((
-                        Mesh3d(meshes.add(geo.card.into_mesh())),
-                        MeshMaterial3d(card),
-                        bevy::light::NotShadowCaster,
-                        // It breathes with the light from beyond.
-                        lighting::ThresholdCard { at, near, far },
-                    ));
-                }
-                Some(Card::Room(card)) => {
-                    let at = middle_of(&geo.card);
-                    parent.spawn((
-                        Mesh3d(meshes.add(geo.card.into_mesh())),
-                        MeshMaterial3d(card),
-                        bevy::light::NotShadowCaster,
-                        RoomCard { at },
-                    ));
-                }
-                None => {}
+            if let Glimpse::Done(piece) = card {
+                spawn_piece(parent, piece, meshes);
             }
-            if let (Some(from), Some((at, ahead))) = (came_from, geo.afterglow) {
+            if let (Some(from), Some((at, ahead))) = (came_from, afterglow) {
                 let c = arch::way_light(from);
                 let lumens = afterglow_lumens * AFTERGLOW_SHARE;
                 let range = reach_ahead(&run.floor.map, run.floor.start, at, ahead);
@@ -2076,49 +2515,15 @@ fn rebuild_level(
                     cell_center(stairs) + grid_dir(dir) * 0.5 + Vec3::Y * 0.4,
                 ),
             ));
-            // Window glass makes its own light (unlit), and so does what
-            // glows in a recess; graded with the stone round them where the
-            // stage has its own (`Skin::glow`), else plain. Lancets wear
-            // their own leaded glass.
-            let (window_graded, window_plain) = if geo.lancets {
-                (&None, &mats.lancet)
-            } else {
-                (&skin.window, &mats.window)
-            };
-            for (builder, graded, plain_one) in [
-                (geo.windows, window_graded, window_plain),
-                (geo.glows, &skin.glow, &mats.glow),
-            ] {
-                if builder.is_empty() {
-                    continue;
-                }
-                let mesh = Mesh3d(meshes.add(builder.into_mesh()));
-                match graded {
-                    Some(m) => parent.spawn((mesh, MeshMaterial3d(m.clone()))),
-                    None => parent.spawn((mesh, MeshMaterial3d(plain_one.clone()))),
-                };
+            for piece in after {
+                spawn_piece(parent, piece, meshes);
             }
-            if !geo.rug_shadows.is_empty() {
-                parent.spawn((
-                    Mesh3d(meshes.add(geo.rug_shadows.into_mesh())),
-                    MeshMaterial3d(mats.rug_shade.clone()),
-                ));
-            }
-            // WebGL2 shades a dozen lights at most, the hand torch aside.
-            debug_assert!(
-                geo.fixtures.len() <= 12,
-                "{} lights placed",
-                geo.fixtures.len()
-            );
-            // A window set back in its reveal wears no halo: the cold light
-            // on its reveal is its glow.
-            let halos = skin.window.is_none();
-            for (i, fixture) in geo.fixtures.iter().enumerate() {
+            for (i, fixture) in fixtures.iter().enumerate() {
                 let halo = halos || fixture.kind != Kind::ColdWindow;
                 lighting::spawn_fixture(
                     parent,
                     &torch_assets,
-                    &mut plain,
+                    plain,
                     fixture,
                     i as f32 * 2.3,
                     halo,
@@ -2127,23 +2532,14 @@ fn rebuild_level(
             // The small flames with no light of their own, and the
             // candelabra that burn so.
             let mut small = |feet: &[Vec3], kind| {
-                lighting::spawn_small_flames(parent, &torch_assets, &mut plain, feet, kind);
+                lighting::spawn_small_flames(parent, &torch_assets, plain, feet, kind);
             };
-            small(&geo.lamps, lighting::Small::Lamp);
-            small(&geo.niche_flames, lighting::Small::NicheStub);
-            small(&geo.stubs, lighting::Small::ShelfStub);
-            lighting::spawn_votives(parent, &torch_assets, &mut plain, &geo.votives);
+            small(&lamps, lighting::Small::Lamp);
+            small(&niche_flames, lighting::Small::NicheStub);
+            small(&stubs, lighting::Small::ShelfStub);
+            lighting::spawn_votives(parent, &torch_assets, plain, &votives);
         });
-}
-
-/// What the glimpse wears: unlit, in this place's fog alone
-/// ([`card_material`]), or, in a dream room, unlit too but in the room's
-/// look ([`room_stone`], `dreamscape::room_picture`).
-enum Card {
-    /// With how much of its light it shows from near and from far
-    /// ([`card_shows`]).
-    Unlit(Handle<StandardMaterial>, ((f32, f32), (f32, f32))),
-    Room(Handle<GradedMaterial>),
+    crate::spans::flush_end(&mut commands, "flush:level spawn");
 }
 
 /// The middle of what a builder holds.
@@ -2585,9 +2981,14 @@ fn card_light(floor: &Floor, lead: &arch::Lead) -> (Vec3, f32, bool) {
 
 /// What the way on's glimpse shows: where it leads's paint, haze and light,
 /// and the line you will look down when you arrive there.
-fn glimpse_scene(run: &Run, lead: &arch::Lead, told: Option<(u64, u32)>) -> glimpse::Scene {
+fn glimpse_scene(run: &Game, lead: &arch::Lead, told: Option<(u64, u32)>) -> glimpse::Scene {
     let (seed, n) = told.unwrap_or((run.run_seed, run.depth + 1));
-    let next = Floor::for_depth(seed, n.max(1), &run.params);
+    // The area after it, made ahead as it is (`Game::prepare_ahead`), or
+    // made now.
+    let next = match run.made_ahead(n).filter(|_| seed == run.run_seed) {
+        Some(made) => made.clone(),
+        None => Floor::for_depth(seed, n.max(1), &run.params),
+    };
     let (len, end) = {
         let (mut p, mut k) = (next.start, 0u8);
         while k < 5 && next.map.can_step(p, next.start_facing) {

@@ -355,7 +355,7 @@ impl ShaftSpec {
     }
 }
 
-fn load_assets(
+pub(crate) fn load_assets(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
