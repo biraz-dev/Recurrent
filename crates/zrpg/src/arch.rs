@@ -6,8 +6,8 @@
 //! built (`ways.rs`) and how the walk through it is animated (`view.rs`):
 //!
 //! - [`lead`]: where this floor's way on leads, and how the passage is
-//!   paced ([`Grade`]): briskly within one place, a touch slower into a
-//!   new one;
+//!   paced ([`Grade`]): a held walk keeps its pace through, within one
+//!   place or into a new one, and a new place dissolves in a touch slower;
 //! - [`way_light`]: the colour an arch burns, the colour of where it
 //!   leads, read from the places' live lights;
 //! - [`field`]: a place's one flat colour, a fixed table set apart by hue,
@@ -20,9 +20,10 @@ use bevy::prelude::*;
 use zrpg_core::dungeon::{Whereabouts, whereabouts};
 use zrpg_core::{Game, Place, Theme};
 
-/// How a walk through an arch is paced: the glide into the arch, a beat at
-/// rest before it, and how long the area left behind takes to dissolve
-/// away into the next (once the next is up).
+/// How a walk through an arch is paced: how long the glide into the arch
+/// takes from rest (a held walk glides in at its own pace instead, however
+/// long the reach), a beat at rest before it, and how long the area left
+/// behind takes to dissolve away into the next (once the next is up).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Grade {
     pub glide: f32,
@@ -30,18 +31,20 @@ pub struct Grade {
     pub out: f32,
 }
 
-/// Within a place: a held walk flows on into the arch.
+/// Within a place.
 pub const WITHIN: Grade = Grade {
     glide: 0.2,
     beat: 0.0,
     out: 0.3,
 };
-/// Into a new place: the step eases to rest, then a slower glide and a
-/// longer dissolve; from the press to the new place clear, about 0.8 s.
+/// Into a new place: from rest, a glide about as quick as a walk's into a
+/// passage, and a longer dissolve (the place's name rises as it clears);
+/// from a press on, standing in the arch, to the new place clear, about
+/// half a second.
 pub const BETWEEN: Grade = Grade {
-    glide: 0.35,
+    glide: 0.13,
     beat: 0.0,
-    out: 0.4,
+    out: 0.33,
 };
 /// A run's start, or a resume: the place dithers in out of its own colour.
 pub const START: Grade = Grade {
@@ -410,7 +413,7 @@ mod tests {
             );
             last = k;
         }
-        assert_eq!(afterglow_strength(BETWEEN.out + 0.25), 0.0);
+        assert_eq!(afterglow_strength(BETWEEN.out + 0.3), 0.0);
     }
 
     #[test]

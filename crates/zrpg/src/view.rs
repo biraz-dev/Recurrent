@@ -13,8 +13,11 @@
 //! The way on is walked into: a forward step into its cell, made toward its
 //! arch, glides on into the arch; so does a press on while standing in the
 //! cell facing it. Backing, strafing or turning in never takes you through.
-//! The eye glides in, level; at the end of the glide the next area is
-//! built, and the world dissolves into it: the last picture of the area
+//! The eye glides in, level: a held walk at its pace, never slowing, and a
+//! press from rest easing in like a step. A press made meanwhile is kept,
+//! and a walk held or pressed on goes on in the next area at the speed it
+//! came through at. At the end of the glide the next area is built, and
+//! the world dissolves into it: the last picture of the area
 //! left behind holds still over the new one (as long as the new one takes
 //! to be drawable) and dithers away pixel by pixel (`screen::Dissolve`),
 //! never through a flat colour (`arch::Grade` paces the glide and the
@@ -135,7 +138,7 @@ struct Crossing {
     grade: Grade,
     tint: Color,
     reach: f32,
-    /// The speed it glides in at (a held walk's, within a place).
+    /// The speed it glides in at (a held walk's pace, or 0 from rest).
     u0: f32,
     gliding: bool,
     applied: bool,
@@ -155,13 +158,19 @@ struct Arrival {
     through: bool,
 }
 
-/// What a crossing hands to the area it leads to, across the snap.
+/// What a crossing hands to the area it leads to, across the snap: how it
+/// comes into view, and the walk going on into it (the speed the glide
+/// came through at, how far past its end it ran, and a press made on the
+/// way through), as a motion ending hands them to the step that follows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Handoff {
     floor: (u64, u32),
     out: f32,
     field: Color,
     announce: bool,
+    speed: f32,
+    overshoot: f32,
+    queued: Option<Command>,
 }
 
 /// Camera pose: position on the grid plane and yaw in radians (unwrapped, so
@@ -607,22 +616,24 @@ fn held_move(actions: &Actions) -> Option<Command> {
         .find_map(command_for)
 }
 
+/// The movement pressed this frame, if any.
+fn fresh_move(actions: &Actions) -> Option<Command> {
+    Action::ALL
+        .into_iter()
+        .filter(|a| actions.just_pressed(*a))
+        .find_map(command_for)
+}
+
 /// Can a walk go on from `at` towards `dir`? Not into a wall or a
 /// creature. In the way-on cell, toward its arch, only on into the arch,
-/// and only within a place (`flows`): there a held walk flows on through
-/// at its pace; into a new place the step eases to rest first. A walk
+/// and only when it may (`flows`: a forward step, which a held walk takes
+/// on through at its pace, within a place or into a new one). A walk
 /// across the cell any other way goes on as anywhere.
 fn way_on(game: &Game, at: GridPos, dir: Facing, flows: impl Fn() -> bool) -> bool {
     if at == game.floor.stairs && dir == game.floor.stairs_dir {
         return game.floor.map.get(at) == Tile::StairsDown && flows();
     }
     game.floor.map.can_step(at, dir) && game.enemy_at(at + dir).is_none()
-}
-
-/// Whether this floor's arch leads on within the same place (a held walk
-/// flows into it).
-fn flows_on(game: &Game) -> bool {
-    !arch::lead(game, None).between()
 }
 
 /// Can a walk let go too near its cell to stop there walk on into the next
@@ -661,26 +672,32 @@ pub(crate) fn drive_player(
     let dt = time.delta_secs();
 
     // A new floor or a restart: snap to the new start, forget pending input.
-    // Come through an arch, the area dithers in out of the crossing's own
-    // colour; anything else, out of the place's.
+    // Come through an arch, the area dissolves in out of the one left
+    // behind, and the walk goes on: the press made on the way through is
+    // kept, and a step on made this frame leaves at the speed the glide came
+    // through at, as far along as the glide ran past its end. Anything else
+    // dithers in out of the place's colour, from rest.
     let floor_id = (run.run_seed, run.depth);
+    let mut lead_in = None;
     if anim.synced_to != floor_id {
-        let arrival = anim
-            .handoff
-            .filter(|h| h.floor == floor_id)
-            .map(|h| Arrival {
-                out: h.out,
-                field: h.field,
-                announce: h.announce,
-                through: true,
-            });
+        let handoff = anim.handoff.filter(|h| h.floor == floor_id);
+        let arrival = handoff.map(|h| Arrival {
+            out: h.out,
+            field: h.field,
+            announce: h.announce,
+            through: true,
+        });
         let swaps = anim.swaps;
         *anim = Animator::arriving(&run, arrival);
         anim.swaps = swaps;
-        if run.still {
-            hold_residents(&anim, &mut run);
-        }
-        return;
+        let Some(h) = handoff else {
+            if run.still {
+                hold_residents(&anim, &mut run);
+            }
+            return;
+        };
+        anim.queued = h.queued;
+        lead_in = Some((h.speed, h.overshoot + dt));
     }
     // (Read first: `Run` is touched only while its residents hold still.)
     if run.still {
@@ -702,15 +719,23 @@ pub(crate) fn drive_player(
         run.prepare_next();
     }
 
-    anim.elapsed += dt;
+    // The glide through an arch advances by no more than `FRAME_CLAMP` a
+    // frame, so a slow frame never skips it.
+    anim.elapsed += if anim.crossing.is_some() {
+        dt.min(arch::FRAME_CLAMP)
+    } else {
+        dt
+    };
     if let Some(stride) = anim.stride.as_mut() {
         stride.age += dt;
     }
     // A motion ending now hands its overshoot, and the speed it arrives at,
     // to a step the same way that follows at once, so a walk never stalls a
-    // frame.
-    let (mut carry, mut arriving, mut ended) = (0.0, 0.0, None);
-    if anim.busy() && anim.elapsed >= anim.duration {
+    // frame. The glide through an arch ends in `cross`, and hands them on
+    // across the snap to a step on (`lead_in`).
+    let (lead_in, mut carry) = lead_in.unwrap_or((0.0, 0.0));
+    let (mut arriving, mut ended) = (0.0, None);
+    if anim.crossing.is_none() && anim.busy() && anim.elapsed >= anim.duration {
         carry = anim.elapsed - anim.duration;
         arriving = anim.arriving_speed();
         ended = anim.stride.take();
@@ -725,15 +750,19 @@ pub(crate) fn drive_player(
     });
     if anim.crossing.is_none() && stepped_in && run.facing_the_way_on() {
         let lead = arch::lead(&run, told.as_deref().and_then(|t| t.0));
-        // Within a place a held walk flows on at its pace; into a new one
-        // the step has eased to rest.
-        let u0 = if lead.between() { 0.0 } else { arriving };
-        begin_crossing(&mut anim, &mut run, &lead, u0, &mut crossings);
+        // A held walk glides on in at its pace, from as far as its step ran
+        // past the cell; a step that eased into the cell glides in from rest.
+        begin_crossing(&mut anim, &mut run, &lead, arriving, &mut crossings);
+        anim.elapsed = carry;
     }
-    // Going through: input is ignored; a beat, the glide in as the picture
-    // dithers away, then through, once.
+    // Going through: a beat, the glide in, then through, once. Blows wait
+    // (and miss), and a movement pressed meanwhile is kept for the next
+    // area.
     if anim.crossing.is_some() {
-        cross(&mut anim, &mut run, dt, &mut buf);
+        if let Some(cmd) = fresh_move(&actions) {
+            anim.queued = Some(cmd);
+        }
+        cross(&mut anim, &mut run, dt, &actions, &mut buf);
         came_through(&anim, &run, arrived);
         publish(&mut buf, &mut writer);
         return;
@@ -766,11 +795,7 @@ pub(crate) fn drive_player(
 
     // Fresh movement presses are buffered (latest wins) so taps during
     // motion count.
-    if let Some(cmd) = Action::ALL
-        .into_iter()
-        .filter(|a| actions.just_pressed(*a))
-        .find_map(command_for)
-    {
+    if let Some(cmd) = fresh_move(&actions) {
         anim.queued = Some(cmd);
     }
 
@@ -790,7 +815,7 @@ pub(crate) fn drive_player(
             anim.queued = None;
             let lead = arch::lead(&run, told.as_deref().and_then(|t| t.0));
             begin_crossing(&mut anim, &mut run, &lead, 0.0, &mut crossings);
-            cross(&mut anim, &mut run, 0.0, &mut buf);
+            cross(&mut anim, &mut run, 0.0, &actions, &mut buf);
             came_through(&anim, &run, arrived);
             publish(&mut buf, &mut writer);
             return;
@@ -812,9 +837,11 @@ pub(crate) fn drive_player(
                     .map(|c| (c, false))
             });
         if let Some((cmd, from_hold)) = next {
-            // Only a step the same way goes on at the pace.
+            // Only a step the same way goes on at the pace: after a step,
+            // the same step; through an arch, a step on.
             let pace = match ended {
                 Some(s) if s.cmd == cmd => arriving,
+                None if cmd == Command::Step(Step::Forward) => lead_in,
                 _ => 0.0,
             };
             let first = buf.len();
@@ -896,12 +923,17 @@ fn begin_crossing(
     });
 }
 
-/// A frame of the walk through the arch: the beat (if any), the glide in
-/// (never faster than `FRAME_CLAMP` a frame), then through, once: the
-/// canvases swap, so the last picture of this area holds over the next,
-/// and the crossing's colour and pace are handed on to it. Should the
+/// A frame of the walk through the arch, `dt` long: the beat (if any), the
+/// glide in, then through, once, as the glide ends: the canvases swap, so
+/// the last picture of this area holds over the next, and the crossing's
+/// colour and pace, and the walk going on, are handed on to it. Should the
 /// rules not let it through, it stays where it is.
-fn cross(anim: &mut Animator, run: &mut Game, dt: f32, buf: &mut Vec<Event>) {
+///
+/// A walk glides in at its pace and keeps it. From rest the glide eases
+/// in, as a step does; held on as long as a tap could last, or pressed
+/// again, it arrives at the walking pace instead of at rest, to walk on
+/// through.
+fn cross(anim: &mut Animator, run: &mut Game, dt: f32, actions: &Actions, buf: &mut Vec<Event>) {
     let Some(mut c) = anim.crossing else {
         return;
     };
@@ -913,19 +945,39 @@ fn cross(anim: &mut Animator, run: &mut Game, dt: f32, buf: &mut Vec<Event>) {
             pos: from.pos + grid_dir(run.floor.stairs_dir) * c.reach,
             yaw: from.yaw,
         };
+        let (u1, secs) = if c.u0 > 0.0 {
+            (c.u0, c.reach / c.u0)
+        } else {
+            (0.0, c.grade.glide)
+        };
+        // A walk goes on from as far as its step ran past the cell.
+        let ran_on = if c.u0 > 0.0 { anim.elapsed } else { 0.0 };
         anim.start(
             Motion::Glide {
                 from,
                 to,
                 u0: c.u0,
-                u1: 0.0,
+                u1,
             },
-            c.grade.glide,
+            secs,
         );
+        anim.elapsed = ran_on;
         anim.rest = to;
     }
-    if !c.applied && c.since >= c.grade.beat + c.grade.glide {
+    if !c.gliding || c.applied {
+        anim.crossing = Some(c);
+        return;
+    }
+    let forward = Some(Command::Step(Step::Forward));
+    let last_frame = anim.elapsed + dt >= anim.duration;
+    let on = anim.queued == forward
+        || (held_move(actions) == forward && (c.since >= HOLD_SECS || last_frame));
+    if on && anim.arriving_speed() < PACE {
+        anim.retarget(PACE);
+    }
+    if anim.elapsed >= anim.duration {
         c.applied = true;
+        let (speed, overshoot) = (anim.arriving_speed(), anim.elapsed - anim.duration);
         let first = buf.len();
         let timing = crate::spans::span("core:descend");
         run.apply(Command::Descend, buf);
@@ -940,6 +992,9 @@ fn cross(anim: &mut Animator, run: &mut Game, dt: f32, buf: &mut Vec<Event>) {
                 out: c.grade.out,
                 field: c.tint,
                 announce: c.grade == arch::BETWEEN,
+                speed,
+                overshoot,
+                queued: anim.queued,
             });
         } else {
             // Nowhere to go: it stays where it is, and blows land again.
@@ -971,7 +1026,7 @@ fn plan_stride(anim: &mut Animator, actions: &Actions, game: &Game, dt: f32) {
     let walking = (again || (queued.is_none() && held_move(actions) == Some(stride.cmd)))
         && (stride.held || stride.age >= HOLD_SECS || last_frame)
         && way_on(game, stride.to, stride.dir, || {
-            stride.cmd == Command::Step(Step::Forward) && flows_on(game)
+            stride.cmd == Command::Step(Step::Forward)
         });
     stride.coast = !walking
         && anim.arriving_speed() > 0.0
@@ -1729,14 +1784,15 @@ mod tests {
         }
     }
 
+    /// From a press on, standing in the arch, to the next area clear, at
+    /// most: into a new place, and within one.
+    const CLEAR_BETWEEN: f32 = 0.55;
+    const CLEAR_WITHIN: f32 = 0.6;
+
     #[test]
-    fn a_crossing_is_clear_within_a_second_and_a_dozen_slow_frames() {
-        for (g, most) in [(testing::corridor(6), 0.9), (stage_corridor(6), 0.6)] {
+    fn a_crossing_is_clear_within_a_dozen_slow_frames() {
+        for g in [testing::corridor(6), stage_corridor(6)] {
             let between = arch::lead(&g, None).between();
-            // From the press to the next area clear, at 60 frames a second.
-            let (_, frames) = cross(g.clone(), testing::DT, 0.0);
-            let secs = frames.len() as f32 * testing::DT;
-            assert!(secs <= most, "between {between}: {secs} s");
             // At a frame a second (software WebGL), a bounded few frames,
             // each a step of the dissolve's dither, none skipped through.
             let (_, frames) = cross(g, 1.0, 0.0);
@@ -2014,24 +2070,176 @@ mod tests {
     }
 
     #[test]
-    fn a_held_walk_flows_into_an_arch_within_a_place() {
-        // A corridor in a stage, its arch leading on within it.
-        let mut g = testing::corridor(8);
-        g.floor.place = zrpg_core::Place::Dungeon;
-        g.params.dreams = zrpg_core::Dreams::Off;
-        g.params.ruins_entrance = false;
-        g.depth = 2;
-        g.floor.stage = Some(zrpg_core::stage::stage_for(g.run_seed, 2));
-        assert!(!arch::lead(&g, None).between());
-        assert!(way_on(&g, g.floor.stairs, Facing::East, || flows_on(&g)));
-        // Into a new place, the step eases to rest first.
-        let between = testing::corridor(8);
-        assert!(arch::lead(&between, None).between());
-        assert!(!way_on(
-            &between,
-            between.floor.stairs,
-            Facing::East,
-            || flows_on(&between)
-        ));
+    fn a_held_walk_flows_into_an_arch_within_a_place_or_into_a_new_one() {
+        // An arch leading on within a stage, and one into a new place.
+        for g in [stage_corridor(8), testing::corridor(8)] {
+            let between = arch::lead(&g, None).between();
+            let step = |cmd| Stride {
+                cmd,
+                to: g.floor.stairs,
+                dir: Facing::East,
+                held: true,
+                coast: false,
+                age: 1.0,
+            };
+            let mut actions = Actions::default();
+            actions.hold(&[Action::Forward]);
+            // A held forward step into the way on's cell goes on into the
+            // arch at its pace...
+            let mut anim = Animator::new(Pose::default(), (0, 1));
+            let to = Pose::at(g.floor.stairs, Facing::East);
+            anim.start(
+                Motion::Glide {
+                    from: Pose::default(),
+                    to,
+                    u0: PACE,
+                    u1: PACE,
+                },
+                STEP_SECS,
+            );
+            anim.stride = Some(step(Command::Step(Step::Forward)));
+            plan_stride(&mut anim, &actions, &g, testing::DT);
+            assert_eq!(anim.arriving_speed(), PACE, "between {between}");
+            // ...but a let go walk never coasts in, nor a strafe goes on.
+            assert!(!way_on(&g, g.floor.stairs, Facing::East, || false));
+            assert!(!can_coast(
+                &g,
+                &step(Command::Step(Step::Forward)),
+                None,
+                &Actions::default()
+            ));
+            let mut actions = Actions::default();
+            actions.hold(&[Action::StrafeRight]);
+            anim.stride = Some(step(Command::Step(Step::StrafeRight)));
+            plan_stride(&mut anim, &actions, &g, testing::DT);
+            assert_eq!(anim.arriving_speed(), 0.0, "between {between}");
+        }
+    }
+
+    /// Whether a walk through an arch is under way.
+    fn crossing_now(app: &mut App) -> bool {
+        let world = app.world_mut();
+        let mut cams = world.query_filtered::<&Animator, With<PlayerCamera>>();
+        cams.single(world).is_ok_and(|a| a.crossing())
+    }
+
+    /// Hold Forward up the corridor `g` at `fps`, through its way on, until
+    /// the first step in the next area is done: each frame's move, in cells
+    /// a second, from the end of the walk's first step on, but for the two
+    /// frames the canvases swap on (the picture left behind shown whole
+    /// over both: the eye's last place in the area left behind, then its
+    /// first in the next).
+    fn held_through(g: Game, fps: f32) -> Vec<f32> {
+        let dt = 1.0 / fps;
+        let mut app = testing::app(g);
+        testing::run_for(&mut app, &[], 1.0);
+        let from = depth(&app);
+        let (mut speeds, mut swapped) = (vec![], None);
+        let mut was = camera_at(app.world_mut());
+        let mut t = 0.0;
+        loop {
+            testing::frame_of(&mut app, &[Action::Forward], dt);
+            t += dt;
+            let at = camera_at(app.world_mut());
+            let k = speeds.len();
+            if swapped.is_none() && depth(&app) != from {
+                swapped = Some(t);
+            }
+            let swap = swapped.is_some_and(|s| t - s < 1.5 * dt);
+            if swap {
+                assert_eq!(dissolve_now(app.world_mut()).0, 1.0, "{fps} fps");
+            } else if t > STEP_SECS + 2.0 * dt {
+                speeds.push(at.distance(was) / dt);
+            }
+            was = at;
+            if swapped.is_some_and(|s| t - s > STEP_SECS + 2.0 * dt) {
+                break;
+            }
+            assert!(k < 600, "never went through");
+        }
+        speeds
+    }
+
+    #[test]
+    fn a_held_walk_through_an_arch_into_a_new_place_never_comes_to_rest() {
+        let g = testing::corridor(8);
+        assert!(arch::lead(&g, None).between());
+        for fps in [60.0, 20.0] {
+            let speeds = held_through(g.clone(), fps);
+            let slowest = speeds.iter().copied().fold(f32::MAX, f32::min);
+            assert!(
+                slowest >= 0.95 * PACE,
+                "{fps} fps: down to {:.2} of the pace: {speeds:?}",
+                slowest / PACE
+            );
+        }
+    }
+
+    #[test]
+    fn a_press_on_is_clear_in_little_over_half_a_second() {
+        // Standing in the arch, from the press to the next area clear.
+        for (g, most) in [
+            (testing::corridor(6), CLEAR_BETWEEN),
+            (stage_corridor(6), CLEAR_WITHIN),
+        ] {
+            let between = arch::lead(&g, None).between();
+            let (_, frames) = cross(g, testing::DT, 0.0);
+            let secs = frames.len() as f32 * testing::DT;
+            assert!(secs <= most, "between {between}: {secs} s");
+        }
+        // Walking in, from the step into the arch to the next area clear:
+        // sooner still.
+        let mut app = testing::app(testing::corridor(6));
+        until_clear(&mut app);
+        let mut frames = 0;
+        while !crossing_now(&mut app) {
+            testing::frame(&mut app, &[Action::Forward]);
+            frames += 1;
+            assert!(frames < 300, "never went in");
+        }
+        let mut secs = 0.0;
+        loop {
+            testing::frame(&mut app, &[Action::Forward]);
+            secs += testing::DT;
+            let (dissolve, _) = dissolve_now(app.world_mut());
+            if depth(&app) == 2 && dissolve == 0.0 {
+                break;
+            }
+            assert!(secs < 5.0, "never cleared");
+        }
+        assert!(secs <= CLEAR_BETWEEN, "walking in: {secs} s");
+    }
+
+    #[test]
+    fn a_press_on_made_while_going_through_walks_on_into_the_next_area() {
+        // Standing in the arch: a tap goes in, and a second tap on the way
+        // through is kept, not dropped. In the next area it steps on at
+        // once, at the walking pace, and stops a cell on.
+        let mut g = testing::corridor(6);
+        g.player.pos = g.floor.stairs;
+        let mut app = testing::app(g);
+        testing::run_for(&mut app, &[], 1.0);
+        testing::press(&mut app, &[Action::Forward]);
+        assert!(crossing_now(&mut app));
+        testing::press(&mut app, &[Action::Forward]);
+        let mut frames = 0;
+        while depth(&app) == 1 {
+            testing::frame(&mut app, &[]);
+            frames += 1;
+            assert!(frames < 300, "never went through");
+        }
+        let start = app.world().resource::<Run>().player.pos;
+        testing::frame(&mut app, &[]);
+        let snapped = camera_at(app.world_mut());
+        let run = app.world().resource::<Run>();
+        let ahead = start + run.player.facing;
+        assert_eq!(run.player.pos, ahead, "the kept press stepped on");
+        assert!(
+            snapped.distance(cell_center(start)) > 0.5 * PACE * testing::DT,
+            "the step on began from rest"
+        );
+        testing::run_for(&mut app, &[], 0.5);
+        assert_eq!(app.world().resource::<Run>().player.pos, ahead);
+        assert!(camera_at(app.world_mut()).distance(cell_center(ahead)) < 1e-4);
     }
 }
