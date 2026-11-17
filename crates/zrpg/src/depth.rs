@@ -3240,7 +3240,7 @@ const VENT_HEAT_ABOVE: f32 = 0.1;
 /// its foot), and the share of a brazier's pool it lays before it, from
 /// this far out.
 const SEAM_HEAT: f32 = 2.6;
-const SEAM_POOL: f32 = 1.5;
+const SEAM_POOL: f32 = 2.2;
 const SEAM_OUT: f32 = 0.14;
 const SEAM_UP: f32 = 0.16;
 const SEAM_POOL_OUT: f32 = 0.3;

@@ -141,6 +141,10 @@ const ACTOR: (f32, f32) = (0.35, 1.0);
 /// little drained, so a pale ghost is pale in the halls' own cold light
 /// and not a warm sticker on it.
 const HAUNTED_ACTOR: (f32, f32) = (0.9, 0.72);
+/// ...and in the Ember deep they take most of its fire and smoke, their
+/// colours a little drained, so a burning skeleton is a thing in the
+/// place's firelight, never a saturated red cut-out glowing on its own.
+const EMBER_ACTOR: (f32, f32) = (0.75, 0.82);
 
 /// Everything about how a place looks at a distance, and how it is lit
 /// when no torch is near.
@@ -631,13 +635,14 @@ impl Look {
                 brightness: 120.0,
                 // Its fires burn an ember orange.
                 torch: [1.0, 0.56, 0.24],
-                // The shade turns toward a deep ember red, a hue apart
-                // from the gold of the lit rock (a blind judge read one
-                // umber brown from edge to edge as mud), never a magenta
-                // (a shade with more blue than green turned the lava-lit
-                // rock beside you pink).
-                shade: [1.0, 0.8, 0.78, 0.5],
-                key: [1.2, 0.98, 0.66, 0.4],
+                // The shade turns hard toward a deep ember red, the lit
+                // rock toward gold: two hues of the fire's one family, so
+                // the rock in shadow is maroon, never the brown of the lit
+                // rock darkened (a blind judge read one umber brown from
+                // edge to edge as mud). Never a magenta: a shade with more
+                // blue than green turned the lava-lit rock beside you pink.
+                shade: [1.0, 0.74, 0.72, 0.8],
+                key: [1.2, 0.98, 0.66, 0.6],
                 drain: [1.1, 0.8, 0.8],
                 // Distance drains less of its colour than most places':
                 // the fire a passage ends on still burns orange through
@@ -655,14 +660,15 @@ impl Look {
                 steps: (3.0, 0.5),
                 // What stands right beside you (a column you pass, a
                 // doorway's jambs, the rock at your shoulder) keeps part of
-                // its light, turned a little toward the shade: a dark frame
-                // of basalt round the lit middle of the view. Only a little:
-                // the frame's turn greys what it keeps, and a seam of lava
-                // at your shoulder greyed to a salmon pink.
+                // its light: a dark frame of basalt round the lit middle of
+                // the view. It keeps its own hue: the frame's turn greyed
+                // what it kept, so the rock at the view's edges stood as
+                // grey slabs, panels of another place beside the firelit
+                // rock, and a seam of lava at your shoulder went salmon pink.
                 frame: Frame {
                     keep: 0.8,
-                    hue: 0.2,
-                    most: 0.2,
+                    hue: 0.0,
+                    most: 0.24,
                     reach: (0.4, 1.3),
                     members: false,
                 },
@@ -672,7 +678,7 @@ impl Look {
                 // The heat its vents and torches bake into the rock round
                 // them burns the lava's orange.
                 baked: Some(Color::srgb(1.0, 0.46, 0.18)),
-                actor: ACTOR,
+                actor: EMBER_ACTOR,
             },
             // Cold gothic halls by night: a violet-blue fill that shows the
             // stone block by block in the dark between the moon's pools
@@ -1383,12 +1389,24 @@ mod tests {
         let ember = Look::stage(Theme::EmberDeep);
         let bake = ember.grade.ink.yzw();
         assert!(bake.x > bake.y && bake.y > bake.z, "hot: {bake:?}");
+        // Its creatures take most of its firelight, their colours a little
+        // drained: a burning skeleton is no saturated cut-out on the rock.
+        assert_eq!(ember.actor, EMBER_ACTOR);
+        assert!(EMBER_ACTOR.0 > ACTOR.0 && EMBER_ACTOR.1 < 1.0);
+        // The frame nearest the eye keeps the rock's own hue there: its
+        // turn greyed the edges of the view into slabs of another place.
+        assert_eq!(ember.grade.light.z, 0.0);
+        assert!(ember.grade.tint.w < 1.0 && ember.grade.light.w > 0.0);
         for look in every_look() {
             if look.sky == haunted.sky {
                 continue;
             }
+            if look.sky == ember.sky {
+                assert_eq!(look.actor, EMBER_ACTOR);
+                continue;
+            }
             assert_eq!(look.actor, ACTOR, "{:?}", look.sky);
-            if look.sky == tombs.sky || look.sky == catacombs.sky || look.sky == ember.sky {
+            if look.sky == tombs.sky || look.sky == catacombs.sky {
                 continue;
             }
             assert_eq!(

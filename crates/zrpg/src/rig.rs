@@ -857,7 +857,7 @@ pub fn motif(theme: Theme) -> Motif {
                 // by block, bright enough to show through the smoke at the
                 // end of a long passage. The way on takes one, so there are
                 // more.
-                focal: torch(20000.0, 4.4),
+                focal: torch(23000.0, 5.0),
                 max_focal: MAX_FOCAL + 2,
                 accent: accent(Crystal, ICE, 1500.0, None),
                 // Many fires: torches down the passages and in the rooms,
