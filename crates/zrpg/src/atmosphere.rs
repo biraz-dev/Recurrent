@@ -469,13 +469,6 @@ impl Look {
         // rock it lights turns warm against the slate of its shade.
         const CATACOMBS_TORCH: [f32; 3] = [1.0, 0.74, 0.45];
         const HOODED: ((f32, f32), (f32, f32)) = (HOOD, HOOD_SPILL);
-        const NO_FRAME: Frame = Frame {
-            keep: 1.0,
-            hue: 0.0,
-            most: 0.0,
-            reach: (0.0, 0.0),
-            members: false,
-        };
         // Half the dungeon's torch: a weak, low fill under the stage's own
         // lights (`rig.rs`).
         const HAND: (f32, f32) = (3000.0, 4.0);
@@ -756,9 +749,21 @@ impl Look {
                 hand: HAND,
                 hood: HOODED,
                 steps: SMOOTH,
-                frame: NO_FRAME,
+                // What stands right beside you (a post you pass, the wall
+                // at your shoulder, the jambs of a doorway) keeps part of
+                // its light and shows no more than a dim wall does, however
+                // near the torch in your hand: the dark near frame of the
+                // corridor the owner holds up, round the lit middle of the
+                // view, so near oak never burns orange.
+                frame: Frame {
+                    keep: 0.72,
+                    hue: 0.35,
+                    most: 0.16,
+                    reach: (0.4, 1.4),
+                    members: false,
+                },
                 ink: 0.0,
-                baked: None,
+                baked: Some(crate::rig::CANDLE),
                 actor: ACTOR,
             },
         };
