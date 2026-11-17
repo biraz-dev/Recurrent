@@ -575,7 +575,7 @@ const STYLES: [SkinStyle; 6] = [
             detail: 1.93,
             inset: 1.93,
             trim: 2.0,
-            ceiling: 1.67,
+            ceiling: 1.45,
             stairs: 2.0,
         },
         roughness: [0.85, 0.8, 0.75, 0.6],
