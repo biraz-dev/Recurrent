@@ -1522,19 +1522,28 @@ impl Rib {
                 // (`Headroom::stage`). A beam squared over plumb posts
                 // read as a frame of fortress masonry set before the rock,
                 // its seams hard against the walls and the roof.
-                Form::Columnar => COLUMNAR_COVE
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, d)| {
-                        let j = placed(8 * n + i);
-                        let y = if d < WALL_REACH - 1e-4 {
-                            up(smoothstep(0.0, WALL_REACH, d).powf(0.8)) + j * COLUMNAR_BREAK
-                        } else {
-                            COLUMNAR_SOFFIT + (j * 0.5 + 0.5) * 0.012
-                        };
-                        (d, y.min(0.993))
-                    })
-                    .collect(),
+                // Each break on the wall's side rises at least a little from
+                // the one before it, out from the wall: a deeper break than
+                // that would hang the cove's underside back over the wall it
+                // springs from.
+                Form::Columnar => {
+                    let mut floor = f32::MIN;
+                    COLUMNAR_COVE
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, d)| {
+                            let j = placed(8 * n + i);
+                            if d < WALL_REACH - 1e-4 {
+                                let y = up(smoothstep(0.0, WALL_REACH, d).powf(0.8))
+                                    + j * COLUMNAR_BREAK;
+                                floor = y.max(floor + 0.01).min(0.993);
+                                (d, floor)
+                            } else {
+                                (d, (COLUMNAR_SOFFIT + (j * 0.5 + 0.5) * 0.012).min(0.993))
+                            }
+                        })
+                        .collect()
+                }
                 // Rock that sags to the walls, never the same twice.
                 Form::Rough => [0.0, 0.07, 0.135, WALL_REACH, LANE_HALF, 0.4, 0.5]
                     .into_iter()

@@ -1296,10 +1296,11 @@ mod tests {
             assert!(!look.frames_members, "{:?} frames its members", look.sky);
         }
         // Distance drains less of the haunted halls' colour than of the
-        // other stages', so their crimson holds at the end of a hall.
+        // other stages', so their crimson holds at the end of a hall; and
+        // of the Ember deep's, so the fire a passage ends on burns orange.
         for theme in Theme::ALL {
             let drained = Look::stage(theme).grade.params.z;
-            if theme == Theme::Haunted {
+            if matches!(theme, Theme::Haunted | Theme::EmberDeep) {
                 assert!(drained < 0.7 && drained > 0.2, "{drained}");
             } else {
                 assert_eq!(drained, 0.7, "{theme:?}");
