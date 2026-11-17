@@ -137,11 +137,13 @@ impl Air {
                 flow: Vec3::new(0.0, -0.04, 0.0),
                 ..dust
             },
+            // A few dim specks of the lanterns' amber drifting down: thirty
+            // pale grey ones read as dead pixels on the frame.
             (_, Some(Theme::FallenKeep)) => Air {
-                count: 30,
-                color: [0.6, 0.6, 0.66],
-                opacity: 0.8,
-                size: 0.02,
+                count: 10,
+                color: [0.6, 0.45, 0.27],
+                opacity: 0.55,
+                size: 0.018,
                 flow: Vec3::new(0.02, -0.07, 0.0),
                 wander: 0.04,
                 twinkle: 0.0,
@@ -549,6 +551,18 @@ mod tests {
         assert_eq!(wrap(0.5, 1.0), 0.5);
         assert!((wrap(1.2, 1.0) - -0.8).abs() < 1e-5);
         assert!((wrap(-1.3, 1.0) - 0.7).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_keeps_dust_is_a_few_dim_warm_specks() {
+        // The fallen keep's dust is a few dim specks of its lanterns' amber:
+        // thirty pale grey ones read to a blind judge as dead pixels on the
+        // frame.
+        let air = Air::of(Place::Dungeon, Some(Theme::FallenKeep));
+        let [r, g, b] = air.color;
+        assert!(r > g && g > b, "warm: {:?}", air.color);
+        assert!(r < 0.7 && air.opacity <= 0.6, "dim: {:?}", air);
+        assert!(air.count <= 12, "few: {}", air.count);
     }
 
     #[test]

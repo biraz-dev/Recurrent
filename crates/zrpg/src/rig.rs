@@ -896,7 +896,9 @@ pub fn motif(theme: Theme) -> Motif {
         Theme::FallenKeep => {
             let lantern = spec(CeilingLantern, CANDLE, 8000.0, 2.0, Some(LANTERN_CONE));
             Motif {
-                key: lantern,
+                // A room's lantern reaches its walls and burns brighter than
+                // the corridors' (theirs keep their bands of light and dark).
+                key: spec(CeilingLantern, CANDLE, 22000.0, 3.6, Some(LANTERN_CONE)),
                 focal: torch(6500.0, 3.0),
                 max_focal: MAX_FOCAL + 1,
                 // The keep's one cold light: moonlight through a window.
@@ -1741,6 +1743,25 @@ mod tests {
         for (run, depth, floor, rig) in floors().step_by(7) {
             assert_eq!(rig, rig_of(run, depth, &floor), "run {run} depth {depth}");
         }
+    }
+
+    #[test]
+    fn the_keeps_rooms_hang_a_wider_lantern_than_its_corridors() {
+        // A room of the fallen keep is lit by one lantern that reaches its
+        // walls and burns brighter than the lanterns down its corridors
+        // (their bands of light and dark, as in the corridor the owner holds
+        // up, are left as they were): a room was mostly near-black.
+        let m = motif(Theme::FallenKeep);
+        let fill = m.fill.expect("the keep fills its corridors");
+        assert_eq!(m.key.kind, fill.kind);
+        assert!(
+            m.key.range >= fill.range * 1.6,
+            "{} {}",
+            m.key.range,
+            fill.range
+        );
+        assert!(m.key.lumens >= fill.lumens * 2.0);
+        assert!(m.fill_corridors_only);
     }
 
     #[test]

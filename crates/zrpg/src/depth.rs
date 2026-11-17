@@ -198,11 +198,13 @@ const NICHE_HEAT: f32 = 0.45;
 const VOTIVE_SPACING: i32 = 2;
 const VOTIVE_CLEAR: i32 = 2;
 /// A torch left burning (`Style::votive_torches`) stands at least this far
-/// from another and from the rig's flames, so its pool has dark round it...
+/// from another and from the rig's flames, so its pool has dark round it
+/// (near enough to the rig's that a room's far wall gets one beside its
+/// lantern)...
 const TORCH_VOTIVE_SPACING: i32 = 4;
-const TORCH_VOTIVE_CLEAR: i32 = 3;
+const TORCH_VOTIVE_CLEAR: i32 = 2;
 /// ...bakes this much of a candelabrum's heat into the stone round it...
-const TORCH_VOTIVE_HEAT: f32 = 1.6;
+const TORCH_VOTIVE_HEAT: f32 = 1.9;
 /// ...and lays this share of a brazier's pool (`Style::pool`) on the flags
 /// before it.
 const TORCH_VOTIVE_POOL: f32 = 0.55;
@@ -2711,14 +2713,16 @@ fn add_rib(
             // A knee brace from the post up to the joist: its head is cut
             // to the rise of the joist's underside.
             (Form::Timber, Weight::Corridor | Weight::Doorway) => {
-                let (w, proud) = (0.04, style.proud[0]);
+                // As stout as the post it rises from (a judge read thinner
+                // ones as struts tacked on).
+                let (w, proud) = (0.055, style.proud[0]);
                 let joist = |d: f32| height_at(&pts, if inward > 0.0 { d } else { s - d });
-                let (head, heel) = (WALL_REACH - 0.01, WALL_REACH - 0.07);
+                let (head, heel) = (WALL_REACH - 0.01, WALL_REACH - 0.11);
                 let brace = [
-                    (proud, under - 0.23),
+                    (proud, under - 0.27),
                     (head, joist(head)),
                     (heel, joist(heel)),
-                    (proud, under - 0.09),
+                    (proud, under - 0.08),
                 ]
                 .map(|(d, y)| (wall + a * inward * d + Vec3::Y * y, d));
                 let [low, high, ..] = brace;
@@ -3286,8 +3290,10 @@ const FLAME_CORE: f32 = 0.13;
 const FLAME_REACH: f32 = 1.0;
 const FLAME_ALONG: f32 = 0.55;
 const FLAME_CUTS: [f32; 8] = [0.03, 0.07, 0.12, 0.18, 0.25, 0.34, 0.46, 0.62];
-/// The fallen keep's flames bake this much further (`Style::flame_reach`).
-const KEEP_FLAME_REACH: f32 = 1.7;
+/// The fallen keep's flames bake this much further (`Style::flame_reach`):
+/// a torch lights the whole bay of slate it hangs in and fades into the
+/// next, never a lit panel with black either side.
+const KEEP_FLAME_REACH: f32 = 2.0;
 /// The most light a vertex is baked with.
 const FLAME_MOST: f32 = 12.0;
 /// A wall torch's share of a brazier's baked heat (`Style::fires`).

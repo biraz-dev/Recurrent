@@ -766,11 +766,16 @@ impl Look {
             },
             // Slate and oak: a neutral, faintly warm fill (the kit's shadows
             // are near neutral), amber lanterns; the cold is the windows'.
+            // Its flags and slate are drawn from a finer mip (`mip_bias`),
+            // as the tombs' are.
             Theme::FallenKeep => Air {
                 sky: [0.04, 0.045, 0.06],
                 density: 0.15,
                 ambient: [0.8, 0.76, 0.7],
-                brightness: 20.0,
+                // Enough fill that the slate between two pools shows block
+                // by block and the planks overhead board by board: at less,
+                // a blind judge read its rooms as two thirds near-black.
+                brightness: 26.0,
                 torch: [1.0, 0.75, 0.45],
                 shade: [1.05, 1.0, 0.94, 0.4],
                 key: [1.15, 0.98, 0.76, 0.35],
@@ -784,11 +789,13 @@ impl Look {
                 // its light and shows no more than a dim wall does, however
                 // near the torch in your hand: the dark near frame of the
                 // corridor the owner holds up, round the lit middle of the
-                // view, so near oak never burns orange.
+                // view, so near oak never burns orange; but its grain and
+                // its joints still show (darker, a judge read the posts at
+                // the edges of a view as blurred black slabs).
                 frame: Frame {
-                    keep: 0.72,
-                    hue: 0.35,
-                    most: 0.16,
+                    keep: 0.86,
+                    hue: 0.3,
+                    most: 0.26,
                     reach: (0.4, 1.4),
                     members: false,
                 },
@@ -848,7 +855,7 @@ impl Look {
             },
             actor: air.actor,
             frames_members: frame.members,
-            mip_bias: if matches!(theme, Theme::Tombs | Theme::EmberDeep) {
+            mip_bias: if matches!(theme, Theme::Tombs | Theme::EmberDeep | Theme::FallenKeep) {
                 TOMBS_MIP_BIAS
             } else {
                 0.0
@@ -1209,17 +1216,19 @@ mod tests {
     }
 
     #[test]
-    fn only_the_tombs_the_ember_deep_and_the_ruins_draw_their_surfaces_from_a_finer_mip() {
+    fn only_the_tombs_the_ember_deep_the_keep_and_the_ruins_draw_their_surfaces_from_a_finer_mip() {
         // The tombs' and the ruins' hand-placed stone keeps its grain a few
         // cells off (the ruins' sunlit paving, seen at a slant, would
         // otherwise smear into streaks): their surfaces are drawn from half
         // a mip finer than their distance asks, no more (a whole mip would
         // shimmer as you walk). So are the Ember deep's plates, seen low and
-        // long down its passages (a blind judge read them as blurred). Every
-        // other look is drawn as its distance asks.
+        // long down its passages (a blind judge read them as blurred), and
+        // the fallen keep's flags and slate (read as smeared photographs a
+        // few cells off). Every other look is drawn as its distance asks.
         for (what, bias) in [
             ("tombs", Look::stage(Theme::Tombs).mip_bias),
             ("ember deep", Look::stage(Theme::EmberDeep).mip_bias),
+            ("fallen keep", Look::stage(Theme::FallenKeep).mip_bias),
             ("ruins", Look::RUINS.mip_bias),
         ] {
             assert!((-0.8..=-0.3).contains(&bias), "{what} {bias}");
@@ -1228,7 +1237,7 @@ mod tests {
         others.extend(
             Theme::ALL
                 .into_iter()
-                .filter(|&t| !matches!(t, Theme::Tombs | Theme::EmberDeep))
+                .filter(|&t| !matches!(t, Theme::Tombs | Theme::EmberDeep | Theme::FallenKeep))
                 .map(Look::stage),
         );
         others.extend((0..crate::dream_pool::THEMES.len()).map(crate::dreamscape::theme_look));
