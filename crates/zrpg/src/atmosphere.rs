@@ -145,6 +145,10 @@ const ACTOR: (f32, f32) = (0.35, 1.0);
 /// little drained, so a pale ghost is pale in the halls' own cold light
 /// and not a warm sticker on it.
 const HAUNTED_ACTOR: (f32, f32) = (0.9, 0.72);
+/// ...and in the Ember deep they take most of its fire and smoke, their
+/// colours a little drained, so a burning skeleton is a thing in the
+/// place's firelight, never a saturated red cut-out glowing on its own.
+const EMBER_ACTOR: (f32, f32) = (0.75, 0.82);
 
 /// Everything about how a place looks at a distance, and how it is lit
 /// when no torch is near.
@@ -537,34 +541,39 @@ impl Look {
             Theme::Catacombs => Air {
                 sky: [0.07, 0.072, 0.08],
                 density: 0.16,
-                ambient: [0.58, 0.66, 0.94],
-                brightness: 80.0,
+                ambient: [0.6, 0.7, 0.86],
+                brightness: 170.0,
                 torch: CATACOMBS_TORCH,
                 shade: [0.78, 0.9, 1.32, 0.6],
                 key: [1.15, 1.0, 0.78, 0.4],
                 drain: [0.95, 0.97, 1.02],
                 drained: DRAINED,
-                hand: HAND,
+                hand: (4200.0, 4.6),
                 hood: HOODED,
                 // Its light is laid in steps, three to a halving, dithered
                 // where two meet: a lantern's pool on the flags is rings
                 // with dark between, never a smooth bloom.
-                steps: (3.0, 0.5),
+                steps: (2.0, 0.3),
                 // What stands right beside you (a rib you pass, a doorway's
                 // jambs, the rock at your shoulder) keeps part of its light,
                 // turned toward the slate of the shade: a dark frame of
                 // rock round the lit middle of the view. Its members are the
                 // same rock as its walls, framed as they are.
                 frame: Frame {
-                    keep: 0.72,
-                    hue: 0.55,
-                    most: 0.18,
+                    keep: 0.95,
+                    hue: 0.15,
+                    // The hand torch may light the rock at your shoulder up
+                    // to a lit grey, no further: never a pale slab at the
+                    // view's edge.
+                    most: 0.4,
                     reach: (0.4, 1.3),
                     members: false,
                 },
                 // Its darks fall toward black: a joint in the fill goes to
-                // ink while the faces either side keep their light.
-                ink: 0.004,
+                // ink while the faces either side keep their light, so the
+                // rock reads in hard darks and lit faces, never a lifted
+                // grey murk (the fill is bright enough to carry the faces).
+                ink: 0.011,
                 // The light its torches bake into the rock round them burns
                 // the torches' colour.
                 baked: Some(Color::srgb(
@@ -626,32 +635,50 @@ impl Look {
                 actor: ACTOR,
             },
             // Black basalt lit from below by its lava: the vents and the
-            // seams are the one hot colour, and what they light turns red
-            // and orange; the fill is a cold blue, so the rock the fire
-            // does not reach is dark stone drum by drum, its shade turning
-            // cold as it darkens (warm against cool). The
-            // haze is a smoky maroon-black, darker than the unlit rock, so
-            // a passage's far end is lost in smoke and a torch there still
-            // shows its colour.
+            // seams are the one hot colour, and only what they, the embers
+            // and the torches light turns red and orange, in the light's
+            // steps; the fill is dim and a little cool of neutral, so the
+            // rock the fire does not reach is black-grey stone piece by
+            // piece, never a warm field (a fill and a shade of the fire's
+            // own colour washed walls, roof and floor one orange-brown, the
+            // lava no longer the one hot colour, its seams lost in it). The
+            // haze is a smoke a little warm of black, darker than the unlit
+            // rock, so a passage's far end is lost in smoke and a torch
+            // there still shows its colour.
             Theme::EmberDeep => Air {
-                sky: [0.055, 0.03, 0.035],
-                density: 0.12,
-                // A cold fill, blue rather than violet (red light over
-                // violet turned the lit basalt rose), strong enough that
-                // the rock no fire reaches still shows drum by drum.
-                ambient: [0.66, 0.74, 0.9],
-                brightness: 110.0,
-                // Its fires burn an ember orange.
-                torch: [1.0, 0.56, 0.24],
-                shade: [0.86, 0.9, 1.14, 0.5],
-                key: [1.2, 0.98, 0.66, 0.4],
-                drain: [1.1, 0.8, 0.8],
-                drained: DRAINED,
+                sky: [0.042, 0.034, 0.033],
+                density: 0.09,
+                // A dim fill a little cool of grey: the rock no fire
+                // reaches still shows piece by piece, dark and near
+                // neutral, but never the blue-grey of panels from another
+                // place (a fill as blue as the crypt's turned the unlit
+                // basalt and the members into slate).
+                ambient: [0.74, 0.75, 0.8],
+                brightness: 100.0,
+                // Its torches burn an ember orange, a little short of the
+                // lava's own (paler, a lit far wall blew out to cream).
+                torch: [1.0, 0.58, 0.3],
+                // The shade stays near neutral, a breath cool, so the
+                // unlit rock is black-grey basalt; the lit rock turns gold
+                // where the fire lights it, and only there. A warm shade
+                // (maroon, umber) turned every unlit face the fire's
+                // colour: one wash from edge to edge.
+                shade: [0.94, 0.95, 1.0, 0.5],
+                key: [1.12, 0.98, 0.78, 0.4],
+                // Far colours drain toward a dark ember grey, red over
+                // green over blue, so a far seam or torch dims through
+                // orange and red and never turns salmon (a drain with as
+                // much blue as green turned far lava pink).
+                drain: [1.04, 0.84, 0.66],
+                // Distance drains less of its colour than most places':
+                // the fire a passage ends on still burns orange through
+                // the smoke, the lit thing you walk toward.
+                drained: 0.45,
                 // A low torch: the walls at your shoulders stay basalt in
-                // the cold fill (a stronger one turned the wall before you
+                // the dim fill (a stronger one turned the wall before you
                 // one rose), the lit rock is what the lava and the far
                 // torches reach: warm light against cool rock.
-                hand: (2300.0, 4.0),
+                hand: (2000.0, 4.0),
                 hood: HOODED,
                 // Its light is laid in steps, three to a halving, dithered
                 // where two meet: a vent's pool on the plates is rings of
@@ -659,12 +686,15 @@ impl Look {
                 steps: (3.0, 0.5),
                 // What stands right beside you (a column you pass, a
                 // doorway's jambs, the rock at your shoulder) keeps part of
-                // its light, turned toward the cold of the shade: a dark
-                // frame of basalt round the lit middle of the view.
+                // its light: a dark frame of basalt round the lit middle of
+                // the view. It keeps its own hue: the frame's turn greyed
+                // what it kept, so the rock at the view's edges stood as
+                // grey slabs, panels of another place beside the firelit
+                // rock, and a seam of lava at your shoulder went salmon pink.
                 frame: Frame {
-                    keep: 0.7,
-                    hue: 0.55,
-                    most: 0.17,
+                    keep: 0.74,
+                    hue: 0.0,
+                    most: 0.24,
                     reach: (0.4, 1.3),
                     members: false,
                 },
@@ -674,7 +704,7 @@ impl Look {
                 // The heat its vents and torches bake into the rock round
                 // them burns the lava's orange.
                 baked: Some(Color::srgb(1.0, 0.46, 0.18)),
-                actor: ACTOR,
+                actor: EMBER_ACTOR,
             },
             // Cold gothic halls by night: a violet-blue fill that shows the
             // stone block by block in the dark between the moon's pools
@@ -818,7 +848,7 @@ impl Look {
             },
             actor: air.actor,
             frames_members: frame.members,
-            mip_bias: if theme == Theme::Tombs {
+            mip_bias: if matches!(theme, Theme::Tombs | Theme::EmberDeep) {
                 TOMBS_MIP_BIAS
             } else {
                 0.0
@@ -1179,21 +1209,26 @@ mod tests {
     }
 
     #[test]
-    fn only_the_tombs_and_the_ruins_draw_their_surfaces_from_a_finer_mip() {
+    fn only_the_tombs_the_ember_deep_and_the_ruins_draw_their_surfaces_from_a_finer_mip() {
         // The tombs' and the ruins' hand-placed stone keeps its grain a few
         // cells off (the ruins' sunlit paving, seen at a slant, would
         // otherwise smear into streaks): their surfaces are drawn from half
         // a mip finer than their distance asks, no more (a whole mip would
-        // shimmer as you walk). Every other look is drawn as its distance
-        // asks.
-        for bias in [Look::stage(Theme::Tombs).mip_bias, Look::RUINS.mip_bias] {
-            assert!((-0.8..=-0.3).contains(&bias), "{bias}");
+        // shimmer as you walk). So are the Ember deep's plates, seen low and
+        // long down its passages (a blind judge read them as blurred). Every
+        // other look is drawn as its distance asks.
+        for (what, bias) in [
+            ("tombs", Look::stage(Theme::Tombs).mip_bias),
+            ("ember deep", Look::stage(Theme::EmberDeep).mip_bias),
+            ("ruins", Look::RUINS.mip_bias),
+        ] {
+            assert!((-0.8..=-0.3).contains(&bias), "{what} {bias}");
         }
         let mut others = vec![Look::DUNGEON, Look::SANCTUM, Look::DREAM];
         others.extend(
             Theme::ALL
                 .into_iter()
-                .filter(|&t| t != Theme::Tombs)
+                .filter(|&t| !matches!(t, Theme::Tombs | Theme::EmberDeep))
                 .map(Look::stage),
         );
         others.extend((0..crate::dream_pool::THEMES.len()).map(crate::dreamscape::theme_look));
@@ -1338,10 +1373,11 @@ mod tests {
             assert!(!look.frames_members, "{:?} frames its members", look.sky);
         }
         // Distance drains less of the haunted halls' colour than of the
-        // other stages', so their crimson holds at the end of a hall.
+        // other stages', so their crimson holds at the end of a hall; and
+        // of the Ember deep's, so the fire a passage ends on burns orange.
         for theme in Theme::ALL {
             let drained = Look::stage(theme).grade.params.z;
-            if theme == Theme::Haunted {
+            if matches!(theme, Theme::Haunted | Theme::EmberDeep) {
                 assert!(drained < 0.7 && drained > 0.2, "{drained}");
             } else {
                 assert_eq!(drained, 0.7, "{theme:?}");
@@ -1429,12 +1465,24 @@ mod tests {
         let candle = crate::rig::CANDLE.to_linear();
         let bake = keep.grade.ink.yzw();
         assert!((bake - Vec3::new(candle.red, candle.green, candle.blue)).length() < 1e-6);
+        // Its creatures take most of its firelight, their colours a little
+        // drained: a burning skeleton is no saturated cut-out on the rock.
+        assert_eq!(ember.actor, EMBER_ACTOR);
+        assert!(EMBER_ACTOR.0 > ACTOR.0 && EMBER_ACTOR.1 < 1.0);
+        // The frame nearest the eye keeps the rock's own hue there: its
+        // turn greyed the edges of the view into slabs of another place.
+        assert_eq!(ember.grade.light.z, 0.0);
+        assert!(ember.grade.tint.w < 1.0 && ember.grade.light.w > 0.0);
         for look in every_look() {
             if look.sky == haunted.sky {
                 continue;
             }
+            if look.sky == ember.sky {
+                assert_eq!(look.actor, EMBER_ACTOR);
+                continue;
+            }
             assert_eq!(look.actor, ACTOR, "{:?}", look.sky);
-            if [tombs.sky, catacombs.sky, ember.sky, keep.sky].contains(&look.sky) {
+            if [tombs.sky, catacombs.sky, keep.sky].contains(&look.sky) {
                 continue;
             }
             assert_eq!(

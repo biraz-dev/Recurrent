@@ -127,9 +127,10 @@ impl Air {
             },
             // A little dust sinking through the still air, too dim to read
             // as a lit pixel on the dark rock: a speck shows only where a
-            // lantern's light catches it.
+            // lantern's light catches it, and few do (more, caught in
+            // the lanterns' light, read as specks on the lens).
             (_, Some(Theme::Catacombs)) => Air {
-                count: 10,
+                count: 5,
                 color: [0.42, 0.4, 0.37],
                 opacity: 0.4,
                 twinkle: 0.0,
