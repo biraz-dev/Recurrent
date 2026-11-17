@@ -36,7 +36,7 @@ use bevy::prelude::*;
 use zrpg_core::GridPos;
 use zrpg_core::dream::{DreamId, SANCTUM};
 
-use crate::atmosphere::{GradedMaterial, Look, untonemapped};
+use crate::atmosphere::{DreamAir, GradedMaterial, Look};
 use crate::dream_pool::{FLOORS, MODULES, THEMES};
 use crate::kit_level::{self, Library, MeshData, Reader, SCALE};
 use crate::lighting::{self, TorchAssets};
@@ -837,30 +837,26 @@ pub fn spawn(
     }
 }
 
-/// The air a patchwork's thresholds have blended so far: which floor, the
-/// sky colour and the ambient light.
-type Air = ((u64, u32), LinearRgba, LinearRgba);
-
 /// Crossing between rooms of a patchwork, the air changes: the haze, the
-/// sky behind it and the ambient light ease toward the room you are in.
+/// sky behind it and the ambient light ease toward the room you are in
+/// ([`DreamAir`], which the camera's look takes: `atmosphere::apply_look`).
 pub fn thresholds(
     time: Res<Time>,
     run: Res<Run>,
     cells: Option<Res<DreamCells>>,
-    mut cams: Query<
-        (&Transform, &mut Camera, &mut DistanceFog, &mut AmbientLight),
-        With<PlayerCamera>,
-    >,
-    mut air: Local<Option<Air>>,
+    cams: Query<&Transform, With<PlayerCamera>>,
+    mut air: ResMut<DreamAir>,
 ) {
     let _span = crate::spans::span("dream:thresholds");
     let Some(cells) =
         cells.filter(|_| matches!(run.floor.place, zrpg_core::Place::Dream(id) if id != SANCTUM))
     else {
-        *air = None;
+        if air.0.is_some() {
+            air.0 = None;
+        }
         return;
     };
-    let Ok((at, mut camera, mut fog, mut ambient)) = cams.single_mut() else {
+    let Ok(at) = cams.single() else {
         return;
     };
     let Some(theme) = cells.theme_at(at.translation) else {
@@ -869,7 +865,7 @@ pub fn thresholds(
     let look = theme_look(theme);
     let (sky, light) = (look.sky.to_linear(), look.ambient_color.to_linear());
     let floor = (run.run_seed, run.depth);
-    let (sky, light) = match *air {
+    let (sky, light) = match air.0 {
         // A new floor starts in its first room's air.
         Some((f, s, l)) if f == floor => {
             let k = 1.0 - (-THRESHOLD_RATE * time.delta_secs()).exp();
@@ -877,11 +873,10 @@ pub fn thresholds(
         }
         _ => (sky, light),
     };
-    *air = Some((floor, sky, light));
-    let sky_color = Color::LinearRgba(sky);
-    camera.clear_color = ClearColorConfig::Custom(sky_color);
-    fog.color = untonemapped(sky_color);
-    ambient.color = Color::LinearRgba(light);
+    let now = Some((floor, sky, light));
+    if air.0 != now {
+        air.0 = now;
+    }
 }
 
 #[cfg(test)]

@@ -50,8 +50,10 @@ use bevy::prelude::*;
 use bevy::render::camera::MipBias;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
+use zrpg_core::dungeon::Whereabouts;
 use zrpg_core::{Floor, Place, Theme};
 
+use crate::arch::Passage;
 use crate::view::PlayerCamera;
 use crate::{Frame, Run};
 
@@ -386,11 +388,16 @@ impl Look {
     /// How a floor looks: the ruins, the sanctum, a patchwork dream, or a
     /// dungeon stage's own take on the dark.
     pub fn of(floor: &Floor) -> Look {
-        match (floor.place, floor.stage) {
+        Look::at(floor.whereabouts())
+    }
+
+    /// How a place looks (as [`Look::of`] its floors).
+    pub fn at(w: Whereabouts) -> Look {
+        match (w.place, w.theme) {
             (Place::Ruins, _) => Look::RUINS,
             (Place::Dream(0), _) => Look::SANCTUM,
             (Place::Dream(_), _) => Look::DREAM,
-            (Place::Dungeon, Some(stage)) => Look::stage(stage.theme),
+            (Place::Dungeon, Some(theme)) => Look::stage(theme),
             (Place::Dungeon, None) => Look::DUNGEON,
         }
     }
@@ -993,21 +1000,192 @@ pub fn untonemapped(color: Color) -> Color {
     Color::linear_rgb(c.red * k, c.green * k, c.blue * k)
 }
 
+/// What a camera itself makes of a place, apart from its materials' grade
+/// ([`DepthGrade`], which goes with the place's own surfaces): the colour
+/// behind everything, the haze and the fill. One place's blends into
+/// another's ([`CameraLook::mix`]), so a walk from one place into the next
+/// changes the air smoothly, not at the swap.
+#[derive(Clone, Debug)]
+pub struct CameraLook {
+    /// The clear colour (linear).
+    pub sky: LinearRgba,
+    pub fog_color: LinearRgba,
+    pub fog: FogFalloff,
+    pub sun_glow: LinearRgba,
+    pub sun_glow_exponent: f32,
+    /// The fill: its colour times its brightness (so a blend moves the
+    /// light itself evenly, never through a brighter or a darker one), and
+    /// its brightness.
+    pub ambient: LinearRgba,
+    pub ambient_brightness: f32,
+}
+
+impl CameraLook {
+    pub fn of(look: &Look) -> CameraLook {
+        CameraLook {
+            sky: look.sky.to_linear(),
+            fog_color: look.fog_color().to_linear(),
+            fog: look.fog.clone(),
+            sun_glow: look.sun_glow.to_linear(),
+            sun_glow_exponent: look.sun_glow_exponent,
+            ambient: look.ambient_color.to_linear() * look.ambient_brightness,
+            ambient_brightness: look.ambient_brightness,
+        }
+    }
+
+    /// Under a patchwork dream's sky (`dreamscape::thresholds`): its sky
+    /// colour, and its fill's colour.
+    pub fn under(mut self, sky: LinearRgba, light: LinearRgba) -> CameraLook {
+        self.sky = sky;
+        self.fog_color = untonemapped(Color::LinearRgba(sky)).to_linear();
+        self.ambient = light * self.ambient_brightness;
+        self
+    }
+
+    /// The fill's colour, as the camera takes it.
+    pub fn ambient_color(&self) -> LinearRgba {
+        if self.ambient_brightness > 0.0 {
+            self.ambient * (1.0 / self.ambient_brightness)
+        } else {
+            self.ambient
+        }
+    }
+
+    /// `k` of the way from this look to `to` (0 this, 1 that), every part
+    /// moving evenly. A haze of another kind (a dream's linear one against
+    /// a stage's) cannot be blended: this one's is kept ([`apply_look`]
+    /// changes it at the swap).
+    pub fn mix(&self, to: &CameraLook, k: f32) -> CameraLook {
+        let k = k.clamp(0.0, 1.0);
+        let lerp = |a: f32, b: f32| a + (b - a) * k;
+        let fog = match (&self.fog, &to.fog) {
+            (
+                FogFalloff::ExponentialSquared { density: a },
+                FogFalloff::ExponentialSquared { density: b },
+            ) => FogFalloff::ExponentialSquared {
+                density: lerp(*a, *b),
+            },
+            (FogFalloff::Exponential { density: a }, FogFalloff::Exponential { density: b }) => {
+                FogFalloff::Exponential {
+                    density: lerp(*a, *b),
+                }
+            }
+            (FogFalloff::Linear { start: a, end: b }, FogFalloff::Linear { start: c, end: d }) => {
+                FogFalloff::Linear {
+                    start: lerp(*a, *c),
+                    end: lerp(*b, *d),
+                }
+            }
+            (fog, _) => fog.clone(),
+        };
+        CameraLook {
+            sky: self.sky.mix(&to.sky, k),
+            fog_color: self.fog_color.mix(&to.fog_color, k),
+            fog,
+            sun_glow: self.sun_glow.mix(&to.sun_glow, k),
+            sun_glow_exponent: lerp(self.sun_glow_exponent, to.sun_glow_exponent),
+            ambient: self.ambient.mix(&to.ambient, k),
+            ambient_brightness: lerp(self.ambient_brightness, to.ambient_brightness),
+        }
+    }
+
+    /// Whether the two hazes are of one kind (and so blend).
+    pub fn blends_with(&self, other: &CameraLook) -> bool {
+        std::mem::discriminant(&self.fog) == std::mem::discriminant(&other.fog)
+    }
+
+    /// The same look, to the last bit (so the camera is touched only when
+    /// it changes).
+    fn same(&self, other: &CameraLook) -> bool {
+        let fog = |f: &FogFalloff| match f {
+            FogFalloff::Linear { start, end } => [*start, *end, 0.0],
+            FogFalloff::Exponential { density } => [*density, 0.0, 1.0],
+            FogFalloff::ExponentialSquared { density } => [*density, 0.0, 2.0],
+            FogFalloff::Atmospheric { .. } => [f32::NAN; 3],
+        };
+        self.sky == other.sky
+            && self.fog_color == other.fog_color
+            && fog(&self.fog) == fog(&other.fog)
+            && self.sun_glow == other.sun_glow
+            && self.sun_glow_exponent == other.sun_glow_exponent
+            && self.ambient == other.ambient
+            && self.ambient_brightness == other.ambient_brightness
+    }
+
+    /// Dress a camera in it.
+    pub fn apply(&self, camera: &mut Camera, fog: &mut DistanceFog, ambient: &mut AmbientLight) {
+        camera.clear_color = ClearColorConfig::Custom(Color::LinearRgba(self.sky));
+        fog.color = Color::LinearRgba(self.fog_color);
+        fog.falloff = self.fog.clone();
+        fog.directional_light_color = Color::LinearRgba(self.sun_glow);
+        fog.directional_light_exponent = self.sun_glow_exponent;
+        ambient.color = Color::LinearRgba(self.ambient_color());
+        ambient.brightness = self.ambient_brightness;
+    }
+}
+
+/// A patchwork dream's air as its thresholds have blended it so far
+/// (`dreamscape::thresholds`): which floor, the sky colour and the fill's
+/// colour.
+#[derive(Resource, Default, Clone, Copy, Debug, PartialEq)]
+pub struct DreamAir(pub Option<((u64, u32), LinearRgba, LinearRgba)>);
+
+/// How a place's camera looks as it is walked into: as [`Look::at`], a
+/// patchwork dream under the sky of the room you arrive in.
+pub fn camera_look_at(w: Whereabouts) -> CameraLook {
+    let look = CameraLook::of(&Look::at(w));
+    match w.place {
+        Place::Dream(id) if id != zrpg_core::dream::SANCTUM => {
+            let room = crate::dreamscape::theme_look(crate::dreamscape::start_theme(id));
+            look.under(room.sky.to_linear(), room.ambient_color.to_linear())
+        }
+        _ => look,
+    }
+}
+
 pub struct AtmospherePlugin;
 
 impl Plugin for AtmospherePlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "depth_grade.wgsl");
         app.add_plugins(MaterialPlugin::<GradedMaterial>::default())
-            .add_systems(Update, apply_look.in_set(Frame::Present));
+            .init_resource::<DreamAir>()
+            .add_systems(
+                Update,
+                apply_look
+                    .in_set(Frame::Present)
+                    .after(crate::view::Eye)
+                    .after(crate::dreamscape::thresholds),
+            );
     }
 }
 
-/// Dress the camera for the place the player is in, whenever that changes.
+/// What [`apply_look`] keeps from frame to frame: the place it last set
+/// the far plane and the mips for, the look of the place in view as last
+/// seen (a walk out of it blends from that), the looks of places walked
+/// toward, and the look last given the camera.
+#[derive(Default)]
+pub(crate) struct Dressed {
+    place: Option<Whereabouts>,
+    here: Option<(Whereabouts, CameraLook)>,
+    known: Vec<(Whereabouts, CameraLook)>,
+    given: Option<CameraLook>,
+}
+
+/// Dress the camera for the place the player is in. Walking from one
+/// place into the next (`arch::Passage`), the clear colour, the haze and
+/// the fill move from the one's to the other's over the glide and the
+/// dither, reaching the next's as it clears; within a place they are one.
+/// What cannot blend changes at the swap, under the dither: the far plane,
+/// the mip bias, a haze of another kind, and every surface's own grade
+/// (`DepthGrade`: the next area's surfaces are its own, graded as its
+/// place grades them, from the first frame they are drawn).
 pub(crate) fn apply_look(
     run: Res<Run>,
+    passage: Option<Res<Passage>>,
+    air: Option<Res<DreamAir>>,
     mut commands: Commands,
-    mut current: Local<Option<(Place, Option<Theme>)>>,
+    mut dressed: Local<Dressed>,
     mut cams: Query<
         (
             Entity,
@@ -1020,28 +1198,74 @@ pub(crate) fn apply_look(
     >,
 ) {
     let _span = crate::spans::span("look:apply_look");
-    let place = (run.floor.place, run.floor.stage.map(|s| s.theme));
-    if *current == Some(place) {
+    let place = run.floor.whereabouts();
+    let floor = (run.run_seed, run.depth);
+    let look = Look::of(&run.floor);
+    let mut here = CameraLook::of(&look);
+    if let Some((f, sky, light)) = air.and_then(|a| a.0)
+        && f == floor
+    {
+        here = here.under(sky, light);
+    }
+    let dressed = &mut *dressed;
+    let between = passage.and_then(|p| p.between().map(|w| (w, p.look)));
+    // Not yet through: the place in view is the one a walk blends from.
+    if between.is_none_or(|((from, _), _)| from == place) {
+        dressed.here = Some((place, here.clone()));
+    }
+    let shown = match between {
+        Some(((from, to), k)) => {
+            let from_look = match &dressed.here {
+                Some((w, l)) if *w == from => l.clone(),
+                _ => dressed.look_at(from),
+            };
+            let to_look = if to == place {
+                here
+            } else {
+                dressed.look_at(to)
+            };
+            let mut mixed = from_look.mix(&to_look, k);
+            if !from_look.blends_with(&to_look) {
+                mixed.fog = look.fog.clone();
+            }
+            mixed
+        }
+        None => here,
+    };
+    let fresh = dressed.place != Some(place);
+    if !fresh && dressed.given.as_ref().is_some_and(|g| g.same(&shown)) {
         return;
     }
-    let look = Look::of(&run.floor);
     for (entity, mut camera, mut fog, mut ambient, mut projection) in &mut cams {
-        if look.mip_bias == 0.0 {
-            commands.entity(entity).remove::<MipBias>();
-        } else {
-            commands.entity(entity).insert(MipBias(look.mip_bias));
+        if fresh {
+            if look.mip_bias == 0.0 {
+                commands.entity(entity).remove::<MipBias>();
+            } else {
+                commands.entity(entity).insert(MipBias(look.mip_bias));
+            }
+            if let Projection::Perspective(p) = projection.as_mut() {
+                p.far = look.view_distance;
+            }
+            dressed.place = Some(place);
         }
-        camera.clear_color = ClearColorConfig::Custom(look.sky);
-        fog.color = look.fog_color();
-        fog.falloff = look.fog.clone();
-        fog.directional_light_color = look.sun_glow;
-        fog.directional_light_exponent = look.sun_glow_exponent;
-        ambient.color = look.ambient_color;
-        ambient.brightness = look.ambient_brightness;
-        if let Projection::Perspective(p) = projection.as_mut() {
-            p.far = look.view_distance;
+        shown.apply(&mut camera, &mut fog, &mut ambient);
+        dressed.given = Some(shown.clone());
+    }
+}
+
+impl Dressed {
+    /// A place's look as it is walked into, worked out once.
+    fn look_at(&mut self, w: Whereabouts) -> CameraLook {
+        if let Some((_, l)) = self.known.iter().find(|(k, _)| *k == w) {
+            return l.clone();
         }
-        *current = Some(place);
+        let l = camera_look_at(w);
+        // A few places at most: the next, and the one left.
+        if self.known.len() >= 4 {
+            self.known.remove(0);
+        }
+        self.known.push((w, l.clone()));
+        l
     }
 }
 
@@ -1637,6 +1861,87 @@ mod tests {
                 lit.params.truncate().truncate()
             );
             assert!(light.params.z < lit.params.z && light.params.w > lit.params.w);
+        }
+    }
+
+    #[test]
+    fn one_places_camera_look_moves_steadily_into_anothers() {
+        use zrpg_core::dungeon::Whereabouts;
+        let stage = |t| Whereabouts {
+            place: Place::Dungeon,
+            theme: Some(t),
+        };
+        let mut places: Vec<Whereabouts> = Theme::ALL.iter().map(|&t| stage(t)).collect();
+        places.push(Whereabouts {
+            place: Place::Ruins,
+            theme: None,
+        });
+        places.push(Whereabouts {
+            place: Place::Dream(zrpg_core::dream::SANCTUM),
+            theme: None,
+        });
+        places.push(Whereabouts {
+            place: Place::Dream(1),
+            theme: None,
+        });
+        let channels = |l: &CameraLook| -> Vec<f32> {
+            let rgb = |c: LinearRgba| [c.red, c.green, c.blue];
+            let mut v = vec![];
+            v.extend(rgb(l.sky));
+            v.extend(rgb(l.fog_color));
+            v.extend(rgb(l.sun_glow));
+            v.extend(rgb(l.ambient));
+            v.push(l.ambient_brightness);
+            v.push(l.sun_glow_exponent);
+            match l.fog {
+                FogFalloff::ExponentialSquared { density } => v.push(density),
+                FogFalloff::Linear { start, end } => v.extend([start, end]),
+                _ => {}
+            }
+            v
+        };
+        for &a in &places {
+            for &b in &places {
+                let (from, to) = (camera_look_at(a), camera_look_at(b));
+                // The ends are the places' own.
+                assert!(from.mix(&to, 0.0).same(&from), "{a:?} {b:?}");
+                // Every part moves one way only, never past either end.
+                let (lo, hi) = (channels(&from), channels(&to));
+                if from.blends_with(&to) {
+                    let end = channels(&from.mix(&to, 1.0));
+                    assert!(
+                        end.iter()
+                            .zip(&hi)
+                            .all(|(e, h)| (e - h).abs() <= 1e-5 * h.abs().max(1.0)),
+                        "{a:?} to {b:?}"
+                    );
+                }
+                let mut last = lo.clone();
+                for i in 1..=20 {
+                    let now = channels(&from.mix(&to, i as f32 / 20.0));
+                    assert_eq!(now.len(), last.len(), "{a:?} to {b:?}");
+                    for (j, ((n, l), (x, y))) in
+                        now.iter().zip(&last).zip(lo.iter().zip(&hi)).enumerate()
+                    {
+                        let (up, slack) = (y >= x, 1e-5 * l.abs().max(1.0));
+                        assert!(
+                            if up { *n >= l - slack } else { *n <= l + slack },
+                            "{a:?} to {b:?}: part {j} turned back at {i}"
+                        );
+                    }
+                    last = now;
+                }
+                // Within a place, nothing moves.
+                if a == b {
+                    let mid = channels(&from.mix(&to, 0.5));
+                    assert!(
+                        mid.iter()
+                            .zip(&lo)
+                            .all(|(m, l)| (m - l).abs() <= 1e-5 * l.abs().max(1.0)),
+                        "{a:?}"
+                    );
+                }
+            }
         }
     }
 

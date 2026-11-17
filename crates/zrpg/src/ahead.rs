@@ -194,6 +194,17 @@ impl Ahead {
         self.copy
     }
 
+    /// As if `floor` had been made ahead, all of it (for tests of the step
+    /// through).
+    #[cfg(test)]
+    pub(crate) fn made_for(floor: (u64, u32)) -> Ahead {
+        Ahead {
+            target: Some(floor),
+            stage: Stage::Made,
+            ..default()
+        }
+    }
+
     /// The level made ahead for `floor`, if it was (for the very floor
     /// `on`, and for the same arch: `told`), to be finished and spawned.
     pub(crate) fn take_level(

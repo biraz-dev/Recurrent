@@ -16,6 +16,7 @@ use bevy::audio::{
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use zrpg_core::archery::Missile;
+use zrpg_core::dungeon::Whereabouts;
 use zrpg_core::{Blow, EnemyKind, Event, Floor, Gear, GridPos, Met, Place, Spell, Theme};
 
 use crate::input::{Action, Actions};
@@ -167,7 +168,9 @@ impl Plugin for SoundPlugin {
             .add_systems(
                 Update,
                 (
-                    (toggle_mute, play_beds).chain(),
+                    // The beds follow the walk (`arch::Passage`) as the eye
+                    // has it this frame.
+                    (toggle_mute, play_beds).chain().after(crate::view::Eye),
                     play_event_sounds,
                     play_crossing,
                     crackle_torches,
@@ -666,10 +669,15 @@ fn toggle_mute(
 // into its place, a part a frame (`Ambience::make_ahead`), or when its place
 // is entered if it was not; it is let go when the next takes over, so at most
 // the one playing and the one made ahead are held (and, while two cross,
-// what of the last is still sounding).
+// what of the last is still sounding). A bed made ahead comes in as you walk
+// up to the arch into its place and through it (`arch::Passage::sound`):
+// the two cross over the last cells of the walk and the glide, the next all
+// there by the swap; one not made ahead crosses on the clock from the swap.
 
-/// Seconds to cross from one place's bed to the next. (The old place's
-/// last picture dissolves into the new one meanwhile, under its name.)
+/// Seconds to cross from one place's bed to the next on the clock (into a
+/// place whose bed was not made ahead, and at a start or a resume), or for
+/// a bed come in on a walk up to an arch to go again when the walk turns
+/// away.
 const CROSSFADE: f32 = 1.5;
 /// Seconds for the beds to fall silent on a pause, or to duck under a screen
 /// that holds the world, and to come back.
@@ -688,11 +696,16 @@ const CUE_GRACE: f32 = 0.5;
 
 /// The bed of a floor.
 fn bed_of(floor: &Floor) -> Bed {
-    match (floor.place, floor.stage) {
+    bed_at(floor.whereabouts())
+}
+
+/// The bed of a place.
+fn bed_at(w: Whereabouts) -> Bed {
+    match (w.place, w.theme) {
         (Place::Ruins, _) => Bed::Ruins,
         // The sanctum and every dream room.
         (Place::Dream(_), _) => Bed::Sanctum,
-        (Place::Dungeon, Some(stage)) => stage_bed(stage.theme),
+        (Place::Dungeon, Some(theme)) => stage_bed(theme),
         // The dungeon before stages: damp vaults, like the crypt.
         (Place::Dungeon, None) => Bed::Crypt,
     }
@@ -732,6 +745,22 @@ impl Fade {
     fn gone(self) -> bool {
         self.leaving && self.at <= 0.0
     }
+}
+
+/// The gains of the bed of the place left and of the place walked into,
+/// `k` of the way from the one to the other (`arch::Passage::sound`): at
+/// equal power, as their [`Fade`]s cross them.
+pub(crate) fn crossfade(k: f32) -> (f32, f32) {
+    let k = k.clamp(0.0, 1.0);
+    let leaving = Fade {
+        at: 1.0 - k,
+        leaving: true,
+    };
+    let coming = Fade {
+        at: k,
+        leaving: false,
+    };
+    (leaving.gain(), coming.gain())
 }
 
 /// How much of the beds is let through: all of it in play, less under a
@@ -1004,6 +1033,7 @@ fn play_beds(
     gesture: Gesture,
     mut sources: ResMut<Assets<AudioSource>>,
     mut ambience: ResMut<Ambience>,
+    passage: Option<Res<crate::arch::Passage>>,
     ears: Query<&GlobalTransform, With<PlayerCamera>>,
     mut layers: Query<(Entity, &mut BedLayer, Option<&mut AudioSink>)>,
     mut cues: Query<(Entity, &mut BedCue, Option<&mut SpatialAudioSink>)>,
@@ -1086,6 +1116,42 @@ fn play_beds(
         }
     }
 
+    // Walking into the next place: its bed (made ahead) comes in under this
+    // one's from the first steps up to its arch, this one going out, at
+    // equal power, the next all there by the swap. It starts at nothing,
+    // on its way out, so a walk that turns away lets it go on the clock.
+    let walk = passage
+        .and_then(|p| {
+            p.between()
+                .map(|(from, to)| (bed_at(from), bed_at(to), p.sound))
+        })
+        .filter(|(from, to, _)| from != to);
+    if let Some((_, to, k)) = walk
+        && k > 0.0
+        && awake
+        && !layers.iter().any(|(_, l, _)| l.bed == to)
+        && ambience.ahead.bed == Some(to)
+        && let Some((layer, _)) = &ambience.ahead.made
+    {
+        commands.spawn((
+            AudioPlayer::new(layer.clone()),
+            PlaybackSettings {
+                paused: stopped,
+                ..PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0))
+            },
+            BedLayer {
+                bed: to,
+                fade: Fade {
+                    at: 0.0,
+                    leaving: true,
+                },
+                level: 0.0,
+            },
+        ));
+    }
+    // Only once the next bed is sounding does the walk take the two over.
+    let walk = walk.filter(|(_, to, _)| layers.iter().any(|(_, l, _)| l.bed == *to));
+
     if !stopped {
         ambience.clock += dt.min(FADE_STEP);
     }
@@ -1093,11 +1159,25 @@ fn play_beds(
     let mut heard = [None; Bed::ALL.len()];
     for (entity, mut layer, sink) in &mut layers {
         layer.fade.tick(dt);
+        // A walk takes its two beds over (and leaves their fades where it
+        // has got to, for the clock to go on from).
+        let walked = walk.and_then(|(from, to, k)| {
+            let (leaving, coming) = crossfade(k);
+            if layer.bed == to {
+                layer.fade.at = k;
+                Some(coming)
+            } else if layer.bed == from {
+                layer.fade.at = 1.0 - k;
+                Some(leaving)
+            } else {
+                None
+            }
+        });
         if layer.fade.gone() {
             commands.entity(entity).despawn();
             continue;
         }
-        let fade = layer.fade.gain();
+        let fade = walked.unwrap_or(layer.fade.gain());
         heard[layer.bed as usize] = Some(fade);
         layer.level = mix::bed(layer.bed).0 * fade * hush * layer.bed.drift(ambience.clock);
         if let Some(mut sink) = sink {
@@ -1899,5 +1979,33 @@ mod tests {
             crate::synth::THRESHOLD_HZ
         );
         const { assert!(crate::synth::THRESHOLD_HZ < 200.0) };
+    }
+
+    #[test]
+    fn a_walk_crosses_two_beds_at_equal_power_the_next_all_there_at_the_end() {
+        let mut last = crossfade(0.0);
+        assert!(last.0 == 1.0 && last.1 == 0.0, "{last:?}");
+        for i in 1..=100 {
+            let k = i as f32 / 100.0;
+            let (leaving, coming) = crossfade(k);
+            // Together as loud as either alone, all the way.
+            assert!(
+                (leaving * leaving + coming * coming - 1.0).abs() < 1e-5,
+                "{k}"
+            );
+            // The one going only quieter, the one coming only louder.
+            assert!(leaving <= last.0 && coming >= last.1, "{k}");
+            last = (leaving, coming);
+        }
+        assert!(last.0.abs() < 1e-6 && (last.1 - 1.0).abs() < 1e-6);
+        // Each place's bed is its floors' (a walk names places, not floors).
+        for seed in 0..6u64 {
+            let mut g = Game::new(seed);
+            for _ in 0..12 {
+                assert_eq!(bed_at(g.floor.whereabouts()), bed_of(&g.floor));
+                g.player.pos = g.floor.stairs;
+                g.apply(zrpg_core::Command::Descend, &mut Vec::new());
+            }
+        }
     }
 }
