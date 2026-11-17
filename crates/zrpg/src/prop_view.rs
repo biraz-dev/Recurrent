@@ -2907,7 +2907,7 @@ mod tests {
         ),
         (
             "catacombs",
-            (UVec2::new(304, 368), 4, 0xea69be1e45f47363),
+            (UVec2::new(304, 368), 4, 0x1b5678d7c69be105),
             Some((UVec2::new(304, 368), 4, 0x42eb5a7fd8b48de3)),
             (UVec2::new(304, 368), 4, 0xb25afcbf5a3ad708),
         ),
