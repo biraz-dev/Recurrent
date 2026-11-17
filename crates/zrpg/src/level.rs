@@ -42,6 +42,7 @@ use zrpg_core::{Facing, Floor, Game, GridPos, Map, Place, Theme, Tile};
 use crate::Run;
 use crate::arch;
 use crate::atmosphere::{GradedMaterial, Look};
+use crate::beyond::Door;
 use crate::depth::{self, Bays, PanelForm, Shade, Surface, Way};
 use crate::dreamscape::{self, DreamAssets};
 use crate::glimpse;
@@ -1779,6 +1780,9 @@ const MESHES_A_STEP: usize = 1;
 const CELLS_A_STEP: usize = 2;
 /// How many of the glimpse's texels are painted in one step.
 const TEXELS_A_STEP: usize = 256;
+/// The window across the way on's opening stands this far before its
+/// doorway (`beyond.rs`): over a glimpse standing in the doorway itself.
+const WINDOW_LIFT: f32 = 0.002;
 
 /// A level worked out, to be spawned: everything [`rebuild_level`] makes
 /// before the first entity, made ahead of the step through (`ahead.rs`),
@@ -1805,6 +1809,10 @@ pub(crate) struct Plan {
     before: Vec<Piece>,
     card: Glimpse,
     after: Vec<Piece>,
+    /// The window across its way on, and the doorway it stands in
+    /// (`beyond.rs`).
+    window: Option<Piece>,
+    pub(crate) door: Option<Door>,
     /// Its way on's light (the afterglow burns as it does), where its
     /// afterglow stands, and its lights and small flames.
     afterglow_lumens: f32,
@@ -2081,6 +2089,7 @@ fn finish_plan(
         ruins_assets,
         dream_assets,
         meshes,
+        room_cards: graded,
         ..
     } = make;
     let place = game.floor.place;
@@ -2161,6 +2170,7 @@ fn finish_plan(
                 let floor_under = slab(&game.floor, DREAM_SLAB);
                 if let Some(ring) = dream_assets.ring() {
                     ways::add_disc(&mut geo.card, ring.centre, ring.normal, ring.radius);
+                    geo.open_ring(&game.floor, ring.centre, ring.normal, ring.radius);
                 }
                 if let Some(built) = dream.as_mut() {
                     built.light_the_ring(dream_assets, way_light);
@@ -2237,6 +2247,16 @@ fn finish_plan(
         role,
     };
     let mut before = Vec::new();
+    // The window across the way on (`beyond.rs`): in the stone it stands
+    // in (so it draws as that stone does, with no pipeline of its own), but
+    // writing nothing but its depth.
+    let stone = gate
+        .as_ref()
+        .map_or_else(|| skin.walls[0].clone(), |g| g.1.clone());
+    let window_material = graded.get(&stone).cloned().map(|mut m| {
+        m.extension.set_window(0.0);
+        graded.add(m)
+    });
     for (part, material) in blind.into_iter().filter(|(b, _)| !b.is_empty()) {
         before.push(piece(part, Wears::Graded(material), PieceRole::NoShadow));
     }
@@ -2257,6 +2277,8 @@ fn finish_plan(
         ceilings,
         sills,
         afterglow,
+        door,
+        window,
         gate: gate_geo,
         trims,
         vines,
@@ -2349,6 +2371,11 @@ fn finish_plan(
         },
         other => other,
     };
+    let window = match (window_material, window.is_empty()) {
+        (Some(m), false) => Some(piece(window, Wears::Graded(m), PieceRole::NoShadow)),
+        _ => None,
+    };
+    let door = door.filter(|_| window.is_some());
     // WebGL2 shades a dozen lights at most, the hand torch aside.
     debug_assert!(fixtures.len() <= 12, "{} lights placed", fixtures.len());
     Plan {
@@ -2366,6 +2393,8 @@ fn finish_plan(
         before,
         card,
         after,
+        window,
+        door,
         afterglow_lumens,
         afterglow,
         // A window set back in its reveal wears no halo: the cold light
@@ -2397,6 +2426,11 @@ impl Plan {
         &self.furnished
     }
 
+    /// How many lights it burns: its rig's, and a dream room's own.
+    pub(crate) fn lights(&self) -> usize {
+        self.fixtures.len() + self.dream.as_ref().map_or(0, |d| d.glows.len())
+    }
+
     /// Whether it is all made.
     pub(crate) fn made(&self) -> bool {
         !matches!(self.card, Glimpse::Painting { .. })
@@ -2404,6 +2438,7 @@ impl Plan {
                 .before
                 .iter()
                 .chain(&self.after)
+                .chain(&self.window)
                 .all(|p| matches!(p.shape, Shape::Made(_)))
     }
 
@@ -2457,6 +2492,7 @@ impl Plan {
             .iter_mut()
             .chain(card)
             .chain(self.after.iter_mut())
+            .chain(self.window.as_mut())
         {
             if left == 0 {
                 return false;
@@ -2471,15 +2507,16 @@ impl Plan {
     }
 }
 
-/// Spawn one piece of a level.
-fn spawn_piece(parent: &mut ChildSpawnerCommands, piece: Piece, meshes: &mut Assets<Mesh>) {
-    let mesh = Mesh3d(match piece.shape {
-        Shape::Made(mesh) => mesh,
-        Shape::Built(builder) => meshes.add(builder.into_mesh()),
-    });
-    let mut entity = match piece.wears {
-        Wears::Graded(m) => parent.spawn((mesh, MeshMaterial3d(m))),
-        Wears::Plain(m) => parent.spawn((mesh, MeshMaterial3d(m))),
+/// Spawn one piece of a level, made (`Plan::finish`).
+fn spawn_piece(parent: &mut ChildSpawnerCommands, piece: &Piece) -> Option<Entity> {
+    let Shape::Made(mesh) = &piece.shape else {
+        debug_assert!(false, "a piece spawned unmade");
+        return None;
+    };
+    let mesh = Mesh3d(mesh.clone());
+    let mut entity = match &piece.wears {
+        Wears::Graded(m) => parent.spawn((mesh, MeshMaterial3d(m.clone()))),
+        Wears::Plain(m) => parent.spawn((mesh, MeshMaterial3d(m.clone()))),
     };
     match piece.role {
         PieceRole::Solid => {}
@@ -2495,6 +2532,137 @@ fn spawn_piece(parent: &mut ChildSpawnerCommands, piece: Piece, meshes: &mut Ass
         PieceRole::Room { at } => {
             entity.insert((bevy::light::NotShadowCaster, RoomCard { at }));
         }
+    }
+    Some(entity.id())
+}
+
+/// The afterglow of the place come from, in the sealed arch you arrive
+/// through: its colour, its light at full strength, how far it reaches,
+/// where it burns and which way it shines; and whether it cools as the
+/// area clears ([`arch::Afterglow`]), or holds as it first burns (the next
+/// area seen through the arch, `beyond.rs`, before you are through).
+pub(crate) struct Glow {
+    color: LinearRgba,
+    lumens: f32,
+    range: f32,
+    at: Vec3,
+    ahead: Vec3,
+    cools: bool,
+}
+
+/// What spawning an area made: its glimpse, and the window across its way
+/// on (hidden until the next area is seen through it, `beyond.rs`).
+#[derive(Default, Clone, Copy, Debug)]
+pub(crate) struct Spawned {
+    pub card: Option<Entity>,
+    pub window: Option<Entity>,
+}
+
+impl Plan {
+    /// The afterglow of `from` in this level's arrival arch, on `floor`.
+    pub(crate) fn glow(
+        &self,
+        from: zrpg_core::dungeon::Whereabouts,
+        floor: &Floor,
+        cools: bool,
+    ) -> Option<Glow> {
+        let (at, ahead) = self.afterglow?;
+        Some(Glow {
+            color: arch::way_light(from),
+            lumens: self.afterglow_lumens * AFTERGLOW_SHARE,
+            range: reach_ahead(&floor.map, floor.start, at, ahead),
+            at,
+            ahead,
+            cools,
+        })
+    }
+
+    /// Spawn under `parent` all of the level, made (`Plan::finish`): its
+    /// dream room or ruins, its pieces, its glimpse, the afterglow it is
+    /// given, its fixtures and small flames. As the level (`live`), with
+    /// the air breathing through its arch and the window across its way
+    /// on (hidden); else (the next area seen through the arch,
+    /// `beyond.rs`) without either.
+    pub(crate) fn spawn_area(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        torch_assets: &TorchAssets,
+        ruins_assets: &RuinsAssets,
+        plain: &mut Assets<StandardMaterial>,
+        glow: Option<Glow>,
+        live: bool,
+    ) -> Spawned {
+        let mut spawned = Spawned::default();
+        match (&self.place, &self.dream) {
+            (Place::Ruins, _) => ruins::spawn(parent, ruins_assets),
+            (Place::Dream(_), Some(built)) => dreamscape::spawn(parent, built, torch_assets, plain),
+            _ => {}
+        }
+        for piece in &self.before {
+            spawn_piece(parent, piece);
+        }
+        // The glimpse: a view on, with nothing burning on it.
+        if let Glimpse::Done(piece) = &self.card {
+            spawned.card = spawn_piece(parent, piece);
+        }
+        if let Some(glow) = glow {
+            let c = glow.color;
+            let mut light = parent.spawn((
+                SpotLight {
+                    color: Color::linear_rgb(c.red, c.green, c.blue),
+                    intensity: glow.lumens * arch::afterglow_strength(0.0),
+                    range: glow.range,
+                    radius: 0.1,
+                    shadow_maps_enabled: false,
+                    inner_angle: AFTERGLOW_CONE * 0.5,
+                    outer_angle: AFTERGLOW_CONE,
+                    ..default()
+                },
+                Transform::from_translation(glow.at).looking_to(glow.ahead, Vec3::Y),
+            ));
+            if glow.cools {
+                light.insert(arch::Afterglow {
+                    since: 0.0,
+                    lumens: glow.lumens,
+                });
+            }
+        }
+        if live {
+            // The air breathing through the way on's arch.
+            let (stairs, dir) = (self.made_for.stairs, self.made_for.stairs_dir);
+            parent.spawn((
+                arch::ArchAir,
+                Transform::from_translation(
+                    cell_center(stairs) + grid_dir(dir) * 0.5 + Vec3::Y * 0.4,
+                ),
+            ));
+        }
+        for piece in &self.after {
+            spawn_piece(parent, piece);
+        }
+        if live && let Some(piece) = &self.window {
+            spawned.window = spawn_piece(parent, piece);
+        }
+        for (i, fixture) in self.fixtures.iter().enumerate() {
+            let halo = self.halos || fixture.kind != Kind::ColdWindow;
+            lighting::spawn_fixture(parent, torch_assets, plain, fixture, i as f32 * 2.3, halo);
+        }
+        // The small flames with no light of their own, and the candelabra
+        // that burn so.
+        let mut small = |feet: &[Vec3], kind| {
+            lighting::spawn_small_flames(parent, torch_assets, plain, feet, kind);
+        };
+        small(&self.lamps, lighting::Small::Lamp);
+        small(&self.niche_flames, lighting::Small::NicheStub);
+        small(&self.stubs, lighting::Small::ShelfStub);
+        lighting::spawn_votives(
+            parent,
+            torch_assets,
+            plain,
+            &self.votives,
+            self.votive_torches,
+        );
+        spawned
     }
 }
 
@@ -2522,7 +2690,13 @@ impl Plan {
             Glimpse::Done(piece) => Some(piece),
             _ => None,
         };
-        for piece in self.before.iter().chain(card).chain(&self.after) {
+        for piece in self
+            .before
+            .iter()
+            .chain(card)
+            .chain(&self.after)
+            .chain(&self.window)
+        {
             let Shape::Made(mesh) = &piece.shape else {
                 continue;
             };
@@ -2568,6 +2742,7 @@ pub(crate) fn rebuild_level(
     mut ahead: Option<ResMut<crate::ahead::Ahead>>,
     mut built_for: Local<Option<arch::ArchLeadsTo>>,
     mut arrived: Option<ResMut<arch::Arrived>>,
+    mut doorway: ResMut<crate::beyond::Doorway>,
 ) {
     let _span = crate::spans::span("level:rebuild_level");
     let told = told.map(|t| *t).unwrap_or_default();
@@ -2605,37 +2780,15 @@ pub(crate) fn rebuild_level(
         }
     }
     let _spawning = crate::spans::span("level:spawn");
-    let Plan {
-        place,
-        props,
-        bays,
-        ground: heights,
-        furnished,
-        fixtures,
-        dream,
-        cells,
-        before,
-        card,
-        after,
-        afterglow_lumens,
-        afterglow,
-        halos,
-        lamps,
-        niche_flames,
-        stubs,
-        votives,
-        votive_torches,
-        ..
-    } = plan;
-    commands.insert_resource(props.unwrap_or_default());
-    commands.insert_resource(bays);
-    *ground = heights;
-    commands.insert_resource(rig::FloorRig(fixtures.clone()));
-    if orders.0 != furnished {
-        orders.0 = furnished;
+    commands.insert_resource(plan.props.take().unwrap_or_default());
+    commands.insert_resource(std::mem::take(&mut plan.bays));
+    *ground = std::mem::take(&mut plan.ground);
+    commands.insert_resource(rig::FloorRig(plan.fixtures.clone()));
+    if orders.0 != plan.furnished {
+        orders.0 = std::mem::take(&mut plan.furnished);
     }
     // A patchwork tells the thresholds which room every cell is in.
-    match cells {
+    match plan.cells.take() {
         Some(cells) => commands.insert_resource(cells),
         None => commands.remove_resource::<dreamscape::DreamCells>(),
     }
@@ -2656,12 +2809,13 @@ pub(crate) fn rebuild_level(
     if let Some(a) = arrived.as_mut() {
         a.built = Some(floor_id);
     }
+    let glow = came_from.and_then(|from| plan.glow(from, &run.floor, true));
     let LevelMaking {
         ruins_assets,
-        meshes,
         plain,
         ..
     } = &mut make;
+    let mut spawned = Spawned::default();
     commands
         .spawn((
             LevelRoot {
@@ -2672,71 +2826,25 @@ pub(crate) fn rebuild_level(
             Visibility::default(),
         ))
         .with_children(|parent| {
-            match (&place, &dream) {
-                (Place::Ruins, _) => ruins::spawn(parent, ruins_assets),
-                (Place::Dream(_), Some(built)) => {
-                    dreamscape::spawn(parent, built, &torch_assets, plain)
-                }
-                _ => {}
-            }
-            for piece in before {
-                spawn_piece(parent, piece, meshes);
-            }
-            // The glimpse: a view on, with nothing burning on it.
-            if let Glimpse::Done(piece) = card {
-                spawn_piece(parent, piece, meshes);
-            }
-            if let (Some(from), Some((at, ahead))) = (came_from, afterglow) {
-                let c = arch::way_light(from);
-                let lumens = afterglow_lumens * AFTERGLOW_SHARE;
-                let range = reach_ahead(&run.floor.map, run.floor.start, at, ahead);
-                parent.spawn((
-                    SpotLight {
-                        color: Color::linear_rgb(c.red, c.green, c.blue),
-                        intensity: lumens * arch::afterglow_strength(0.0),
-                        range,
-                        radius: 0.1,
-                        shadow_maps_enabled: false,
-                        inner_angle: AFTERGLOW_CONE * 0.5,
-                        outer_angle: AFTERGLOW_CONE,
-                        ..default()
-                    },
-                    Transform::from_translation(at).looking_to(ahead, Vec3::Y),
-                    arch::Afterglow { since: 0.0, lumens },
-                ));
-            }
-            // The air breathing through the way on's arch.
-            let (stairs, dir) = (run.floor.stairs, run.floor.stairs_dir);
-            parent.spawn((
-                arch::ArchAir,
-                Transform::from_translation(
-                    cell_center(stairs) + grid_dir(dir) * 0.5 + Vec3::Y * 0.4,
-                ),
-            ));
-            for piece in after {
-                spawn_piece(parent, piece, meshes);
-            }
-            for (i, fixture) in fixtures.iter().enumerate() {
-                let halo = halos || fixture.kind != Kind::ColdWindow;
-                lighting::spawn_fixture(
-                    parent,
-                    &torch_assets,
-                    plain,
-                    fixture,
-                    i as f32 * 2.3,
-                    halo,
-                );
-            }
-            // The small flames with no light of their own, and the
-            // candelabra that burn so.
-            let mut small = |feet: &[Vec3], kind| {
-                lighting::spawn_small_flames(parent, &torch_assets, plain, feet, kind);
-            };
-            small(&lamps, lighting::Small::Lamp);
-            small(&niche_flames, lighting::Small::NicheStub);
-            small(&stubs, lighting::Small::ShelfStub);
-            lighting::spawn_votives(parent, &torch_assets, plain, &votives, votive_torches);
+            spawned = plan.spawn_area(parent, &torch_assets, ruins_assets, plain, glow, true);
         });
+    // The window across the way on stands hidden until the next area is
+    // seen through it (`beyond.rs`).
+    if let Some(window) = spawned.window {
+        commands
+            .entity(window)
+            .insert((Visibility::Hidden, crate::beyond::ArchWindow));
+    }
+    // ...and the glimpse behind it goes once it is open.
+    if let Some(card) = spawned.card {
+        commands.entity(card).insert(Visibility::Inherited);
+    }
+    *doorway = crate::beyond::Doorway {
+        floor: Some(floor_id),
+        door: plan.door.clone(),
+        window: spawned.window,
+        card: spawned.card,
+    };
     crate::spans::flush_end(&mut commands, "flush:level spawn");
 }
 
@@ -2940,6 +3048,7 @@ fn standing_way(
         0.0,
         ways::card_square(o),
     );
+    geo.open_door(&plane, &o.outline(), ways::card_square(o));
     let y = if floor.place == Place::Ruins {
         RUINS_SLAB
     } else {
@@ -3492,6 +3601,11 @@ struct LevelGeometry {
     sills: QuadBuilder,
     /// The glimpse in the way on's arch.
     card: QuadBuilder,
+    /// The way on's doorway, and the window across its opening, a hair
+    /// before its face (`beyond.rs`): where the next area is seen live,
+    /// once it is made.
+    door: Option<Door>,
+    window: QuadBuilder,
     /// Where the afterglow of the place you came from burns, in the sealed
     /// arch you arrive through.
     afterglow: Option<(Vec3, Vec3)>,
@@ -4715,6 +4829,7 @@ impl LevelGeometry {
                 ways::PASSAGE,
                 ways::card_square(&o),
             );
+            self.open_door(&plane, &outline, ways::card_square(&o));
         } else {
             ways::add_arrival(into, &plane, &o, &style, &light, seed, cell);
             self.afterglow = Some(ways::afterglow_at(&plane, &o, ways::SEAL));
@@ -4741,6 +4856,44 @@ impl LevelGeometry {
             0.0,
             ways::card_square(&o),
         );
+        self.open_door(&plane, &o.outline(), ways::card_square(&o));
+    }
+
+    /// The way on's doorway in the plane `p`, its opening `outline`: the
+    /// window across it, a hair before the plane (so it is drawn over a
+    /// glimpse standing in it), and where it is.
+    fn open_door(&mut self, p: &ways::Plane, outline: &[Vec2], square: (f32, f32)) {
+        ways::add_card(&mut self.window, p, outline, -WINDOW_LIFT, square);
+        self.door = Some(Door {
+            at: p.mid.with_y(0.0),
+            f: p.f,
+            outline: outline
+                .iter()
+                .map(|v| p.at(v.x, v.y.max(0.0), 0.0))
+                .collect(),
+        });
+    }
+
+    /// The sanctum's ring as a doorway: its disc, facing you as you come up
+    /// to it (`normal`), the window, a hair before it.
+    fn open_ring(&mut self, floor: &Floor, centre: Vec3, normal: Vec3, radius: f32) {
+        // Through it: away from you, level.
+        let toward = grid_dir(floor.stairs_dir);
+        let n = normal.with_y(0.0).normalize_or(-toward);
+        let f = if n.dot(toward) > 0.0 { n } else { -n };
+        ways::add_disc(&mut self.window, centre - f * WINDOW_LIFT, normal, radius);
+        let r = f.cross(Vec3::Y);
+        let up = Vec3::Y;
+        self.door = Some(Door {
+            at: centre.with_y(0.0),
+            f,
+            outline: (0..24)
+                .map(|i| {
+                    let a = i as f32 / 24.0 * std::f32::consts::TAU;
+                    centre + (r * a.cos() + up * a.sin()) * radius
+                })
+                .collect(),
+        });
     }
 
     /// A brazier's fire box in the corner of `p` between its walls toward

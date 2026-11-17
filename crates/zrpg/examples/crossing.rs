@@ -16,6 +16,14 @@
 //! the pictures are taken from each of its first `--crossings` crossings
 //! (default 3) as `DIR/cK-NN.png`; it ends after the last.
 //!
+//! Before the press (standing in the way on, a floor at a time), a picture
+//! every sixteenth frame from frame [`PRE_FROM`] on (`DIR/pre-FFFF.png`,
+//! by frame): the arch as you stand before it, the next area seen
+//! through it once it is made. Every second, and as the next area is built
+//! behind the arch, how many lights each eye sees (`lights: yours N,
+//! beyond M`: your view's and the view through the arch's, each eye's
+//! torch counted once).
+//!
 //! The window is 960 x 720 unless `ZRPG_WINDOW` says otherwise; the HUD is
 //! on unless `ZRPG_HUD=0`. Never saves.
 
@@ -32,6 +40,10 @@ const EVERY: u32 = 4;
 /// When, in seconds of the game, the press on comes (`ZRPG_SCRIPT` takes a
 /// step every 0.4 s): after the floor has come into view and settled.
 const PRESS_TICKS: usize = 15;
+/// Pictures before the press start this many frames in (the place up),
+/// one every this many frames.
+const PRE_FROM: u32 = 240;
+const PRE_EVERY: u32 = 16;
 /// Frames after the last picture before it ends, for the pictures to save.
 const LINGER: u32 = 30;
 /// The longest an auto run may play, in seconds of the game.
@@ -141,7 +153,7 @@ fn place(mut strip: ResMut<Strip>, mut run: ResMut<Run>) {
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn watch(
     mut commands: Commands,
     mut strip: ResMut<Strip>,
@@ -152,9 +164,64 @@ fn watch(
     mut exit: MessageWriter<AppExit>,
     fade: Res<zrpg::ScreenFade>,
     mut clear_since: Local<Option<u32>>,
+    beyond: Res<zrpg::beyond::Beyond>,
+    mut built: Local<Option<(u64, u32)>>,
+    lights: Query<
+        (
+            Option<&bevy::camera::visibility::RenderLayers>,
+            &InheritedVisibility,
+            &Visibility,
+            Option<&ChildOf>,
+        ),
+        Or<(With<PointLight>, With<SpotLight>)>,
+    >,
+    eyes: Query<(), With<Camera>>,
 ) {
     strip.frame += 1;
     let frame = strip.frame;
+    // How many lights each eye sees (a light hidden, or under what is
+    // hidden, burns for neither).
+    if frame.is_multiple_of(60) || beyond.built() != *built {
+        *built = beyond.built();
+        // A torch in an eye's hand counts once (hooded, it is a spot and
+        // the low spill of a point light beside it).
+        let (mut yours, mut there) = ((0, false), (0, false));
+        for (layers, inherited, shown, parent) in &lights {
+            if !inherited.get() || *shown == Visibility::Hidden {
+                continue;
+            }
+            let count = if zrpg::beyond::Eyes::beyond(layers) {
+                &mut there
+            } else {
+                &mut yours
+            };
+            if parent.is_some_and(|p| eyes.contains(p.parent())) {
+                count.1 = true;
+            } else {
+                count.0 += 1;
+            }
+        }
+        let n = |(lights, torch): (u32, bool)| lights + u32::from(torch);
+        info!(
+            "lights: yours {}, beyond {} (built {:?}; each with its torch, counted once)",
+            n(yours),
+            n(there),
+            beyond.built()
+        );
+    }
+    if strip.depth.is_some()
+        && strip.began.is_none()
+        && strip.done == 0
+        && frame >= PRE_FROM
+        && frame.is_multiple_of(PRE_EVERY)
+        && let Some(dir) = &strip.shots
+    {
+        let name = format!("{dir}/pre-{frame:04}.png");
+        info!("crossing: picture {name}");
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(name));
+    }
     let now = Instant::now();
     let took = strip
         .last

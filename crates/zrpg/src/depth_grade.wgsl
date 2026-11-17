@@ -438,6 +438,19 @@ fn fragment(
 
     // Fog, alpha handling and in-shader tonemapping, as in the standard shader.
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+
+    // A window onto the next area (`fill.w` below -1, `beyond.rs`): only
+    // its depth, and the picture cleared where it lies (alpha 0) for the
+    // next area, drawn by another eye, to show through; on as many of the
+    // dither's pixels as it has revealed (the rest leave be what lies
+    // behind it). Last of all, so every sample and derivative above is
+    // taken in step across the quad, as for any other surface.
+    if (grade.fill.w <= -1.0) {
+        if (bayer4(in.position.xy) >= -1.0 - grade.fill.w) {
+            discard;
+        }
+        out.color = vec4<f32>(0.0);
+    }
 #endif
 
     return out;

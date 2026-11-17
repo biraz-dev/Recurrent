@@ -141,6 +141,55 @@ pub struct LowResTarget(pub Handle<Image>);
 #[derive(Resource)]
 pub struct HeldCanvas(pub Handle<Image>);
 
+/// The canvas the next area is drawn into by the eye that looks through
+/// the arch (`beyond.rs`), where the window across it covers the picture.
+#[derive(Resource)]
+pub struct BeyondCanvas(pub Handle<Image>);
+
+/// The next area under the picture (`portal.wgsl`): wherever the world
+/// left the canvas clear (the window across the way on, `beyond.rs`), the
+/// other canvas shows; elsewhere the picture stays as it is (blended
+/// `beyond x (1 - alpha here) + here`). Under the weapon in hand and the
+/// vignette, which lie over the place beyond as over any other.
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct Portal {
+    #[texture(0)]
+    #[sampler(1)]
+    beyond: Handle<Image>,
+}
+
+impl UiMaterial for Portal {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://zrpg/portal.wgsl".into()
+    }
+
+    fn specialize(
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _key: bevy::ui_render::ui_material::UiMaterialKey<Self>,
+    ) {
+        use bevy::render::render_resource::{
+            BlendComponent, BlendFactor, BlendOperation, BlendState,
+        };
+        let under = BlendComponent {
+            src_factor: BlendFactor::OneMinusDstAlpha,
+            dst_factor: BlendFactor::One,
+            operation: BlendOperation::Add,
+        };
+        if let Some(fragment) = descriptor.fragment.as_mut() {
+            for target in fragment.targets.iter_mut().flatten() {
+                target.blend = Some(BlendState {
+                    color: under,
+                    alpha: under,
+                });
+            }
+        }
+    }
+}
+
+#[derive(Component)]
+pub(crate) struct PortalLayer;
+const PORTAL_Z: i32 = -5;
+
 #[derive(Component)]
 struct Upscaled;
 
@@ -203,13 +252,17 @@ impl Plugin for ScreenPlugin {
             || Image::new_target_texture(WIDTH, HEIGHT, TextureFormat::Rgba8UnormSrgb, None);
         let handle = images.add(canvas());
         let held = images.add(canvas());
+        let beyond = images.add(canvas());
         embedded_asset!(app, "dissolve.wgsl");
+        embedded_asset!(app, "portal.wgsl");
         app.insert_resource(LowResTarget(handle))
             .insert_resource(HeldCanvas(held))
+            .insert_resource(BeyondCanvas(beyond))
             .add_plugins(UiMaterialPlugin::<Dissolve>::default())
+            .add_plugins(UiMaterialPlugin::<Portal>::default())
             .init_resource::<Canvas>()
             .add_systems(Startup, spawn_presenter)
-            .add_systems(PostStartup, spawn_dissolve)
+            .add_systems(PostStartup, (spawn_dissolve, spawn_portal))
             .add_systems(PreUpdate, follow_window)
             .add_systems(PostUpdate, fit_to_window)
             .add_systems(PostUpdate, present_dissolve.before(CameraUpdateSystems));
@@ -256,6 +309,34 @@ fn spawn_dissolve(
         },
         MaterialNode(material),
         GlobalZIndex(DISSOLVE_Z),
+        UiTargetCamera(cam),
+    ));
+}
+
+/// The portal layer, from the start (with nothing under it to show), so
+/// its drawing is ready before the first arch is seen through.
+fn spawn_portal(
+    mut commands: Commands,
+    cams: Query<Entity, With<PlayerCamera>>,
+    beyond: Res<BeyondCanvas>,
+    mut materials: ResMut<Assets<Portal>>,
+) {
+    let Ok(cam) = cams.single() else {
+        return;
+    };
+    let material = materials.add(Portal {
+        beyond: beyond.0.clone(),
+    });
+    commands.spawn((
+        PortalLayer,
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            ..default()
+        },
+        MaterialNode(material),
+        GlobalZIndex(PORTAL_Z),
         UiTargetCamera(cam),
     ));
 }
@@ -329,6 +410,7 @@ fn follow_window(
     windows: Query<&Window, With<PrimaryWindow>>,
     target: Res<LowResTarget>,
     held: Res<HeldCanvas>,
+    beyond: Option<Res<BeyondCanvas>>,
     fade: Option<Res<ScreenFade>>,
     mut canvas: ResMut<Canvas>,
     mut images: ResMut<Assets<Image>>,
@@ -345,11 +427,12 @@ fn follow_window(
     // made the new size when the next crossing draws into it.
     let holding = fade.is_some_and(|f| f.dissolve > 0.0);
     if (canvas.width, canvas.height) != (next.width, next.height) {
-        let handles = if holding {
+        let mut handles = if holding {
             vec![&target.0]
         } else {
             vec![&target.0, &held.0]
         };
+        handles.extend(beyond.as_ref().map(|b| &b.0));
         for handle in handles {
             if let Some(mut image) = images.get_mut(handle) {
                 image.resize(Extent3d {

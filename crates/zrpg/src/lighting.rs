@@ -21,6 +21,7 @@
 //! tonemapped, and each wears a soft halo, an additive card that fades into
 //! the haze with distance.
 
+use bevy::camera::visibility::RenderLayers;
 use bevy::light::NotShadowCaster;
 use bevy::light::cluster::GlobalClusterSettings;
 use bevy::pbr::FogFalloff;
@@ -93,7 +94,12 @@ impl Plugin for LightingPlugin {
             .add_systems(PostStartup, light_hand_torch)
             .add_systems(
                 Update,
-                (flicker, breathe, animate_flames, fade_shafts).in_set(Frame::Present),
+                (
+                    flicker,
+                    breathe,
+                    (animate_flames, fade_shafts).after(crate::beyond::Posed),
+                )
+                    .in_set(Frame::Present),
             );
     }
 }
@@ -1376,6 +1382,7 @@ fn flicker(
             &mut PointLight,
             Has<HandTorchLight>,
             &mut Visibility,
+            Option<&RenderLayers>,
         ),
         Without<SpotLight>,
     >,
@@ -1390,6 +1397,7 @@ fn flicker(
     >,
     mut held: Query<&mut Transform, With<HandTorchLight>>,
     screen: Option<Res<crate::view::ScreenFade>>,
+    eyes: Option<Res<crate::beyond::Eyes>>,
 ) {
     let t = time.elapsed_secs();
     // The dead see no torchlight.
@@ -1414,7 +1422,14 @@ fn flicker(
             Visibility::Hidden
         }
     };
-    for (f, mut light, hand, mut visibility) in &mut points {
+    // The next area's, seen through the arch, burn in its colour.
+    let beyond_color = eyes.as_ref().and_then(|e| e.beyond_torch).unwrap_or(color);
+    for (f, mut light, hand, mut visibility, layers) in &mut points {
+        let color = if crate::beyond::Eyes::beyond(layers) {
+            beyond_color
+        } else {
+            color
+        };
         let (base, range) = match (hand, hood) {
             (false, _) => (f.base, light.range),
             (true, None) => (look.hand_torch.lumens, look.hand_torch.range),
@@ -1508,14 +1523,28 @@ fn breathe(
 /// so a beam's material changes only now and then as you walk.
 fn fade_shafts(
     cams: Query<&GlobalTransform, With<PlayerCamera>>,
-    shafts: Query<(&Shaft, &GlobalTransform, &MeshMaterial3d<StandardMaterial>)>,
+    eyes: Option<Res<crate::beyond::Eyes>>,
+    shafts: Query<(
+        &Shaft,
+        &GlobalTransform,
+        &MeshMaterial3d<StandardMaterial>,
+        Option<&RenderLayers>,
+    )>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let Ok(cam) = cams.single() else {
         return;
     };
-    let eye = cam.translation().xz();
-    for (shaft, at, material) in &shafts {
+    // Each shaft fades for the eye that sees it (the next area's, through
+    // the arch, for the eye beyond).
+    let eye_of = |layers: Option<&RenderLayers>| {
+        eyes.as_ref()
+            .and_then(|e| e.of(layers))
+            .map_or(cam.translation(), |t| t.translation)
+            .xz()
+    };
+    for (shaft, at, material, layers) in &shafts {
+        let eye = eye_of(layers);
         let color = shaft.color_at(shaft.left(eye - at.translation().xz()));
         if materials
             .get(&material.0)
@@ -1535,21 +1564,54 @@ fn animate_flames(
     time: Res<Time>,
     run: Res<Run>,
     cams: Query<&GlobalTransform, With<PlayerCamera>>,
-    mut flames: Query<(&Flame, &mut Transform), (Without<Halo>, Without<Card>)>,
-    mut cards: Query<&mut Transform, (With<Card>, Without<Halo>, Without<Flame>)>,
-    mut halos: Query<(&Halo, &mut Transform, &GlobalTransform), (Without<Flame>, Without<Card>)>,
+    eyes: Option<Res<crate::beyond::Eyes>>,
+    mut flames: Query<
+        (&Flame, &mut Transform, Option<&RenderLayers>),
+        (Without<Halo>, Without<Card>),
+    >,
+    mut cards: Query<
+        (&mut Transform, Option<&RenderLayers>),
+        (With<Card>, Without<Halo>, Without<Flame>),
+    >,
+    mut halos: Query<
+        (
+            &Halo,
+            &mut Transform,
+            &GlobalTransform,
+            Option<&RenderLayers>,
+        ),
+        (Without<Flame>, Without<Card>),
+    >,
 ) {
     let Ok(cam) = cams.single() else {
         return;
     };
-    let (_, rotation, eye) = cam.to_scale_rotation_translation();
-    let (yaw, _, _) = rotation.to_euler(EulerRot::YXZ);
-    let t = time.elapsed_secs();
-    let density = match Look::of(&run.floor).fog {
-        FogFalloff::ExponentialSquared { density } | FogFalloff::Exponential { density } => density,
+    let density_of = |fog: &FogFalloff| match fog {
+        FogFalloff::ExponentialSquared { density } | FogFalloff::Exponential { density } => {
+            *density
+        }
         _ => 0.0,
     };
-    for (halo, mut tf, at) in &mut halos {
+    let here = density_of(&Look::of(&run.floor).fog);
+    // Each faces the eye that sees it: yours, or (the next area's, seen
+    // through the arch) the eye beyond, in the next place's haze.
+    let main = eyes
+        .as_ref()
+        .and_then(|e| e.main)
+        .unwrap_or_else(|| cam.compute_transform());
+    let eye_of = |layers: Option<&RenderLayers>| {
+        let beyond = crate::beyond::Eyes::beyond(layers);
+        let at = eyes.as_ref().and_then(|e| e.of(layers)).unwrap_or(main);
+        let (yaw, _, _) = at.rotation.to_euler(EulerRot::YXZ);
+        let density = match (&eyes, beyond) {
+            (Some(e), true) => e.beyond_fog,
+            _ => here,
+        };
+        (yaw, at.translation, density)
+    };
+    let t = time.elapsed_secs();
+    for (halo, mut tf, at, layers) in &mut halos {
+        let (yaw, eye, density) = eye_of(layers);
         let swell = match halo.motion {
             Motion::Flicker => Flicker {
                 base: 1.0,
@@ -1569,10 +1631,11 @@ fn animate_flames(
         tf.translation = place;
         tf.scale = Vec3::splat(radius * 2.0);
     }
-    for mut tf in &mut cards {
-        tf.rotation = Quat::from_rotation_y(yaw);
+    for (mut tf, layers) in &mut cards {
+        tf.rotation = Quat::from_rotation_y(eye_of(layers).0);
     }
-    for (flame, mut tf) in &mut flames {
+    for (flame, mut tf, layers) in &mut flames {
+        let yaw = eye_of(layers).0;
         let f = Flicker {
             base: 1.0,
             phase: flame.phase,

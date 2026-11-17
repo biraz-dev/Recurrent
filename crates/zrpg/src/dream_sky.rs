@@ -424,6 +424,51 @@ pub(crate) fn spawn_drawn(
     }
 }
 
+/// Spawn under `parent` the sky over the dream on `floor` as it stands
+/// over the room you arrive in: for the next area seen through the arch
+/// (`beyond.rs`), which keeps it round the eye beyond.
+pub(crate) fn spawn_beyond(
+    parent: &mut ChildSpawnerCommands,
+    floor: &zrpg_core::Floor,
+    assets: Option<&SkyAssets>,
+    materials: &mut Assets<SkyMaterial>,
+) {
+    let (Some(assets), Place::Dream(id)) = (assets, floor.place) else {
+        return;
+    };
+    let want = if id == SANCTUM {
+        SANCTUM_SKY
+    } else {
+        sky(crate::dreamscape::start_theme(id))
+    };
+    let bearing = wheel_bearing(floor);
+    let mut made = |wheel: bool| {
+        materials.add(SkyMaterial {
+            sky: uniform(&want, 1.0, wheel, bearing),
+            picture: assets.wheel_image.clone(),
+        })
+    };
+    let (dome, wheel) = (made(false), made(true));
+    parent
+        .spawn((
+            crate::beyond::BeyondSky,
+            Transform::default(),
+            Visibility::default(),
+        ))
+        .with_children(|sky| {
+            sky.spawn((
+                Mesh3d(assets.dome.clone()),
+                MeshMaterial3d(dome),
+                Transform::from_scale(Vec3::splat(RADIUS)),
+            ));
+            sky.spawn((
+                Mesh3d(assets.wheel.clone()),
+                MeshMaterial3d(wheel),
+                wheel_place(bearing),
+            ));
+        });
+}
+
 fn dream_id(run: &Run) -> zrpg_core::dream::DreamId {
     match run.floor.place {
         Place::Dream(id) => id,

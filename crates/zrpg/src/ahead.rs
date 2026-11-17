@@ -96,11 +96,17 @@ impl Plugin for AheadPlugin {
                 Update,
                 (make_ahead, strip_lights)
                     .chain()
+                    .in_set(Made)
                     .after(level::Rebuild)
                     .after(Frame::Present),
             );
     }
 }
+
+/// The systems that make the next area ahead: what builds it for real
+/// (`beyond.rs`) runs after.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Made;
 
 /// How much a frame may do: milliseconds, and steps (tests count steps,
 /// not time, so they do not hang on how fast the machine is).
@@ -187,6 +193,13 @@ impl Ahead {
     /// What the last step through had to make itself (see [`Ahead`]).
     pub fn last_swap(&self) -> Option<usize> {
         self.last_swap
+    }
+
+    /// The next area's level as made (its plan, while no step through has
+    /// taken it), and its props' pictures, for building it for real ahead
+    /// of the step through (`beyond.rs`).
+    pub(crate) fn made_mut(&mut self) -> (Option<&Plan>, Option<&mut PropPictures>) {
+        (self.level.as_ref(), self.pictures.as_mut())
     }
 
     /// The hidden copy of the area being made, while it stands.
@@ -283,7 +296,7 @@ pub(crate) fn pipelines_made_at_once() -> bool {
 /// The game as it will be on the next area, for making it: its floor (as
 /// made ahead) and number; all else as now (the level reads only its
 /// floor, its number and the run's).
-fn next_game(run: &Game) -> Option<Game> {
+pub(crate) fn next_game(run: &Game) -> Option<Game> {
     let floor = run.made_ahead(run.depth + 1)?.clone();
     let mut next = run.clone();
     next.depth += 1;
@@ -655,7 +668,7 @@ pub fn in_copy(ahead: Option<&Ahead>, e: Entity, parents: &Query<&ChildOf>) -> b
 }
 
 /// Whether `e` stands under `copy`.
-fn under(mut e: Entity, copy: Entity, parents: &Query<&ChildOf>) -> bool {
+pub(crate) fn under(mut e: Entity, copy: Entity, parents: &Query<&ChildOf>) -> bool {
     for _ in 0..8 {
         match parents.get(e) {
             Ok(parent) if parent.parent() == copy => return true,
@@ -746,7 +759,7 @@ fn strip_lights(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use bevy::asset::AssetPlugin;
     use zrpg_core::{Command, Place};
 
@@ -759,7 +772,7 @@ mod tests {
     /// The game's systems, headless, with the level built as the game
     /// builds it (from its real materials) and the next area made ahead,
     /// `steps` a frame at most (no time limit: steps, not milliseconds).
-    fn level_app(game: Game, steps: u32) -> App {
+    pub(crate) fn level_app(game: Game, steps: u32) -> App {
         let mut app = testing::app(game);
         app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
             .init_asset::<Mesh>()
@@ -773,6 +786,7 @@ mod tests {
             .init_resource::<crate::rig::FloorRig>()
             .init_resource::<EnemyAssets>()
             .init_resource::<Ahead>()
+            .init_resource::<crate::beyond::Doorway>()
             .insert_resource(AheadBudget {
                 ms: f32::INFINITY,
                 catch_up_ms: f32::INFINITY,
@@ -802,12 +816,12 @@ mod tests {
         app
     }
 
-    fn ahead(app: &App) -> &Ahead {
+    pub(crate) fn ahead(app: &App) -> &Ahead {
         app.world().resource::<Ahead>()
     }
 
     /// Frames until the next area is made (at most `most`).
-    fn until_made(app: &mut App, most: usize) -> usize {
+    pub(crate) fn until_made(app: &mut App, most: usize) -> usize {
         for n in 0..most {
             if ahead(app).stage().1 == Stage::Made {
                 return n;
@@ -818,7 +832,7 @@ mod tests {
     }
 
     /// Straight through the arch, as the core does it.
-    fn go_through(app: &mut App) {
+    pub(crate) fn go_through(app: &mut App) {
         let mut run = app.world_mut().resource_mut::<Run>();
         run.player.pos = run.floor.stairs;
         run.player.facing = run.floor.stairs_dir;
@@ -885,7 +899,7 @@ mod tests {
 
     /// The ruins, alone (nobody about to hold the making back); their arch
     /// leads into a dream room.
-    fn ruins() -> Game {
+    pub(crate) fn ruins() -> Game {
         let mut g = Game::new(5);
         g.enemies.clear();
         assert_eq!(g.floor.place, Place::Ruins);

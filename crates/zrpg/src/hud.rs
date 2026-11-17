@@ -165,13 +165,18 @@ struct Vignette;
 
 /// With `ZRPG_HUD=0`, hide every interface layer and the weapon in hand,
 /// each frame, so a capture shows the place alone. The vignette stays: it
-/// is part of the picture, and so is a crossing's dissolve. (The floor fade
-/// goes, so a capture taken as a floor arrives is not black.)
+/// is part of the picture, and so are a crossing's dissolve and the place
+/// seen through an arch (`screen::Portal`). (The floor fade goes, so a
+/// capture taken as a floor arrives is not black.)
 #[allow(clippy::type_complexity)]
 fn clear_the_picture(
     roots: Query<
         (Entity, Option<&Children>),
-        (With<UiTargetCamera>, Without<crate::screen::DissolveLayer>),
+        (
+            With<UiTargetCamera>,
+            Without<crate::screen::DissolveLayer>,
+            Without<crate::screen::PortalLayer>,
+        ),
     >,
     vignettes: Query<(), With<Vignette>>,
     mut shown: Query<&mut Visibility>,

@@ -12,6 +12,7 @@ mod atmosphere;
 pub mod audio;
 mod auto;
 mod automap;
+pub mod beyond;
 pub mod contact;
 mod controls;
 pub mod depth;
@@ -258,6 +259,7 @@ fn build(saves: bool) -> App {
             life::LifePlugin,
             spans::SpansPlugin,
             ahead::AheadPlugin,
+            beyond::BeyondPlugin,
         ))
         .add_systems(
             Update,

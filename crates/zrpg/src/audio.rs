@@ -607,6 +607,7 @@ fn voice_arches(
 /// Every new fire (a torch, a brazier, a pair of candles) gets its own
 /// crackle, started at a different point in the loop so neighbouring fires
 /// don't crackle in unison. Ghost lights and lantern flames are quiet.
+#[allow(clippy::too_many_arguments)]
 fn crackle_torches(
     mut commands: Commands,
     flames: Query<(Entity, &Flame), Added<Flame>>,
@@ -614,14 +615,19 @@ fn crackle_torches(
     muted: Res<Muted>,
     mut count: Local<u32>,
     ahead: Option<Res<crate::ahead::Ahead>>,
+    beyond: Option<Res<crate::beyond::Beyond>>,
     parents: Query<&ChildOf>,
 ) {
-    // The next area's hidden copy (warming its drawing) stays silent.
+    // The next area's hidden copy (warming its drawing) stays silent, and
+    // so does the next area seen through the arch (its own fires crackle
+    // once it is the area in view).
     let ahead = ahead.as_deref();
-    for (flame, _) in flames
-        .iter()
-        .filter(|(e, f)| f.crackles() && !crate::ahead::in_copy(ahead, *e, &parents))
-    {
+    let beyond = beyond.as_ref().and_then(|b| b.root());
+    for (flame, _) in flames.iter().filter(|(e, f)| {
+        f.crackles()
+            && !crate::ahead::in_copy(ahead, *e, &parents)
+            && !beyond.is_some_and(|root| crate::ahead::under(*e, root, &parents))
+    }) {
         *count = count.wrapping_add(1);
         let offset = (zrpg_core::rng::mix64(*count as u64) % 2000) as f32 / 1000.0;
         let mut settings = PlaybackSettings {

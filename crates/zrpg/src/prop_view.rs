@@ -238,7 +238,7 @@ impl Plugin for PropViewPlugin {
                 Update,
                 (
                     furnish.in_set(PropSet::Furnish),
-                    turn_props.in_set(PropSet::Turn),
+                    turn_props.in_set(PropSet::Turn).after(crate::beyond::Posed),
                 ),
             );
     }
@@ -1691,6 +1691,88 @@ pub(crate) fn spawn_drawn(
 
 /// Everything built from the orders, under the level: replaced as a
 /// whole.
+/// Spawn under `parent` the props `orders` asks for on `floor`, as
+/// [`furnish`] builds them under a level, in `pictures` (made ahead): for
+/// the next area seen live through the arch (`beyond.rs`). Nothing is
+/// listed in [`Placed`]: the area is only seen from here.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_beyond(
+    parent: &mut ChildSpawnerCommands,
+    orders: &[Order],
+    floor: &Floor,
+    pictures: &mut PropPictures,
+    torch: &TorchAssets,
+    meshes: &mut Assets<Mesh>,
+    images: &mut Assets<Image>,
+    graded: &mut Assets<GradedMaterial>,
+    plain: &mut Assets<StandardMaterial>,
+) {
+    let Layout {
+        merged,
+        pieces,
+        halos,
+        shade,
+        ..
+    } = lay_out(orders);
+    let look = Look::of(floor);
+    let gains = gains(floor);
+    let mut wear = |key: PaintKey| pictures.wear(key, &look, gains, images, graded, plain);
+    let merged: Vec<(Option<Wear>, Mesh)> = merged
+        .into_iter()
+        .map(|(key, quads)| (wear(key), quads.into_mesh()))
+        .collect();
+    let pieces: Vec<(Option<Wear>, Piece)> = pieces
+        .into_iter()
+        .map(|piece| (wear(piece.paint), piece))
+        .collect();
+    if !shade.is_empty() {
+        parent.spawn((
+            Mesh3d(meshes.add(shade.into_mesh())),
+            MeshMaterial3d(plain.add(shadow_material(images.add(shadow_image())))),
+            bevy::light::NotShadowCaster,
+        ));
+    }
+    let worn = |entity: &mut EntityCommands, wear: Option<Wear>| {
+        match wear {
+            Some(Wear::Graded(m)) => entity.insert(MeshMaterial3d(m)),
+            Some(Wear::Plain(m)) => entity.insert(MeshMaterial3d(m)),
+            None => entity,
+        };
+    };
+    for (wear, mesh) in merged {
+        worn(&mut parent.spawn(Mesh3d(meshes.add(mesh))), wear);
+    }
+    for (wear, piece) in pieces {
+        let mut quads = Quads::default();
+        quads.push(&piece.quad, &Transform::IDENTITY);
+        let mut entity = parent.spawn((
+            piece.stance,
+            Sway::default(),
+            Mesh3d(meshes.add(quads.into_mesh())),
+            piece.stance.pose(piece.stance.home, &Sway::default()),
+        ));
+        // (No pool of shade under it: the pools lie in the world in view,
+        // `contact.rs`.)
+        worn(&mut entity, wear);
+    }
+    for (i, halo) in halos.iter().enumerate() {
+        lighting::spawn_halo(
+            parent,
+            torch,
+            plain,
+            halo.at,
+            halo.radius,
+            halo.color,
+            i as f32 * 1.7,
+            if halo.flickers {
+                lighting::Motion::Flicker
+            } else {
+                lighting::Motion::Steady
+            },
+        );
+    }
+}
+
 #[derive(Component)]
 struct Furniture;
 
@@ -1839,15 +1921,26 @@ fn furnish(
 /// sway it as its [`Sway`] says.
 fn turn_props(
     cams: Query<&GlobalTransform, With<PlayerCamera>>,
-    mut pieces: Query<(&Stance, &Sway, &mut Transform)>,
+    eyes: Option<Res<crate::beyond::Eyes>>,
+    mut pieces: Query<(
+        &Stance,
+        &Sway,
+        &mut Transform,
+        Option<&bevy::camera::visibility::RenderLayers>,
+    )>,
 ) {
     let Ok(cam) = cams.single() else {
         return;
     };
-    let (_, rotation, _) = cam.to_scale_rotation_translation();
-    let (yaw, _, _) = rotation.to_euler(EulerRot::YXZ);
-    for (stance, sway, mut transform) in &mut pieces {
-        let pose = stance.pose(yaw, sway);
+    // Each turns to the eye that sees it (the next area's, through the
+    // arch, to the eye beyond).
+    let main = cam.compute_transform();
+    let yaw_of = |layers| {
+        let at = eyes.as_ref().and_then(|e| e.of(layers)).unwrap_or(main);
+        at.rotation.to_euler(EulerRot::YXZ).0
+    };
+    for (stance, sway, mut transform, layers) in &mut pieces {
+        let pose = stance.pose(yaw_of(layers), sway);
         if *transform != pose {
             *transform = pose;
         }

@@ -1341,6 +1341,21 @@ pub struct DepthGrade {
 }
 
 impl DepthGrade {
+    /// Make the surface a window onto the next area (`beyond.rs`): it
+    /// draws nothing but its depth, and clears the picture where it lies
+    /// (alpha 0), for the next area, drawn by another eye, to show
+    /// through; on `reveal` of the pixels (0 none, 1 all), in the art's own
+    /// 4 x 4 dither, so a glimpse it opens over gives way pixel by pixel.
+    /// (`fill.w` below -1; a dream room's paint mean is never negative.)
+    pub fn set_window(&mut self, reveal: f32) {
+        self.grade.fill.w = -1.0 - reveal.clamp(0.0, 1.0);
+    }
+
+    /// How much of the window is revealed, if the surface is one.
+    pub fn window(&self) -> Option<f32> {
+        (self.grade.fill.w <= -1.0).then(|| -1.0 - self.grade.fill.w)
+    }
+
     /// Dissolve the surface: `amount` 0 leaves it whole, 1 takes it all;
     /// it breaks up on a grid of `pixels` across its texture.
     pub fn set_dissolve(&mut self, amount: f32, pixels: f32) {
