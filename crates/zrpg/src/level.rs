@@ -2420,9 +2420,7 @@ impl Plan {
             else {
                 unreachable!()
             };
-            let image = make
-                .images
-                .add(textures::kit_image_of(painter.finish(), false));
+            let image = make.images.add(card_image(painter.finish()));
             // A dream's, in the room's light and its look; else in this
             // place's fog alone.
             let at = middle_of(&shape);
@@ -2826,6 +2824,22 @@ async fn room_stone_steps(floor: &Floor, lead: &arch::Lead) -> Option<(glimpse::
     Some((glimpse::Paint::of_steps(png, 1.0).await, theme))
 }
 
+/// How far down its mips a glimpse is ever drawn: its light's shape, its
+/// lit turn and its dark, still stand at that size. Drawn from its last
+/// mips, seen from down a room or a line, it was one flat colour, a panel
+/// in its doorway.
+const CARD_LOD_MOST: f32 = 2.0;
+
+/// The glimpse's picture, with the kits' mips and sampler, drawn from no
+/// further down its mips than [`CARD_LOD_MOST`].
+fn card_image(painted: Image) -> Image {
+    let mut image = textures::kit_image_of(painted, false);
+    if let bevy::image::ImageSampler::Descriptor(d) = &mut image.sampler {
+        d.lod_max_clamp = CARD_LOD_MOST;
+    }
+    image
+}
+
 /// The glimpse's material: its light baked in (`glimpse.rs`), so it is
 /// drawn unlit, and it takes only this place's fog, as the light coming
 /// through the arch would. No light of the scene falls on it, so it keeps
@@ -3106,7 +3120,7 @@ fn card_seen(theme: Theme, value: f32, d: f32) -> f32 {
 }
 
 /// How light a stage's card is painted through its opening: as light as
-/// its passage round it is seen, a little up ([`CARD_LIFT`]), from near
+/// its passage round it is seen, a step under ([`CARD_LIFT`]), from near
 /// and from far, whichever asks more; the fog (all that falls on it) takes
 /// its toll from far. So from down the line it is never the dark slab a
 /// card lit by the passage's own light was, and from its arch never a lamp.
@@ -3116,7 +3130,7 @@ fn card_value(theme: Theme, grand: bool) -> f32 {
 }
 
 /// The values a stage's card would be painted to be seen as light as its
-/// passage round it (a little up) from near and from its far view (the same
+/// passage round it (a step under) from near and from its far view (the same
 /// for a grand arch's, seen only from near), and how far off that far view
 /// stands.
 fn card_wants(theme: Theme, grand: bool) -> (f32, f32, f32) {
@@ -3155,7 +3169,7 @@ fn card_wants_lifted(theme: Theme, grand: bool, under: (f32, f32)) -> (f32, f32,
 /// (its arch's cell) and from its far view, as (distance, share) each:
 /// painted for whichever of the two asks more ([`card_value`]), it shows
 /// from each only what that view asks, so from both it is seen as light as
-/// its passage round it, a little up, or as much under it as
+/// its passage round it, a step under, or as much under it as
 /// [`CARD_UNDER`] sets (painted for its far view, the crypt's stood a step
 /// and more over its passage from its arch: a pale lit panel). Any other
 /// glimpse shows all of it from everywhere.
@@ -3195,8 +3209,9 @@ fn stone_value(stone: &glimpse::Paint) -> f32 {
 /// through its opening, and whether the room it stands in lights it. At the
 /// back of a passage, the card is in the colour of this place's stone under
 /// the way on's light (where it leads's), as light as the passage round it
-/// is seen, a little up. A gate standing free shows plain light, in where
-/// it leads's colour; a dream room's, the stone of the portal round it,
+/// is seen, a step under. A gate standing free shows the next place's
+/// stone under its light, in where it leads's colour (`glimpse.rs`); a
+/// dream room's, the stone of the portal round it,
 /// under it ([`room_stone`]: the room's light baked in).
 #[cfg(test)]
 fn card_light(floor: &Floor, lead: &arch::Lead) -> (Vec3, f32, bool) {
@@ -3311,10 +3326,13 @@ async fn glimpse_scene_steps(
     }
 }
 
-/// A passage's glimpse is as light as what is seen round it, this much up
-/// (a passage out of a stage: [`card_value`]; else its stone); a gate's,
-/// standing free, this light.
-const CARD_LIFT: f32 = 1.04;
+/// A passage's glimpse is as light as what is seen round it, this much of
+/// it (a passage out of a stage: [`card_value`]; else its stone): a step
+/// under, as the passage's walls before it lie in less of the arch's light
+/// than the ring round its opening (seen a little over that ring, its
+/// lit middle and the dark at its edges lifted together, it stood out of
+/// its passage as a lit panel). A gate's, standing free, this light.
+const CARD_LIFT: f32 = 0.85;
 const GATE_CARD: f32 = 0.3;
 /// A dream's glimpse is painted this light against the paint of the stone
 /// of the portal round it, the room's light (and your torch's, from its way
@@ -5576,9 +5594,9 @@ mod tests {
     /// scene falls off on it with distance), and its paint through the
     /// opening, through that fog and the camera's tonemapping, is seen at
     /// least as light as its passage round it (`ARCH_SEEN`, measured on
-    /// screen) from the cell before the arch and from down its line, and
-    /// never more than two steps (a step: a third of a halving) over it
-    /// from either. It is in the colour of the passage's stone under the
+    /// screen) takes down by `CARD_LIFT`, from the cell before the arch and
+    /// from down its line, and never more than two steps (a step: a third
+    /// of a halving) over that from either. It is in the colour of the passage's stone under the
     /// same light, within 20 degrees of hue.
     #[test]
     fn a_passage_card_holds_its_value_near_and_far() {
@@ -5640,7 +5658,7 @@ mod tests {
                     for (seen, d, view) in [(near, NEAR_VIEW, "near"), (far, far_view, "far")] {
                         let ratio = card_seen(theme, painted, d) / seen;
                         assert!(
-                            (1.0..=step * step).contains(&ratio),
+                            (CARD_LIFT * 0.99..=CARD_LIFT * step * step).contains(&ratio),
                             "{theme:?} to {next:?}, {view} ({d} off): seen at {ratio:.2} of its passage"
                         );
                     }
@@ -5844,7 +5862,7 @@ mod tests {
     /// A stage passage's glimpse, painted for whichever of its near and
     /// far views asks more, shows from each just what that view asks: seen
     /// from its arch's cell and from its far view, it is as light as its
-    /// passage round it there, a little up (`CARD_LIFT`), or as much under
+    /// passage round it there, a step under (`CARD_LIFT`), or as much under
     /// that as `CARD_UNDER` sets (never more than a fifth), within a
     /// hundredth; it never shows more than it is painted, and all of it
     /// from one of them where nothing sets it under. Painted for its far
@@ -8554,23 +8572,23 @@ mod tests {
     }
 
     const PINNED_PLANS: [(u64, u32, u64); 18] = [
-        (5, 1, 0xa6c67b55849935ea),
-        (5, 2, 0x9d94ca08ea5d87ca),
-        (5, 3, 0x2cf3f9c4b1c347c7),
-        (5, 4, 0x3ca54a2c268bdcd2),
-        (5, 5, 0xe05eed011c04252c),
-        (5, 6, 0x2281219d473ff8ba),
-        (5, 7, 0x63ca78b683117d80),
-        (5, 8, 0xf90a7bbfc94b5621),
-        (5, 9, 0xe3a7ef286aef80f4),
-        (11, 1, 0xb3dfbe26dc6076df),
-        (11, 2, 0x5c2fcc3a4532cbed),
-        (11, 3, 0xb0a28b510e3a36f9),
-        (11, 4, 0xe0a569676fa406a7),
-        (11, 5, 0xa86caae14e5b8ee7),
-        (11, 6, 0xf6262a9d5aee701f),
-        (11, 7, 0x6b7128f06f13f2cb),
-        (11, 8, 0x1a87f5be77aeec0d),
-        (11, 9, 0xe07b214b298a7eaf),
+        (5, 1, 0xe3b0afcf1b4b4f22),
+        (5, 2, 0xb708cbeb4ae98253),
+        (5, 3, 0x196b324e8d273002),
+        (5, 4, 0xa96920125b18b554),
+        (5, 5, 0xdc5e6ee96e6eba31),
+        (5, 6, 0xc870a2783c301ffd),
+        (5, 7, 0x930e3b67f7dedf67),
+        (5, 8, 0xcfcb62f05fd96fe4),
+        (5, 9, 0x47473a78c7fb74b3),
+        (11, 1, 0x045a1b1c124de3b2),
+        (11, 2, 0xfe4a34ba5a832d6d),
+        (11, 3, 0x95aee722a3fdafec),
+        (11, 4, 0x128073eda87a63f0),
+        (11, 5, 0xfec0c2b0b6c3de7a),
+        (11, 6, 0x4427c84efae25c36),
+        (11, 7, 0x931059b953624dbe),
+        (11, 8, 0xffabb5fe7712c92b),
+        (11, 9, 0x6a48c63924511588),
     ];
 }

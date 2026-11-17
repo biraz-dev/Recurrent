@@ -11,10 +11,11 @@
 //! walls are not one plane: piers stand out of them, staggered, the one
 //! side's never facing the other's, so the frames they make never nest.
 //! At its end it turns to that side, and its light stands round the corner,
-//! unseen: it falls in hard bands (as the places' light does, no dither:
-//! the card's texels do not land on the canvas's pixels one for one) on
-//! the wall you face at the end, the floor at the turn and the wall across
-//! from it, brightest toward the turn, pooling on the floor; the corner
+//! unseen: it falls off smoothly (hard bands, a few texels apart on a card
+//! whose texels do not land on the canvas's pixels one for one, bent into
+//! curved, swimming lines) on the wall you face at the end, the floor at
+//! the turn and the wall across from it, brightest toward the turn,
+//! pooling on the floor, and the passage between lies dark; the corner
 //! throws the side it stands on into a soft shadow (the light spreads, it
 //! is no point). What the lit turn throws back runs down the passage, so
 //! the passage goes from dark at the card's edges to lit toward the turn:
@@ -30,18 +31,25 @@
 //! by the scene's lights fell off with distance and went dead from far
 //! down the line; it is painted in the colour of this place's stone under
 //! the way on's light, greyer than that light, the next place's stone only
-//! a slight shift. In a gate standing free it is painted in where it
-//! leads's colour; but in a dream room's portal, which stands in the
-//! room's own light, it is painted in that portal's stone, under it, with
-//! the room's light baked in, and drawn unlit in the room's look, so no
-//! torch burns it as you glide up to it. A gate's card has twice the
+//! a slight shift. In a gate standing free it is the next place's own
+//! stone, in its own colours, the light from beyond in where it leads's
+//! colour (softened: in its full colour, deepened, every stone one hue, the
+//! ruins' gate was a flat red card), and over its sill a little of the
+//! light you stand in falls; no texel of any but a dream room's stands
+//! more coloured than a cap. But in a dream room's portal, which stands
+//! in the room's own light, it is painted in that portal's stone, under
+//! it, with the room's light baked in, and drawn unlit in the room's look,
+//! so no torch burns it as you glide up to it. A gate's card has twice the
 //! texels, a dream room's four times: you walk right up to it.
 //!
 //! It is painted with the stone's own grain: where a texel of the card
-//! covers several of the stone's it keeps the one it meets, and the
-//! stone's joints and mottling are laid on after the light has eased into
-//! its ceiling, so the lit turn is as gritty as the stone round the arch,
-//! never a smooth painted block. Where its texels are few, each is the mean
+//! covers two of the stone's it keeps the one it meets, and the stone's
+//! joints and mottling are laid on after the light has eased into its
+//! ceiling, so the lit turn is as gritty as the stone round the arch,
+//! never a smooth painted block. Where it covers more, or meets a face
+//! aslant and runs on down it, it is the mean of all it covers (one texel
+//! standing for many read as speckled noise, and as streaks drawn down
+//! the walls and the floor). Where its texels are few, each is the mean
 //! of four rays through it, so the edges where faces meet are drawn, never
 //! a staircase of whole texels.
 //!
@@ -142,7 +150,7 @@ const NEAR_FALL: f32 = 1.1;
 /// it this far on, so the card's edges meet the passage's dark end, and
 /// its walls run from dark at its edges to lit toward the turn (the depth
 /// that reads from down the line, where the card is a few texels across).
-const MOUTH: (f32, f32) = (0.22, 2.8);
+const MOUTH: (f32, f32) = (0.15, 3.0);
 /// Where two faces meet, this much of the light, rising to all of it this
 /// far from the joint.
 const CORNER: (f32, f32) = (0.3, 0.2);
@@ -196,9 +204,11 @@ const GRAIN_RANGE: (f32, f32) = (0.3, 1.25);
 const FINE_GRAIN: f32 = 1.0;
 const JOINT: f32 = 0.7;
 const SPECK: f32 = 1.4;
-/// How much of its own colour a stone keeps under the light (a slight
-/// shift: the light's colour leads); as paint in its passage, less still,
-/// and in a dream room's portal, less again (that room's stone leads).
+/// How much of its own colour a stone keeps under the light through a
+/// gate (the next place's stone in its own colours, under its light); as
+/// paint in its passage, a slight shift (the passage's light leads); into
+/// a dream, a little more; in a dream room's portal, less again (that
+/// room's stone leads).
 const STONE_HUE: f32 = 0.4;
 const PASSAGE_STONE_HUE: f32 = 0.15;
 const DREAM_STONE_HUE: f32 = 0.2;
@@ -946,14 +956,15 @@ fn sample(s: &Scene, x: f32, y: f32) -> (Vec3, f32) {
     let mean = stone.mean;
     // The stone's own grain, texel by texel, where a texel of the card
     // covers two of it (nearer, the paint holds it already): the texel it
-    // meets against what is about it; where it covers more, less of it,
-    // and none where the joints are closed or it runs on down the face (a
-    // single texel standing for many read as speckled noise and streaks).
-    let grain = match k {
-        _ if closed || long > 2.5 => 1.0,
-        1 => 1.0,
-        2 => stone.grain(a, b, 2),
-        _ => 1.0 + (stone.grain(a, b, k) - 1.0) * 2.0 / k as f32,
+    // meets against what is about it; where it covers more, or runs on
+    // down the face, that much less of it (a single texel standing whole
+    // for many read as speckled noise and streaks), and none where the
+    // joints are closed.
+    let spread = (k as f32).max(long);
+    let grain = if closed || spread < 1.5 {
+        1.0
+    } else {
+        1.0 + (stone.grain(a, b, k.max(2)) - 1.0) * (2.0 / spread).min(1.0)
     };
     let (beyond, here) = lights(&pass, p, face, seam);
     let light = beyond + here;
@@ -1287,8 +1298,9 @@ mod tests {
     /// passage's turn, where the corner throws its shadow (some of that
     /// floor sees none of the light round the corner, some all of it) and
     /// the wall beside it stops, the light a fiftieth of a cell from any
-    /// point never stands more than two steps (a step: a third of a halving) over
-    /// light: the light falls off smoothly, and nothing is hard. The shade
+    /// point never stands more than two steps (a step: a third of a
+    /// halving) over its light: the light falls off smoothly, and nothing
+    /// is hard. The shade
     /// along the wall's foot cut off where the wall stopped drew a hard
     /// edge there, lit two and a half times its neighbour.
     #[test]
