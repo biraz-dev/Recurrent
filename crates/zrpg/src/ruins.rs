@@ -1,8 +1,11 @@
 //! The sandstone ruins: the run's first floor, built from the ruins asset kit
 //! (`art/kits/sandstone-ruins-v1`). `tools/make_ruins.py` converts the kit's
 //! eleven module meshes and its placement layout into `assets/ruins/level.bin`;
-//! here every placed module is merged into one mesh per material, so the
-//! whole ruin (about 39k triangles) draws in four calls.
+//! here every placed module is merged into one mesh per material, less
+//! what is never seen ([`shown`]: of the kit's 39k triangles, about 12k
+//! are drawn), and cut into a few pieces so what is out of view is not
+//! drawn ([`PIECE`]). The software WebGL the web check runs on (and a
+//! phone's) feels every triangle: `examples/frametime.rs` times it.
 //!
 //! The kit works in metres on a 2 m grid; the game's cells are 1.0, so
 //! everything is scaled by [`SCALE`]. Walls stand 2.0 (4 m) here, twice a
@@ -166,6 +169,9 @@ const SKY_RADIUS: f32 = 30.0;
 const SKY_HIGH: f32 = 70.0;
 const SKY_LOW: f32 = -10.0;
 const SKY_GAIN: f32 = 10.0;
+/// How far below the horizon, in degrees, the dome goes on: further
+/// down, the ruin hides it from anywhere you can stand.
+const SKY_HIDDEN_BELOW: f32 = 45.0;
 
 /// Afternoon sun, from high over the west: the walls you face as you
 /// cross the court (east, and north up the first corridor) stand in it, a
@@ -201,20 +207,34 @@ pub(crate) const FILL_DEPTH: f32 = -0.9;
 
 #[derive(Resource)]
 pub struct RuinsAssets {
-    meshes: Vec<(Handle<Mesh>, Handle<GradedMaterial>)>,
+    /// The ruin by material, each in pieces ([`PIECE`]); `true` for those
+    /// that cast the sun's shadow (all but the water).
+    meshes: Vec<(Handle<Mesh>, Handle<GradedMaterial>, bool)>,
     fill: (Handle<Mesh>, Handle<GradedMaterial>),
-    foliage: Vec<(Handle<Mesh>, Handle<GradedMaterial>)>,
+    /// The ferns, vines and grass; `true` for those that cast the sun's
+    /// shadow (not the grass: its tufts are too small to throw one you
+    /// could see).
+    foliage: Vec<(Handle<Mesh>, Handle<GradedMaterial>, bool)>,
     /// The shade at the foot of the walls and under the ferns.
     shade: Vec<(Handle<Mesh>, Handle<StandardMaterial>)>,
     sky: (Handle<Mesh>, Handle<StandardMaterial>),
     /// The ruin and its sky as the pools show them, upside down below
-    /// their surface.
-    reflected: Vec<(Handle<Mesh>, Handle<GradedMaterial>)>,
+    /// their surface: only what can be seen through the water from
+    /// somewhere you can stand ([`Pools::seen_through`]), each part with the
+    /// box of water it shows through ([`Pools::bounds`]): with that out of
+    /// view, it is not drawn.
+    reflected: Vec<(
+        Handle<Mesh>,
+        Handle<GradedMaterial>,
+        bevy::camera::primitives::Aabb,
+    )>,
     reflected_sky: (Handle<Mesh>, Handle<StandardMaterial>),
     water: Handle<GradedMaterial>,
     /// The sandstone and the paving, for the way on's gate and its slab.
     sandstone: Handle<GradedMaterial>,
     paving: Handle<GradedMaterial>,
+    /// The cells of the pools, for [`show_reflection`].
+    pool_cells: Vec<GridPos>,
 }
 
 impl RuinsAssets {
@@ -301,6 +321,10 @@ pub fn load(
         roof_vines,
         roots,
     } = foliage(&wall_faces, &stone(&merged), &tops(&merged));
+    // The pools reflect the whole ruin as built: seen from below the water,
+    // what the eye above never sees (a slab's lower edge) shows.
+    let whole = merged;
+    let merged = shown(&whole);
     let mut shade_material = |image: Image| {
         plain.add(StandardMaterial {
             base_color: Color::BLACK,
@@ -349,19 +373,42 @@ pub fn load(
         m.base.base_color = REFLECTION;
         materials.add(m)
     };
-    let mut reflected: Vec<(Handle<Mesh>, Handle<GradedMaterial>)> = merged
+    // Only what can be seen through a pool from somewhere you can stand,
+    // each part with the pools it shows in ([`Pools`]).
+    let pools = Pools::new(&merged[WATER_MESH]);
+    // The water shows what an eye mirrored in it sees: the front of the
+    // one-sided stone only where it turns to such an eye (the leaves are
+    // seen from either side).
+    let mirrored_eyes: Vec<Vec3> = eyes(true)
         .iter()
-        .zip(&mats)
-        .enumerate()
-        .filter(|(i, _)| *i != WATER_MESH)
-        .map(|(_, (mesh, mat))| (meshes.add(mirrored(mesh)), in_water(mat)))
+        .map(|e| e.with_y(2.0 * WATER_LEVEL - e.y))
         .collect();
-    reflected.extend([
-        (meshes.add(mirrored(&ferns)), in_water(&fern_mat)),
-        (meshes.add(mirrored(&vines)), in_water(&vines_mat)),
-        (meshes.add(mirrored(&grass)), in_water(&grass_mat)),
-        (meshes.add(mirrored(&roof_vines)), in_water(&vines_mat)),
-    ]);
+    let mut reflected = Vec::new();
+    let mut reflect = |mesh: &Mesh, mat: &Handle<GradedMaterial>, card: bool| {
+        let shown = in_water(mat);
+        for (mask, piece) in split_keyed(mesh, 1 << pools.extents.len(), |t| {
+            if !card && !faces_an_eye(t, &mirrored_eyes) {
+                return None;
+            }
+            let seen = pools.seen_through(&t.map(|p| p.with_y(2.0 * WATER_LEVEL - p.y)));
+            (seen != 0).then_some(seen as usize)
+        }) {
+            reflected.push((
+                meshes.add(mirrored(&piece)),
+                shown.clone(),
+                pools.bounds(mask as u32),
+            ));
+        }
+    };
+    for (i, (mesh, mat)) in whole.iter().zip(&mats).enumerate() {
+        if i != WATER_MESH {
+            reflect(mesh, mat, false);
+        }
+    }
+    reflect(&ferns, &fern_mat, true);
+    reflect(&vines, &vines_mat, true);
+    reflect(&grass, &grass_mat, true);
+    reflect(&roof_vines, &vines_mat, true);
     let sky_painting = plain.get(&sky).and_then(|m| m.base_color_texture.clone());
     let reflected_sky_material = plain.add(StandardMaterial {
         base_color: Color::linear_rgb(
@@ -375,15 +422,21 @@ pub fn load(
         cull_mode: None,
         ..default()
     });
+    let pool_cells = {
+        let mut cells: Vec<GridPos> = water_cells(&merged[WATER_MESH]).into_iter().collect();
+        cells.sort_by_key(|p| (p.y, p.x));
+        cells
+    };
     commands.insert_resource(RuinsAssets {
+        pool_cells,
         reflected,
         reflected_sky: (meshes.add(reflected_sky()), reflected_sky_material),
         fill: (meshes.add(fill), mats[1].clone()),
         foliage: vec![
-            (meshes.add(ferns), fern_mat),
-            (meshes.add(vines), vines_mat.clone()),
-            (meshes.add(grass), grass_mat),
-            (meshes.add(roof_vines), vines_mat.clone()),
+            (meshes.add(ferns), fern_mat, true),
+            (meshes.add(vines), vines_mat.clone(), true),
+            (meshes.add(grass), grass_mat, false),
+            (meshes.add(roof_vines), vines_mat.clone(), true),
         ],
         shade,
         sky: (meshes.add(sky_dome()), sky),
@@ -391,18 +444,24 @@ pub fn load(
         sandstone,
         paving,
         meshes: merged
-            .into_iter()
+            .iter()
             .zip(mats)
-            .map(|(mesh, mat)| (meshes.add(mesh), mat))
+            .enumerate()
+            .flat_map(|(i, (mesh, mat))| {
+                split(mesh, PIECES, |t| Some(piece_of(t)))
+                    .into_iter()
+                    .map(move |piece| (piece, mat.clone(), i != WATER_MESH))
+            })
+            .map(|(piece, mat, casts)| (meshes.add(piece), mat, casts))
             .collect(),
     });
 }
 
 /// The ruin's geometry and its sun, as children of the level.
 pub fn spawn(parent: &mut ChildSpawnerCommands, assets: &RuinsAssets) {
-    for (i, (mesh, material)) in assets.meshes.iter().enumerate() {
+    for (mesh, material, casts) in &assets.meshes {
         let mut e = parent.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
-        if i == WATER_MESH {
+        if !casts {
             e.insert(NotShadowCaster);
         }
     }
@@ -419,9 +478,13 @@ pub fn spawn(parent: &mut ChildSpawnerCommands, assets: &RuinsAssets) {
             NotShadowCaster,
         ));
     }
-    // Foliage casts its leafy shadows (alpha-masked, not solid cards).
-    for (mesh, material) in &assets.foliage {
-        parent.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
+    // Ferns and vines cast their leafy shadows (alpha-masked, not solid
+    // cards).
+    for (mesh, material, casts) in &assets.foliage {
+        let mut e = parent.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
+        if !casts {
+            e.insert(NotShadowCaster);
+        }
     }
     let (mesh, material) = &assets.sky;
     parent.spawn((
@@ -434,15 +497,18 @@ pub fn spawn(parent: &mut ChildSpawnerCommands, assets: &RuinsAssets) {
     // The reflection: lit as what it reflects is (its normals are that
     // stone's), but under the paving, so it takes no shadow (all of it
     // would lie in the ground's) and casts none.
-    for (mesh, material) in &assets.reflected {
-        parent.spawn((
+    for (mesh, material, water) in &assets.reflected {
+        let mut e = parent.spawn((
+            InWater,
             Mesh3d(mesh.clone()),
             MeshMaterial3d(material.clone()),
             NotShadowCaster,
             NotShadowReceiver,
         ));
+        e.insert((*water, bevy::camera::visibility::NoAutoAabb));
     }
     parent.spawn((
+        InWater,
         SkyDome { below: true },
         Mesh3d(assets.reflected_sky.0.clone()),
         MeshMaterial3d(assets.reflected_sky.1.clone()),
@@ -516,6 +582,45 @@ pub fn animate_water(
     }
 }
 
+/// Marks what the pools show: the ruin and the sky upside down below them.
+#[derive(Component)]
+pub struct InWater;
+
+/// What the pools show is drawn only while a pool is in sight (the map's
+/// line of sight) of the cell the eye is in or of one beside it, a cell's
+/// grace for a glance past a wall's end: everywhere else the walls hide the
+/// water, and with it all it shows.
+pub fn show_reflection(
+    cams: Query<&Transform, With<PlayerCamera>>,
+    run: Res<crate::Run>,
+    assets: Option<Res<RuinsAssets>>,
+    mut parts: Query<&mut Visibility, With<InWater>>,
+) {
+    let (Some(assets), Ok(cam)) = (assets, cams.single()) else {
+        return;
+    };
+    if parts.is_empty() {
+        return;
+    }
+    let map = &run.floor.map;
+    let at = GridPos::new(
+        cam.translation.x.floor() as i32,
+        cam.translation.z.floor() as i32,
+    );
+    let seen = (-1..=1)
+        .flat_map(|dz| (-1..=1).map(move |dx| GridPos::new(at.x + dx, at.y + dz)))
+        .filter(|p| map.is_walkable(*p))
+        .any(|p| assets.pool_cells.iter().any(|w| map.in_sight(p, *w)));
+    let want = if seen {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    for mut v in &mut parts {
+        v.set_if_neq(want);
+    }
+}
+
 /// The sky dome stays centred on the camera, so its horizon is always the
 /// true horizon.
 pub fn follow_sky(
@@ -557,6 +662,377 @@ fn mirrored(mesh: &Mesh) -> Mesh {
         out.insert_indices(indices);
     }
     out
+}
+
+/// The ruin is drawn in pieces this many cells square, each piece of each
+/// material its own mesh, so the parts of it out of view (most of it,
+/// wherever you stand) are not drawn.
+const PIECE: f32 = 6.0;
+/// The pieces across the ruin's 18 cells and along its 20.
+const PIECES_ACROSS: usize = 3;
+const PIECES: usize = PIECES_ACROSS * 4;
+
+/// The piece ([`PIECE`]) a triangle (in the level's space) falls in, by
+/// its middle.
+fn piece_of(t: &[Vec3; 3]) -> usize {
+    let c = (t[0] + t[1] + t[2]) / 3.0;
+    let at = |v: f32, n: usize| ((v / PIECE).floor().max(0.0) as usize).min(n - 1);
+    at(c.z, PIECES / PIECES_ACROSS) * PIECES_ACROSS + at(c.x, PIECES_ACROSS)
+}
+
+/// `mesh`'s triangles shared out among up to `parts` meshes by `part`
+/// (`None`: left out), each mesh keeping only the vertices its own
+/// triangles use; the empty ones are dropped.
+fn split(mesh: &Mesh, parts: usize, part: impl Fn(&[Vec3; 3]) -> Option<usize>) -> Vec<Mesh> {
+    split_keyed(mesh, parts, part)
+        .into_iter()
+        .map(|(_, m)| m)
+        .collect()
+}
+
+/// [`split`], each mesh with the part it is.
+fn split_keyed(
+    mesh: &Mesh,
+    parts: usize,
+    mut part: impl FnMut(&[Vec3; 3]) -> Option<usize>,
+) -> Vec<(usize, Mesh)> {
+    let floats3 = |id| match mesh.attribute(id) {
+        Some(VertexAttributeValues::Float32x3(v)) => v.clone(),
+        _ => Vec::new(),
+    };
+    let (ps, ns) = (
+        floats3(Mesh::ATTRIBUTE_POSITION),
+        floats3(Mesh::ATTRIBUTE_NORMAL),
+    );
+    let uvs = match mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
+        Some(VertexAttributeValues::Float32x2(v)) => v.clone(),
+        _ => Vec::new(),
+    };
+    let colors = match mesh.attribute(Mesh::ATTRIBUTE_COLOR) {
+        Some(VertexAttributeValues::Float32x4(v)) => v.clone(),
+        _ => Vec::new(),
+    };
+    let ix: Vec<usize> = mesh
+        .indices()
+        .map(|i| i.iter().collect())
+        .unwrap_or_default();
+    let mut out: Vec<MeshData> = vec![MeshData::default(); parts];
+    // Where each vertex went in each part.
+    let mut moved: Vec<Vec<u32>> = vec![Vec::new(); parts];
+    for t in ix.chunks_exact(3) {
+        let tri = [t[0], t[1], t[2]].map(|i| Vec3::from_array(ps[i]));
+        let Some(k) = part(&tri).filter(|&k| k < parts) else {
+            continue;
+        };
+        let (d, map) = (&mut out[k], &mut moved[k]);
+        if map.is_empty() {
+            map.resize(ps.len(), u32::MAX);
+        }
+        for &i in t {
+            if map[i] == u32::MAX {
+                map[i] = d.positions.len() as u32;
+                d.positions.push(ps[i]);
+                d.normals
+                    .push(ns.get(i).copied().unwrap_or([0.0, 1.0, 0.0]));
+                d.uvs.push(uvs.get(i).copied().unwrap_or_default());
+                if let Some(&c) = colors.get(i) {
+                    d.colors.push(c);
+                }
+            }
+            d.indices.push(map[i]);
+        }
+    }
+    out.into_iter()
+        .enumerate()
+        .filter(|(_, d)| !d.indices.is_empty())
+        .map(|(k, d)| (k, d.into_mesh()))
+        .collect()
+}
+
+/// `meshes` (the ruin by material, [`parse`]) without what is never seen:
+/// the chamfers the flush bake squared off to nothing
+/// (`kit_level::Bake::flush`, most of the paving's triangles), and the
+/// faces shut in between slabs and blocks ([`buried`]). Drawn, they would
+/// only cost.
+fn shown(meshes: &[Mesh]) -> Vec<Mesh> {
+    let cover = Cover::new(meshes);
+    let eyes = eyes(true);
+    let wet = water_cells(&meshes[WATER_MESH]);
+    // In a pool or beside one, a face shut in from above still shows
+    // through the water (the steps and slabs under it): it stays.
+    let by_water = |t: &[Vec3; 3]| {
+        let c = (t[0] + t[1] + t[2]) / 3.0;
+        let at = GridPos::new(c.x.floor() as i32, c.z.floor() as i32);
+        (-1..=1).any(|dz| (-1..=1).any(|dx| wet.contains(&GridPos::new(at.x + dx, at.y + dz))))
+    };
+    meshes
+        .iter()
+        .enumerate()
+        .map(|(i, mesh)| {
+            if i == WATER_MESH {
+                return mesh.clone();
+            }
+            split(mesh, 1, |t| {
+                (!flat(t)
+                    && (by_water(t) || !buried(t, &cover))
+                    && (faces_the_sun(t) || faces_an_eye(t, &eyes)))
+                .then_some(0)
+            })
+            .pop()
+            .unwrap_or_else(|| MeshData::default().into_mesh())
+        })
+        .collect()
+}
+
+/// Whether triangle `t` has no area left: a chamfer squared off.
+fn flat(t: &[Vec3; 3]) -> bool {
+    (t[1] - t[0]).cross(t[2] - t[0]).length_squared() < 1e-12
+}
+
+/// How far out from a face [`buried`] looks for the stone that shuts it
+/// in: past the joint between two slabs or two blocks (a few millimetres)
+/// and the arris beside it.
+const SHUT_IN: f32 = 0.05;
+
+/// The ruin's faces turned up and turned down, by half cell, for
+/// [`buried`].
+struct Cover {
+    tops: std::collections::HashMap<(i32, i32), Vec<[Vec3; 3]>>,
+    unders: std::collections::HashMap<(i32, i32), Vec<[Vec3; 3]>>,
+}
+
+impl Cover {
+    fn new(meshes: &[Mesh]) -> Cover {
+        let file = |faces: Vec<[Vec3; 3]>| {
+            let mut out: std::collections::HashMap<(i32, i32), Vec<[Vec3; 3]>> = Default::default();
+            for t in faces {
+                let (lo, hi) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+                for x in Self::half(lo.x)..=Self::half(hi.x) {
+                    for z in Self::half(lo.z)..=Self::half(hi.z) {
+                        out.entry((x, z)).or_default().push(t);
+                    }
+                }
+            }
+            out
+        };
+        Cover {
+            tops: file(triangles(meshes, |n| n.y >= 0.5)),
+            unders: file(triangles(meshes, |n| n.y <= -0.5)),
+        }
+    }
+
+    fn half(v: f32) -> i32 {
+        (v * 2.0).floor() as i32
+    }
+
+    fn near(map: &std::collections::HashMap<(i32, i32), Vec<[Vec3; 3]>>, q: Vec3) -> &[[Vec3; 3]] {
+        map.get(&(Self::half(q.x), Self::half(q.z)))
+            .map_or(&[], Vec::as_slice)
+    }
+}
+
+/// How far under the top of the stone in front of it a face must lie to
+/// count as [`buried`]: the band of a slab's edge just under its top
+/// shows in the joint, seen from far off, and stays.
+const BURIED: f32 = 0.02;
+
+/// Whether upright face `t` is shut in by the stone in front of it: the
+/// lower part of a slab's edge against the next slab's, a block's end
+/// against a taller one. Just out from every part of it there is stone
+/// higher than it (a face turned up a little above its top, [`BURIED`])
+/// and nothing open below that (no face turned down before its foot, as
+/// under a lintel), so no one sees it and it throws no shadow the stone
+/// beside it does not.
+fn buried(t: &[Vec3; 3], cover: &Cover) -> bool {
+    let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
+    let out = n.with_y(0.0).normalize_or_zero();
+    if n.y.abs() >= 0.5 || out == Vec3::ZERO {
+        return false;
+    }
+    let top = t[0].y.max(t[1].y).max(t[2].y);
+    let foot = t[0].y.min(t[1].y).min(t[2].y);
+    let c = (t[0] + t[1] + t[2]) / 3.0;
+    [
+        c,
+        t[0].lerp(c, 0.25),
+        t[1].lerp(c, 0.25),
+        t[2].lerp(c, 0.25),
+    ]
+    .iter()
+    .all(|p| {
+        let q = *p + out * SHUT_IN;
+        let level = Cover::near(&cover.tops, q)
+            .iter()
+            .any(|f| crosses(q.with_y(top + 0.08), q.with_y(top + BURIED), f));
+        let open = top - foot > 0.02
+            && Cover::near(&cover.unders, q)
+                .iter()
+                .any(|f| crosses(q.with_y(top - 0.01), q.with_y(foot + 0.01), f));
+        level && !open
+    })
+}
+
+/// Where an eye can be: a step back from the middle of every cell you can
+/// stand in, facing each way, at eye height above its ground; with
+/// `slumped`, also low, where it sinks as you fall.
+fn eyes(slumped: bool) -> Vec<Vec3> {
+    let floor = zrpg_core::ruins::floor();
+    let eye = Look::RUINS.eye_height;
+    let mut eyes = Vec::new();
+    for z in 0..floor.map.height() {
+        for x in 0..floor.map.width() {
+            let p = GridPos::new(x, z);
+            if !floor.map.is_walkable(p) {
+                continue;
+            }
+            let heights: &[f32] = if slumped { &[eye, eye * 0.3] } else { &[eye] };
+            for &height in heights {
+                let middle = Vec3::new(x as f32 + 0.5, surface(p) + height, z as f32 + 0.5);
+                for dir in Facing::ALL {
+                    eyes.push(middle - grid_dir(dir) * crate::view::EYE_BACK);
+                }
+            }
+        }
+    }
+    eyes
+}
+
+/// How far behind a face's plane every eye must stand for
+/// [`faces_an_eye`] to say none sees its front: past the arc a turning eye
+/// swings through between the four it is tried at, and a shake.
+const FACING_MARGIN: f32 = 0.15;
+
+/// Whether some eye (`eyes`) could see the front of triangle `t`: the
+/// stone is drawn one-sided, so a face whose back is turned to every eye is
+/// never drawn, wherever you stand.
+fn faces_an_eye(t: &[Vec3; 3], eyes: &[Vec3]) -> bool {
+    let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
+    n == Vec3::ZERO || eyes.iter().any(|e| n.dot(*e - t[0]) > -FACING_MARGIN)
+}
+
+/// Whether triangle `t` turns toward the sun: such a face throws the
+/// shadow of the stone behind it, seen or not.
+fn faces_the_sun(t: &[Vec3; 3]) -> bool {
+    (t[1] - t[0]).cross(t[2] - t[0]).dot(-SUN_TRAVEL) > 0.0
+}
+
+/// How far round a pool's cells [`Pools::seen_through`] still counts a
+/// sight line as through the water: past the gentle sway of a step or a
+/// hit, which the eyes it tries do not stand at.
+const POOL_MARGIN: f32 = 0.15;
+
+/// The pools, as their reflection needs them: what can be seen in them is
+/// only what can be seen through their surface from somewhere you can
+/// stand.
+struct Pools {
+    /// Each pool's extent on the ground, least and most corner.
+    extents: Vec<(Vec2, Vec2)>,
+    /// Where an eye can be ([`eyes`]).
+    eyes: Vec<Vec3>,
+}
+
+impl Pools {
+    fn new(water: &Mesh) -> Pools {
+        let wet = water_cells(water);
+        // The pools: water cells joined side to side.
+        let mut pool_of: std::collections::HashMap<GridPos, usize> = Default::default();
+        let mut extents: Vec<(Vec2, Vec2)> = Vec::new();
+        let mut sorted: Vec<GridPos> = wet.iter().copied().collect();
+        sorted.sort_by_key(|p| (p.y, p.x));
+        for start in sorted {
+            if pool_of.contains_key(&start) {
+                continue;
+            }
+            let id = extents.len();
+            extents.push((Vec2::MAX, Vec2::MIN));
+            let mut todo = vec![start];
+            pool_of.insert(start, id);
+            while let Some(p) = todo.pop() {
+                let corner = Vec2::new(p.x as f32, p.y as f32);
+                let e = &mut extents[id];
+                *e = (e.0.min(corner), e.1.max(corner + Vec2::ONE));
+                for dir in Facing::ALL {
+                    let q = p + dir;
+                    if wet.contains(&q) && !pool_of.contains_key(&q) {
+                        pool_of.insert(q, id);
+                        todo.push(q);
+                    }
+                }
+            }
+        }
+        // As you fall, the eye slumps toward the water and the pool's
+        // edges, seen nearly edge on, show nearly nothing: those eyes are
+        // left out.
+        Pools {
+            extents,
+            eyes: eyes(false),
+        }
+    }
+
+    /// Which pools (a bit for each) the mirrored triangle `t` (below the
+    /// water, as drawn) can be seen through from any eye: where the line
+    /// from the eye to some point of it crosses the water's surface inside
+    /// that pool's extent (a little more than the pool: its few stair cells
+    /// at the corners make it nearly a rectangle). From one eye, the triangle seen on the surface is the
+    /// triangle its corners are seen at (the surface is a plane).
+    fn seen_through(&self, t: &[Vec3; 3]) -> u32 {
+        let all = (1u32 << self.extents.len()) - 1;
+        let mut seen = 0u32;
+        for e in &self.eyes {
+            let on = t.map(|p| {
+                let below = (e.y - p.y).max(e.y - WATER_LEVEL + 1e-4);
+                let s = (e.y - WATER_LEVEL) / below;
+                Vec2::new(e.x + (p.x - e.x) * s, e.z + (p.z - e.z) * s)
+            });
+            for (id, (a, b)) in self.extents.iter().enumerate() {
+                if seen & (1 << id) != 0 {
+                    continue;
+                }
+                if overlaps(&on, *a - POOL_MARGIN, *b + POOL_MARGIN) {
+                    seen |= 1 << id;
+                    if seen == all {
+                        return seen;
+                    }
+                }
+            }
+        }
+        seen
+    }
+
+    /// The water's surface over the pools in `mask`, as a box the camera's
+    /// view can be tested against: their reflection shows nowhere else.
+    fn bounds(&self, mask: u32) -> bevy::camera::primitives::Aabb {
+        let (lo, hi) = self
+            .extents
+            .iter()
+            .enumerate()
+            .filter(|(id, _)| mask & (1 << id) != 0)
+            .fold((Vec2::MAX, Vec2::MIN), |(lo, hi), (_, (a, b))| {
+                (lo.min(*a), hi.max(*b))
+            });
+        bevy::camera::primitives::Aabb::from_min_max(
+            Vec3::new(lo.x, WATER_LEVEL - 0.01, lo.y),
+            Vec3::new(hi.x, WATER_LEVEL + 0.01, hi.y),
+        )
+    }
+}
+
+/// Whether triangle `t` (on the ground plane) and the box `lo`..`hi` overlap:
+/// no axis of either separates them.
+fn overlaps(t: &[Vec2; 3], lo: Vec2, hi: Vec2) -> bool {
+    let (tlo, thi) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+    if thi.x < lo.x || thi.y < lo.y || tlo.x > hi.x || tlo.y > hi.y {
+        return false;
+    }
+    let corners = [lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)];
+    (0..3).all(|i| {
+        let edge = t[(i + 1) % 3] - t[i];
+        let n = Vec2::new(-edge.y, edge.x);
+        let own = n.dot(t[(i + 2) % 3] - t[i]);
+        // The box lies wholly on the far side of this edge from the
+        // triangle's third corner: separated.
+        !corners.iter().all(|c| n.dot(*c - t[i]) * own < 0.0)
+    })
 }
 
 /// The sky the pools show: the dome's upper half, upside down (centred
@@ -636,9 +1112,11 @@ fn fill(water: &std::collections::HashSet<GridPos>) -> Mesh {
 
 /// A sphere wearing the painted sky: its width twice round, its rows by
 /// elevation (`SKY_HIGH` to `SKY_LOW`; above and below, its first and last
-/// rows), a texel to about a pixel of the canvas.
+/// rows), a texel to about a pixel of the canvas. Its facets, 7.5 degrees
+/// across and 5.6 high, are many more than the painting needs (it is
+/// mapped at every corner) and few enough to draw cheaply.
 fn sky_dome() -> Mesh {
-    let mut mesh = Sphere::new(SKY_RADIUS).mesh().uv(96, 64);
+    let mut mesh = Sphere::new(SKY_RADIUS).mesh().uv(48, 32);
     let uvs: Vec<[f32; 2]> = match (
         mesh.attribute(Mesh::ATTRIBUTE_POSITION),
         mesh.attribute(Mesh::ATTRIBUTE_UV_0),
@@ -658,6 +1136,25 @@ fn sky_dome() -> Mesh {
         _ => unreachable!("sphere meshes have positions and UVs"),
     };
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    // Nothing of it far below the horizon shows (the ground and the walls
+    // stand in front of it): those rows are left out.
+    let low = -SKY_RADIUS * SKY_HIDDEN_BELOW.to_radians().sin();
+    let ys: Vec<f32> = match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+        Some(VertexAttributeValues::Float32x3(ps)) => ps.iter().map(|p| p[1]).collect(),
+        _ => Vec::new(),
+    };
+    let kept: Vec<u32> = mesh
+        .indices()
+        .map(|ix| {
+            let ix: Vec<usize> = ix.iter().collect();
+            ix.chunks_exact(3)
+                .filter(|t| t.iter().any(|&i| ys[i] > low))
+                .flatten()
+                .map(|&i| i as u32)
+                .collect()
+        })
+        .unwrap_or_default();
+    mesh.insert_indices(Indices::U32(kept));
     mesh
 }
 
@@ -2061,5 +2558,169 @@ mod tests {
                 .iter()
                 .any(|t| crosses(bed.with_y(WATER_LEVEL - 0.01), bed.with_y(-1.0), t))
         );
+    }
+
+    fn tris(mesh: &Mesh) -> Vec<[Vec3; 3]> {
+        triangles(std::slice::from_ref(mesh), |_| true)
+    }
+
+    /// What is drawn of the ruin is what can be seen: the chamfers the
+    /// flush bake squared off, the lower edges of slabs and blocks shut in
+    /// by their neighbours and the faces no eye could see the front of go
+    /// (most of its triangles), but no face turned up or down that an eye
+    /// or the sun meets, the water, nor the edges round the pools.
+    #[test]
+    fn the_ruin_draws_only_what_can_be_seen() {
+        let meshes = parse(LEVEL).meshes;
+        let drawn = shown(&meshes);
+        let count = |ms: &[Mesh]| ms.iter().map(|m| tris(m).len()).sum::<usize>();
+        let (all, kept) = (count(&meshes), count(&drawn));
+        assert!(kept * 2 < all, "{kept} of {all}");
+        // Every face turned up or down stays, unless no eye could see its
+        // front and it throws no shadow.
+        let eyes = eyes(true);
+        let level = |m: &Mesh| {
+            tris(m)
+                .into_iter()
+                .filter(|t| {
+                    let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
+                    n.y.abs() >= 0.5 && (faces_the_sun(t) || faces_an_eye(t, &eyes))
+                })
+                .count()
+        };
+        for (before, after) in meshes.iter().zip(&drawn) {
+            assert!(!tris(after).iter().any(flat));
+            assert_eq!(level(before), level(after));
+        }
+        assert_eq!(tris(&meshes[WATER_MESH]), tris(&drawn[WATER_MESH]));
+        // The paving's edges where it meets the water stay.
+        let water = water_cells(&meshes[WATER_MESH]);
+        let paving = SLOT_MESH[FLOOR_SLOT];
+        let rims = tris(&drawn[paving])
+            .iter()
+            .filter(|t| {
+                let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
+                let out = (t[0] + t[1] + t[2]) / 3.0 + n.with_y(0.0).normalize_or_zero() * 0.1;
+                n.y.abs() < 0.5
+                    && water.contains(&GridPos::new(out.x.floor() as i32, out.z.floor() as i32))
+            })
+            .count();
+        assert!(rims > 20, "{rims} rim faces");
+    }
+
+    /// What the pools show is what can be seen through them: a wall
+    /// standing over a pool, mirrored, shows from where you stand; the
+    /// mirror image of the ground well beyond the ruin's south wall can be
+    /// seen through no pool from anywhere.
+    #[test]
+    fn the_pools_show_only_what_can_be_seen_through_them() {
+        let meshes = parse(LEVEL).meshes;
+        let pools = Pools::new(&meshes[WATER_MESH]);
+        assert!(!pools.extents.is_empty() && pools.extents.len() < 8);
+        let mirror = |t: [Vec3; 3]| t.map(|p| p.with_y(2.0 * WATER_LEVEL - p.y));
+        // A pool's middle, and a face standing on its far edge.
+        let (lo, hi) = pools.extents[0];
+        let mid = (lo + hi) / 2.0;
+        let wall = [
+            Vec3::new(mid.x, 0.0, hi.y),
+            Vec3::new(mid.x + 0.5, 0.0, hi.y),
+            Vec3::new(mid.x, 1.0, hi.y),
+        ];
+        assert_ne!(pools.seen_through(&mirror(wall)), 0);
+        // Ground level, well beyond the ruin's south wall: from every eye a
+        // line toward it crosses the water's level south of every pool.
+        let x = mid.x;
+        let beyond = [
+            Vec3::new(x, 0.0, 25.0),
+            Vec3::new(x + 0.3, 0.0, 25.0),
+            Vec3::new(x, 0.0, 25.3),
+        ];
+        assert_eq!(pools.seen_through(&mirror(beyond)), 0);
+        // Of all the ruin, much is never seen in the water: what turns its
+        // back on every eye mirrored in it, or shows through no pool.
+        let mirrored: Vec<Vec3> = eyes(true)
+            .iter()
+            .map(|e| e.with_y(2.0 * WATER_LEVEL - e.y))
+            .collect();
+        let all: usize = meshes.iter().map(|m| tris(m).len()).sum();
+        let seen = meshes
+            .iter()
+            .flat_map(tris)
+            .filter(|t| faces_an_eye(t, &mirrored) && pools.seen_through(&mirror(*t)) != 0)
+            .count();
+        assert!(seen * 3 < all * 2, "{seen} of {all}");
+    }
+
+    /// A face is drawn only if some eye could see its front: the back of a
+    /// wall beyond the ruin's edge, turned away from all of it, never is;
+    /// the same face turned in, toward where you walk, is.
+    #[test]
+    fn faces_turned_from_every_eye_are_not_seen() {
+        let eyes = eyes(true);
+        // A wall across the far west, beyond the ruin, at x = -2.
+        let out = [
+            Vec3::new(-2.0, 0.0, 5.0),
+            Vec3::new(-2.0, 1.0, 5.0),
+            Vec3::new(-2.0, 0.0, 6.0),
+        ];
+        let n = (out[1] - out[0]).cross(out[2] - out[0]);
+        let (away, toward) = if n.x < 0.0 {
+            (out, [out[0], out[2], out[1]])
+        } else {
+            ([out[0], out[2], out[1]], out)
+        };
+        assert!(!faces_an_eye(&away, &eyes));
+        assert!(faces_an_eye(&toward, &eyes));
+    }
+
+    /// The pools' reflection is shown only while a pool is in sight: not
+    /// from where you arrive, down the walled corridor; from the court
+    /// beside the water, yes.
+    #[test]
+    fn the_pools_are_out_of_sight_down_the_first_corridor() {
+        let floor = zrpg_core::ruins::floor();
+        let wet: Vec<GridPos> = water_cells(&parse(LEVEL).meshes[WATER_MESH])
+            .into_iter()
+            .collect();
+        let in_sight = |p: GridPos| wet.iter().any(|w| floor.map.in_sight(p, *w));
+        assert!(!in_sight(floor.start));
+        assert!(!in_sight(floor.start + Facing::North));
+        assert!((0..20).any(|y| (0..18).any(|x| {
+            let p = GridPos::new(x, y);
+            floor.map.is_walkable(p) && !wet.contains(&p) && in_sight(p)
+        })));
+    }
+
+    /// A triangle and a box overlap unless a side of one parts them.
+    #[test]
+    fn triangles_and_boxes_overlap_unless_a_side_parts_them() {
+        let t = [Vec2::ZERO, Vec2::new(2.0, 0.0), Vec2::new(0.0, 2.0)];
+        assert!(overlaps(&t, Vec2::splat(0.2), Vec2::splat(0.4)));
+        assert!(overlaps(&t, Vec2::splat(-1.0), Vec2::splat(3.0)));
+        // Past the long side, though inside the triangle's bounds.
+        assert!(!overlaps(&t, Vec2::splat(1.2), Vec2::splat(1.8)));
+        assert!(!overlaps(&t, Vec2::new(3.0, 0.0), Vec2::new(4.0, 1.0)));
+    }
+
+    /// The ruin is drawn in pieces: every triangle in exactly one, each
+    /// piece's all in its square.
+    #[test]
+    fn the_ruin_is_drawn_in_pieces() {
+        let meshes = parse(LEVEL).meshes;
+        for mesh in &meshes {
+            let pieces = split(mesh, PIECES, |t| Some(piece_of(t)));
+            let n: usize = pieces.iter().map(|m| tris(m).len()).sum();
+            assert_eq!(n, tris(mesh).len());
+            for piece in &pieces {
+                let ts = tris(piece);
+                let at = piece_of(&ts[0]);
+                assert!(ts.iter().all(|t| piece_of(t) == at));
+            }
+        }
+        let most = meshes
+            .iter()
+            .map(|m| split(m, PIECES, |t| Some(piece_of(t))).len())
+            .max();
+        assert!(most > Some(6), "{most:?}");
     }
 }

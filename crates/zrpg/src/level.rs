@@ -831,6 +831,7 @@ impl Plugin for LevelPlugin {
                     (
                         ruins::animate_water,
                         ruins::follow_sky,
+                        ruins::show_reflection,
                         dreamscape::thresholds.after(crate::atmosphere::apply_look),
                         light_room_cards,
                     )
