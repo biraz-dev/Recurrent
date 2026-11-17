@@ -65,6 +65,19 @@
 //! room's wall, seen from the room (`mouth`); the haunted halls', whose
 //! doorways were built in their walls later, come after everything.)
 //!
+//! After everything, the props passed by (`along`, `along-2`): for each
+//! stage, on the dressing of its props' views, its two chief standing
+//! pieces as you walk past them, looked at along the wall each stands by
+//! from the next cell over (a corner piece coming at it from the side), or
+//! one free on a vertex passed from the lane beside it. A painted piece
+//! must hold from there as it does face on.
+//!
+//! `--stand base:x,y,f;...` adds, after all of those, a view for each on
+//! view `base`'s floor and dressing, standing at `x,y` facing `f` (`N`,
+//! `E`, `S` or `W`), named `base@x,y,f`: two builds can then be looked at
+//! from the very same spot. `base#n:x,y,f` dresses it as view number `n`
+//! is instead.
+//!
 //! `--only a,b` visits just the views whose names contain one of those
 //! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
 //! a level, some Health and Chi spent) to look at it. `--steady` takes a
@@ -230,7 +243,15 @@ fn main() {
             std::time::Duration::from_secs_f64(1.0 / 60.0),
         ));
     }
-    let chosen = views(seed)
+    let mut all = views(seed);
+    if let Some(list) = args
+        .iter()
+        .position(|a| a == "--stand")
+        .and_then(|i| args.get(i + 1))
+    {
+        stand_views(list, &mut all);
+    }
+    let chosen = all
         .into_iter()
         .enumerate()
         .filter(|(_, v)| {
@@ -729,7 +750,149 @@ fn views(seed: u64) -> Vec<View> {
             out.push(View { leads_to, ..view });
         }
     }
+    // And after those, the props passed by (`along`).
+    along_views(seed, &stages, &mut out);
     out
+}
+
+/// The props passed by, as they are seen walking past them, for judging
+/// that a painted piece holds from every side and not only face on: for
+/// each stage, on the dressing of its props' views, its two chief standing
+/// pieces (the vignette's first, then the signature's, then the rest),
+/// each looked at along the wall it stands by from the next cell over (a
+/// corner piece: along either of its walls, coming at it from the side), or
+/// a piece standing free on a vertex passed from the cell beside its lane
+/// (`along`, `along-2`).
+fn along_views(seed: u64, stages: &[(String, usize, Floor)], out: &mut Vec<View>) {
+    use zrpg::props::{Role, Spot};
+    for (name, _, floor) in stages {
+        let shots = ["signature", "row", "vignette", "wide"];
+        let Some(first) = out
+            .iter()
+            .position(|v| shots.iter().any(|s| v.name == format!("{name}-{s}")))
+        else {
+            continue;
+        };
+        let Some(props) = zrpg::props::plan_floor(floor, rig::floor_seed(seed, depth_of(first)))
+        else {
+            continue;
+        };
+        let map = &floor.map;
+        let rank = |p: &zrpg::props::Piece| match p.role {
+            Role::Vignette => 0,
+            Role::Signature if p.hero => 1,
+            Role::Signature => 2,
+            Role::Find => 3,
+            _ => 4,
+        };
+        let mut standing: Vec<&zrpg::props::Piece> = props
+            .pieces
+            .iter()
+            .filter(|p| {
+                p.upright()
+                    && !p.hangs()
+                    && matches!(p.spot, Spot::Foot | Spot::Corner | Spot::Vertex)
+            })
+            .collect();
+        standing.sort_by_key(|p| rank(p));
+        let mut taken = 0;
+        for p in standing {
+            if taken == 2 {
+                break;
+            }
+            let shows = |cell: GridPos, facing: Facing| {
+                map.is_walkable(cell)
+                    && map.get(cell) != Tile::StairsDown
+                    && zrpg::props::sees(map, cell, facing, p.at()).is_some()
+            };
+            let mut looks: Vec<(GridPos, Facing)> = Vec::new();
+            match (p.spot, p.wall) {
+                (Spot::Vertex, _) => {
+                    // The four cells about the vertex; from one two cells
+                    // back down a lane that runs past it (whole in view),
+                    // or failing that one.
+                    let v = (p.at().x.round() as i32, p.at().y.round() as i32);
+                    for back in [2, 1] {
+                        for (dx, dy) in [(-1, -1), (0, -1), (-1, 0), (0, 0)] {
+                            let c = GridPos::new(v.0 + dx, v.1 + dy);
+                            for f in Facing::ALL {
+                                let from = (0..back).fold(c, |q, _| q + f.back());
+                                let lane = (0..back).all(|k| {
+                                    let q = (0..k).fold(from, |q, _| q + f);
+                                    map.can_step(q, f)
+                                });
+                                if lane {
+                                    looks.push((from, f));
+                                }
+                            }
+                        }
+                    }
+                }
+                (_, Some(wall)) => {
+                    for side in [wall.left(), wall.right()] {
+                        looks.push((p.cell + side, side.back()));
+                    }
+                }
+                _ => {}
+            }
+            let Some(&(at, facing)) = looks
+                .iter()
+                .find(|&&(c, f)| shows(c, f) && map.can_step(c, f) && map.in_sight(c, p.cell))
+            else {
+                continue;
+            };
+            taken += 1;
+            let suffix = if taken == 1 { "along" } else { "along-2" };
+            out.push(View {
+                dress_as: Some(first),
+                ..View::new(format!("{name}-{suffix}"), floor.clone(), at, facing)
+            });
+        }
+    }
+}
+
+/// `--stand base:x,y,f;...`: after every other view, one more for each,
+/// on view `base`'s floor and dressing, standing at `x,y` and facing `f`
+/// (one of `N`, `E`, `S`, `W`), named `base@x,y,f`: to look at a place
+/// from anywhere, as two builds are compared from the very same spot.
+fn stand_views(list: &str, out: &mut Vec<View>) {
+    for item in list.split(';').filter(|s| !s.is_empty()) {
+        let Some((base, rest)) = item.split_once(':') else {
+            panic!("--stand {item}: base:x,y,f");
+        };
+        let parts: Vec<&str> = rest.split(',').collect();
+        let [x, y, f] = parts[..] else {
+            panic!("--stand {item}: base:x,y,f");
+        };
+        let at = GridPos::new(x.parse().expect("x"), y.parse().expect("y"));
+        let facing = match f {
+            "N" => Facing::North,
+            "E" => Facing::East,
+            "S" => Facing::South,
+            "W" => Facing::West,
+            _ => panic!("--stand {item}: face N, E, S or W"),
+        };
+        // `base#n`: dressed as view number `n` is, whatever `base` is
+        // dressed as (two builds number their props' views alike only up
+        // to the first stage whose props differ).
+        let (base, dress) = match base.split_once('#') {
+            Some((b, n)) => (b, Some(n.parse::<usize>().expect("a view number"))),
+            None => (base, None),
+        };
+        let Some(i) = out.iter().position(|v| v.name == base) else {
+            panic!("--stand {item}: no view {base}");
+        };
+        let (floor, dress, leads_to) = (
+            out[i].floor.clone(),
+            dress.unwrap_or(out[i].dress_as.unwrap_or(i)),
+            out[i].leads_to,
+        );
+        out.push(View {
+            dress_as: Some(dress),
+            leads_to,
+            ..View::new(format!("{base}@{x},{y},{f}"), floor, at, facing)
+        });
+    }
 }
 
 /// Which floor of run `seed` `floor` is, if it is one of its first 120.
