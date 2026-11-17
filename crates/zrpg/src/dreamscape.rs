@@ -36,7 +36,7 @@ use bevy::prelude::*;
 use zrpg_core::GridPos;
 use zrpg_core::dream::{DreamId, SANCTUM};
 
-use crate::atmosphere::{GradedMaterial, Look, untonemapped};
+use crate::atmosphere::{DreamAir, GradedMaterial, Look};
 use crate::dream_pool::{FLOORS, MODULES, THEMES};
 use crate::kit_level::{self, Library, MeshData, Reader, SCALE};
 use crate::lighting::{self, TorchAssets};
@@ -190,12 +190,16 @@ fn role_material(
     // dark (its gold trim, the lattice in its floor): its mips are the
     // plain mean, or a few cells off those lines would go and the marble
     // fall toward black.
-    let texture = images.add(if drawn {
+    let image = if drawn {
         textures::drawn_kit_image(png, repeat)
     } else {
         textures::kit_image(png, repeat)
-    });
-    materials.add(look.graded(StandardMaterial {
+    };
+    // The rooms' drawn stone keeps its drawing in the far haze, judged
+    // against the mean of its paint.
+    let paint = drawn.then(|| mean_paint(&image) * gain);
+    let texture = images.add(image);
+    let base = StandardMaterial {
         base_color: Color::linear_rgb(gain, gain, gain),
         base_color_texture: Some(texture.clone()),
         emissive: LinearRgba::rgb(glow, glow, glow),
@@ -205,7 +209,31 @@ fn role_material(
         reflectance: 0.3,
         fog_enabled: !look.steps_haze(),
         ..default()
-    }))
+    };
+    materials.add(match paint {
+        Some(paint) => look.graded_drawn_far(base, paint),
+        None => look.graded(base),
+    })
+}
+
+/// The mean of a picture's paint as the GPU reads it (linear luma of its
+/// sRGB texels, its first level).
+fn mean_paint(image: &Image) -> f32 {
+    let Some(data) = image.data.as_ref() else {
+        return 0.0;
+    };
+    let texels = (image.width() * image.height()) as usize;
+    let linear: [f32; 256] =
+        core::array::from_fn(|c| Color::srgb_u8(c as u8, 0, 0).to_linear().red);
+    let sum: f32 = data
+        .chunks_exact(4)
+        .take(texels)
+        .map(|p| {
+            let [r, g, b] = [0, 1, 2].map(|k| linear[p[k] as usize]);
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        })
+        .sum();
+    sum / texels.max(1) as f32
 }
 
 fn read_glows(r: &mut Reader) -> Vec<(Vec3, Color, f32)> {
@@ -837,30 +865,26 @@ pub fn spawn(
     }
 }
 
-/// The air a patchwork's thresholds have blended so far: which floor, the
-/// sky colour and the ambient light.
-type Air = ((u64, u32), LinearRgba, LinearRgba);
-
 /// Crossing between rooms of a patchwork, the air changes: the haze, the
-/// sky behind it and the ambient light ease toward the room you are in.
+/// sky behind it and the ambient light ease toward the room you are in
+/// ([`DreamAir`], which the camera's look takes: `atmosphere::apply_look`).
 pub fn thresholds(
     time: Res<Time>,
     run: Res<Run>,
     cells: Option<Res<DreamCells>>,
-    mut cams: Query<
-        (&Transform, &mut Camera, &mut DistanceFog, &mut AmbientLight),
-        With<PlayerCamera>,
-    >,
-    mut air: Local<Option<Air>>,
+    cams: Query<&Transform, With<PlayerCamera>>,
+    mut air: ResMut<DreamAir>,
 ) {
     let _span = crate::spans::span("dream:thresholds");
     let Some(cells) =
         cells.filter(|_| matches!(run.floor.place, zrpg_core::Place::Dream(id) if id != SANCTUM))
     else {
-        *air = None;
+        if air.0.is_some() {
+            air.0 = None;
+        }
         return;
     };
-    let Ok((at, mut camera, mut fog, mut ambient)) = cams.single_mut() else {
+    let Ok(at) = cams.single() else {
         return;
     };
     let Some(theme) = cells.theme_at(at.translation) else {
@@ -869,7 +893,7 @@ pub fn thresholds(
     let look = theme_look(theme);
     let (sky, light) = (look.sky.to_linear(), look.ambient_color.to_linear());
     let floor = (run.run_seed, run.depth);
-    let (sky, light) = match *air {
+    let (sky, light) = match air.0 {
         // A new floor starts in its first room's air.
         Some((f, s, l)) if f == floor => {
             let k = 1.0 - (-THRESHOLD_RATE * time.delta_secs()).exp();
@@ -877,11 +901,10 @@ pub fn thresholds(
         }
         _ => (sky, light),
     };
-    *air = Some((floor, sky, light));
-    let sky_color = Color::LinearRgba(sky);
-    camera.clear_color = ClearColorConfig::Custom(sky_color);
-    fog.color = untonemapped(sky_color);
-    ambient.color = Color::LinearRgba(light);
+    let now = Some((floor, sky, light));
+    if air.0 != now {
+        air.0 = now;
+    }
 }
 
 #[cfg(test)]
@@ -1332,6 +1355,37 @@ mod tests {
                     "{} role {role}: grain {median:.3}",
                     theme.id
                 );
+            }
+        }
+    }
+
+    /// The far haze judges a room's drawing against the mean of its paint
+    /// as the GPU reads it: linear light, by luma, over the first level
+    /// only (the mips after it are left out); every theme's drawn stone
+    /// has one.
+    #[test]
+    fn far_haze_reads_the_mean_of_the_paint() {
+        use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+        let mut image = Image::new_fill(
+            Extent3d {
+                width: 2,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            &[255, 255, 255, 255],
+            TextureFormat::Rgba8UnormSrgb,
+            bevy::asset::RenderAssetUsages::all(),
+        );
+        let data = image.data.as_mut().unwrap();
+        data[4..8].copy_from_slice(&[0, 0, 0, 255]);
+        // A first level of a white and a black texel, then a mip of white.
+        data.extend_from_slice(&[255, 255, 255, 255]);
+        assert!((mean_paint(&image) - 0.5).abs() < 1e-4);
+        for theme in &THEMES {
+            for png in theme.textures {
+                let paint = mean_paint(&textures::drawn_kit_image(png, true));
+                assert!(paint > 0.005 && paint < 1.0, "{}: {paint}", theme.id);
             }
         }
     }

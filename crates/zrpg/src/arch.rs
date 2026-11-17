@@ -70,6 +70,16 @@ pub const START_CLAMP: f32 = 0.5;
 /// An arrival holds until the area is built and the renderer can draw it,
 /// but never longer than this.
 pub const MOST_HELD: f32 = 3.0;
+/// Into an area made ahead (`ahead.rs`: all of it, and the renderer able
+/// to draw it at the swap), within a place or into a new one: no hold, and
+/// a quick dither, as if through a doorway...
+pub const MADE_OUT: f32 = 0.13;
+/// ...which, however long the frames, takes at least four of them.
+pub const MADE_CLAMP: f32 = MADE_OUT / 4.0;
+/// The next place's sound comes in over this much of the walk up to the
+/// way on (in cells, to the middle of its cell) and the glide into its
+/// arch ([`Passage::sound`]).
+pub const APPROACH: f32 = 1.5;
 /// How far into the arch the glide takes the eye: into a built passage, or
 /// toward a standing arch (a gate, a portal, a ring), stopping well short
 /// of its picture (which never fills the view: the world left behind, the
@@ -336,6 +346,37 @@ fn report_drawable(
     }
 }
 
+/// A walk from one place into the next, for what follows it smoothly
+/// rather than at the swap: the place left and the place walked into
+/// (`way`; none while no walk is near or through an arch), and how far
+/// it has gone from the one to the other, 0 to 1. The camera's look
+/// (`look`) moves over the glide into the arch and the dither after it,
+/// reaching the next place's as the area clears; the sound (`sound`) over
+/// the last [`APPROACH`] cells of the walk up to the arch and the glide,
+/// all of the next place's by the swap. Within a place the two are one,
+/// and nothing moves.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct Passage {
+    pub way: Option<(Whereabouts, Whereabouts)>,
+    pub look: f32,
+    pub sound: f32,
+}
+
+impl Passage {
+    /// How far the sound has gone, at `d` cells' walk from the end of the
+    /// glide into a built passage (the end of a standing arch's glide
+    /// counts as that far in): from nothing at [`APPROACH`] cells short of
+    /// the way on's cell, to all of it at the glide's end.
+    pub fn sound_at(d: f32) -> f32 {
+        (1.0 - d / (APPROACH + REACH_PASSAGE)).clamp(0.0, 1.0)
+    }
+
+    /// Between two places, not within one.
+    pub fn between(&self) -> Option<(Whereabouts, Whereabouts)> {
+        self.way.filter(|(from, to)| from != to)
+    }
+}
+
 /// A tool's picture of the walk through this floor's arch, held part way
 /// (the lookbook's crossing views): how far through its glide and its
 /// dither, 0 to 1. It holds only while you stand facing the way on.
@@ -354,6 +395,7 @@ impl Plugin for ArchPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ArchLeadsTo>()
             .init_resource::<HeldCrossing>()
+            .init_resource::<Passage>()
             .add_message::<CrossingBegan>()
             .add_systems(Update, afterglow);
         // With a renderer, nothing is drawable until it says so.

@@ -835,6 +835,7 @@ pub(crate) struct Rebuild;
 impl Plugin for LevelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GroundHeights>()
+            .init_resource::<crate::atmosphere::DreamAir>()
             .init_resource::<Bays>()
             .init_resource::<rig::FloorRig>()
             .add_systems(Startup, (load_materials, ruins::load, dreamscape::load))
@@ -846,7 +847,7 @@ impl Plugin for LevelPlugin {
                         ruins::animate_water,
                         ruins::follow_sky,
                         ruins::show_reflection,
-                        dreamscape::thresholds.after(crate::atmosphere::apply_look),
+                        dreamscape::thresholds.after(crate::view::Eye),
                         light_room_cards,
                     )
                         .in_set(crate::Frame::Present),
