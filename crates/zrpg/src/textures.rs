@@ -105,6 +105,17 @@ pub fn drawn_kit_image(png: &[u8], repeat: bool) -> Image {
     kit_sampler(with_drawn_mipmaps(embedded(png)), repeat)
 }
 
+/// Decode the normal map cut from a kit painting (`stage_normals.rs`:
+/// tangent space, +Y to the top of the picture, the size of its painting)
+/// with mips that stay unit length ([`with_normal_mipmaps`]) and the kits'
+/// sampler, tiling or clamped as its painting is.
+pub fn kit_normal_image(png: &[u8], repeat: bool) -> Image {
+    kit_sampler(
+        with_normal_mipmaps(embedded_linear(png), NORMALS_IN_TWO),
+        repeat,
+    )
+}
+
 /// Decode a painted cutout (vines, a fern, a sconce: drawn alpha-masked at
 /// 0.5) with mips that keep its coverage ([`cutout_mipmaps`]) and the kits'
 /// sampler, clamped at its edges.
@@ -309,6 +320,76 @@ fn reduce_mipmaps(mut image: Image, keep: &[f32]) -> Image {
         (w, h) = (hw, hh);
         levels += 1;
     }
+    image.texture_descriptor.mip_level_count = levels;
+    image.data = Some(all);
+    image
+}
+
+/// The kits' normal maps are kept in two channels (`Rg8Unorm`: the lean
+/// each way; the shader works out the third, so what it reads is unit
+/// length whatever the sampler mixes): half the memory of four, which
+/// counts on WebGL2. `false` keeps them in four (`Rgba8Unorm`), should a
+/// platform refuse the two.
+const NORMALS_IN_TWO: bool = true;
+
+/// Add a full mip chain to a power-of-two tangent-space normal map (linear
+/// RGBA as decoded; a strip's short side stops at one pixel, as
+/// [`with_mipmaps`]'). Each reduced texel is the mean of the normals it
+/// takes in, set to unit length again: a joint's two lips, leaning apart,
+/// meet far off in one flat face, never in a short normal that takes less
+/// light than the stone round it (the plain mean of the bytes would dim
+/// every joint with distance). `two`: kept as `Rg8Unorm` (x and y; Bevy
+/// reads such a map as two-component), else as `Rgba8Unorm`.
+fn with_normal_mipmaps(mut image: Image, two: bool) -> Image {
+    let (width, height) = (image.width() as usize, image.height() as usize);
+    assert!(
+        width.is_power_of_two() && height.is_power_of_two(),
+        "power of two"
+    );
+    let data = image.data.take().expect("decoded image has data");
+    assert_eq!(data.len(), width * height * 4, "RGBA8");
+    let unit = |n: Vec3| n.try_normalize().unwrap_or(Vec3::Z);
+    let mut level: Vec<Vec3> = data
+        .chunks_exact(4)
+        .map(|p| unit(Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) / 127.5 - 1.0))
+        .collect();
+    let byte = |c: f32| ((c * 0.5 + 0.5) * 255.0).round() as u8;
+    let mut all = Vec::with_capacity(width * height * if two { 3 } else { 6 });
+    let mut keep = |level: &[Vec3]| {
+        for n in level {
+            if two {
+                all.extend_from_slice(&[byte(n.x), byte(n.y)]);
+            } else {
+                all.extend_from_slice(&[byte(n.x), byte(n.y), byte(n.z), 255]);
+            }
+        }
+    };
+    keep(&level);
+    let (mut w, mut h, mut levels) = (width, height, 1);
+    while w > 1 || h > 1 {
+        // Each side halves until it is one pixel.
+        let (sx, sy) = ((w > 1) as usize, (h > 1) as usize);
+        let (hw, hh) = (w >> sx, h >> sy);
+        level = (0..hw * hh)
+            .map(|i| {
+                let (x, y) = ((i % hw) << sx, (i / hw) << sy);
+                unit(
+                    [(x, y), (x + sx, y), (x, y + sy), (x + sx, y + sy)]
+                        .iter()
+                        .map(|&(x, y)| level[y * w + x])
+                        .sum(),
+                )
+            })
+            .collect();
+        keep(&level);
+        (w, h) = (hw, hh);
+        levels += 1;
+    }
+    image.texture_descriptor.format = if two {
+        TextureFormat::Rg8Unorm
+    } else {
+        TextureFormat::Rgba8Unorm
+    };
     image.texture_descriptor.mip_level_count = levels;
     image.data = Some(all);
     image

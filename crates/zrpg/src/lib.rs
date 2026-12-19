@@ -56,6 +56,7 @@ mod steps;
 // built from each place's own walls, `ways.rs`) until the tool drops them.
 #[allow(dead_code)]
 mod stage_kits;
+mod stage_normals;
 pub mod synth;
 mod textures;
 mod view;
