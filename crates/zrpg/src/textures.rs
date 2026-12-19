@@ -105,17 +105,19 @@ pub fn drawn_kit_image(png: &[u8], repeat: bool) -> Image {
     kit_sampler(with_drawn_mipmaps(embedded(png)), repeat)
 }
 
-/// Decode the normal map cut from a kit painting (`stage_normals.rs`:
-/// tangent space, +Y to the top of the picture, the size of its painting)
-/// with mips that stay unit length and keep a joint's lips as far as a
-/// drawn painting's keep the joint ([`with_normal_mipmaps`],
+/// Decode the height map cut from a kit painting (`stage_normals.rs`: the
+/// size of its painting, one channel) with mips that keep a joint's depth
+/// as far as a drawn painting's keep the joint ([`with_height_mipmaps`],
 /// [`JOINTS_KEPT`]), and the kits' sampler, tiling or clamped as its
 /// painting is. Every map's do, also under a painting whose own mips are
 /// plain means (the Fallen Keep's): a relief reduced by plain means is flat
-/// stone two cells off, where most of a wall is seen.
-pub fn kit_normal_image(png: &[u8], repeat: bool) -> Image {
+/// stone two cells off, where most of a wall is seen. A stage's material
+/// wears it where an engine's normal map goes (`level.rs`, `kit_skin`); the
+/// world's shader reads it as a height and lights the stone flat
+/// (`depth_grade.wgsl`, the stone relief).
+pub fn kit_height_image(png: &[u8], repeat: bool) -> Image {
     kit_sampler(
-        with_normal_mipmaps(embedded_linear(png), &JOINTS_KEPT, repeat, NORMALS_IN_TWO),
+        with_height_mipmaps(embedded_linear(png), &JOINTS_KEPT),
         repeat,
     )
 }
@@ -329,47 +331,19 @@ fn reduce_mipmaps(mut image: Image, keep: &[f32]) -> Image {
     image
 }
 
-/// The kits' normal maps are kept in two channels (`Rg8Unorm`: the lean
-/// each way; the shader works out the third, so what it reads is unit
-/// length whatever the sampler mixes): half the memory of four, which
-/// counts on WebGL2. `false` keeps them in four (`Rgba8Unorm`), should a
-/// platform refuse the two.
-const NORMALS_IN_TWO: bool = true;
-
-/// A normal that leans this far or more (the length of its x and y) is the
-/// lip of a joint or of a cut: what a drawn normal mip keeps
-/// ([`with_normal_mipmaps`]), as a drawn colour mip keeps a pixel far
-/// darker than its neighbours ([`JOINT_RATIO`]).
-const LIP: f32 = 0.2;
-
-/// The most a kept normal leans: what two channels hold with a third left
-/// to work out.
-const LEAN_MOST: f32 = 0.98;
-
-/// Add a full mip chain to a power-of-two tangent-space normal map (linear
-/// RGBA as decoded, +Y to the top of the picture; a strip's short side
-/// stops at one pixel, as [`with_mipmaps`]'), drawn as the colour mips of
-/// the painting it lies under are ([`with_drawn_mipmaps`]), so the relief
-/// goes on as far as the joints' dark does:
+/// Add a full mip chain to a power-of-two height map (linear RGBA as
+/// decoded, the height in its first channel; a strip's short side stops at
+/// one pixel, as [`with_mipmaps`]'), kept in one channel (`R8Unorm`: half
+/// the memory the two-channel normals took, which counts on WebGL2).
 ///
-/// - A reduced texel is the mean lean of the four it takes in, and the
-///   normal of that lean (unit length always): a block's own tilt, a rock's
-///   planes and a wide hollow reduce to themselves.
-/// - Where it takes in a lip ([`LIP`]: one side of a joint or a cut), it
-///   keeps `keep[level - 1]` of the way from that mean to the lip, as the
-///   colour keeps the joint's dark: the plain mean would halve it a level.
-/// - Where it takes in both lips of one joint, leaning together (a groove
-///   narrower than the texel), it is the joint's bed and lies flat, and the
-///   texels beside it take the lips, `keep` of them: the joint is drawn a
-///   texel wide again, lip, bed and lip, as a painter reducing a wall would
-///   draw it. The plain mean of the two lips is flat stone, and every joint
-///   would be gone from the second level on (most of a corridor's walls).
-///
+/// A reduced texel is the mean height of the four it takes in, drawn
+/// `keep[level - 1]` of the way from that mean to the lowest of them: a
+/// joint narrower than the texel stays most of a joint deep, as the colour
+/// mips of the painting it lies under keep the joint's dark
+/// ([`with_drawn_mipmaps`]); the plain mean would halve it a level, and a
+/// corridor's walls (seen at the second level and on) would be flat stone.
 /// Past the end of `keep` it is the plain mean, so far off nothing crawls.
-/// `repeat`: the map tiles (its edges are neighbours); else a lip stops at
-/// the edge. `two`: kept as `Rg8Unorm` (x and y; Bevy reads such a map as
-/// two-component), else as `Rgba8Unorm`.
-fn with_normal_mipmaps(mut image: Image, keep: &[f32], repeat: bool, two: bool) -> Image {
+fn with_height_mipmaps(mut image: Image, keep: &[f32]) -> Image {
     let (width, height) = (image.width() as usize, image.height() as usize);
     assert!(
         width.is_power_of_two() && height.is_power_of_two(),
@@ -377,130 +351,33 @@ fn with_normal_mipmaps(mut image: Image, keep: &[f32], repeat: bool, two: bool) 
     );
     let data = image.data.take().expect("decoded image has data");
     assert_eq!(data.len(), width * height * 4, "RGBA8");
-    let mut level: Vec<Vec2> = data
-        .chunks_exact(4)
-        .map(|p| (Vec2::new(p[0] as f32, p[1] as f32) / 127.5 - 1.0).clamp_length_max(LEAN_MOST))
-        .collect();
-    let byte = |c: f32| ((c * 0.5 + 0.5) * 255.0).round() as u8;
-    let mut all = Vec::with_capacity(width * height * if two { 3 } else { 6 });
-    let mut store = |level: &[Vec2]| {
-        for n in level {
-            if two {
-                all.extend_from_slice(&[byte(n.x), byte(n.y)]);
-            } else {
-                let z = (1.0 - n.length_squared()).max(0.0).sqrt();
-                all.extend_from_slice(&[byte(n.x), byte(n.y), byte(z), 255]);
-            }
-        }
-    };
+    let mut level: Vec<f32> = data.chunks_exact(4).map(|p| f32::from(p[0])).collect();
+    let mut all = Vec::with_capacity(width * height * 4 / 3 + 2);
+    let mut store = |level: &[f32]| all.extend(level.iter().map(|h| h.round() as u8));
     store(&level);
     let (mut w, mut h, mut levels) = (width, height, 1);
     while w > 1 || h > 1 {
         let pull = keep.get(levels as usize - 1).copied().unwrap_or(0.0);
-        level = reduce_normals(&level, w, h, pull, repeat);
-        (w, h) = ((w / 2).max(1), (h / 2).max(1));
+        let (sx, sy) = ((w > 1) as usize, (h > 1) as usize);
+        let (hw, hh) = (w >> sx, h >> sy);
+        level = (0..hw * hh)
+            .map(|i| {
+                let (x, y) = ((i % hw) << sx, (i / hw) << sy);
+                let px = [(x, y), (x + sx, y), (x, y + sy), (x + sx, y + sy)]
+                    .map(|(x, y)| level[y * w + x]);
+                let mean = px.iter().sum::<f32>() / 4.0;
+                let low = px.iter().copied().fold(f32::INFINITY, f32::min);
+                mean + (low - mean) * pull
+            })
+            .collect();
+        (w, h) = (hw, hh);
         store(&level);
         levels += 1;
     }
-    image.texture_descriptor.format = if two {
-        TextureFormat::Rg8Unorm
-    } else {
-        TextureFormat::Rgba8Unorm
-    };
+    image.texture_descriptor.format = TextureFormat::R8Unorm;
     image.texture_descriptor.mip_level_count = levels;
     image.data = Some(all);
     image
-}
-
-/// One level of [`with_normal_mipmaps`]: the leans (x, and y up the
-/// picture) of a `w` by `h` level reduced by half each way (a side of one
-/// pixel stays), keeping `pull` of each joint's lips.
-fn reduce_normals(level: &[Vec2], w: usize, h: usize, pull: f32, repeat: bool) -> Vec<Vec2> {
-    let (sx, sy) = ((w > 1) as usize, (h > 1) as usize);
-    let (hw, hh) = (w >> sx, h >> sy);
-    // Each reduced texel: its mean lean, its steepest lean, and how deep a
-    // groove it takes in whole across (x) and down (y): 0 where none.
-    struct Block {
-        mean: Vec2,
-        lip: Vec2,
-        groove: Vec2,
-    }
-    let blocks: Vec<Block> = (0..hw * hh)
-        .map(|i| {
-            let (x, y) = ((i % hw) << sx, (i / hw) << sy);
-            // Left then right, top then bottom.
-            let px =
-                [(x, y), (x + sx, y), (x, y + sy), (x + sx, y + sy)].map(|(x, y)| level[y * w + x]);
-            let mean = px.iter().sum::<Vec2>() / 4.0;
-            let lip = px
-                .iter()
-                .copied()
-                .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
-                .unwrap();
-            // A groove's lips lean together: its left one to the right,
-            // its upper one down the picture.
-            let both = |a: f32, b: f32| if a >= LIP && b >= LIP { a.min(b) } else { 0.0 };
-            let across = if sx == 1 {
-                both(px[0].x.max(px[2].x), (-px[1].x).max(-px[3].x))
-            } else {
-                0.0
-            };
-            let down = if sy == 1 {
-                both((-px[0].y).max(-px[1].y), px[2].y.max(px[3].y))
-            } else {
-                0.0
-            };
-            Block {
-                mean,
-                lip,
-                groove: Vec2::new(across, down),
-            }
-        })
-        .collect();
-    if pull == 0.0 {
-        return blocks.iter().map(|b| b.mean).collect();
-    }
-    // The groove of the block `dx`, `dy` from the one at `x`, `y`: none
-    // past the edge of a map that does not tile.
-    let groove_at = |x: usize, y: usize, dx: isize, dy: isize| -> Vec2 {
-        let (nx, ny) = (x as isize + dx, y as isize + dy);
-        let inside = (0..hw as isize).contains(&nx) && (0..hh as isize).contains(&ny);
-        if !inside && !repeat {
-            return Vec2::ZERO;
-        }
-        let (nx, ny) = (nx.rem_euclid(hw as isize), ny.rem_euclid(hh as isize));
-        blocks[ny as usize * hw + nx as usize].groove
-    };
-    (0..hw * hh)
-        .map(|i| {
-            let (x, y) = (i % hw, i / hw);
-            let b = &blocks[i];
-            // The lip it takes in, kept; the bed of a groove lies flat
-            // that way.
-            let kept = if b.lip.length() >= LIP {
-                b.mean + (b.lip - b.mean) * pull
-            } else {
-                b.mean
-            };
-            let mut lean = Vec2::new(
-                if b.groove.x > 0.0 { b.mean.x } else { kept.x },
-                if b.groove.y > 0.0 { b.mean.y } else { kept.y },
-            );
-            // The lips of the grooves beside it: to the right of one it
-            // leans left, under one it leans up.
-            let beside = Vec2::new(
-                groove_at(x, y, 1, 0).x - groove_at(x, y, -1, 0).x,
-                groove_at(x, y, 0, -1).y - groove_at(x, y, 0, 1).y,
-            ) * pull;
-            if beside.x.abs() > lean.x.abs() {
-                lean.x = beside.x;
-            }
-            if beside.y.abs() > lean.y.abs() {
-                lean.y = beside.y;
-            }
-            lean.clamp_length_max(LEAN_MOST)
-        })
-        .collect()
 }
 
 /// Add mip levels to an sRGB RGBA sprite sheet of `cell`-pixel frames
@@ -1413,16 +1290,14 @@ mod tests {
         }
     }
 
-    /// A decoded normal map (`Rgba8Unorm`) of `w` by `h` leans: x, and y up
-    /// the picture, by column and row.
-    fn leaning(w: usize, h: usize, lean: impl Fn(usize, usize) -> Vec2) -> Image {
-        let byte = |c: f32| ((c * 0.5 + 0.5) * 255.0).round() as u8;
+    /// A decoded height map (`Rgba8Unorm`, the height in its first channel)
+    /// of `w` by `h` texels, by column and row.
+    fn heights(w: usize, h: usize, at: impl Fn(usize, usize) -> u8) -> Image {
         let mut data = Vec::with_capacity(w * h * 4);
         for y in 0..h {
             for x in 0..w {
-                let n = lean(x, y);
-                let z = (1.0 - n.length_squared()).max(0.0).sqrt();
-                data.extend_from_slice(&[byte(n.x), byte(n.y), byte(z), 255]);
+                let b = at(x, y);
+                data.extend_from_slice(&[b, b, b, 255]);
             }
         }
         Image::new(
@@ -1438,124 +1313,52 @@ mod tests {
         )
     }
 
-    /// The leans of one level of a two-channel map `w` by `h` at its
-    /// largest (each side halves until it is one pixel).
-    fn level_of(image: &Image, w: usize, h: usize, level: usize) -> (Vec<Vec2>, usize) {
-        let data = image.data.as_ref().expect("data");
-        let (mut lw, mut lh, mut at) = (w, h, 0);
-        for _ in 0..level {
-            at += lw * lh * 2;
-            (lw, lh) = ((lw / 2).max(1), (lh / 2).max(1));
-        }
-        let leans = data[at..at + lw * lh * 2]
-            .chunks_exact(2)
-            .map(|p| Vec2::new(p[0] as f32, p[1] as f32) / 127.5 - 1.0)
-            .collect();
-        (leans, lw)
-    }
-
     #[test]
-    fn a_flat_normal_map_stays_flat_in_two_channels_at_every_level() {
+    fn a_flat_height_map_stays_flat_in_one_channel_at_every_level() {
         // A strip: 8 x 4, 4 x 2, 2 x 1, 1 x 1.
-        let image = with_normal_mipmaps(leaning(8, 4, |_, _| Vec2::ZERO), &JOINTS_KEPT, true, true);
-        assert_eq!(image.texture_descriptor.format, TextureFormat::Rg8Unorm);
+        let image = with_height_mipmaps(heights(8, 4, |_, _| 204), &JOINTS_KEPT);
+        assert_eq!(image.texture_descriptor.format, TextureFormat::R8Unorm);
         assert_eq!(image.texture_descriptor.mip_level_count, 4);
         let data = image.data.as_ref().expect("data");
-        assert_eq!(data.len(), (32 + 8 + 2 + 1) * 2);
-        assert!(data.iter().all(|b| *b == 128), "flat: the middle byte");
-        // In four channels: the third worked out, the fourth whole.
-        let four = with_normal_mipmaps(leaning(8, 4, |_, _| Vec2::ZERO), &JOINTS_KEPT, true, false);
-        assert_eq!(four.texture_descriptor.format, TextureFormat::Rgba8Unorm);
-        let data = four.data.as_ref().expect("data");
-        assert_eq!(data.len(), (32 + 8 + 2 + 1) * 4);
-        assert!(data.chunks_exact(4).all(|p| p == [128, 128, 255, 255]));
+        assert_eq!(data.len(), 32 + 8 + 2 + 1);
+        assert!(data.iter().all(|b| *b == 204), "flat: the face's own byte");
     }
 
     #[test]
-    fn a_joint_keeps_both_its_lips_as_its_map_shrinks() {
-        // A bed joint across a wall, as `tools/make_stage_normals.py` cuts
-        // one: its bed flat, the lip above it leaning down into it and the
-        // lip under it leaning up, a faint shoulder beyond each.
-        let joint = |bed: usize| {
-            leaning(32, 32, move |_, y| {
-                let lean = match y as isize - bed as isize {
-                    -2 => -0.16,
-                    -1 => -0.46,
-                    1 => 0.46,
-                    2 => 0.16,
-                    _ => 0.0,
-                };
-                Vec2::new(0.0, lean)
-            })
-        };
-        // A lip leaning down by `least` or more right over one leaning up
-        // (or over the bed, a texel wide, with that lip under it).
-        let grooved = |image: &Image, level: usize, least: f32| {
-            let (leans, lw) = level_of(image, 32, 32, level);
-            let rows: Vec<f32> = leans.chunks_exact(lw).map(|row| row[0].y).collect();
-            assert!(
-                leans
-                    .chunks_exact(lw)
-                    .all(|row| row.iter().all(|n| *n == row[0]))
-            );
-            (0..rows.len() - 1).any(|i| {
-                rows[i] <= -least
-                    && (rows[i + 1] >= least
-                        || (rows[i + 1].abs() < least
-                            && rows.get(i + 2).is_some_and(|r| *r >= least)))
-            })
-        };
-        let mut lost = 0;
-        // Wherever the joint falls on the levels' texels.
-        for bed in 8..16 {
-            let drawn = with_normal_mipmaps(joint(bed), &JOINTS_KEPT, true, true);
-            for (level, least) in [(0, 0.4), (1, 0.3), (2, 0.2), (3, 0.1)] {
-                assert!(grooved(&drawn, level, least), "bed {bed}, level {level}");
+    fn a_joint_keeps_its_depth_as_its_map_shrinks() {
+        // A bed joint one texel deep across a 16 x 16 wall (byte 102 in a
+        // face of 204, as `tools/make_stage_normals.py` cuts it). Reduced
+        // by plain means it is a quarter as deep two levels on, and under
+        // what the relief reads as a drop; drawn, the row that takes it in
+        // stays most of a joint deep through the levels a corridor's walls
+        // are seen at, and the rows beside it stay the face.
+        let joint = || heights(16, 16, |_, y| if y == 5 { 102 } else { 204 });
+        let row = |image: &Image, level: usize, y: usize| {
+            let data = image.data.as_ref().expect("data");
+            let (mut w, mut at) = (16, 0);
+            for _ in 0..level {
+                at += w * w;
+                w /= 2;
             }
-            // Far off it is flat stone: nothing to crawl.
-            let (last, _) = level_of(&drawn, 32, 32, 5);
-            assert!(last[0].length() < 0.02, "bed {bed}: {:?}", last[0]);
-            // The plain mean loses it where its lips meet in one texel.
-            let mean = with_normal_mipmaps(joint(bed), &[], true, true);
-            assert!(grooved(&mean, 0, 0.4));
-            lost += !grooved(&mean, 2, 0.2) as u32;
-        }
-        assert!(lost >= 4, "the plain mean kept it at {} of 8", 8 - lost);
-    }
-
-    #[test]
-    fn a_lip_stops_at_the_edge_of_a_map_that_does_not_tile() {
-        // A joint along the very top edge: the lip under it is in the map,
-        // the one over it would be past the edge.
-        let top = |repeat: bool| {
-            let map = leaning(16, 16, |_, y| {
-                Vec2::new(
-                    0.0,
-                    [-0.46, 0.46][(y == 1) as usize] * ((y < 2) as u8 as f32),
-                )
-            });
-            let image = with_normal_mipmaps(map, &JOINTS_KEPT, repeat, true);
-            let (leans, lw) = level_of(&image, 16, 16, 1);
-            leans
-                .chunks_exact(lw)
-                .map(|row| row[0].y)
-                .collect::<Vec<f32>>()
+            data[at + y * w]
         };
-        // Row 0 leans down and row 1 up: one groove, whole in the first
-        // reduced texel, so that is its bed and the texels beside it take
-        // its lips: round the edge too where the map tiles.
-        let (tiled, clamped) = (top(true), top(false));
-        assert!(tiled[0].abs() < 0.02 && clamped[0].abs() < 0.02, "its bed");
-        assert!(tiled[1] > 0.3 && clamped[1] > 0.3, "the lip under it");
-        assert!(
-            tiled[7] < -0.3,
-            "the lip over it, round the edge: {}",
-            tiled[7]
-        );
-        assert!(
-            clamped[7].abs() < 0.02,
-            "no lip past the edge: {}",
-            clamped[7]
-        );
+        let drawn = with_height_mipmaps(joint(), &JOINTS_KEPT);
+        let mean = with_height_mipmaps(joint(), &[]);
+        assert_eq!(row(&drawn, 0, 5), 102);
+        assert_eq!(row(&mean, 1, 2), 153, "half of it");
+        assert_eq!(row(&mean, 2, 1), 179, "a quarter");
+        for (level, y) in [(1, 2), (2, 1)] {
+            let deep = 204 - row(&drawn, level, y);
+            assert!(
+                f32::from(deep) >= 0.6 * 102.0,
+                "level {level}: {deep} of 102 deep"
+            );
+            assert_eq!(row(&drawn, level, y + 1), 204, "level {level}: the face");
+        }
+        // Past the levels it is kept in, a level is the plain mean of the
+        // one before it (kept one level only: 112.2 and the face, 158).
+        let once = with_height_mipmaps(joint(), &[0.8]);
+        assert_eq!(row(&once, 1, 2), 112);
+        assert_eq!(row(&once, 2, 1), 158);
     }
 }

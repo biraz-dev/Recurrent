@@ -17,12 +17,14 @@
 //! Each dungeon stage wears its own painted kit (`stage_kits.rs`): walls,
 //! ground, carved panels and structure from one Dreamscape theme, graded by
 //! that stage's own [`Look`]. The kits are colour art; each of their stone
-//! surfaces also wears a normal map cut from its own painting
-//! (`stage_normals.rs`, `tools/make_stage_normals.py`), so a flame rakes
-//! along its joints (`ZRPG_NORMALS=0` leaves them off, [`relief_shown`]).
-//! They have no roughness or occlusion maps; the classic set (the original
-//! dungeon) has all three. The meshes carry tangents so the normal maps
-//! line up. Every surface is lit (see `lighting.rs`).
+//! surfaces also wears the height cut from its own painting
+//! (`stage_normals.rs`, `tools/make_stage_normals.py`) where the engine
+//! looks for a normal map, so a flame rakes along its joints: the world's
+//! shader reads it as a height (`ZRPG_NORMALS=0` leaves it off,
+//! [`relief_shown`]). They have no roughness or occlusion maps; the classic
+//! set (the original dungeon) has all three, its normals real ones. The
+//! meshes carry tangents so the maps line up. Every surface is lit (see
+//! `lighting.rs`).
 //!
 //! A stage floor's lights follow its light rig (`rig.rs`): candles,
 //! braziers, lanterns, vents, grates, windows and the rest are built here
@@ -1382,9 +1384,9 @@ fn reflectance(theme: Theme) -> f32 {
     }
 }
 
-/// Whether the stages' stone wears its normal maps: `ZRPG_NORMALS=0` leaves
-/// every kit surface lit flat, as it was before it had them, for captures
-/// to compare.
+/// Whether the stages' stone wears its relief (its height maps):
+/// `ZRPG_NORMALS=0` leaves every kit surface lit flat, as it was before it
+/// had them, for captures to compare.
 pub(crate) fn relief_shown() -> bool {
     relief_asked(std::env::var("ZRPG_NORMALS").ok().as_deref())
 }
@@ -1396,7 +1398,7 @@ fn relief_asked(var: Option<&str>) -> bool {
 
 /// A stage's skin from its painted kit, graded by the stage's own look.
 /// Kit surfaces carry their base colour, brightened by the style's gains,
-/// and the normal map cut from it ([`relief_shown`]); no ORM or occlusion
+/// and the height map cut from it ([`relief_shown`]); no ORM or occlusion
 /// maps. `vent` is the lava rock the ember deep's vents show (a bounded
 /// surface: it clamps).
 #[allow(clippy::too_many_arguments)]
@@ -1417,7 +1419,7 @@ fn kit_skin(
 }
 
 /// [`kit_skin`], its stone in relief (`relief`: each painting under the
-/// normal map cut from it) or lit flat.
+/// height map cut from it) or lit flat.
 #[allow(clippy::too_many_arguments)]
 fn kit_skin_cut(
     theme: Theme,
@@ -1465,18 +1467,18 @@ fn kit_skin_cut(
     ];
     // A ceiling painted for the stage, or one cut from its kit.
     let own_ceiling = kit.ceiling.map(|png| tiling(png, 4, images));
-    // The relief of each painting (`stage_normals.rs`): the normal map cut
+    // The relief of each painting (`stage_normals.rs`): the height map cut
     // from it, by the painting it lies under, tiling as that does. Whatever
     // shows a painting shows its relief with it.
     let mut reliefs: Vec<(Handle<Image>, Handle<Image>)> = Vec::new();
     if relief {
         let cut = &NORMALS[theme as usize];
         for (i, repeat) in [(0, true), (1, true), (2, false), (3, false)] {
-            let map = textures::kit_normal_image(cut.textures[i], repeat);
+            let map = textures::kit_height_image(cut.textures[i], repeat);
             reliefs.push((tex[i].clone(), images.add(map)));
         }
         if let (Some(painting), Some(png)) = (&own_ceiling, cut.ceiling) {
-            let map = textures::kit_normal_image(png, true);
+            let map = textures::kit_height_image(png, true);
             reliefs.push((painting.clone(), images.add(map)));
         }
     }
@@ -1665,7 +1667,7 @@ fn kit_skin_cut(
     if let (Some(wall2), true) = (&wall2, relief)
         && let Some(mut m) = materials.get_mut(wall2)
     {
-        let map = textures::kit_normal_image(stage_normals::HAUNTED_WALL2, true);
+        let map = textures::kit_height_image(stage_normals::HAUNTED_WALL2, true);
         m.base.normal_map_texture = Some(images.add(map));
     }
     // Tracery with the moon behind it: the structure surface, its bars lit
@@ -1682,7 +1684,7 @@ fn kit_skin_cut(
             (tex[structure].clone(), kit.textures[structure])
         };
         let cut = if haunted && relief {
-            let map = textures::kit_normal_image(stage_normals::HAUNTED_GRATE, false);
+            let map = textures::kit_height_image(stage_normals::HAUNTED_GRATE, false);
             Some(images.add(map))
         } else {
             relief_of(&picture)
@@ -7294,11 +7296,12 @@ mod tests {
         assert!(relief_asked(None) && relief_asked(Some("1")) && relief_asked(Some("")));
         assert!(!relief_asked(Some("0")));
         // Each map is the size of the painting it lies under, texel on
-        // texel, and reads as normals: none leans past what two channels
-        // hold, and nine twentieths or more of every map is the face of
-        // its stone, leaning no more than a block's own lean does (the
-        // least: the haunted halls' blind arcade, 48 in the hundred): the
-        // relief is in the joints and the arrises, not all over.
+        // texel, and reads as heights: one channel (its three alike), no
+        // stone prouder of its face than cloth hangs (byte 235), and two
+        // fifths or more of every map the face of its stone or prouder,
+        // within a pit's depth of byte 204 (the least: the haunted halls'
+        // blind arcade, whose lancets are set back, 41 in the hundred):
+        // the relief is in the joints and the cuts, not all over.
         let check = |painting: &[u8], map: &[u8], what: &str| {
             let (painting, map) = (textures::embedded(painting), textures::embedded_linear(map));
             assert_eq!(
@@ -7313,14 +7316,10 @@ mod tests {
             let data = map.data.as_ref().expect("decoded");
             let mut flat = 0;
             for p in data.chunks_exact(4) {
-                let n = Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) / 127.5 - 1.0;
-                assert!((n.length() - 1.0).abs() < 0.03 && n.z > 0.5, "{what}: {n}");
-                flat += (n.truncate().length() < 0.15) as usize;
+                assert!(p[0] == p[1] && p[1] == p[2] && p[0] <= 235, "{what}: {p:?}");
+                flat += (p[0] >= 190) as usize;
             }
-            assert!(
-                flat * 20 >= data.len() / 4 * 9,
-                "{what}: {flat} flat texels"
-            );
+            assert!(flat * 5 >= data.len() / 4 * 2, "{what}: {flat} flat texels");
         };
         for (kit, cut) in KITS.iter().zip(&NORMALS) {
             for (i, role) in ["wall", "ground", "structure", "detail"].iter().enumerate() {
