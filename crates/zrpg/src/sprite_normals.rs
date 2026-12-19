@@ -297,8 +297,17 @@ mod tests {
         for colours in &crate::prop_sheets::SHEETS {
             let n = sheet(props(colours.place).expect("its normals"), PROP_LEVELS);
             let c = textures::embedded(colours.png);
-            assert_eq!((c.width(), c.height()), (n.width(), n.height()), "{}", colours.place);
-            assert_eq!(n.texture_descriptor.mip_level_count, PROP_LEVELS, "{}", colours.place);
+            assert_eq!(
+                (c.width(), c.height()),
+                (n.width(), n.height()),
+                "{}",
+                colours.place
+            );
+            assert_eq!(
+                n.texture_descriptor.mip_level_count, PROP_LEVELS,
+                "{}",
+                colours.place
+            );
         }
         assert!(props("nowhere").is_none());
         // The zombie's still does not halve whole: one level.
@@ -309,10 +318,15 @@ mod tests {
     #[test]
     fn a_reduced_level_is_the_mean_of_its_four() {
         let rgba = |x: u8, y: u8| [x, y, 255, 255];
-        let data: Vec<u8> = [rgba(100, 200), rgba(102, 204), rgba(104, 208), rgba(106, 212)]
-            .into_iter()
-            .flatten()
-            .collect();
+        let data: Vec<u8> = [
+            rgba(100, 200),
+            rgba(102, 204),
+            rgba(104, 208),
+            rgba(106, 212),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         let decoded = Image::new(
             Extent3d {
                 width: 2,

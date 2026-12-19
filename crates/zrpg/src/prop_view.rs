@@ -1494,11 +1494,9 @@ impl PropPictures {
             .then(|| sprite_normals::props(key.place))
             .flatten();
         if let Some(png) = relief {
-            let normals = place
-                .normals
-                .get_or_insert_with(|| {
-                    images.add(sprite_normals::sheet(png, sprite_normals::PROP_LEVELS))
-                });
+            let normals = place.normals.get_or_insert_with(|| {
+                images.add(sprite_normals::sheet(png, sprite_normals::PROP_LEVELS))
+            });
             base.normal_map_texture = Some(normals.clone());
         }
         let mut material = look.graded_prop(base, fill_of(key), gains.saturation, resist);
