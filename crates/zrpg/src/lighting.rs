@@ -78,10 +78,13 @@ const HALO_PULSE: f32 = 1.5;
 /// much, so it lights nothing behind its wall that it did not.
 const POOL_IN: f32 = 0.12;
 /// A living flame's card follows its fire's level this many times over in
-/// its height (a gutter is a low flame, a flare a tall one), and leans
-/// this far (radians) as it sways.
+/// its height (a gutter is a low flame, a flare a tall one), leans this far
+/// (radians) as it sways, and is this much larger than the old card (a
+/// pixel or so taller on a wall torch from a cell off: it is the hot
+/// heart of its glow).
 const FLAME_STRETCH: f32 = 1.0;
 const FLAME_LEAN: f32 = 0.11;
+const FLAME_LARGER: f32 = 1.12;
 /// Sparks: a torch throws this many (each one in the air a quarter of the
 /// time or so), a brazier this many; each a square this size (about a
 /// pixel of the picture from a cell and a half off), this colour (linear,
@@ -231,6 +234,9 @@ pub struct Halo {
     /// The fire it glows round, if it is one's: it swells and sinks with
     /// it (`ZRPG_FLAME`).
     fire: Option<flame::Source>,
+    /// How much wider than `radius` it is drawn where its walls leave it
+    /// the room (a living fire's layered glow; 1: no wider).
+    wider: f32,
 }
 
 /// The walls beside a halo (none, its wall, or a corner's two): each as
@@ -957,6 +963,7 @@ pub fn spawn_halo(
         walls: [None; 2],
         fire: matches!(motion, Motion::Flicker)
             .then(|| flame::Source::new(flame::Voice::Torch, phase, at)),
+        wider: 1.0,
     };
     spawn_halo_card(parent, assets, material, halo);
 }
@@ -1317,11 +1324,12 @@ pub fn spawn_votives(
                 Part::Halo { at, radius } => {
                     let halo = Halo {
                         at,
-                        radius: radius * wider,
+                        radius,
                         phase,
                         motion: Motion::Flicker,
                         walls: beside(at),
                         fire: Some(fire),
+                        wider,
                     };
                     spawn_halo_card(parent, assets, glow.clone(), halo);
                 }
@@ -1420,6 +1428,7 @@ pub fn spawn_small_flames(
                 motion: Motion::Flicker,
                 walls: [None; 2],
                 fire: Some(fire),
+                wider: 1.0,
             };
             spawn_halo_card(parent, assets, glow.clone(), halo);
         }
@@ -1555,11 +1564,12 @@ pub fn spawn_fixture(
             Part::Halo { at, radius } => {
                 let halo = Halo {
                     at,
-                    radius: radius * if layered { FIRE_HALO_WIDER } else { 1.0 },
+                    radius,
                     phase,
                     motion,
                     walls: walls_beside(fixture, at),
                     fire,
+                    wider: if layered { FIRE_HALO_WIDER } else { 1.0 },
                 };
                 spawn_halo_card(parent, assets, halo_material.clone(), halo);
             }
@@ -1932,7 +1942,20 @@ fn animate_flames(
         let haze = (-(d * density).powi(2)).exp().powf(0.6);
         let facing = Quat::from_rotation_y(yaw);
         let radius = halo.radius * swell * haze;
-        let (place, radius) = clear_of_walls(halo.at, radius, facing * Vec3::X, &halo.walls);
+        let across = facing * Vec3::X;
+        let (place, mut radius) = clear_of_walls(halo.at, radius, across, &halo.walls);
+        if halo.wider > 1.0 {
+            // A layered glow is as much wider as its walls leave it the
+            // room: all of it face on, none of it along its wall, where it
+            // is as large, and stands where, a plain glow would.
+            let room = halo
+                .walls
+                .iter()
+                .flatten()
+                .map(|&(n, clear)| clear / across.dot(n).abs().max(1e-4))
+                .fold(f32::MAX, f32::min);
+            radius = radius.max((halo.radius * swell * haze * halo.wider).min(room));
+        }
         tf.rotation = facing;
         tf.translation = place;
         tf.scale = Vec3::splat(radius * 2.0);
@@ -1959,7 +1982,8 @@ fn animate_flames(
             let stretch = (1.0 + FLAME_STRETCH * (level - 1.0)).clamp(0.75, 1.3);
             tf.rotation =
                 Quat::from_rotation_y(yaw) * Quat::from_rotation_z(FLAME_LEAN * fire.sway(own, t));
-            tf.scale = Vec3::new(1.0 + 0.5 * (1.0 - stretch), stretch, 1.0) * flame.size;
+            tf.scale =
+                Vec3::new(1.0 + 0.35 * (1.0 - stretch), stretch, 1.0) * (flame.size * FLAME_LARGER);
             tf.translation =
                 flame.foot + tf.rotation * Vec3::Y * (rig::at::FLAME_BASE * tf.scale.y);
             continue;
