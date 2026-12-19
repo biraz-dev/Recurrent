@@ -54,6 +54,13 @@
         STANDARD_MATERIAL_FLAGS_ALPHA_MODE_MASK,
     },
 }
+// --- shadows (begin): their imports (`ZRPG_SHADOWS`) ----------------------
+#import bevy_pbr::{
+    shadows as cast,
+    mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
+    mesh_view_types::{POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT, POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE},
+}
+// --- shadows (end) ---------------------------------------------------------
 #endif
 
 struct DepthGrade {
@@ -242,6 +249,37 @@ fn flame_breath(frag: vec2<f32>, world: vec4<f32>) -> f32 {
 }
 #endif
 // ---- FLAME (end) ----
+// ---- SHADOWS: cast shadows in the light's own steps (`ZRPG_SHADOWS`; begin) ----
+// A cast shadow is a shape, not a gradient: a pixel is in a lamp's shadow
+// or out of it (where the map's own soft edge passes a half), and in it
+// the stone drops by the light that lamp gave it, never by more than this
+// many of the light's steps (where a place's light is not stepped, never
+// below `SHADOW_FLOOR` of its light). So a shadow keeps the stone's
+// drawing and never goes to black.
+const SHADOW_BANDS: f32 = 3.0;
+const SHADOW_FLOOR: f32 = 0.5;
+// A shadow is a shape before it is a measure: where the lamp gives only a
+// part of the light, its shadow still drops as this power of what is left
+// (1: only what the lamp gave, a smudge where other lights fill it), down
+// to the floor above, so its outline reads wherever the lamp reaches.
+const SHADOW_DEEPENS: f32 = 6.0;
+// The edge of that shape: this much of the map's soft edge either side of
+// its half is laid in the picture's dither (a row of pixels, no more).
+const SHADOW_EDGE: f32 = 0.12;
+// How much of a shadow's drop the split tone follows: a shadow on warm
+// stone stays that stone's colour, a little toward the place's shade.
+const SHADOW_COOLS: f32 = 0.3;
+// A lamp throws no shadow on the surface it hangs on (nearer to its plane
+// than this, world units): its own bracket is no block of dark beside its
+// flame, and a beam beside a chandelier no wedge across its ceiling.
+const SHADOW_OWN_WALL: f32 = 0.3;
+// A lamp's shadow is read a little to every side as well (this far along
+// the surface, world units, and this much more for each unit from the
+// lamp, as its map's texels widen): a pixel beside a shadowed one is in
+// shadow too. Pits and specks smaller than that close up, and a thing's
+// shadow is one whole shape a little bolder than the thing.
+const SHADOW_CLOSES: vec2<f32> = vec2<f32>(0.012, 0.006);
+// ---- SHADOWS (end) ----
 
 // Where on a sprite blows land, in its quad's UVs: about the chest.
 const IMPACT_AT: vec2<f32> = vec2<f32>(0.5, 0.45);
@@ -559,6 +597,108 @@ fn fragment(
     let weights = vec3<f32>(0.2126, 0.7152, 0.0722);
     if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
         out.color = apply_pbr_lighting(pbr_input);
+        // ---- SHADOWS: the shape of each cast shadow (`ZRPG_SHADOWS`; begin) ----
+        // The engine has already taken each casting lamp's light off by its
+        // map's soft edge (a blur one texel of the map wide, which the
+        // steps below would break into rings, holes and islands). Here
+        // that light is given back (`lift`), and taken again whole from
+        // the pixels on the dark side of the edge (`shadow_keeps`, applied
+        // after the darkness below, so a shadow is a drop from what the
+        // light shows and not a fall into the dark). The lamp's share is
+        // its plain diffuse light on this texel's own normal. With no
+        // casting lamp in reach nothing here changes anything.
+        var shadow_keeps = 1.0;
+        if ((pbr_input.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u) {
+            let cast_view_z = dot(vec4<f32>(
+                view.view_from_world[0].z,
+                view.view_from_world[1].z,
+                view.view_from_world[2].z,
+                view.view_from_world[3].z,
+            ), in.world_position);
+            let cast_cluster = clustering::view_fragment_cluster_index(in.position.xy, cast_view_z, false);
+            let cast_by = clustering::unpack_clusterable_object_index_ranges(cast_cluster);
+            let edge = 0.5 + (bayer4(in.position.xy) - 0.5) * 2.0 * SHADOW_EDGE;
+            var lift = vec3<f32>(0.0);
+            var taken = vec3<f32>(0.0);
+            for (var i: u32 = cast_by.first_point_light_index_offset;
+                    i < cast_by.first_reflection_probe_index_offset;
+                    i = i + 1u) {
+                let id = clustering::get_clusterable_object_id(i);
+                let lamp_flags = clustered_lights.data[id].flags;
+                if ((lamp_flags & POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u) {
+                    continue;
+                }
+                let custom = clustered_lights.data[id].light_custom_data;
+                let colour = clustered_lights.data[id].color_inverse_square_range;
+                let to_lamp = clustered_lights.data[id].position_radius.xyz - in.world_position.xyz;
+                let hooded = i >= cast_by.first_spot_light_index_offset;
+                var seen = 1.0;
+                if (hooded) {
+                    seen = cast::fetch_spot_shadow(
+                        id,
+                        pbr_input.world_position,
+                        pbr_input.world_normal,
+                        clustered_lights.data[id].shadow_map_near_z,
+                        pbr_input.frag_coord.xy,
+                    );
+                } else {
+                    seen = cast::fetch_point_shadow(id, pbr_input.world_position, pbr_input.world_normal, pbr_input.frag_coord.xy);
+                }
+                let d2 = max(dot(to_lamp, to_lamp), 1e-4);
+                // The shape's own reading: the darkest of here and a step
+                // to each side along the surface (a lamp's cube only; the
+                // hand torch's shadows lie hidden behind what throws them).
+                var shut = seen;
+                if (!hooded && seen >= edge) {
+                    let n = pbr_input.world_normal;
+                    let one = normalize(cross(n, select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(n.y) > 0.7)));
+                    let other = cross(n, one);
+                    let step_out = SHADOW_CLOSES.x + SHADOW_CLOSES.y * sqrt(d2);
+                    let here = pbr_input.world_position.xyz;
+                    shut = min(shut, cast::fetch_point_shadow(id, vec4<f32>(here + one * step_out, 1.0), n, pbr_input.frag_coord.xy));
+                    shut = min(shut, cast::fetch_point_shadow(id, vec4<f32>(here - one * step_out, 1.0), n, pbr_input.frag_coord.xy));
+                    shut = min(shut, cast::fetch_point_shadow(id, vec4<f32>(here + other * step_out, 1.0), n, pbr_input.frag_coord.xy));
+                    shut = min(shut, cast::fetch_point_shadow(id, vec4<f32>(here - other * step_out, 1.0), n, pbr_input.frag_coord.xy));
+                }
+                if (seen >= 1.0 && shut >= edge) {
+                    continue;
+                }
+                // What the lamp gives this texel.
+                let far = d2 * colour.w;
+                let reach = clamp(1.0 - far * far, 0.0, 1.0);
+                var falls = reach * reach / d2;
+                if (hooded) {
+                    var hood = vec3<f32>(custom.x, 0.0, custom.y);
+                    hood.y = sqrt(max(0.0, 1.0 - hood.x * hood.x - hood.z * hood.z));
+                    if ((lamp_flags & POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE) != 0u) {
+                        hood.y = -hood.y;
+                    }
+                    let within = clamp(dot(-hood, to_lamp * inverseSqrt(d2)) * custom.z + custom.w, 0.0, 1.0);
+                    falls = falls * within * within;
+                }
+                // On this texel's painted relief (what the engine lit), and
+                // on the surface's own face.
+                let lamp_way = to_lamp * inverseSqrt(d2);
+                let unfaced = pbr_input.material.base_color.rgb * colour.rgb * (falls * view.exposure * 0.31830987);
+                let gives = unfaced * clamp(dot(pbr_input.N, lamp_way), 0.0, 1.0);
+                lift = lift + gives * (1.0 - seen);
+                // In its shadow, unless it hangs on this very surface. What
+                // the shadow takes is the lamp's light on the surface's own
+                // face, not on each texel's painted relief: the drop is
+                // even across the shape (texel by texel it was pitted), and
+                // the relief inside it is still lit by everything else.
+                let hangs_here = dot(pbr_input.world_normal, to_lamp) < SHADOW_OWN_WALL;
+                if (shut < edge && !hangs_here) {
+                    taken = taken + unfaced * clamp(dot(pbr_input.world_normal, lamp_way), 0.0, 1.0);
+                }
+            }
+            let open = out.color.rgb + lift;
+            let floor_at = select(SHADOW_FLOOR, exp2(-SHADOW_BANDS / max(grade.light.x, 1e-3)), grade.light.x > 0.0);
+            let left = clamp(1.0 - dot(taken, weights) / max(dot(open, weights), 1e-5), 0.0, 1.0);
+            shadow_keeps = max(pow(left, SHADOW_DEEPENS), floor_at);
+            out.color = vec4<f32>(open, out.color.a);
+        }
+        // ---- SHADOWS (end) ----
         // --- sprite relief (begin): the card's own light under it --------
         // Where the relief turns a texel from the light, it keeps
         // `relief.y` of what its card's flat face would take: under a
@@ -678,6 +818,9 @@ fn fragment(
             out.color = vec4<f32>(dark, out.color.a);
         }
         // ---- AIR: darkness and creases (end) ----
+        // ---- SHADOWS: the drop itself (`ZRPG_SHADOWS`) ----
+        out.color = vec4<f32>(out.color.rgb * shadow_keeps, out.color.a);
+        // ---- SHADOWS (end) ----
         // How lit this pixel is, against its own paint: albedo and baked
         // shading cancel out, so dark paint is never taken for shadow.
         let paint = max(dot(pbr_input.material.base_color.rgb, weights), 1e-3);
@@ -705,7 +848,9 @@ fn fragment(
             illum = illum * stone_step;
         }
         // --- stone relief (end) -------------------------------------------
-        let k = smoothstep(grade.surface.y, grade.surface.z, illum);
+        // SHADOWS: a cast shadow keeps most of its stone's tone
+        // (`SHADOW_COOLS`; `shadow_keeps` of 1: exactly as before).
+        let k = smoothstep(grade.surface.y, grade.surface.z, illum * pow(shadow_keeps, SHADOW_COOLS - 1.0));
         let shade = mix(vec3<f32>(1.0), grade.shade.rgb, grade.shade.w);
         let key = mix(vec3<f32>(1.0), grade.key.rgb, grade.key.w);
         out.color = vec4<f32>(out.color.rgb * mix(shade, key, k), out.color.a);

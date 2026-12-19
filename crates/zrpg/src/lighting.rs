@@ -1699,10 +1699,8 @@ pub fn spawn_fixture(
             }
             Part::Crystal { at } => {
                 let color = light.color.to_linear() * CRYSTAL_HDR;
-                parent.spawn((
+                let mut crystal = parent.spawn((
                     Card,
-                    // [shadows] It is its light: it throws none of its own.
-                    NotShadowCaster,
                     Mesh3d(assets.crystal_mesh.clone()),
                     MeshMaterial3d(materials.add(StandardMaterial {
                         base_color: Color::LinearRgba(color.with_alpha(1.0)),
@@ -1715,6 +1713,11 @@ pub fn spawn_fixture(
                     })),
                     Transform::from_translation(at),
                 ));
+                // [shadows] It is its light: it throws no shadow of its own
+                // (with `ZRPG_SHADOWS=0` it is left exactly as it was).
+                if crate::shadows::enabled() {
+                    crystal.insert(NotShadowCaster);
+                }
             }
             Part::Halo { .. } if !halo => {}
             Part::Halo { at, radius } => {
