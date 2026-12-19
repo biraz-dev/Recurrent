@@ -2,7 +2,7 @@
 """Stone that takes the light: a normal map for every surface of the six
 dungeon stages, cut from the surface's own painting.
 
-    python3 tools/make_stage_normals.py [--preview DIR] [--only KIT]
+    python3 tools/make_stage_normals.py [--preview DIR] [--only KIT] [--check]
 
 The stages' kits are colour only (crates/zrpg/assets/stages/<kit>/). Lit
 flat, a wall is a picture of a wall: a flame lays the same light on a
@@ -61,12 +61,17 @@ the map from the upper left, to look at. The table the game embeds
 (crates/zrpg/src/stage_normals.rs) is written here too.
 
 Deterministic: the same paintings give the same maps, byte for byte.
-Needs NumPy and Pillow; reads nothing but the stage paintings.
+`--check` writes nothing: it draws every map again and fails (exit 1,
+each file that differs named) unless the maps and the table on disk are
+the very ones it would write. Needs NumPy and Pillow; reads nothing but
+the stage paintings.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
+import io
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -565,12 +570,21 @@ def rust_table() -> str:
     return out + RUST_TAIL
 
 
+def png_bytes(n: np.ndarray) -> bytes:
+    """A map's file, as it is written."""
+    out = io.BytesIO()
+    indexed(n).save(out, format="PNG", optimize=True)
+    return out.getvalue()
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--preview", type=Path, help="also write each map enlarged beside its painting lit by it")
     ap.add_argument("--only", help="one kit's folder name (the table is left as it stands)")
+    ap.add_argument("--check", action="store_true", help="write nothing; fail unless the files on disk are what would be written")
     args = ap.parse_args()
     total = 0
+    stale: list[str] = []
     for _, kit in KITS:
         if args.only and kit != args.only:
             continue
@@ -578,8 +592,13 @@ def main() -> None:
             rgb = np.asarray(Image.open(STAGES / kit / f"{name}.png").convert("RGB"))
             n = normal_map(rgb, kit, name)
             out = STAGES / kit / f"{name}_n.png"
-            indexed(n).save(out, optimize=True)
-            size = out.stat().st_size
+            data = png_bytes(n)
+            if args.check:
+                if not out.exists() or out.read_bytes() != data:
+                    stale.append(str(out.relative_to(ROOT)))
+            else:
+                out.write_bytes(data)
+            size = len(data)
             total += size
             colours = len(np.unique(n.reshape(-1, 3), axis=0))
             print(f"{kit}/{name}_n.png  {n.shape[1]} x {n.shape[0]}  {colours} normals  {size} bytes")
@@ -594,9 +613,19 @@ def main() -> None:
     print(f"{total} bytes of maps")
     if not args.only:
         table = rust_table()
-        if not RUST.exists() or RUST.read_text() != table:
+        same = RUST.exists() and RUST.read_text() == table
+        if args.check:
+            if not same:
+                stale.append(str(RUST.relative_to(ROOT)))
+        elif not same:
             RUST.write_text(table)
-        print(f"wrote {RUST.relative_to(ROOT)}")
+            print(f"wrote {RUST.relative_to(ROOT)}")
+    if args.check:
+        if stale:
+            for path in stale:
+                print(f"differs from what would be drawn: {path}", file=sys.stderr)
+            sys.exit(1)
+        print("check: every map on disk is the one that would be drawn")
 
 
 if __name__ == "__main__":
