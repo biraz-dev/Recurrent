@@ -163,6 +163,54 @@ const AIR_FAINT: f32 = 0.005;
 const AIR_DRAINS_TO_SHADE: f32 = 0.6;
 // ---- AIR (end) ----
 
+// ---- FLAME: the fire drives its light (`ZRPG_FLAME`; begin) ----
+// A living fire tells the stone how much it throws just now: its light's
+// radius (which the engine reads only for the width of a highlight) is
+// FLAME_TOLD times that (`lighting::flicker`), and so under FLAME_TELLS;
+// every other light keeps a radius over that and tells nothing. The light
+// baked into the stone round a flame (a vertex's alpha above 1) follows the
+// fires that reach it, each by how near it is (1 / (d^2 + FLAME_NEAR),
+// fading out with the light's own reach, so nothing jumps where a light
+// leaves a cluster), against FLAME_STILL of no fire at all: by a flame the
+// baked glow swells and sinks with it, far from any it holds still. With
+// the old flicker (`ZRPG_FLAME=0`) no light tells anything: exactly 1.
+const FLAME_TOLD: f32 = 0.03;
+const FLAME_TELLS: f32 = 0.046;
+const FLAME_NEAR: f32 = 0.08;
+const FLAME_STILL: f32 = 0.15;
+
+#ifndef PREPASS_PIPELINE
+fn flame_breath(frag: vec2<f32>, world: vec4<f32>) -> f32 {
+    let view_z = dot(vec4<f32>(
+        view.view_from_world[0].z,
+        view.view_from_world[1].z,
+        view.view_from_world[2].z,
+        view.view_from_world[3].z,
+    ), world);
+    let cluster = clustering::view_fragment_cluster_index(frag, view_z, false);
+    let lit_by = clustering::unpack_clusterable_object_index_ranges(cluster);
+    var told = FLAME_STILL;
+    var heard = FLAME_STILL;
+    for (var i: u32 = lit_by.first_point_light_index_offset;
+            i < lit_by.first_reflection_probe_index_offset;
+            i = i + 1u) {
+        let id = clustering::get_clusterable_object_id(i);
+        let light = clustered_lights.data[id].position_radius;
+        if (light.w < FLAME_TELLS) {
+            let off = world.xyz - light.xyz;
+            let d2 = dot(off, off);
+            let r2 = d2 * clustered_lights.data[id].color_inverse_square_range.w;
+            let reach = clamp(1.0 - r2 * r2, 0.0, 1.0);
+            let w = reach * reach / (d2 + FLAME_NEAR);
+            told = told + w * light.w / FLAME_TOLD;
+            heard = heard + w;
+        }
+    }
+    return told / heard;
+}
+#endif
+// ---- FLAME (end) ----
+
 // Where on a sprite blows land, in its quad's UVs: about the chest.
 const IMPACT_AT: vec2<f32> = vec2<f32>(0.5, 0.45);
 
@@ -418,7 +466,12 @@ fn fragment(
         // Light baked into the surface (`ink.yzw`): it falls on the paint as
         // any light does, so its joints stay dark, and it is stepped with
         // the rest below.
-        let baked = max(in.color.a - 1.0, 0.0) * grade.ink.yzw;
+        var baked = max(in.color.a - 1.0, 0.0) * grade.ink.yzw;
+        // ---- FLAME: the baked glow follows its own fire (`ZRPG_FLAME`; begin) ----
+        if (in.color.a > 1.0) {
+            baked = baked * flame_breath(in.position.xy, in.world_position);
+        }
+        // ---- FLAME (end) ----
         out.color = vec4<f32>(out.color.rgb + pbr_input.material.base_color.rgb * baked, out.color.a);
 #endif
         // Under an open sky (`fill.y`), its light falls on the room: the

@@ -65,12 +65,15 @@ const HALO_STRENGTH: f32 = 0.5;
 /// its wall.
 const WINDOW_HALO_RADIUS: f32 = 0.25;
 const GHOST_HALO_RADIUS: f32 = 0.18;
-/// A living fire's glow (`ZRPG_FLAME`): its layered picture
-/// ([`fire_halo_image`]) is drawn this much wider than a plain halo, so
-/// its hot core stays by the flame and its skirt reaches out; and its
-/// size follows its fire's level this many times over.
-const FIRE_HALO_WIDER: f32 = 1.5;
-const FIRE_HALO_PX: u32 = 40;
+/// A living fire's glow (`ZRPG_FLAME`): a soft core that hugs its flame
+/// ([`fire_halo_image`]: this many pixels across, at most this strong, and
+/// gone by this far out of its card's half width, so no rim of it is ever
+/// seen and neither a wall nor the picture's edge cuts a shape out of it);
+/// its size follows its fire's level this many times over. The light on
+/// the stone and in the air is the fire's glow; this is only its heart.
+const FIRE_HALO_PX: u32 = 48;
+const FIRE_HALO_MOST: f32 = 0.6;
+const FIRE_HALO_GONE: f32 = 0.82;
 const HALO_PULSE: f32 = 1.5;
 /// A living fire on a wall hangs its light this much nearer the stone (of
 /// `rig::at::TORCH_STANDOFF`'s quarter of a cell), so its pool on the wall
@@ -78,13 +81,31 @@ const HALO_PULSE: f32 = 1.5;
 /// much, so it lights nothing behind its wall that it did not.
 const POOL_IN: f32 = 0.12;
 /// A living flame's card follows its fire's level this many times over in
-/// its height (a gutter is a low flame, a flare a tall one), leans this far
-/// (radians) as it sways, and is this much larger than the old card (a
-/// pixel or so taller on a wall torch from a cell off: it is the hot
-/// heart of its glow).
+/// its height (a gutter is a low flame, a flare a tall one; never lower or
+/// taller than these), and leans this far (radians) as it sways. A torch's
+/// stands this tall against its picture ([`Flame::stands`]): at its
+/// tallest a little over half its sconce's handle
+/// (`a_torch_flame_is_never_much_over_half_its_handle`); a candle's, a
+/// lantern's and a brazier's as painted.
 const FLAME_STRETCH: f32 = 1.0;
+const FLAME_STRETCHES: (f32, f32) = (0.78, 1.18);
 const FLAME_LEAN: f32 = 0.11;
-const FLAME_LARGER: f32 = 1.12;
+const TORCH_STANDS: f32 = 0.66;
+/// A living flame is drawn from this many pictures in turn
+/// ([`flame_pictures`], `flame::picture`).
+const FLAME_PICTURES: u32 = 4;
+/// A living fire's light follows its flame: it hangs this much higher (world
+/// units for a whole level) as the flame stands taller, and this far to the
+/// side the flame leans to at its furthest, so the pool on the stone shifts
+/// with it. And it tells the stone how much it throws just now, for the
+/// light baked round it to follow (`depth_grade.wgsl`, `FLAME_TOLD`): its
+/// `radius`, which the engine reads only for the width of a highlight, is
+/// this many times what it throws (`flame::thrown`; every other light keeps
+/// `LIGHT_RADIUS`, which tells nothing).
+const LIGHT_LIFTS: f32 = 0.3;
+const LIGHT_LEANS: f32 = 0.05;
+const FLAME_TOLD: f32 = 0.03;
+const LIGHT_RADIUS: f32 = 0.05;
 /// Sparks: a torch throws this many (each one in the air a quarter of the
 /// time or so), a brazier this many; each a square this size (about a
 /// pixel of the picture from a cell and a half off), this colour (linear,
@@ -149,6 +170,10 @@ fn cluster_on_the_cpu(settings: Option<ResMut<GlobalClusterSettings>>) {
 #[derive(Resource, Clone)]
 pub struct TorchAssets {
     flame_mesh: Handle<Mesh>,
+    /// A living flame's pictures, one card each (`ZRPG_FLAME`): as painted
+    /// in turn, then each turned about ([`flame_pictures`]). Empty with the
+    /// old flicker.
+    flame_cards: Vec<Handle<Mesh>>,
     /// The flame as painted, and repainted in its cold ramp.
     flame_images: Flames,
     /// Plain torches' flames, in the place's torch colour.
@@ -161,8 +186,8 @@ pub struct TorchAssets {
     /// The glow of a cluster of candles: the same falloff laid in a few
     /// flat rings that meet in a dither, as painted.
     halo_stepped: Handle<Image>,
-    /// A living fire's glow: a hot core and a few flat rings out to a
-    /// faint skirt ([`fire_halo_image`]).
+    /// A living fire's glow: a soft core that hugs its flame
+    /// ([`fire_halo_image`]).
     fire_halo: Handle<Image>,
     /// A spark's square, glowing.
     ember: Handle<StandardMaterial>,
@@ -234,9 +259,6 @@ pub struct Halo {
     /// The fire it glows round, if it is one's: it swells and sinks with
     /// it (`ZRPG_FLAME`).
     fire: Option<flame::Source>,
-    /// How much wider than `radius` it is drawn where its walls leave it
-    /// the room (a living fire's layered glow; 1: no wider).
-    wider: f32,
 }
 
 /// The walls beside a halo (none, its wall, or a corner's two): each as
@@ -404,6 +426,9 @@ pub struct Flame {
     /// the fire's own for the one that is in step with its light): none
     /// for what is no fire (a ghost light).
     fire: Option<(flame::Source, u32)>,
+    /// How tall its living flame stands against its picture (a torch's
+    /// `TORCH_STANDS`, any other as painted).
+    stands: f32,
 }
 
 /// A spark of a fire: it rises from the flame's `tip` and cools
@@ -502,16 +527,33 @@ pub(crate) fn load_assets(
     let halo_image = images.add(halo_image());
     let halo_stepped = images.add(stepped_halo_image());
     let fire_halo = images.add(fire_halo_image());
-    // Plain torches' glow: layered where fires live (`ZRPG_FLAME`).
+    // Plain torches' glow: a soft core where fires live (`ZRPG_FLAME`).
     let torch_glow = if flame::living() {
         &fire_halo
     } else {
         &halo_image
     };
     let torch_halo = materials.add(halo_material(torch_glow, TORCH_COLOR));
+    // A living flame is drawn from a strip of pictures, a card for each
+    // (the first is the flame as painted, for what is no fire).
+    let living = flame::living();
+    let strip = |image: Image| {
+        if living {
+            flame_pictures(&image)
+        } else {
+            image
+        }
+    };
     let flame_images = Flames {
-        warm: images.add(textures::embedded(env::FLAME)),
-        cold: images.add(cold_flame_image()),
+        warm: images.add(strip(textures::embedded(env::FLAME))),
+        cold: images.add(strip(cold_flame_image())),
+    };
+    let flame_cards: Vec<Handle<Mesh>> = if living {
+        (0..2 * FLAME_PICTURES)
+            .map(|i| meshes.add(flame_card(i % FLAME_PICTURES, i >= FLAME_PICTURES)))
+            .collect()
+    } else {
+        Vec::new()
     };
     let beyond_flame = materials.add(flame_material(&flame_images, TORCH_COLOR));
     let flame_material = materials.add(flame_material(&flame_images, TORCH_COLOR));
@@ -533,7 +575,11 @@ pub(crate) fn load_assets(
         halo_image,
         halo_stepped,
         torch_halo,
-        flame_mesh: meshes.add(Rectangle::new(FLAME_SIZE.x, FLAME_SIZE.y)),
+        flame_mesh: match flame_cards.first() {
+            Some(first) => first.clone(),
+            None => meshes.add(Rectangle::new(FLAME_SIZE.x, FLAME_SIZE.y)),
+        },
+        flame_cards,
         flame_images,
         flame_material,
         crystal_mesh: meshes.add(Rectangle::new(CRYSTAL_SIZE.x, CRYSTAL_SIZE.y)),
@@ -612,6 +658,119 @@ fn cold_flame_image() -> Image {
     image
 }
 
+/// A living flame's pictures, side by side (`FLAME_PICTURES` of them, each
+/// as large as `painted`; the first is `painted` itself): in each the flame
+/// licks another way (its rows lean, the tip furthest, a wave that runs
+/// round once over the pictures), and its outline is ragged: the pixels of
+/// its edge burn darker than its body, some are gone, and a few specks of
+/// that dark stand off its upper half. So it reads, from the middle out,
+/// as a hot core, a body, and a dark edge that breaks up; every pixel is
+/// one of the painting's own or that one darker colour, as crisp as
+/// painted. Its lowest rows stay whole: it sits on its cup.
+fn flame_pictures(painted: &Image) -> Image {
+    let (w, h) = (painted.width() as i32, painted.height() as i32);
+    let data = painted.data.as_ref().expect("decoded image has data");
+    let at = |x: i32, y: i32| -> Option<[u8; 3]> {
+        if x < 0 || y < 0 || x >= w || y >= h {
+            return None;
+        }
+        let i = ((y * w + x) * 4) as usize;
+        (data[i + 3] > 127).then(|| [data[i], data[i + 1], data[i + 2]])
+    };
+    // The edge: the painting's darkest colour, darker still.
+    let luma = |p: &[u8; 3]| 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32;
+    let darkest = (0..w * h)
+        .filter_map(|i| at(i % w, i / w))
+        .min_by(|a, b| luma(a).total_cmp(&luma(b)))
+        .unwrap_or([0; 3]);
+    let edge = darkest.map(|c| (c as f32 * FLAME_EDGE) as u8);
+    // The rows the flame is painted in: its tip and its foot.
+    let rows: Vec<i32> = (0..h).filter(|&y| (0..w).any(|x| at(x, y).is_some())).collect();
+    let (tip, foot) = (
+        rows.first().copied().unwrap_or(0),
+        rows.last().copied().unwrap_or(h - 1),
+    );
+    let tall = (foot - tip).max(1) as f32;
+    let chance = |x: i32, y: i32, k: u32| {
+        let h = zrpg_core::rng::mix64(((k as u64) << 40) | ((y as u64) << 20) | x as u64);
+        (h >> 40) as f32 / 16_777_216.0
+    };
+    let n = FLAME_PICTURES as i32;
+    let mut out = vec![0u8; (w * n * h * 4) as usize];
+    for k in 0..n {
+        // How far each row leans in this picture: none at the foot, the
+        // most at the tip.
+        let lean = |y: i32| -> i32 {
+            if k == 0 {
+                return 0;
+            }
+            let up = ((foot - y) as f32 / tall).clamp(0.0, 1.0);
+            let wave = (std::f32::consts::TAU * k as f32 / n as f32 + up * 2.6).sin();
+            (FLAME_LICKS * up.powf(1.4) * wave).round() as i32
+        };
+        let body = |x: i32, y: i32| at(x - lean(y), y);
+        for y in 0..h {
+            for x in 0..w {
+                let ragged = k > 0 && y <= foot - FLAME_SITS;
+                let high = (foot - y) as f32 / tall;
+                let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                    .iter()
+                    .any(|&(dx, dy)| body(x + dx, y + dy).is_some());
+                let rim = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                    .iter()
+                    .any(|&(dx, dy)| body(x + dx, y + dy).is_none());
+                let roll = chance(x, y, k as u32);
+                let pixel = match body(x, y) {
+                    // Its edge burns darker, and breaks up (more so toward
+                    // the tip).
+                    Some(_) if ragged && rim && roll < FLAME_GAPS * high => None,
+                    Some(_) if ragged && rim => Some(edge),
+                    Some(c) => Some(c),
+                    // A speck of the edge stands off its upper half.
+                    None if ragged && beside && high > 0.45 && roll < FLAME_SPECKS => Some(edge),
+                    None => None,
+                };
+                if let Some(c) = pixel {
+                    let i = ((y * w * n + k * w + x) * 4) as usize;
+                    out[i..i + 3].copy_from_slice(&c);
+                    out[i + 3] = 255;
+                }
+            }
+        }
+    }
+    let mut image = rgba_image((w * n) as u32, h as u32, out);
+    image.sampler = painted.sampler.clone();
+    image
+}
+
+/// The flame's edge is this dark against the painting's darkest colour;
+/// this share of its edge is gone at the tip (none at the foot); a speck
+/// stands off this share of the places beside its upper half; its tip
+/// leans this many pixels at the most; and its lowest rows, this many,
+/// stay whole.
+const FLAME_EDGE: f32 = 0.62;
+const FLAME_GAPS: f32 = 0.5;
+const FLAME_SPECKS: f32 = 0.1;
+const FLAME_LICKS: f32 = 1.7;
+const FLAME_SITS: i32 = 3;
+
+/// The card a living flame's picture `k` is drawn on: the flame's own
+/// card, showing that one picture of the strip (`turned`: about its own
+/// middle, left for right).
+fn flame_card(k: u32, turned: bool) -> Mesh {
+    let n = FLAME_PICTURES as f32;
+    let mut mesh = Mesh::from(Rectangle::new(FLAME_SIZE.x, FLAME_SIZE.y));
+    if let Some(bevy::mesh::VertexAttributeValues::Float32x2(uvs)) =
+        mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0)
+    {
+        for uv in uvs.iter_mut() {
+            let u = if turned { 1.0 - uv[0] } else { uv[0] };
+            uv[0] = (k as f32 + u) / n;
+        }
+    }
+    mesh
+}
+
 /// The flame's colour for a fire burning `color`: each flame picture is
 /// painted for one fire (the warm one for `TORCH_COLOR`, the cold one for
 /// `COLD_FIRE`), so it is tinted by how far `color` is from that fire, and
@@ -687,46 +846,28 @@ fn stepped_halo_image() -> Image {
     rgba_image(n, n, data)
 }
 
-/// A living fire's glow: a hot core by the flame, then flat rings, each
-/// fainter and a little deeper in colour than the one inside it, out to a
-/// faint wide skirt; rings meet in a 4 x 4 ordered dither, as the light on
-/// the stone is laid. Its colours multiply the fire's own.
+/// A living fire's glow: a soft core that hugs the flame. Strongest at its
+/// middle (`FIRE_HALO_MOST`), it falls away smoothly, quickly at first, and
+/// is gone, with no rim and no ring, by `FIRE_HALO_GONE` of its card's half
+/// width, so nothing ever cuts a shape out of it; a little deeper in colour
+/// the further out. Its colours multiply the fire's own.
 fn fire_halo_image() -> Image {
-    const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
-    // Each ring: out to this far (of the card's half width), this strong,
-    // this colour.
-    const RINGS: [(f32, f32, [f32; 3]); 6] = [
-        (0.14, 1.0, [1.0, 1.0, 1.0]),
-        (0.25, 0.8, [1.0, 0.95, 0.86]),
-        (0.4, 0.5, [1.0, 0.87, 0.72]),
-        (0.58, 0.27, [1.0, 0.8, 0.6]),
-        (0.8, 0.13, [1.0, 0.74, 0.52]),
-        (1.0, 0.055, [1.0, 0.7, 0.46]),
-    ];
-    // Two rings meet over this much either side of their edge.
-    const MEET: f32 = 0.035;
     let n = FIRE_HALO_PX;
     let mut data = Vec::with_capacity((n * n * 4) as usize);
     for y in 0..n {
         for x in 0..n {
             let dx = (x as f32 + 0.5) / n as f32 * 2.0 - 1.0;
             let dy = (y as f32 + 0.5) / n as f32 * 2.0 - 1.0;
-            let r = (dx * dx + dy * dy).sqrt();
-            let threshold = (BAYER[(y % 4) as usize][(x % 4) as usize] as f32 + 0.5) / 16.0;
-            // The ring this pixel takes: the first whose edge, moved in or
-            // out by the dither, it is inside of.
-            let ring = RINGS
-                .iter()
-                .find(|(edge, _, _)| r < edge + MEET * (threshold * 2.0 - 1.0));
-            match ring {
-                Some(&(_, a, [cr, cg, cb])) => data.extend_from_slice(&[
-                    (cr * 255.0) as u8,
-                    (cg * 255.0) as u8,
-                    (cb * 255.0) as u8,
-                    (a * 255.0) as u8,
-                ]),
-                None => data.extend_from_slice(&[255, 255, 255, 0]),
-            }
+            let r = (dx * dx + dy * dy).sqrt() / FIRE_HALO_GONE;
+            let k = (1.0 - r).clamp(0.0, 1.0);
+            let a = FIRE_HALO_MOST * k * k * k;
+            let deep = r.clamp(0.0, 1.0);
+            data.extend_from_slice(&[
+                255,
+                (255.0 * (1.0 - 0.2 * deep)) as u8,
+                (255.0 * (1.0 - 0.42 * deep)) as u8,
+                (a * 255.0) as u8,
+            ]);
         }
     }
     rgba_image(n, n, data)
@@ -963,7 +1104,6 @@ pub fn spawn_halo(
         walls: [None; 2],
         fire: matches!(motion, Motion::Flicker)
             .then(|| flame::Source::new(flame::Voice::Torch, phase, at)),
-        wider: 1.0,
     };
     spawn_halo_card(parent, assets, material, halo);
 }
@@ -1046,7 +1186,7 @@ fn light_hand_torch(mut commands: Commands, cams: Query<Entity, With<PlayerCamer
                 color: TORCH_COLOR,
                 intensity: torch.lumens,
                 range: torch.range,
-                radius: 0.05,
+                radius: LIGHT_RADIUS,
                 shadow_maps_enabled: false,
                 ..default()
             },
@@ -1070,7 +1210,7 @@ fn light_hand_torch(mut commands: Commands, cams: Query<Entity, With<PlayerCamer
                 color: TORCH_COLOR,
                 intensity: torch.lumens,
                 range: torch.range,
-                radius: 0.05,
+                radius: LIGHT_RADIUS,
                 shadow_maps_enabled: false,
                 ..default()
             },
@@ -1269,10 +1409,10 @@ pub fn spawn_votives(
             materials.add(halo_material(&assets.halo_image, rig::CANDLE)),
         )
     };
-    let (voice, wider) = if torches && flame::living() {
-        (flame::Voice::Torch, FIRE_HALO_WIDER)
+    let voice = if torches && flame::living() {
+        flame::Voice::Torch
     } else {
-        (flame::Voice::Candles, 1.0)
+        flame::Voice::Candles
     };
     for (i, &(cell, dir)) in walls.iter().enumerate() {
         let phase = 0.9 + i as f32 * 3.7;
@@ -1315,6 +1455,7 @@ pub fn spawn_votives(
                             pace,
                             crackles,
                             fire: Some((fire, fire.member(at))),
+                            stands: if torches { TORCH_STANDS } else { 1.0 },
                         },
                         Mesh3d(assets.flame_mesh.clone()),
                         MeshMaterial3d(flame.clone()),
@@ -1329,7 +1470,6 @@ pub fn spawn_votives(
                         motion: Motion::Flicker,
                         walls: beside(at),
                         fire: Some(fire),
-                        wider,
                     };
                     spawn_halo_card(parent, assets, glow.clone(), halo);
                 }
@@ -1415,6 +1555,7 @@ pub fn spawn_small_flames(
                 pace,
                 crackles: false,
                 fire: Some((fire, fire.seed)),
+                stands: 1.0,
             },
             Mesh3d(assets.flame_mesh.clone()),
             MeshMaterial3d(flame.clone()),
@@ -1428,7 +1569,6 @@ pub fn spawn_small_flames(
                 motion: Motion::Flicker,
                 walls: [None; 2],
                 fire: Some(fire),
-                wider: 1.0,
             };
             spawn_halo_card(parent, assets, glow.clone(), halo);
         }
@@ -1455,8 +1595,8 @@ pub fn spawn_fixture(
     // Candles' glow, laid in steps (a ledge's cluster, a ring's), never
     // airbrushed.
     let stepped = matches!(fixture.kind, Kind::CandleLedge | Kind::CandleRing);
-    // A living fire's glow is layered, and wider (a plain torch's always:
-    // its shared material's is; a motif's unless it burns cold).
+    // A living fire's glow is a soft core that hugs it (a plain torch's
+    // always: its shared material's is; a motif's unless it burns cold).
     let layered = living && fire.is_some() && !stepped && (light.recolour || !is_cold(light.color));
     // A plain torch burns the place's colour, in the shared materials; a
     // motif light keeps its own.
@@ -1508,6 +1648,11 @@ pub fn spawn_fixture(
                 // a cluster flutter by themselves over what they share.
                 let own = fire.map(|f| (f, if flames == 0 { f.seed } else { f.member(at) }));
                 flames += 1;
+                let stands = if fixture.kind == Kind::WallTorch {
+                    TORCH_STANDS
+                } else {
+                    1.0
+                };
                 parent.spawn((
                     Flame {
                         foot: at - Vec3::Y * rig::at::FLAME_BASE * size,
@@ -1516,6 +1661,7 @@ pub fn spawn_fixture(
                         pace,
                         crackles,
                         fire: own,
+                        stands,
                     },
                     Mesh3d(assets.flame_mesh.clone()),
                     MeshMaterial3d(flame_material.clone()),
@@ -1531,7 +1677,10 @@ pub fn spawn_fixture(
                     for k in 0..sparks {
                         parent.spawn((
                             Ember {
-                                tip: at + Vec3::Y * FLAME_SIZE.y * size * 0.35,
+                                tip: at
+                                    + Vec3::Y
+                                        * (FLAME_SIZE.y * size * 0.81 * stands
+                                            - rig::at::FLAME_BASE * size),
                                 seed: f.seed,
                                 k,
                             },
@@ -1571,7 +1720,6 @@ pub fn spawn_fixture(
                     motion,
                     walls: walls_beside(fixture, at),
                     fire,
-                    wider: if layered { FIRE_HALO_WIDER } else { 1.0 },
                 };
                 spawn_halo_card(parent, assets, halo_material.clone(), halo);
             }
@@ -1608,7 +1756,7 @@ pub fn spawn_fixture(
                     color: light.color,
                     intensity: light.lumens,
                     range,
-                    radius: 0.05,
+                    radius: LIGHT_RADIUS,
                     shadow_maps_enabled: false,
                     outer_angle: cone.outer,
                     inner_angle: cone.inner,
@@ -1622,7 +1770,7 @@ pub fn spawn_fixture(
                 color: light.color,
                 intensity: light.lumens,
                 range,
-                radius: 0.05,
+                radius: LIGHT_RADIUS,
                 shadow_maps_enabled: false,
                 ..default()
             },
@@ -1683,9 +1831,16 @@ fn flicker(
     screen: Option<Res<crate::view::ScreenFade>>,
     eyes: Option<Res<crate::beyond::Eyes>>,
     beyond: Option<Res<crate::beyond::Beyond>>,
+    cams: Query<&GlobalTransform, With<PlayerCamera>>,
 ) {
     let t = time.elapsed_secs();
     let living = flame::living();
+    // The way a flame's card leans is across your view: its light leans
+    // with it.
+    let across = cams
+        .single()
+        .map(|c| c.right().with_y(0.0).normalize_or_zero())
+        .unwrap_or(Vec3::ZERO);
     // The dead see no torchlight.
     let fade = if run.player.is_alive() { 1.0 } else { 0.35 };
     // The torch in your hand dims as the picture dithers into an arch's
@@ -1718,16 +1873,32 @@ fn flicker(
     // Where a light hangs now: the torch in your hand where the place
     // holds it, any other where it was hung; a living flame's wanders a
     // hair about there.
-    let hangs = |f: &Flicker, hand: bool| {
+    // Any but the one in your hand also follows its flame: higher as
+    // it stands taller, and to the side it leans to.
+    let hangs = |f: &Flicker, hand: bool, level: f32| {
         let home = if hand {
             look.hand_torch.held_at
         } else {
             f.home
         };
-        if living {
+        if !living {
+            home
+        } else if hand {
             home + f.fire.wander(t)
         } else {
-            home
+            home + f.fire.wander(t) + Vec3::Y * (LIGHT_LIFTS * (level - 1.0))
+                - across * (LIGHT_LEANS * f.fire.sway(f.fire.seed, t))
+        }
+    };
+    // What a light throws at `level`: a living fire on a wall or a stand
+    // more than its flame swings (`flame::thrown`), and it tells the stone
+    // so (`FLAME_TOLD`).
+    let throws = |hand: bool, level: f32| {
+        if living && !hand {
+            let thrown = flame::thrown(level);
+            (thrown, FLAME_TOLD * thrown)
+        } else {
+            (level, LIGHT_RADIUS)
         }
     };
     for (f, mut light, hand, mut visibility, layers, mut tf) in &mut points {
@@ -1742,7 +1913,11 @@ fn flicker(
             (true, Some(_)) => (spill, spill_range),
         };
         let level = f.factor(t);
-        light.intensity = base * level * if hand { held_fade } else { fade };
+        let (thrown, told) = throws(hand, level);
+        light.intensity = base * thrown * if hand { held_fade } else { fade };
+        if light.radius != told {
+            light.radius = told;
+        }
         if hand {
             visibility.set_if_neq(lit(base > 0.0));
             if light.range != range {
@@ -1759,19 +1934,23 @@ fn flicker(
         } else if f.recolour && light.color != color {
             light.color = color;
         }
-        let at = hangs(f, hand);
+        let at = hangs(f, hand, level);
         if (hand || living) && tf.translation != at {
             tf.translation = at;
         }
     }
     for (f, mut light, hand, mut visibility, mut tf) in &mut spots {
-        let at = hangs(f, hand);
+        let level = f.factor(t);
+        let at = hangs(f, hand, level);
         if (hand || living) && tf.translation != at {
             tf.translation = at;
         }
         if !hand {
-            let level = f.factor(t);
-            light.intensity = f.base * level * fade;
+            let (thrown, told) = throws(hand, level);
+            light.intensity = f.base * thrown * fade;
+            if light.radius != told {
+                light.radius = told;
+            }
             if living {
                 let burns = f.tint(f.own, level);
                 if light.color != burns {
@@ -1784,7 +1963,6 @@ fn flicker(
         let Some((inner, outer)) = hood else {
             continue;
         };
-        let level = f.factor(t);
         let color = if living { f.tint(color, level) } else { color };
         light.intensity = look.hand_torch.lumens * level * held_fade;
         if light.range != look.hand_torch.range {
@@ -1887,8 +2065,9 @@ fn animate_flames(
     run: Res<Run>,
     cams: Query<&GlobalTransform, With<PlayerCamera>>,
     eyes: Option<Res<crate::beyond::Eyes>>,
+    assets: Res<TorchAssets>,
     mut flames: Query<
-        (&Flame, &mut Transform, Option<&RenderLayers>),
+        (&Flame, &mut Transform, &mut Mesh3d, Option<&RenderLayers>),
         (Without<Halo>, Without<Card>),
     >,
     mut embers: Query<
@@ -1951,19 +2130,7 @@ fn animate_flames(
         let facing = Quat::from_rotation_y(yaw);
         let radius = halo.radius * swell * haze;
         let across = facing * Vec3::X;
-        let (place, mut radius) = clear_of_walls(halo.at, radius, across, &halo.walls);
-        if halo.wider > 1.0 {
-            // A layered glow is as much wider as its walls leave it the
-            // room: all of it face on, none of it along its wall, where it
-            // is as large, and stands where, a plain glow would.
-            let room = halo
-                .walls
-                .iter()
-                .flatten()
-                .map(|&(n, clear)| clear / across.dot(n).abs().max(1e-4))
-                .fold(f32::MAX, f32::min);
-            radius = radius.max((halo.radius * swell * haze * halo.wider).min(room));
-        }
+        let (place, radius) = clear_of_walls(halo.at, radius, across, &halo.walls);
         tf.rotation = facing;
         tf.translation = place;
         tf.scale = Vec3::splat(radius * 2.0);
@@ -1981,19 +2148,32 @@ fn animate_flames(
             None => tf.scale = Vec3::ZERO,
         }
     }
-    for (flame, mut tf, layers) in &mut flames {
+    for (flame, mut tf, mut card, layers) in &mut flames {
         let yaw = eye_of(layers).0;
         if let (true, Some((fire, own))) = (living, flame.fire) {
             // In step with its light: tall as it flares, low as it
-            // gutters, and it leans as it sways.
+            // gutters, and it leans as it sways. A flame that stands lower
+            // than its picture keeps more of its width (it is no needle).
             let level = fire.level_of(own, t);
-            let stretch = (1.0 + FLAME_STRETCH * (level - 1.0)).clamp(0.75, 1.3);
+            let stretch = (1.0 + FLAME_STRETCH * (level - 1.0))
+                .clamp(FLAME_STRETCHES.0, FLAME_STRETCHES.1);
             tf.rotation =
                 Quat::from_rotation_y(yaw) * Quat::from_rotation_z(FLAME_LEAN * fire.sway(own, t));
-            tf.scale =
-                Vec3::new(1.0 + 0.35 * (1.0 - stretch), stretch, 1.0) * (flame.size * FLAME_LARGER);
+            tf.scale = Vec3::new(
+                (1.0 + 0.35 * (1.0 - stretch)) * flame.stands.sqrt(),
+                stretch * flame.stands,
+                1.0,
+            ) * flame.size;
             tf.translation =
                 flame.foot + tf.rotation * Vec3::Y * (rig::at::FLAME_BASE * tf.scale.y);
+            // Its picture, one after another.
+            let (k, turned) = flame::picture(own, t, FLAME_PICTURES);
+            let k = k + if turned { FLAME_PICTURES } else { 0 };
+            if let Some(picture) = assets.flame_cards.get(k as usize)
+                && card.0 != *picture
+            {
+                card.0 = picture.clone();
+            }
             continue;
         }
         let pace = flame.pace;
@@ -2009,6 +2189,119 @@ fn animate_flames(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_torch_flame_is_never_much_over_half_its_handle() {
+        // The flame as painted, in its card; the handle is the sconce's
+        // picture below its rim.
+        let flame = textures::embedded(env::FLAME);
+        let (w, data) = (flame.width() as usize, flame.data.as_ref().unwrap());
+        let rows = data
+            .chunks_exact(w * 4)
+            .filter(|row| row.chunks_exact(4).any(|p| p[3] > 127))
+            .count();
+        let painted = FLAME_SIZE.y * rows as f32 / flame.height() as f32;
+        let handle = level::SCONCE_SIZE.y * level::SCONCE_RIM;
+        let (as_it_stands, tallest) = (
+            painted * TORCH_STANDS,
+            painted * TORCH_STANDS * FLAME_STRETCHES.1,
+        );
+        assert!(as_it_stands <= 0.5 * handle, "{as_it_stands} of {handle}");
+        assert!(tallest <= 0.56 * handle, "{tallest} of {handle}");
+        // And never a stub: at its lowest it is still a third of it.
+        assert!(painted * TORCH_STANDS * FLAME_STRETCHES.0 >= 0.33 * handle);
+    }
+
+    #[test]
+    fn a_living_flames_pictures_are_the_painting_with_a_ragged_darker_edge() {
+        let painted = textures::embedded(env::FLAME);
+        let strip = flame_pictures(&painted);
+        let (w, h, n) = (painted.width(), painted.height(), FLAME_PICTURES);
+        assert_eq!((strip.width(), strip.height()), (w * n, h));
+        let (old, new) = (
+            painted.data.as_ref().unwrap(),
+            strip.data.as_ref().unwrap(),
+        );
+        let px = |data: &[u8], width: u32, x: u32, y: u32| -> [u8; 4] {
+            let i = ((y * width + x) * 4) as usize;
+            [data[i], data[i + 1], data[i + 2], data[i + 3]]
+        };
+        let mut colours: Vec<[u8; 4]> = old
+            .chunks_exact(4)
+            .filter(|p| p[3] > 127)
+            .map(|p| [p[0], p[1], p[2], 255])
+            .collect();
+        colours.sort();
+        colours.dedup();
+        let core = *colours
+            .iter()
+            .max_by_key(|c| c[0] as u32 + c[1] as u32 + c[2] as u32)
+            .unwrap();
+        for k in 0..n {
+            let (mut edge, mut hot, mut painted_px) = (0, 0, 0);
+            for y in 0..h {
+                for x in 0..w {
+                    let p = px(new, w * n, k * w + x, y);
+                    // The first picture is the painting itself.
+                    if k == 0 {
+                        let was = px(old, w, x, y);
+                        assert_eq!(p[3] > 127, was[3] > 127);
+                        if p[3] > 127 {
+                            assert_eq!(p[..3], was[..3]);
+                        }
+                    }
+                    // Hard alpha, and no pixel in the outermost columns
+                    // (nothing bleeds from the picture beside it).
+                    assert!(p[3] == 0 || p[3] == 255);
+                    if x == 0 || x == w - 1 {
+                        assert_eq!(p[3], 0, "picture {k}, ({x}, {y})");
+                    }
+                    if p[3] == 255 {
+                        painted_px += 1;
+                        if p == core {
+                            hot += 1;
+                        } else if !colours.contains(&p) {
+                            // The one new colour: darker than any painted.
+                            assert!(colours.iter().all(|c| p[0] < c[0]));
+                            edge += 1;
+                        }
+                    }
+                }
+            }
+            assert!(hot >= 8, "picture {k} keeps its hot core: {hot}");
+            if k > 0 {
+                // A dark edge, broken: a good part of the outline, never
+                // the body.
+                assert!(edge >= 12 && edge * 3 < painted_px, "picture {k}: {edge}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_living_fires_glow_has_no_rim_and_no_ring() {
+        let image = fire_halo_image();
+        let (n, data) = (FIRE_HALO_PX, image.data.as_ref().unwrap());
+        let alpha = |x: u32, y: u32| data[((y * n + x) * 4 + 3) as usize] as i32;
+        // Gone well inside its card: nothing in its outer eighth all round.
+        let band = n / 12;
+        for i in 0..n {
+            for j in 0..band {
+                for (x, y) in [(i, j), (i, n - 1 - j), (j, i), (n - 1 - j, i)] {
+                    assert_eq!(alpha(x, y), 0, "({x}, {y})");
+                }
+            }
+        }
+        // From its middle out it only ever falls, never by a step one
+        // could see as a ring (a tenth of its most), and it is never
+        // strong enough to hide the stone behind it.
+        let mid = n / 2;
+        let most = (FIRE_HALO_MOST * 255.0) as i32;
+        assert!(alpha(mid, mid) <= most && alpha(mid, mid) > most * 8 / 10);
+        for x in mid..n - 1 {
+            let (a, b) = (alpha(x, mid), alpha(x + 1, mid));
+            assert!(b <= a && a - b <= most / 10, "{a} then {b} at {x}");
+        }
+    }
 
     #[test]
     fn moonbeams_fall_from_the_grate_and_widen_to_the_floor() {

@@ -126,6 +126,17 @@ const EMBER_LIFE: (f32, f32) = (0.9, 1.7);
 const EMBER_RISE: f32 = 0.34;
 const EMBER_DRIFT: f32 = 0.06;
 
+/// The light a fire throws on the stone round it follows its level this
+/// many times over (as a power: a tenth more flame is a fifth more light,
+/// a gutter that takes a fifth of the flame takes a third of its light),
+/// so the wall, the floor and the vault swell and sink with the flame they
+/// are lit by, by enough to see. The torch in your hand is left as it
+/// burns: it is the light you see by.
+pub const THROWN: f32 = 2.0;
+/// A flame's picture changes this many times a second (each flame a little
+/// slower or faster, by `OWN_PACE`): drawn by hand, never smeared.
+const PICTURES_A_SECOND: f32 = 7.0;
+
 impl Rare {
     /// How high the recovery stands: as much light as the dip took, spread
     /// over its own length.
@@ -375,6 +386,22 @@ impl Source {
     }
 }
 
+/// How much light a fire at `level` throws on the stone round it, around 1
+/// ([`THROWN`]).
+pub fn thrown(level: f32) -> f32 {
+    level.max(0.0).powf(THROWN)
+}
+
+/// Which of `n` pictures the flame `own` shows at `t`, and whether turned
+/// about: one after another, round and round, each flame from its own
+/// moment and at its own pace, and every other one licks the other way.
+pub fn picture(own: u32, t: f32, n: u32) -> (u32, bool) {
+    let (begins, pace, _) = three(roll(own ^ SALT_PICTURE, -1));
+    let pace = PICTURES_A_SECOND * (1.0 - OWN_PACE + 2.0 * OWN_PACE * pace);
+    let x = (t * pace + begins * n as f32).max(0.0);
+    (x as u32 % n.max(1), own & 1 == 1)
+}
+
 /// The colour a fire of `base` burns at `level` (around 1): dimmer, it
 /// burns deeper in its own hue (a warm flame redder); flaring, paler (a
 /// warm flame yellower). Its weaker channels follow its brightness,
@@ -423,6 +450,7 @@ const SALT_RARE: u32 = 0xC2B2_AE35;
 const SALT_WANDER: u32 = 0x27D4_EB2F;
 const SALT_SWAY: u32 = 0x7F4A_7C15;
 const SALT_EMBER: u32 = 0x1656_67B1;
+const SALT_PICTURE: u32 = 0x2545_F491;
 
 /// A roll for the `i`th knot of the stream `seed`.
 fn roll(seed: u32, i: i32) -> u64 {
@@ -630,6 +658,68 @@ mod tests {
                 assert_eq!(a.level_of(a.seed, t).to_bits(), a.level(t).to_bits());
             }
         }
+    }
+
+    #[test]
+    fn the_light_on_the_stone_follows_its_fire_and_never_strobes() {
+        // What a fire throws swings further than the fire (that is the
+        // point), but it never goes dark and never blazes: at the very
+        // worst a third of its light is left, at its highest flare seven
+        // tenths over. Frame to frame it moves less, on the whole, than the
+        // old flicker did (the mean of its moves a frame), and at its very
+        // fastest under three times the old one's fastest.
+        let (mut old_sum, mut old_most, n) = (0.0f64, 0.0f32, 600 * 60);
+        for i in 1..n {
+            let step = (old(i as f32 / 60.0, 0.0) - old((i - 1) as f32 / 60.0, 0.0)).abs();
+            old_sum += step as f64;
+            old_most = old_most.max(step);
+        }
+        for voice in Voice::ALL {
+            for light in lights(voice) {
+                let (mut lo, mut hi, mut sum, mut most) = (f32::MAX, f32::MIN, 0.0f64, 0.0f32);
+                let mut mean = 0.0f64;
+                for i in 1..n {
+                    let (a, b) = ((i - 1) as f32 / 60.0, i as f32 / 60.0);
+                    let (was, is) = (thrown(light.level(a)), thrown(light.level(b)));
+                    (lo, hi) = (lo.min(is), hi.max(is));
+                    sum += (is - was).abs() as f64;
+                    most = most.max((is - was).abs());
+                    mean += is as f64;
+                }
+                assert!(lo >= 0.33 && hi <= 1.7, "{voice:?}: {lo} to {hi}");
+                assert!(sum < old_sum, "{voice:?}: {sum} against {old_sum}");
+                assert!(most < 3.0 * old_most, "{voice:?}: {most} a frame");
+                // And over time it throws what was planned, to a part in a
+                // hundred.
+                let mean = mean / (n - 1) as f64;
+                assert!((mean - 1.0).abs() < 0.01, "{voice:?}: a mean of {mean}");
+            }
+        }
+        assert_eq!(thrown(1.0), 1.0);
+    }
+
+    #[test]
+    fn a_flame_shows_each_of_its_pictures_in_turn() {
+        let [a, b, _, _] = lights(Voice::Torch);
+        let mut seen = [false; 4];
+        let mut last = picture(a.seed, 0.0, 4).0;
+        for i in 0..600 {
+            let t = i as f32 / 60.0;
+            let (k, turned) = picture(a.seed, t, 4);
+            assert!(k < 4);
+            assert_eq!(turned, picture(a.seed, 0.0, 4).1, "it never turns about");
+            // One after another, round and round.
+            assert!(k == last || k == (last + 1) % 4, "{last} then {k}");
+            (seen[k as usize], last) = (true, k);
+        }
+        assert_eq!(seen, [true; 4]);
+        // The same moment gives the same picture; two flames keep their
+        // own time.
+        assert_eq!(picture(a.seed, 3.7, 4), picture(a.seed, 3.7, 4));
+        assert!((0..600).any(|i| {
+            let t = i as f32 / 60.0;
+            picture(a.seed, t, 4).0 != picture(b.seed, t, 4).0
+        }));
     }
 
     #[test]
