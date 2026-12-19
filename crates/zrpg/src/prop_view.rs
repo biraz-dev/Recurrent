@@ -2978,11 +2978,13 @@ mod tests {
         // and 2 pieces.
         let children = app.world().get::<Children>(furniture[0]).expect("children");
         assert_eq!(children.len(), 6);
-        // One sheet and the shade's picture; three graded materials (flat,
-        // lit, soft), the lit one modelled round for the candles (a card
-        // keeps its lit flank's fill, the plaque on its wall does not), and
-        // the dark one for the chain.
-        assert_eq!(app.world().resource::<Assets<Image>>().len(), 2);
+        // One sheet, its sheet of painted normals (while the relief is on,
+        // `sprite_normals`) and the shade's picture; three graded materials
+        // (flat, lit, soft), the lit one modelled round for the candles (a
+        // card keeps its lit flank's fill, the plaque on its wall does
+        // not), and the dark one for the chain.
+        let pictures = if sprite_normals::on() { 3 } else { 2 };
+        assert_eq!(app.world().resource::<Assets<Image>>().len(), pictures);
         assert_eq!(app.world().resource::<Assets<GradedMaterial>>().len(), 5);
         // New orders replace the old furniture; none clear it.
         app.world_mut().resource_mut::<Orders>().0.truncate(3);
