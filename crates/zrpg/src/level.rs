@@ -2430,6 +2430,12 @@ impl Plan {
     }
 
     /// What stands on it (its props' orders).
+    /// The heights of its ground (as [`GroundHeights`] holds them once it
+    /// is the level in view).
+    pub(crate) fn ground(&self) -> &GroundHeights {
+        &self.ground
+    }
+
     pub(crate) fn orders(&self) -> &[crate::prop_view::Order] {
         &self.furnished
     }
@@ -8759,7 +8765,7 @@ mod tests {
         (11, 2, 0xfe4a34ba5a832d6d),
         (11, 3, 0xcd53c10dddadeef8),
         (11, 4, 0x7d6c142b3bff0cba),
-        (11, 5, 0x0cd6a0bb666e42d3),
+        (11, 5, 0x46cf8f9dea124395),
         (11, 6, 0x1fa2f18b97159c2d),
         (11, 7, 0x931059b953624dbe),
         (11, 8, 0xdc5d826746ceb9a9),

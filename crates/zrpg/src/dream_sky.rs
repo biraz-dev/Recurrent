@@ -175,6 +175,16 @@ struct SkyParts {
     wheel: Handle<SkyMaterial>,
 }
 
+/// The sky over the next area seen through the arch (`beyond.rs`): its two
+/// materials, its colours and its wheel's bearing, so its wheel breathes
+/// in step with the sky you walk under once through.
+#[derive(Component)]
+struct BeyondSkyParts {
+    parts: SkyParts,
+    sky: Sky,
+    bearing: f32,
+}
+
 pub struct DreamSkyPlugin;
 
 impl Plugin for DreamSkyPlugin {
@@ -182,7 +192,10 @@ impl Plugin for DreamSkyPlugin {
         embedded_asset!(app, "dream_sky.wgsl");
         app.add_plugins(MaterialPlugin::<SkyMaterial>::default())
             .add_systems(Startup, load)
-            .add_systems(PostUpdate, keep_sky.before(TransformSystems::Propagate));
+            .add_systems(
+                PostUpdate,
+                (keep_sky, breathe_beyond).before(TransformSystems::Propagate),
+            );
     }
 }
 
@@ -297,6 +310,29 @@ fn uniform(sky: &Sky, breath: f32, wheel: bool, bearing: f32) -> SkyUniform {
     }
 }
 
+/// How brightly the wheel burns `t` seconds in: everywhere in step.
+fn breath(t: f32) -> f32 {
+    let phase = t * std::f32::consts::TAU / BREATH_SECS;
+    1.0 + BREATH * phase.sin()
+}
+
+/// The wheel over the next area seen through the arch breathes as the
+/// one over you does, in step with it.
+fn breathe_beyond(
+    time: Res<Time>,
+    skies: Query<&BeyondSkyParts>,
+    mut materials: ResMut<Assets<SkyMaterial>>,
+) {
+    let breath = breath(time.elapsed_secs());
+    for b in &skies {
+        for (handle, wheel) in [(&b.parts.dome, false), (&b.parts.wheel, true)] {
+            if let Some(mut m) = materials.get_mut(handle) {
+                m.sky = uniform(&b.sky, breath, wheel, b.bearing);
+            }
+        }
+    }
+}
+
 fn mix(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
     [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * k)
 }
@@ -351,8 +387,7 @@ fn keep_sky(
         None => want,
     };
     *shown = Some(now);
-    let phase = time.elapsed_secs() * std::f32::consts::TAU / BREATH_SECS;
-    let breath = 1.0 + BREATH * phase.sin();
+    let breath = breath(time.elapsed_secs());
     let bearing = wheel_bearing(&run.floor);
     let mut found = false;
     for (_, root, parts, mut at) in &mut roots {
@@ -452,6 +487,14 @@ pub(crate) fn spawn_beyond(
     parent
         .spawn((
             crate::beyond::BeyondSky,
+            BeyondSkyParts {
+                parts: SkyParts {
+                    dome: dome.clone(),
+                    wheel: wheel.clone(),
+                },
+                sky: want,
+                bearing,
+            },
             Transform::default(),
             Visibility::default(),
         ))

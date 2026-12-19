@@ -282,6 +282,11 @@ impl Beyond {
         self.area.as_ref().map(|a| a.root)
     }
 
+    /// The colour the next area's torches burn, while it stands.
+    pub fn torch(&self) -> Option<Color> {
+        self.area.as_ref().map(|a| a.torch.torch)
+    }
+
     /// Areas let go, still being taken down.
     pub fn retiring(&self) -> usize {
         self.retiring.len()
@@ -481,6 +486,7 @@ struct Building<'w> {
     sky: Option<Res<'w, SkyAssets>>,
     skies: Option<ResMut<'w, Assets<SkyMaterial>>>,
     mist: Option<Res<'w, MistAssets>>,
+    contact: Option<Res<'w, crate::contact::ContactAssets>>,
 }
 
 /// Whether the next area is ever seen live (`ZRPG_BEYOND=0` keeps every
@@ -558,10 +564,15 @@ fn build(
         sky,
         skies,
         mist,
+        contact,
     } = &mut building;
+    let contact = contact.as_deref();
     let Some(torch) = torch.as_deref() else {
         return;
     };
+    // Its plain torches burn in its own place's colour, in materials of
+    // their own (`lighting::flicker` keeps them so), never in this one's.
+    let torch = &torch.beyond();
     root.with_children(|parent| {
         let (ruins, meshes, images, graded, plain) = make.parts();
         plan.spawn_area(parent, torch, ruins, plain, glow, false);
@@ -576,6 +587,7 @@ fn build(
                 images,
                 graded,
                 plain,
+                (contact, plan.ground()),
             );
         }
         if dreaming && let Some(skies) = skies.as_mut() {
@@ -589,6 +601,9 @@ fn build(
                 &game,
                 &run.next_residents(),
                 (creatures, meshes, images, graded),
+                contact,
+                plain,
+                plan.ground(),
             );
         }
     });
