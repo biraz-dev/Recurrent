@@ -171,6 +171,15 @@ const DARK_BY: f32 = 4.5;
 /// the wall a cell away is no brighter for it. (Less far than when the
 /// dark also dimmed what the torch threw: it no longer does.)
 const HAND_IN_THE_DARK: (f32, f32) = (1.0, 1.3);
+/// And in the dark it has a centre: its hood closes to these shares of its
+/// cone's inner and outer half-angles, and it spills this share of what it
+/// spilt all round. What you look at is lit whole, as it was; from there
+/// the light falls away band by band to the edges of the view, and the
+/// walls at your shoulders stand in the place's dark, lit by no light that
+/// has no source in the picture (an even flood from nowhere, as it read).
+/// Its cone still ends outside the view's own edge, in every stage: nothing
+/// in view is cut off black.
+const HOOD_IN_THE_DARK: ((f32, f32), f32) = ((0.55, 0.9), 0.65);
 /// A creature loses this share of the fill the stone behind it loses
 /// ([`Look::graded_actor`]): it is seen before the wall is.
 const ACTOR_IN_THE_DARK: f32 = 0.45;
@@ -191,10 +200,12 @@ pub(crate) struct Dark {
     /// own, about nine times its fill. Well under it the stone turns to
     /// the dark's own hue (`cool`).
     pool: f32,
-    /// The dark's own hue (a tint, laid at a luminance of 1) and how far
-    /// the deepest bands of light turn to it: fire stays warm, what it
-    /// does not reach is the place's own cool dark. Never a new accent:
-    /// each is the place's fill, a shade cooler.
+    /// The dark's own hue (a filter the stone is seen through, its
+    /// strongest channel 1: it takes the warm away and adds nothing, so
+    /// no texel is ever brighter for it) and how far the deepest bands of
+    /// light are seen through it: fire stays warm, what it does not reach
+    /// is the place's own cool dark. Never a new accent: each is the
+    /// place's fill, a shade cooler.
     cool: ([f32; 3], f32),
     /// How much of a flame's light the air scatters toward the eye: a glow
     /// in the air round it, laid in the light's own steps.
@@ -216,22 +227,23 @@ impl Dark {
             // mauve, its fill's own hue: cooler than the fire, never blue.
             Theme::Tombs => Dark {
                 sky: [0.07, 0.046, 0.036],
-                fill: (0.2, 0.42),
+                fill: (0.22, 0.4),
                 pool: 1.2,
-                cool: ([0.86, 0.84, 1.16], 0.8),
-                glow: 0.012,
+                cool: ([0.58, 0.64, 1.0], 0.8),
+                glow: 0.0065,
                 mist: (2.0, 0.22),
                 crease: 0.5,
             },
             // The crypt's cold fill is its drawing (the limestone block by
             // block between two candles), and nearly twice any other
-            // stage's: a little less of it is kept far off.
+            // stage's: less of it is kept, far off and near (its rooms
+            // stood a milky grey between their candles).
             Theme::Crypt => Dark {
                 sky: [0.028, 0.03, 0.058],
-                fill: (0.18, 0.42),
+                fill: (0.12, 0.2),
                 pool: 0.7,
-                cool: ([0.74, 0.88, 1.5], 0.75),
-                glow: 0.012,
+                cool: ([0.5, 0.62, 1.0], 0.8),
+                glow: 0.0065,
                 mist: (2.5, 0.25),
                 crease: 0.5,
             },
@@ -239,10 +251,10 @@ impl Dark {
             // the level its lanterns' pools hold.
             Theme::Catacombs => Dark {
                 sky: [0.04, 0.042, 0.05],
-                fill: (0.2, 0.42),
+                fill: (0.22, 0.4),
                 pool: 2.0,
-                cool: ([0.78, 0.92, 1.3], 0.75),
-                glow: 0.012,
+                cool: ([0.6, 0.7, 1.0], 0.75),
+                glow: 0.0065,
                 mist: (2.0, 0.22),
                 crease: 0.5,
             },
@@ -250,10 +262,10 @@ impl Dark {
             // indigo, and the mist lies thick on the marble.
             Theme::Haunted => Dark {
                 sky: [0.06, 0.07, 0.115],
-                fill: (0.2, 0.42),
+                fill: (0.22, 0.4),
                 pool: 0.5,
-                cool: ([0.7, 0.86, 1.5], 0.7),
-                glow: 0.012,
+                cool: ([0.55, 0.66, 1.0], 0.75),
+                glow: 0.0065,
                 mist: (2.5, 0.25),
                 crease: 0.5,
             },
@@ -261,20 +273,20 @@ impl Dark {
             // and blocks.
             Theme::FallenKeep => Dark {
                 sky: [0.03, 0.034, 0.046],
-                fill: (0.18, 0.42),
+                fill: (0.18, 0.36),
                 pool: 0.55,
-                cool: ([0.8, 0.93, 1.25], 0.75),
-                glow: 0.012,
+                cool: ([0.6, 0.72, 1.0], 0.75),
+                glow: 0.0065,
                 mist: (2.0, 0.22),
                 crease: 0.5,
             },
             // Black basalt: the smoke the vents light.
             Theme::EmberDeep => Dark {
                 sky: [0.034, 0.026, 0.025],
-                fill: (0.2, 0.42),
+                fill: (0.2, 0.36),
                 pool: 1.6,
-                cool: ([0.9, 0.9, 1.15], 0.65),
-                glow: 0.012,
+                cool: ([0.68, 0.7, 1.0], 0.7),
+                glow: 0.0065,
                 mist: (2.0, 0.25),
                 crease: 0.5,
             },
@@ -1028,14 +1040,18 @@ impl Look {
     /// distance goes to its own dark, light falls away below its pools, the
     /// air round a flame carries its light, the stone darkens in its
     /// creases, and the torch in your hand reaches a little further into
-    /// the dark it is now the one light of.
+    /// the dark it is now the one light of, with a centre where you look
+    /// and little all round.
     fn in_the_dark(mut self, dark: Dark) -> Look {
         self.sky = Color::srgb(dark.sky[0], dark.sky[1], dark.sky[2]);
         self.grade.dark = Vec4::new(dark.fill.0, dark.fill.1, dark.pool, DARK_BY);
         self.grade.glow = Vec4::new(dark.glow, dark.mist.0, dark.mist.1, dark.crease);
-        self.grade.cool = normalised(Vec3::from_array(dark.cool.0).extend(dark.cool.1));
+        self.grade.cool = filter(Vec3::from_array(dark.cool.0).extend(dark.cool.1));
         self.hand_torch.lumens *= HAND_IN_THE_DARK.0;
         self.hand_torch.range *= HAND_IN_THE_DARK.1;
+        let ((inner, outer), spill) = HOOD_IN_THE_DARK;
+        self.hand_torch.cone = self.hand_torch.cone.map(|(i, o)| (i * inner, o * outer));
+        self.hand_torch.spill.0 *= spill;
         self
     }
 
@@ -1166,6 +1182,18 @@ impl Look {
         look.grade.cool.w *= tone;
         look.grade.glow.w = 0.0;
         look.graded(base)
+    }
+}
+
+/// A tint scaled so its strongest channel is 1, keeping its strength (w):
+/// a filter. What is seen through it loses colour and gains none, so no
+/// channel of it rises and neither does its luminance.
+fn filter(tint: Vec4) -> Vec4 {
+    let most = tint.truncate().max_element();
+    if most > 0.0 {
+        (tint.truncate() / most).extend(tint.w)
+    } else {
+        tint
     }
 }
 
@@ -1744,7 +1772,7 @@ mod tests {
             assert_eq!(look.view_distance, plain.view_distance, "{theme:?}");
             assert_eq!(look.actor, plain.actor, "{theme:?}");
             // The torch in your hand burns as it did and reaches further,
-            // hooded and held as it was.
+            // held as it was; its hood is closer and it spills less.
             assert_eq!(
                 look.hand_torch.lumens,
                 plain.hand_torch.lumens * HAND_IN_THE_DARK.0
@@ -1753,8 +1781,23 @@ mod tests {
                 look.hand_torch.range,
                 plain.hand_torch.range * HAND_IN_THE_DARK.1
             );
-            assert_eq!(look.hand_torch.cone, plain.hand_torch.cone, "{theme:?}");
-            assert_eq!(look.hand_torch.spill, plain.hand_torch.spill, "{theme:?}");
+            let ((inner, outer), spill) = HOOD_IN_THE_DARK;
+            assert_eq!(
+                look.hand_torch.cone,
+                plain.hand_torch.cone.map(|(i, o)| (i * inner, o * outer)),
+                "{theme:?}"
+            );
+            let (was, is) = (plain.hand_torch.cone, look.hand_torch.cone);
+            assert!(
+                was.zip(is)
+                    .is_some_and(|(was, is)| is.0 < was.0 && is.1 < was.1 && is.0 < is.1),
+                "{theme:?}"
+            );
+            assert_eq!(
+                look.hand_torch.spill,
+                (plain.hand_torch.spill.0 * spill, plain.hand_torch.spill.1),
+                "{theme:?}"
+            );
             assert_eq!(
                 look.hand_torch.held_at, plain.hand_torch.held_at,
                 "{theme:?}"
@@ -1765,12 +1808,15 @@ mod tests {
             let (far, near) = dark.fill;
             assert!(0.1 < far && far < near && near < 1.0, "{theme:?}");
             assert_eq!(look.grade.dark, Vec4::new(far, near, dark.pool, DARK_BY));
-            // The dark's own hue: a tint at a luminance of 1 (it shifts
-            // colour, never value), cooler than the place's fire (more
-            // blue than red), and never the whole of a band's colour.
+            // The dark's own hue: a filter whose strongest channel is 1
+            // (it takes colour away and adds none: its luminance is under
+            // 1, never over), cooler than the place's fire (more blue than
+            // red), and never the whole of a band's colour.
             let cool = look.grade.cool;
             let luma = cool.truncate().dot(Vec3::new(0.2126, 0.7152, 0.0722));
-            assert!((luma - 1.0).abs() < 1e-4, "{theme:?}: {luma}");
+            assert_eq!(cool.truncate().max_element(), 1.0, "{theme:?}");
+            assert!(cool.truncate().min_element() > 0.3, "{theme:?}");
+            assert!(luma < 1.0 && luma > 0.5, "{theme:?}: {luma}");
             assert!(cool.z > cool.x, "{theme:?}");
             assert_eq!(cool.w, dark.cool.1, "{theme:?}");
             assert!(cool.w > 0.0 && cool.w < 1.0, "{theme:?}");
@@ -1806,6 +1852,50 @@ mod tests {
     }
 
     #[test]
+    fn the_cool_of_the_dark_never_brightens() {
+        // The shader's own line (`depth_grade.wgsl`, "the dark's own
+        // hue"): a texel times `mix(1, cool.rgb, cool.w * deep)`. Whatever
+        // its paint and however deep its band, no channel of it rises and
+        // neither does its luminance: the dark is a hue and a deeper
+        // black, never a lift into grey. And it is cooler: it keeps more
+        // of its blue than of its red.
+        let weights = Vec3::new(0.2126, 0.7152, 0.0722);
+        let paints = [
+            // Umber sandstone by firelight, a navy shade, a grey, and
+            // the three strongest colours a texel could have.
+            Vec3::new(0.62, 0.34, 0.2),
+            Vec3::new(0.2, 0.24, 0.42),
+            Vec3::new(0.5, 0.5, 0.5),
+            Vec3::new(0.9, 0.05, 0.02),
+            Vec3::new(0.02, 0.9, 0.05),
+            Vec3::new(0.01, 0.01, 0.6),
+        ];
+        for theme in Theme::ALL {
+            let look = Look::stage_plain(theme).in_the_dark(Dark::of(theme));
+            let actor = look
+                .graded_actor(StandardMaterial::default())
+                .extension
+                .grade
+                .cool;
+            for cool in [look.grade.cool, actor] {
+                for paint in paints {
+                    for deep in [0.0, 0.25, 0.5, 1.0] {
+                        let seen = paint * Vec3::ONE.lerp(cool.truncate(), cool.w * deep);
+                        assert!(seen.cmple(paint).all(), "{theme:?}: {paint} {seen}");
+                        assert!(seen.dot(weights) <= paint.dot(weights), "{theme:?}");
+                        assert!(seen.z * paint.x >= paint.z * seen.x, "{theme:?}");
+                        if deep == 0.0 {
+                            assert_eq!(seen, paint, "{theme:?}");
+                        } else {
+                            assert!(seen.dot(weights) < paint.dot(weights), "{theme:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn each_stage_has_its_own_dark() {
         // (the far dark, sRGB; the share of the fill kept far and near; the
         // level a pool holds; the dark's own hue and how far the deepest
@@ -1823,55 +1913,55 @@ mod tests {
             match theme {
                 Theme::Tombs => (
                     [0.07, 0.046, 0.036],
-                    (0.2, 0.42),
+                    (0.22, 0.4),
                     1.2,
-                    ([0.86, 0.84, 1.16], 0.8),
-                    0.012,
+                    ([0.58, 0.64, 1.0], 0.8),
+                    0.0065,
                     (2.0, 0.22),
                     0.5,
                 ),
                 Theme::Crypt => (
                     [0.028, 0.03, 0.058],
-                    (0.18, 0.42),
+                    (0.12, 0.2),
                     0.7,
-                    ([0.74, 0.88, 1.5], 0.75),
-                    0.012,
+                    ([0.5, 0.62, 1.0], 0.8),
+                    0.0065,
                     (2.5, 0.25),
                     0.5,
                 ),
                 Theme::Catacombs => (
                     [0.04, 0.042, 0.05],
-                    (0.2, 0.42),
+                    (0.22, 0.4),
                     2.0,
-                    ([0.78, 0.92, 1.3], 0.75),
-                    0.012,
+                    ([0.6, 0.7, 1.0], 0.75),
+                    0.0065,
                     (2.0, 0.22),
                     0.5,
                 ),
                 Theme::Haunted => (
                     [0.06, 0.07, 0.115],
-                    (0.2, 0.42),
+                    (0.22, 0.4),
                     0.5,
-                    ([0.7, 0.86, 1.5], 0.7),
-                    0.012,
+                    ([0.55, 0.66, 1.0], 0.75),
+                    0.0065,
                     (2.5, 0.25),
                     0.5,
                 ),
                 Theme::FallenKeep => (
                     [0.03, 0.034, 0.046],
-                    (0.18, 0.42),
+                    (0.18, 0.36),
                     0.55,
-                    ([0.8, 0.93, 1.25], 0.75),
-                    0.012,
+                    ([0.6, 0.72, 1.0], 0.75),
+                    0.0065,
                     (2.0, 0.22),
                     0.5,
                 ),
                 Theme::EmberDeep => (
                     [0.034, 0.026, 0.025],
-                    (0.2, 0.42),
+                    (0.2, 0.36),
                     1.6,
-                    ([0.9, 0.9, 1.15], 0.65),
-                    0.012,
+                    ([0.68, 0.7, 1.0], 0.7),
+                    0.0065,
                     (2.0, 0.25),
                     0.5,
                 ),
