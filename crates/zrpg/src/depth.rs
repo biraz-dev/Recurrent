@@ -4424,6 +4424,11 @@ impl<'a> Shade<'a> {
                 let mut cuts: Vec<f32> = CELL_CUTS.iter().copied().chain(extra).collect();
                 cuts.sort_by(f32::total_cmp);
                 cuts.dedup_by(|a, b| (*a - *b).abs() < CUT_APART);
+                // A cut just short of the far edge takes the edge's place
+                // in the merge: the floor still runs to the edge.
+                if let Some(last) = cuts.last_mut() {
+                    *last = 1.0;
+                }
                 cuts
             };
             return [
@@ -6324,6 +6329,33 @@ mod tests {
                 case.name()
             );
             assert_eq!(shade.flame_light(at + Vec3::new(500.0, 0.0, 500.0), n), 0.0);
+        }
+    }
+
+    #[test]
+    fn a_floor_reaches_every_edge_of_its_cell() {
+        // Extra cuts round a flame may merge with the cell's own, but never
+        // take an edge with them: a floor that stopped short of one would
+        // leave a slit beside the wall.
+        for case in cases() {
+            let map = &case.floor.map;
+            let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
+            for y in 0..map.height() {
+                for x in 0..map.width() {
+                    let p = GridPos::new(x, y);
+                    if !map.is_walkable(p) {
+                        continue;
+                    }
+                    for cuts in shade.floor_cuts(p) {
+                        assert_eq!(
+                            (cuts.first(), cuts.last()),
+                            (Some(&0.0), Some(&1.0)),
+                            "{} at {p:?}: {cuts:?}",
+                            case.name()
+                        );
+                    }
+                }
+            }
         }
     }
 
