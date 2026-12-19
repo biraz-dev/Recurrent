@@ -411,6 +411,12 @@ const CARD_LIT: vec2<f32> = vec2<f32>(0.015, 0.1);
 // only by this share of what it gives (a figure is shaded by the room).
 const CARD_HAND: f32 = 0.7;
 const CARD_HAND_COUNTS: f32 = 0.25;
+// What a thing of the room keeps of its lamps' light whatever way its card
+// faces (`relief.y`: the stone round a flame holds far more of its glow
+// than the flame's own light gives a card beside it) never lifts it above
+// this share of the level a pool of light holds in the place (`dark.z`):
+// it stands in the same bands as the wall behind it, never over them.
+const CARD_WRAP_MOST: f32 = 0.8;
 // The rim the room's lamps draw down the side of a card's outline that is
 // turned to them (its left or its right, whichever they stand toward: a
 // run down the figure, never a scatter along its top): so many of the
@@ -845,7 +851,10 @@ fn fragment(
                 let halvings = turn * select(CARD_SHADED, CARD_CAUGHT, turn > 0.0) - grade.relief.w * behind;
                 let paint_rgb = pbr_input.material.base_color.rgb;
                 var card_rgb = out.color.rgb * exp2(halvings * card_lit);
-                card_rgb = max(card_rgb, paint_rgb * card_thrown * (view.exposure * grade.relief.y * 0.31830987));
+                let pool = select(1.0, grade.dark.z, grade.dark.z > 0.0);
+                let thrown = card_thrown * (view.exposure * grade.relief.y * 0.31830987);
+                let wrapped = min(1.0, CARD_WRAP_MOST * pool / max(dot(thrown, weights), 1e-5));
+                card_rgb = max(card_rgb, paint_rgb * thrown * wrapped);
                 // Which side the lamps stand toward, across the picture
                 // (u runs along the card's tangent), and how much of their
                 // light comes from there.
@@ -874,8 +883,7 @@ fn fragment(
                     let on_edge = step(0.5, paint_seen(in.uv - out_by, level))
                         * (1.0 - step(0.5, paint_seen(in.uv + out_by, level)));
                     let caught = card_all * (sided * view.exposure * 0.31830987);
-                    let most = CARD_RIM_MOST * select(1.0, grade.dark.z, grade.dark.z > 0.0);
-                    let held = min(1.0, most / max(dot(caught, weights), 1e-5));
+                    let held = min(1.0, CARD_RIM_MOST * pool / max(dot(caught, weights), 1e-5));
                     card_rgb = max(card_rgb, paint_rgb * caught * (held * rim * on_edge));
                 }
                 out.color = vec4<f32>(card_rgb, out.color.a);

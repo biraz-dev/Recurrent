@@ -76,10 +76,13 @@ pub(crate) const CREATURE_RELIEF: Relief = Relief {
     shade: 1.0,
 };
 /// A prop that stands or hangs: a thing of the room, lit as the wall it
-/// stands against is, with a fainter rim than a figure's.
+/// stands against is (that stone holds a flame's glow baked into it, far
+/// more than the flame's own light gives a card: so a prop keeps twice
+/// what its lamps throw, held under the level of their pool by the
+/// shader), with a fainter rim than a figure's.
 pub(crate) const PROP_RELIEF: Relief = Relief {
     turn: 1.0,
-    wrap: 0.8,
+    wrap: 2.0,
     rim: 0.4,
     shade: 0.0,
 };
@@ -387,7 +390,7 @@ mod tests {
         // lamp; a thing of the room keeps a share of the lamps' light and
         // never falls; what lies flat is lit as its stone is.
         assert!(creature.rim > round.rim && creature.wrap == 0.0 && creature.shade > 0.0);
-        assert!((0.0..1.0).contains(&round.wrap) && round.wrap > 0.0 && round.shade == 0.0);
+        assert!(round.wrap > 0.0 && round.shade == 0.0);
         assert!(flat.wrap == 0.0 && flat.shade == 0.0);
     }
 
