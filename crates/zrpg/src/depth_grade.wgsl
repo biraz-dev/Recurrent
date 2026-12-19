@@ -40,6 +40,9 @@
 // --- sprite relief (begin): its one import -------------------------------
 #import bevy_pbr::pbr_types::STANDARD_MATERIAL_FLAGS_DOUBLE_SIDED_BIT
 // --- sprite relief (end) --------------------------------------------------
+// --- stone relief (begin): its one import --------------------------------
+#import bevy_pbr::pbr_types::STANDARD_MATERIAL_FLAGS_METALLIC_ROUGHNESS_TEXTURE_BIT
+// --- stone relief (end) ---------------------------------------------------
 // AIR (`ZRPG_AIR`): the lights whose glow the air carries (Bevy's own
 // clustered lights: the uniform path on WebGL2).
 #import bevy_pbr::{
@@ -374,12 +377,16 @@ fn fragment(
     // place's own lights (the torch in your hand, its fixtures), each by
     // what of its light reaches here: the glow baked into the stone round a
     // sconce comes from that same flame, so its edges turn with it too.
+    // Only a stage's painted kit: its surfaces have a normal map and no
+    // roughness map (`level.rs`, `kit_skin`). The classic set has all three
+    // maps and is lit by its normals as it always was, and a card's sheet
+    // of normals is the sprite relief's (`relief.x`).
     var stone_turn = 0.0;
 #ifndef PREPASS_PIPELINE
 #ifdef VERTEX_UVS_A
 #ifdef VERTEX_TANGENTS
 #ifdef STANDARD_MATERIAL_NORMAL_MAP
-    if (grade.relief.x <= 0.0) {
+    if (grade.relief.x <= 0.0 && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_METALLIC_ROUGHNESS_TEXTURE_BIT) == 0u) {
         let stone_flat = normalize(pbr_input.world_normal);
         let stone_lean = pbr_input.N - stone_flat * dot(pbr_input.N, stone_flat);
         pbr_input.N = stone_flat;
