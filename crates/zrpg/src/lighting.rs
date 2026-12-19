@@ -76,11 +76,11 @@ const HALO_PULSE: f32 = 1.5;
 /// `rig::at::TORCH_STANDOFF`'s quarter of a cell), so its pool on the wall
 /// behind it is tight and strongest by the flame; its reach draws in by as
 /// much, so it lights nothing behind its wall that it did not.
-const POOL_IN: f32 = 0.1;
+const POOL_IN: f32 = 0.12;
 /// A living flame's card follows its fire's level this many times over in
 /// its height (a gutter is a low flame, a flare a tall one), and leans
 /// this far (radians) as it sways.
-const FLAME_STRETCH: f32 = 1.4;
+const FLAME_STRETCH: f32 = 1.0;
 const FLAME_LEAN: f32 = 0.11;
 /// Sparks: a torch throws this many (each one in the air a quarter of the
 /// time or so), a brazier this many; each a square this size (about a
@@ -690,12 +690,12 @@ fn fire_halo_image() -> Image {
     // Each ring: out to this far (of the card's half width), this strong,
     // this colour.
     const RINGS: [(f32, f32, [f32; 3]); 6] = [
-        (0.13, 1.0, [1.0, 1.0, 1.0]),
-        (0.24, 0.6, [1.0, 0.93, 0.82]),
-        (0.38, 0.32, [1.0, 0.86, 0.7]),
-        (0.56, 0.15, [1.0, 0.79, 0.58]),
-        (0.78, 0.065, [1.0, 0.73, 0.5]),
-        (1.0, 0.025, [1.0, 0.7, 0.46]),
+        (0.14, 1.0, [1.0, 1.0, 1.0]),
+        (0.25, 0.8, [1.0, 0.95, 0.86]),
+        (0.4, 0.5, [1.0, 0.87, 0.72]),
+        (0.58, 0.27, [1.0, 0.8, 0.6]),
+        (0.8, 0.13, [1.0, 0.74, 0.52]),
+        (1.0, 0.055, [1.0, 0.7, 0.46]),
     ];
     // Two rings meet over this much either side of their edge.
     const MEET: f32 = 0.035;
@@ -1958,7 +1958,7 @@ fn animate_flames(
             // In step with its light: tall as it flares, low as it
             // gutters, and it leans as it sways.
             let level = fire.level_of(own, t);
-            let stretch = (1.0 + FLAME_STRETCH * (level - 1.0)).clamp(0.6, 1.4);
+            let stretch = (1.0 + FLAME_STRETCH * (level - 1.0)).clamp(0.75, 1.3);
             tf.rotation = Quat::from_rotation_y(yaw)
                 * Quat::from_rotation_z(FLAME_LEAN * fire.sway(own, t));
             tf.scale = Vec3::new(1.0 + 0.5 * (1.0 - stretch), stretch, 1.0) * flame.size;
