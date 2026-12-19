@@ -1493,8 +1493,8 @@ pub struct DepthGradeUniform {
     /// keeps where the relief turns from that light (0: none); z its rim
     /// (above 0: a light beside or behind it draws an edge down its
     /// outline, and its outermost rings turn away this much further than
-    /// they are drawn); w how much of its paint's own hue it keeps under a
-    /// coloured light (0: none of it).
+    /// they are drawn); w how much of its whole card's hue each texel
+    /// keeps where its relief turns it to a light (0: none of it).
     relief: Vec4,
     /// Darkness (`ZRPG_AIR`, [`Dark`]): below the level a pool of light
     /// holds (z, light over paint) the light falls away as a power of

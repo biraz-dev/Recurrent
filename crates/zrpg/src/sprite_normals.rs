@@ -16,7 +16,7 @@
 //! thin edge of its own colour (`depth_grade.wgsl`, the rim). And a
 //! creature's card is turned out toward its sides ([`CREATURE_FAN`]), so a
 //! torch beside it lights the side toward it and leaves the other in the
-//! place's dark, where it keeps its paint's own hue.
+//! place's dark, where it keeps the figure's own hue.
 //!
 //! The sheets are small indexed PNGs laid out as their colours are (a
 //! creature's at a quarter of its colours' size: the cells line up all
@@ -52,9 +52,12 @@ pub(crate) fn on() -> bool {
 /// edge of its own colour down the side of the outline turned to it, and
 /// the sheet's outermost rings turn away this much further than they are
 /// drawn; 0: neither, as for what lies flat on a wall or a floor); and
-/// how much of its paint's own hue it keeps under a coloured light (in
-/// the dark all of it: a card that falls out of the light sinks in its
-/// own colours, never to a grey).
+/// how much of its whole card's hue each texel keeps where the relief
+/// turns it to a light (where it turns it from the light, nearly all: a
+/// figure's shaded side sinks in the figure's own warmth, never to the
+/// grey of the place's fill, and the side turned full to a flame is no
+/// hotter than the stone beside it). That last needs the card's own
+/// light (`keep` above 0).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Relief {
     pub(crate) turn: f32,
@@ -64,8 +67,7 @@ pub(crate) struct Relief {
 }
 
 /// A creature: a flat card turned to the eye, so its sheet is all the form
-/// it has. Under a torch it keeps this much of its paint's hue, so its lit
-/// side is the warmth of the wall beside it and no hotter.
+/// it has.
 pub(crate) const CREATURE_RELIEF: Relief = Relief {
     turn: 1.0,
     keep: 0.45,
@@ -352,7 +354,10 @@ mod tests {
             assert!(card.attribute(Mesh::ATTRIBUTE_TANGENT).is_none());
             return;
         }
-        let xs: Vec<f32> = match plain.attribute(Mesh::ATTRIBUTE_POSITION).expect("positions") {
+        let xs: Vec<f32> = match plain
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .expect("positions")
+        {
             bevy::mesh::VertexAttributeValues::Float32x3(v) => v.iter().map(|p| p[0]).collect(),
             other => panic!("{other:?}"),
         };

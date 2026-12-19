@@ -1473,7 +1473,7 @@ mod tests {
         let (c, p) = (sprite_normals::CREATURE_RELIEF, sprite_normals::PROP_RELIEF);
         assert!(c.turn > 0.0 && (0.0..1.0).contains(&c.keep) && c.rim > p.rim);
         assert!(p.turn > 0.0 && p.keep == 0.0);
-        // A creature keeps some of its paint's hue under a torch; a prop
+        // A creature keeps one hue across its lit and shaded sides; a prop
         // is graded as the stone round it is.
         assert!(c.hue > 0.0 && p.hue == 0.0);
     }
