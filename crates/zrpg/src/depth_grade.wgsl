@@ -183,7 +183,7 @@ const SHADOW_FLOOR: f32 = 0.5;
 // part of the light, its shadow still drops as this power of what is left
 // (1: only what the lamp gave, a smudge where other lights fill it), down
 // to the floor above, so its outline reads wherever the lamp reaches.
-const SHADOW_DEEPENS: f32 = 3.0;
+const SHADOW_DEEPENS: f32 = 6.0;
 // The edge of that shape: this much of the map's soft edge either side of
 // its half is laid in the picture's dither (a row of pixels, no more).
 const SHADOW_EDGE: f32 = 0.12;
@@ -484,7 +484,7 @@ fn fragment(
                 // What the lamp gives this texel.
                 let far = d2 * colour.w;
                 let reach = clamp(1.0 - far * far, 0.0, 1.0);
-                var falls = reach * reach / d2 * clamp(dot(pbr_input.N, to_lamp * inverseSqrt(d2)), 0.0, 1.0);
+                var falls = reach * reach / d2;
                 if (hooded) {
                     var hood = vec3<f32>(custom.x, 0.0, custom.y);
                     hood.y = sqrt(max(0.0, 1.0 - hood.x * hood.x - hood.z * hood.z));
@@ -494,12 +494,20 @@ fn fragment(
                     let within = clamp(dot(-hood, to_lamp * inverseSqrt(d2)) * custom.z + custom.w, 0.0, 1.0);
                     falls = falls * within * within;
                 }
-                let gives = pbr_input.material.base_color.rgb * colour.rgb * (falls * view.exposure * 0.31830987);
+                // On this texel's painted relief (what the engine lit), and
+                // on the surface's own face.
+                let lamp_way = to_lamp * inverseSqrt(d2);
+                let unfaced = pbr_input.material.base_color.rgb * colour.rgb * (falls * view.exposure * 0.31830987);
+                let gives = unfaced * clamp(dot(pbr_input.N, lamp_way), 0.0, 1.0);
                 lift = lift + gives * (1.0 - seen);
-                // In its shadow, unless it hangs on this very surface.
+                // In its shadow, unless it hangs on this very surface. What
+                // the shadow takes is the lamp's light on the surface's own
+                // face, not on each texel's painted relief: the drop is
+                // even across the shape (texel by texel it was pitted), and
+                // the relief inside it is still lit by everything else.
                 let hangs_here = dot(pbr_input.world_normal, to_lamp) < SHADOW_OWN_WALL;
                 if (shut < edge && !hangs_here) {
-                    taken = taken + gives;
+                    taken = taken + unfaced * clamp(dot(pbr_input.world_normal, lamp_way), 0.0, 1.0);
                 }
             }
             let open = out.color.rgb + lift;
