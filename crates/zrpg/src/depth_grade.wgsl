@@ -402,10 +402,15 @@ fn on_rim(uv: vec2<f32>, screen: vec2<f32>) -> f32 {
 // lamps it takes its light this many halvings up, where it leans from them
 // this many down (all of either from a lean of `CARD_LEANS` on), and the
 // lamps count from this much light on, as they do for the stone's edges.
-const CARD_CAUGHT: f32 = 0.7;
+const CARD_CAUGHT: f32 = 0.8;
 const CARD_SHADED: f32 = 1.4;
 const CARD_LEANS: f32 = 0.45;
 const CARD_LIT: vec2<f32> = vec2<f32>(0.015, 0.1);
+// A light nearer the eye than this is the torch in your own hand: it
+// stands before every card, and says where the room's light comes from
+// only by this share of what it gives (a figure is shaded by the room).
+const CARD_HAND: f32 = 0.7;
+const CARD_HAND_COUNTS: f32 = 0.25;
 // The rim the lamps beside a card draw down the side of its outline turned
 // to them: so many of the screen's own pixels deep nearer than the first
 // distance (a cell is 1) and one pixel deep further off, fading from the
@@ -415,8 +420,8 @@ const CARD_LIT: vec2<f32> = vec2<f32>(0.015, 0.1);
 // (`dark.z`), so it is never brighter than the lit wall behind the figure.
 const CARD_RIM_DEEP: f32 = 2.0;
 const CARD_RIM_FAR: vec3<f32> = vec3<f32>(2.5, 4.5, 6.0);
-const CARD_RIM_BESIDE: vec2<f32> = vec2<f32>(0.2, 0.45);
-const CARD_RIM_MOST: f32 = 0.6;
+const CARD_RIM_BESIDE: vec2<f32> = vec2<f32>(0.15, 0.4);
+const CARD_RIM_MOST: f32 = 1.0;
 
 // How opaque the picture is at `uv` (the quad's own) as the screen shows it
 // there: read at the level of the sheet a pixel of the screen covers
@@ -776,11 +781,12 @@ fn fragment(
         // --- sprite relief (begin): a card in the room's light -----------
         // One walk over the place's lights that reach the texel (Bevy's
         // clustered lights), for all a card takes of the room: where their
-        // light comes from as one (`card_from`), all of it (`card_all`),
-        // and what of it a thing standing in the room takes on every side
-        // (`card_thrown`: all of a lamp before it, half of one beside it,
-        // none of one behind it; the hooded torch in your hand is no lamp
-        // of the room). Then, on the light, so the steps below band it:
+        // light comes from as one (`card_from`), how much of it there is
+        // (`card_all`; the torch in your own hand counts little in both,
+        // `CARD_HAND_COUNTS`), and what of the room's lamps a thing
+        // standing in the room takes on every side (`card_thrown`: all of
+        // a lamp before it, half of one beside it, none of one behind it).
+        // Then, on the light, so the steps below band it:
         // - its relief: a form that leans to the lamps rises, one that
         //   leans from them falls toward the place's dark (the torch in
         //   your hand stands before the card and turns nothing);
@@ -814,12 +820,14 @@ fn fragment(
                 let d2 = max(dot(to_light, to_light), 1e-4);
                 let r2 = d2 * colour.w;
                 let reach = clamp(1.0 - r2 * r2, 0.0, 1.0);
-                let got = colour.rgb * (reach * reach / d2);
+                let from_eye = clustered_lights.data[id].position_radius.xyz - view.world_position.xyz;
+                let in_hand = dot(from_eye, from_eye) < CARD_HAND * CARD_HAND;
                 let dir = to_light * inverseSqrt(d2);
-                card_from = card_from + dir * dot(got, weights);
-                card_all = card_all + got;
-                let room = select(0.0, 0.5 + 0.5 * dot(flat, dir), i < card_lights.first_spot_light_index_offset);
-                card_thrown = card_thrown + got * room;
+                let got = colour.rgb * (reach * reach / d2);
+                let counted = got * select(1.0, CARD_HAND_COUNTS, in_hand);
+                card_from = card_from + dir * dot(counted, weights);
+                card_all = card_all + counted;
+                card_thrown = card_thrown + got * select(0.5 + 0.5 * dot(flat, dir), 0.0, in_hand);
             }
             let card_falls = dot(card_all, weights);
             let card_lit = smoothstep(CARD_LIT.x, CARD_LIT.y, card_falls * view.exposure);
@@ -840,8 +848,9 @@ fn fragment(
                 if (rim > 0.0) {
                     // Toward the lamps across the picture (u along the
                     // card's tangent, v down it), so many pixels of the
-                    // screen: solid paint here and as far in again, clear
-                    // as far out.
+                    // screen: paint as far in again (a wisp has no rim),
+                    // clear as far out. On the paint as it is: an outline
+                    // drawn dark stays dark under it.
                     let along = normalize(in.world_tangent.xyz - flat * dot(in.world_tangent.xyz, flat));
                     let upward = normalize(in.world_tangent.w * cross(in.world_normal, in.world_tangent.xyz));
                     let way = vec2<f32>(dot(beside, along), -dot(beside, upward)) / side;
@@ -854,8 +863,7 @@ fn fragment(
                         * vec2<f32>(textureDimensions(pbr_bindings::base_color_texture));
                     level = log2(max(max(texels.x, texels.y), 1.0));
 #endif
-                    let on_edge = step(0.9, paint_seen(in.uv, level))
-                        * step(0.5, paint_seen(in.uv - out_by, level))
+                    let on_edge = step(0.5, paint_seen(in.uv - out_by, level))
                         * (1.0 - step(0.5, paint_seen(in.uv + out_by, level)));
                     let caught = card_all * (side * view.exposure * 0.31830987);
                     let most = CARD_RIM_MOST * select(1.0, grade.dark.z, grade.dark.z > 0.0);

@@ -73,13 +73,13 @@ pub(crate) const CREATURE_RELIEF: Relief = Relief {
     turn: 1.0,
     wrap: 0.0,
     rim: 1.0,
-    shade: 1.2,
+    shade: 1.0,
 };
 /// A prop that stands or hangs: a thing of the room, lit as the wall it
 /// stands against is, with a fainter rim than a figure's.
 pub(crate) const PROP_RELIEF: Relief = Relief {
     turn: 1.0,
-    wrap: 0.6,
+    wrap: 0.8,
     rim: 0.6,
     shade: 0.0,
 };
