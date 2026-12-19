@@ -1656,23 +1656,46 @@ mod tests {
             // haze: darker in every channel, never black, and the haze
             // still meets it (`Look::fog_color` follows the sky).
             let (was, is) = (plain.sky.to_linear(), look.sky.to_linear());
-            assert!(is.red < was.red && is.green < was.green && is.blue < was.blue, "{theme:?}");
+            assert!(
+                is.red < was.red && is.green < was.green && is.blue < was.blue,
+                "{theme:?}"
+            );
             assert!(is.luminance() > 0.3 * was.luminance(), "{theme:?}");
             // The grade's other rows, the fill, the haze's thickness and
             // the far plane are the old ones.
-            assert_eq!(out_of_the_dark(look.grade), out_of_the_dark(plain.grade), "{theme:?}");
-            assert_eq!(look.ambient_brightness, plain.ambient_brightness, "{theme:?}");
+            assert_eq!(
+                out_of_the_dark(look.grade),
+                out_of_the_dark(plain.grade),
+                "{theme:?}"
+            );
+            assert_eq!(
+                look.ambient_brightness, plain.ambient_brightness,
+                "{theme:?}"
+            );
             assert_eq!(look.ambient_color, plain.ambient_color, "{theme:?}");
-            assert_eq!(format!("{:?}", look.fog), format!("{:?}", plain.fog), "{theme:?}");
+            assert_eq!(
+                format!("{:?}", look.fog),
+                format!("{:?}", plain.fog),
+                "{theme:?}"
+            );
             assert_eq!(look.view_distance, plain.view_distance, "{theme:?}");
             assert_eq!(look.actor, plain.actor, "{theme:?}");
             // The torch in your hand burns as it did and reaches further,
             // hooded and held as it was.
-            assert_eq!(look.hand_torch.lumens, plain.hand_torch.lumens * HAND_IN_THE_DARK.0);
-            assert_eq!(look.hand_torch.range, plain.hand_torch.range * HAND_IN_THE_DARK.1);
+            assert_eq!(
+                look.hand_torch.lumens,
+                plain.hand_torch.lumens * HAND_IN_THE_DARK.0
+            );
+            assert_eq!(
+                look.hand_torch.range,
+                plain.hand_torch.range * HAND_IN_THE_DARK.1
+            );
             assert_eq!(look.hand_torch.cone, plain.hand_torch.cone, "{theme:?}");
             assert_eq!(look.hand_torch.spill, plain.hand_torch.spill, "{theme:?}");
-            assert_eq!(look.hand_torch.held_at, plain.hand_torch.held_at, "{theme:?}");
+            assert_eq!(
+                look.hand_torch.held_at, plain.hand_torch.held_at,
+                "{theme:?}"
+            );
             // Light falls away below the pool's level, steeper far from
             // the eye than near it, and never less steeply than it did.
             let (far, near) = dark.steep;
@@ -1681,15 +1704,22 @@ mod tests {
             // A pool holds its level well above the place's fill, so the
             // fill alone is in the dark (`atmosphere.rs`: the fill lights
             // a surface 0.00446 x its linear luminance x its brightness).
-            let fill = 0.00446 * plain.ambient_color.to_linear().luminance() * plain.ambient_brightness;
-            assert!(dark.pool > 5.0 * fill && dark.pool < 14.0 * fill, "{theme:?}: {fill}");
+            let fill =
+                0.00446 * plain.ambient_color.to_linear().luminance() * plain.ambient_brightness;
+            assert!(
+                dark.pool > 5.0 * fill && dark.pool < 14.0 * fill,
+                "{theme:?}: {fill}"
+            );
             assert_eq!(
                 look.grade.glow,
                 Vec4::new(dark.glow, dark.mist.0, dark.mist.1, dark.crease)
             );
             // A creature falls into the dark less steeply than the stone,
             // and no crease runs across it or across a prop.
-            let actor = look.graded_actor(StandardMaterial::default()).extension.grade;
+            let actor = look
+                .graded_actor(StandardMaterial::default())
+                .extension
+                .grade;
             assert!(actor.dark.x > 1.0 && actor.dark.x < far, "{theme:?}");
             assert!(actor.dark.y > 1.0 && actor.dark.y < near, "{theme:?}");
             assert_eq!(actor.glow.w, 0.0);
@@ -1706,18 +1736,67 @@ mod tests {
         type Pinned = ([f32; 3], (f32, f32), f32, f32, (f32, f32), f32);
         let pinned = |theme| -> Pinned {
             match theme {
-                Theme::Tombs => ([0.07, 0.046, 0.036], (1.75, 1.45), 1.2, 0.003, (2.0, 0.22), 0.5),
-                Theme::Crypt => ([0.028, 0.03, 0.058], (1.9, 1.45), 0.7, 0.003, (2.5, 0.25), 0.5),
-                Theme::Catacombs => ([0.04, 0.042, 0.05], (1.7, 1.45), 2.0, 0.003, (2.0, 0.22), 0.5),
-                Theme::Haunted => ([0.06, 0.07, 0.115], (1.75, 1.45), 0.5, 0.003, (2.5, 0.25), 0.5),
-                Theme::FallenKeep => ([0.03, 0.034, 0.046], (1.9, 1.45), 0.55, 0.003, (2.0, 0.22), 0.5),
-                Theme::EmberDeep => ([0.034, 0.026, 0.025], (1.75, 1.45), 1.6, 0.003, (2.0, 0.25), 0.5),
+                Theme::Tombs => (
+                    [0.07, 0.046, 0.036],
+                    (1.75, 1.45),
+                    1.2,
+                    0.003,
+                    (2.0, 0.22),
+                    0.5,
+                ),
+                Theme::Crypt => (
+                    [0.028, 0.03, 0.058],
+                    (1.9, 1.45),
+                    0.7,
+                    0.003,
+                    (2.5, 0.25),
+                    0.5,
+                ),
+                Theme::Catacombs => (
+                    [0.04, 0.042, 0.05],
+                    (1.7, 1.45),
+                    2.0,
+                    0.003,
+                    (2.0, 0.22),
+                    0.5,
+                ),
+                Theme::Haunted => (
+                    [0.06, 0.07, 0.115],
+                    (1.75, 1.45),
+                    0.5,
+                    0.003,
+                    (2.5, 0.25),
+                    0.5,
+                ),
+                Theme::FallenKeep => (
+                    [0.03, 0.034, 0.046],
+                    (1.9, 1.45),
+                    0.55,
+                    0.003,
+                    (2.0, 0.22),
+                    0.5,
+                ),
+                Theme::EmberDeep => (
+                    [0.034, 0.026, 0.025],
+                    (1.75, 1.45),
+                    1.6,
+                    0.003,
+                    (2.0, 0.25),
+                    0.5,
+                ),
             }
         };
         for theme in Theme::ALL {
             let dark = Dark::of(theme);
             assert_eq!(
-                (dark.sky, dark.steep, dark.pool, dark.glow, dark.mist, dark.crease),
+                (
+                    dark.sky,
+                    dark.steep,
+                    dark.pool,
+                    dark.glow,
+                    dark.mist,
+                    dark.crease
+                ),
                 pinned(theme),
                 "{theme:?}"
             );
