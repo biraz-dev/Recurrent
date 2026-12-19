@@ -28,7 +28,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use zrpg_core::rng::mix64;
 use zrpg_core::{Floor, GridPos, Place, Theme};
 
-use crate::atmosphere::{GradedMaterial, Look};
+use crate::atmosphere::{GradedMaterial, Look, air_on};
 use crate::level::{QuadBuilder, cell_center, smoothstep};
 use crate::rig::{self, Kind};
 use crate::{Frame, Run, textures};
@@ -206,11 +206,19 @@ fn load(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     });
 }
 
+/// With the stages' darkness and air (`ZRPG_AIR`) the mist is shy of the
+/// rock: it thins to nothing over this share of a cell toward a wall, so
+/// it lies down the middle of a passage and out over a room's flags, and
+/// its sheets never meet a wall's foot (where each cut the stone a hand
+/// above the floor in a hard pale strip, plain to see across a room).
+const MIST_SHY: f32 = 0.3;
+
 /// The two sheets over every walkable cell of `floor` but the way on's
 /// (where the passage goes on into the rock, the mist thins out to
 /// nothing at the cell's edge). Where the air gathers round the vents (`Air::gathers`),
-/// `vents` are their places.
-fn sheets(floor: &Floor, air: &Air, vents: &[Vec3]) -> QuadBuilder {
+/// `vents` are their places. `shy`: it thins to nothing toward the rock
+/// (`MIST_SHY`); otherwise it runs whole to every wall, as it always did.
+fn sheets(floor: &Floor, air: &Air, vents: &[Vec3], shy: bool) -> QuadBuilder {
     debug_assert!(air.heights.iter().all(|&y| y <= MIST_TOP));
     let map = &floor.map;
     let mut b = QuadBuilder::default();
@@ -235,24 +243,72 @@ fn sheets(floor: &Floor, air: &Air, vents: &[Vec3]) -> QuadBuilder {
             .fold(f32::MAX, f32::min);
         1.0 - (1.0 - least) * smoothstep(whole, thin, nearest)
     };
+    // The upper sheet a quarter turn round, and a little larger: the
+    // drift carries the two different ways.
+    let uv = |layer: usize, x: f32, z: f32| {
+        let (x, z) = (x / air.cells, z / air.cells);
+        if layer == 0 {
+            [x, z]
+        } else {
+            [z * 0.8 + 0.37, -x * 0.8 + 0.61]
+        }
+    };
     for p in map.positions().filter(|&p| open(p)) {
         for (layer, &y) in air.heights.iter().enumerate() {
-            let corners = [(0, 1), (1, 1), (1, 0), (0, 0)].map(|(dx, dz)| (p.x + dx, p.y + dz));
-            let uv = |(x, z): (i32, i32)| {
-                let (x, z) = (x as f32 / air.cells, z as f32 / air.cells);
-                // The upper sheet a quarter turn round, and a little
-                // larger: the drift carries the two different ways.
-                if layer == 0 {
-                    [x, z]
-                } else {
-                    [z * 0.8 + 0.37, -x * 0.8 + 0.61]
+            if !shy {
+                let corners = [(0, 1), (1, 1), (1, 0), (0, 0)].map(|(dx, dz)| (p.x + dx, p.y + dz));
+                b.quad_rgba(
+                    corners.map(|(x, z)| Vec3::new(x as f32, y, z as f32)),
+                    corners.map(|(x, z)| uv(layer, x as f32, z as f32)),
+                    corners.map(|(x, z)| [1.0, 1.0, 1.0, thick(x, z)]),
+                );
+                continue;
+            }
+            // Shy of the rock: the cell in nine, its outer ring thinning
+            // to nothing on every edge and corner a wall stands at (a
+            // cell with mist beyond an edge is whole across it, and the
+            // two agree on every point they share).
+            let rock = |dx: i32, dz: i32| !map.is_walkable(GridPos::new(p.x + dx, p.y + dz));
+            let at = [0.0, MIST_SHY, 1.0 - MIST_SHY, 1.0];
+            let whole = [
+                [thick(p.x, p.y), thick(p.x + 1, p.y)],
+                [thick(p.x, p.y + 1), thick(p.x + 1, p.y + 1)],
+            ];
+            let alpha = |i: usize, j: usize| {
+                let (u, v) = (at[i], at[j]);
+                let side = |k: usize| match k {
+                    0 => -1,
+                    3 => 1,
+                    _ => 0,
+                };
+                let (dx, dz) = (side(i), side(j));
+                let walled = (dx != 0 && rock(dx, 0))
+                    || (dz != 0 && rock(0, dz))
+                    || (dx != 0 && dz != 0 && rock(dx, dz));
+                if walled {
+                    return 0.0;
                 }
+                let near = whole[0][0] + (whole[0][1] - whole[0][0]) * u;
+                let far = whole[1][0] + (whole[1][1] - whole[1][0]) * u;
+                near + (far - near) * v
             };
-            b.quad_rgba(
-                corners.map(|(x, z)| Vec3::new(x as f32, y, z as f32)),
-                corners.map(uv),
-                corners.map(|(x, z)| [1.0, 1.0, 1.0, thick(x, z)]),
-            );
+            for i in 0..3 {
+                for j in 0..3 {
+                    let corners = [(i, j + 1), (i + 1, j + 1), (i + 1, j), (i, j)];
+                    let place = |(i, j): (usize, usize)| (p.x as f32 + at[i], p.y as f32 + at[j]);
+                    b.quad_rgba(
+                        corners.map(|c| {
+                            let (x, z) = place(c);
+                            Vec3::new(x, y, z)
+                        }),
+                        corners.map(|c| {
+                            let (x, z) = place(c);
+                            uv(layer, x, z)
+                        }),
+                        corners.map(|(i, j)| [1.0, 1.0, 1.0, alpha(i, j)]),
+                    );
+                }
+            }
         }
     }
     b
@@ -342,7 +398,7 @@ fn make(
     } else {
         Vec::new()
     };
-    let sheets = sheets(floor, &air, &vents);
+    let sheets = sheets(floor, &air, &vents, air_on());
     if sheets.is_empty() {
         return None;
     }
@@ -453,7 +509,7 @@ mod tests {
         let (_, _, least) = air.gathers.unwrap();
         // With no vent anywhere it is at its thinnest all over (but for
         // the way on's edge, where it is gone).
-        let none = sheets(&floor, &air, &[]);
+        let none = sheets(&floor, &air, &[], false);
         assert!(
             none.colors
                 .iter()
@@ -461,7 +517,7 @@ mod tests {
         );
         // Whole right at a vent, thinner with every step away from it.
         let start = cell_center(floor.start);
-        let b = sheets(&floor, &air, &[start]);
+        let b = sheets(&floor, &air, &[start], false);
         let alpha_at = |d: f32| {
             b.positions
                 .iter()
@@ -483,7 +539,7 @@ mod tests {
         for run in 0..20 {
             let floor = Floor::for_depth(run, 18, &params);
             let air = Air::of(Theme::Haunted).unwrap();
-            let b = sheets(&floor, &air, &[]);
+            let b = sheets(&floor, &air, &[], false);
             let map = &floor.map;
             let cells = map
                 .positions()
@@ -508,6 +564,54 @@ mod tests {
                 let at_edge = off.x <= 0.5 + 1e-5 && off.z <= 0.5 + 1e-5;
                 assert_eq!(c[3] == 0.0, at_edge, "{p:?}");
             }
+        }
+    }
+
+    #[test]
+    fn with_the_air_the_mist_is_shy_of_the_rock() {
+        // `ZRPG_AIR`: each cell's sheet is cut in nine, and nothing of it
+        // is left on an edge or a corner where a wall stands, so no sheet
+        // meets a wall's foot; everywhere else it lies as it did, and
+        // cells with mist either side of an edge agree across it.
+        let params = GenParams::default();
+        for run in 0..20 {
+            let floor = Floor::for_depth(run, 18, &params);
+            let air = Air::of(Theme::Haunted).unwrap();
+            let b = sheets(&floor, &air, &[], true);
+            let map = &floor.map;
+            let cells = map
+                .positions()
+                .filter(|&p| map.is_walkable(p) && p != floor.stairs)
+                .count();
+            assert_eq!(b.positions.len(), cells * 2 * 9 * 4);
+            let rock =
+                |x: f32, z: f32| !map.is_walkable(GridPos::new(x.floor() as i32, z.floor() as i32));
+            let stairs = Vec3::new(
+                floor.stairs.x as f32 + 0.5,
+                0.0,
+                floor.stairs.y as f32 + 0.5,
+            );
+            let (mut whole, mut gone) = (0, 0);
+            for ((p, n), c) in b.positions.iter().zip(&b.normals).zip(&b.colors) {
+                assert!(n[1] > 0.99, "a sheet faces up");
+                assert!(p[1] > 0.0 && p[1] <= MIST_TOP);
+                // Whether rock lies within a hair of this point, on any side.
+                let e = 1e-3;
+                let by_rock = [(-e, -e), (e, -e), (-e, e), (e, e)]
+                    .into_iter()
+                    .any(|(dx, dz)| rock(p[0] + dx, p[2] + dz));
+                let off = (Vec3::new(p[0], 0.0, p[2]) - stairs).abs();
+                let by_stairs = off.x <= 0.5 + 1e-5 && off.z <= 0.5 + 1e-5;
+                assert_eq!(c[3] == 0.0, by_rock || by_stairs, "{p:?}");
+                if c[3] == 0.0 {
+                    gone += 1;
+                } else {
+                    whole += 1;
+                }
+            }
+            // The middle of every cell holds mist, and every floor has
+            // walls it is shy of.
+            assert!(whole >= cells * 2 * 4 && gone > 0, "{whole}, {gone}");
         }
     }
 }
