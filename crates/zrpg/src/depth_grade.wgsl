@@ -135,7 +135,7 @@ const CREASE_BAKED: f32 = 0.7;
 // a wide angle of the view).
 const AIR_CORE: f32 = 0.14;
 const AIR_THINS: f32 = 1.8;
-const AIR_HELD: vec2<f32> = vec2<f32>(1.0, 2.8);
+const AIR_HELD: vec2<f32> = vec2<f32>(2.2, 4.5);
 // A bright flame's glow is not as many times a dim one's as its light is:
 // each glows as the mean of its own power and this one (light at a unit's
 // distance, as exposed), so a brazier does not fog its room and a ghost
