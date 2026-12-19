@@ -23,6 +23,8 @@
 //! `strength` below 1 for something slight, or fade it as the thing goes.
 
 use bevy::asset::RenderAssetUsages;
+use bevy::camera::visibility::VisibilitySystems;
+use bevy::ecs::query::QueryFilter;
 use bevy::light::NotShadowCaster;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -103,8 +105,25 @@ pub struct ContactPlugin;
 
 impl Plugin for ContactPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, load)
-            .add_systems(Update, (follow, follow_glows).in_set(Frame::Present));
+        // Laid once every place is known this frame (its owner's, and the
+        // eye's, a new owner's too), before anything is culled or drawn: a
+        // pool shows the frame its owner first does, as where it stands,
+        // never a frame behind it.
+        app.init_resource::<Pools>()
+            .add_systems(Startup, load)
+            .add_systems(
+                PostUpdate,
+                (follow, follow_glows)
+                    .after(TransformSystems::Propagate)
+                    .before(VisibilitySystems::CalculateBounds)
+                    .before(VisibilitySystems::VisibilityPropagate),
+            )
+            .add_systems(
+                Update,
+                face_beyond
+                    .in_set(Frame::Present)
+                    .after(crate::beyond::Posed),
+            );
     }
 }
 
@@ -127,6 +146,144 @@ struct GlowOf {
 #[derive(Component)]
 struct Pool {
     owner: Entity,
+}
+
+/// Which pool lies under which owner (shades, and glows).
+#[derive(Resource, Default)]
+struct Pools {
+    shade: HashMap<Entity, Entity>,
+    glow: HashMap<Entity, Entity>,
+}
+
+/// A pool under something in the next area seen through the arch
+/// (`beyond.rs`): it stands still there, so its pool is laid once, as a
+/// piece of that area, and only turns to the eye that sees it.
+#[derive(Component)]
+struct BeyondPool {
+    at: Vec3,
+    ground: f32,
+    shape: BeyondShape,
+}
+
+#[derive(Clone, Copy)]
+enum BeyondShape {
+    Shade(ContactShadow),
+    Glow(GlowPool),
+}
+
+impl BeyondPool {
+    fn place(&self, eye: Vec3) -> Transform {
+        match self.shape {
+            BeyondShape::Shade(s) => pool_under(&s, self.at, self.ground, eye).0,
+            BeyondShape::Glow(g) => glow_under(&g, self.at, self.ground, eye),
+        }
+    }
+}
+
+/// Lay under `parent` (the next area seen through the arch) the pool of
+/// shade under something of it standing at `at` (its origin) over ground
+/// at `ground`, as it will lie once you are through; laid as seen from
+/// `eye`, and turned to the eye beyond as it moves ([`face_beyond`]).
+pub(crate) fn spawn_beyond(
+    parent: &mut ChildSpawnerCommands,
+    assets: Option<&ContactAssets>,
+    shadow: ContactShadow,
+    at: Vec3,
+    ground: f32,
+    eye: Vec3,
+) {
+    let Some(assets) = assets else {
+        return;
+    };
+    let (place, strength) = pool_under(&shadow, at, ground, eye);
+    let Some(i) = step(strength) else {
+        return;
+    };
+    parent.spawn((
+        BeyondPool {
+            at,
+            ground,
+            shape: BeyondShape::Shade(shadow),
+        },
+        Mesh3d(assets.mesh.clone()),
+        MeshMaterial3d(assets.materials[i].clone()),
+        place,
+        NotShadowCaster,
+    ));
+}
+
+/// Lay under `parent` (the next area seen through the arch) the pool of
+/// pale light under something of it that glows (see [`spawn_beyond`]).
+pub(crate) fn spawn_beyond_glow(
+    parent: &mut ChildSpawnerCommands,
+    assets: Option<&ContactAssets>,
+    materials: &mut Assets<StandardMaterial>,
+    glow: GlowPool,
+    at: Vec3,
+    ground: f32,
+    eye: Vec3,
+) {
+    let Some(assets) = assets else {
+        return;
+    };
+    parent.spawn((
+        BeyondPool {
+            at,
+            ground,
+            shape: BeyondShape::Glow(glow),
+        },
+        Mesh3d(assets.mesh.clone()),
+        MeshMaterial3d(materials.add(glow_material(assets, &glow))),
+        glow_under(&glow, at, ground, eye),
+        NotShadowCaster,
+    ));
+}
+
+/// The pools in the next area seen through the arch lie across the line
+/// from the eye beyond to them, as the pools in view do from yours.
+fn face_beyond(
+    eyes: Option<Res<crate::beyond::Eyes>>,
+    mut pools: Query<(&BeyondPool, &mut Transform)>,
+) {
+    let Some(eye) = eyes.and_then(|e| e.beyond) else {
+        return;
+    };
+    for (pool, mut transform) in &mut pools {
+        let place = pool.place(eye.translation);
+        if *transform != place {
+            *transform = place;
+        }
+    }
+}
+
+/// A glow's own material (its colour in it).
+fn glow_material(assets: &ContactAssets, glow: &GlowPool) -> StandardMaterial {
+    StandardMaterial {
+        base_color: Color::LinearRgba(glow.color.with_alpha(1.0)),
+        base_color_texture: Some(assets.glow_image.clone()),
+        alpha_mode: AlphaMode::Add,
+        unlit: true,
+        fog_enabled: false,
+        depth_bias: GLOWS_FIRST,
+        ..default()
+    }
+}
+
+/// Whether `entity` is shown as far as its own and its ancestors'
+/// [`Visibility`] say this frame (a level let go is hidden at its root,
+/// and its pieces' pools go from view with it).
+fn shown<F: QueryFilter>(entity: Entity, tree: &Query<(&Visibility, Option<&ChildOf>), F>) -> bool {
+    let mut at = Some(entity);
+    while let Some(e) = at {
+        let Ok((visibility, parent)) = tree.get(e) else {
+            return true;
+        };
+        if *visibility == Visibility::Hidden {
+            return false;
+        }
+        at = parent.map(|p| p.parent());
+    }
+    true
 }
 
 /// How much of the heart's dark is left `d` of the way out (1: the rim).
@@ -227,57 +384,76 @@ pub(crate) fn spawn_drawn(
 /// Keep a glow's pool under everything that throws one, and take away the
 /// pools of things that have gone. Additive and outside the fog, as a
 /// halo is; drawn just before the pools ([`GLOWS_FIRST`]), and so before
-/// the mist.
-#[allow(clippy::too_many_arguments)]
+/// the mist. Laid where its owner stands this frame, a new one shown at
+/// once (see [`follow`]).
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn follow_glows(
     mut commands: Commands,
-    assets: Res<ContactAssets>,
+    assets: Option<Res<ContactAssets>>,
     ground: Res<GroundHeights>,
     eyes: Query<&GlobalTransform, With<crate::view::PlayerCamera>>,
     owners: Query<(Entity, &GlowPool, &GlobalTransform)>,
-    mut pools: Query<(Entity, &GlowOf, &mut Transform, &mut Visibility)>,
+    tree: Query<(&Visibility, Option<&ChildOf>), Without<GlowOf>>,
+    mut pools: Query<
+        (
+            Entity,
+            &GlowOf,
+            &mut Transform,
+            &mut GlobalTransform,
+            &mut Visibility,
+        ),
+        (Without<GlowPool>, Without<crate::view::PlayerCamera>),
+    >,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut pool_of: Local<HashMap<Entity, Entity>>,
+    mut pool_of: ResMut<Pools>,
 ) {
+    let Some(assets) = assets else {
+        return;
+    };
     let eye = eyes
         .iter()
         .next()
         .map_or(Vec3::new(0.0, 0.0, 1.0e4), |t| t.translation());
-    for (entity, pool, mut transform, mut visibility) in &mut pools {
+    for (entity, pool, mut transform, mut global, mut visibility) in &mut pools {
         let Ok((_, glow, at)) = owners.get(pool.owner) else {
-            pool_of.remove(&pool.owner);
+            pool_of.glow.remove(&pool.owner);
             commands.entity(entity).despawn();
             continue;
         };
         let at = at.translation();
-        *transform = glow_under(glow, at, ground.at(at), eye);
-        visibility.set_if_neq(Visibility::Inherited);
+        let place = glow_under(glow, at, ground.at(at), eye);
+        if *transform != place {
+            *transform = place;
+            *global = GlobalTransform::from(place);
+        }
+        visibility.set_if_neq(if shown(pool.owner, &tree) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
     for (owner, glow, at) in &owners {
-        if pool_of.contains_key(&owner) {
+        if pool_of.glow.contains_key(&owner) {
             continue;
         }
         let at = at.translation();
-        let material = materials.add(StandardMaterial {
-            base_color: Color::LinearRgba(glow.color.with_alpha(1.0)),
-            base_color_texture: Some(assets.glow_image.clone()),
-            alpha_mode: AlphaMode::Add,
-            unlit: true,
-            fog_enabled: false,
-            depth_bias: GLOWS_FIRST,
-            ..default()
-        });
+        let place = glow_under(glow, at, ground.at(at), eye);
         let pool = commands
             .spawn((
                 GlowOf { owner },
                 Mesh3d(assets.mesh.clone()),
-                MeshMaterial3d(material),
-                glow_under(glow, at, ground.at(at), eye),
-                Visibility::Hidden,
+                MeshMaterial3d(materials.add(glow_material(&assets, glow))),
+                place,
+                GlobalTransform::from(place),
+                if shown(owner, &tree) {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                },
                 NotShadowCaster,
             ))
             .id();
-        pool_of.insert(owner, pool);
+        pool_of.glow.insert(owner, pool);
     }
 }
 
@@ -324,37 +500,55 @@ fn pool_under(shadow: &ContactShadow, at: Vec3, ground: f32, eye: Vec3) -> (Tran
 }
 
 /// Keep a pool under everything that asks for one, and take away the pools
-/// of things that have gone.
+/// of things that have gone. Run once every place is known this frame
+/// (after the transforms are worked out, before anything is culled), so
+/// a pool lies where its owner stands now, and a new owner's pool shows
+/// the frame its owner does: as you step through an arch, the pools of
+/// the area you walk into are there with it. A pool goes from view with
+/// its owner (a level let go is hidden at once, and taken down later).
+#[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
 fn follow(
     mut commands: Commands,
-    assets: Res<ContactAssets>,
+    assets: Option<Res<ContactAssets>>,
     ground: Res<GroundHeights>,
     eyes: Query<&GlobalTransform, With<crate::view::PlayerCamera>>,
     owners: Query<(Entity, &ContactShadow, &GlobalTransform)>,
-    mut pools: Query<(
-        Entity,
-        &Pool,
-        &mut Transform,
-        &mut MeshMaterial3d<StandardMaterial>,
-        &mut Visibility,
-    )>,
-    mut pool_of: Local<HashMap<Entity, Entity>>,
+    tree: Query<(&Visibility, Option<&ChildOf>), Without<Pool>>,
+    mut pools: Query<
+        (
+            Entity,
+            &Pool,
+            &mut Transform,
+            &mut GlobalTransform,
+            &mut MeshMaterial3d<StandardMaterial>,
+            &mut Visibility,
+        ),
+        (Without<ContactShadow>, Without<crate::view::PlayerCamera>),
+    >,
+    mut pool_of: ResMut<Pools>,
 ) {
+    let Some(assets) = assets else {
+        return;
+    };
     // Where you look from (with no camera, as in a test, from far south).
     let eye = eyes
         .iter()
         .next()
         .map_or(Vec3::new(0.0, 0.0, 1.0e4), |t| t.translation());
-    for (entity, pool, mut transform, mut material, mut visibility) in &mut pools {
+    for (entity, pool, mut transform, mut global, mut material, mut visibility) in &mut pools {
         let Ok((_, shadow, at)) = owners.get(pool.owner) else {
-            pool_of.remove(&pool.owner);
+            pool_of.shade.remove(&pool.owner);
             commands.entity(entity).despawn();
             continue;
         };
         let at = at.translation();
         let (place, strength) = pool_under(shadow, at, ground.at(at), eye);
-        *transform = place;
-        match step(strength) {
+        if *transform != place {
+            *transform = place;
+            *global = GlobalTransform::from(place);
+        }
+        match step(strength).filter(|_| shown(pool.owner, &tree)) {
             Some(i) => {
                 if material.0 != assets.materials[i] {
                     material.0 = assets.materials[i].clone();
@@ -367,23 +561,30 @@ fn follow(
         }
     }
     for (owner, shadow, at) in &owners {
-        if pool_of.contains_key(&owner) {
+        if pool_of.shade.contains_key(&owner) {
             continue;
         }
         let at = at.translation();
-        let (place, _) = pool_under(shadow, at, ground.at(at), eye);
+        let (place, strength) = pool_under(shadow, at, ground.at(at), eye);
+        let step = step(strength).filter(|_| shown(owner, &tree));
         let pool = commands
             .spawn((
                 Pool { owner },
                 Mesh3d(assets.mesh.clone()),
-                MeshMaterial3d(assets.materials[STEPS - 1].clone()),
+                MeshMaterial3d(assets.materials[step.unwrap_or(STEPS - 1)].clone()),
                 place,
-                // Until its owner's place is known (the next frame).
-                Visibility::Hidden,
+                // Its place this frame: the transforms are already worked
+                // out, and it is drawn now.
+                GlobalTransform::from(place),
+                if step.is_some() {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                },
                 NotShadowCaster,
             ))
             .id();
-        pool_of.insert(owner, pool);
+        pool_of.shade.insert(owner, pool);
     }
 }
 

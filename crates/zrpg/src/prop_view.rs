@@ -1706,6 +1706,7 @@ pub(crate) fn spawn_beyond(
     images: &mut Assets<Image>,
     graded: &mut Assets<GradedMaterial>,
     plain: &mut Assets<StandardMaterial>,
+    pools: (Option<&contact::ContactAssets>, &level::GroundHeights),
 ) {
     let Layout {
         merged,
@@ -1714,6 +1715,9 @@ pub(crate) fn spawn_beyond(
         shade,
         ..
     } = lay_out(orders);
+    // Where the eye stands as you arrive (its pools turn to the eye beyond
+    // as it moves).
+    let arrive = level::cell_center(floor.start);
     let look = Look::of(floor);
     let gains = gains(floor);
     let mut wear = |key: PaintKey| pictures.wear(key, &look, gains, images, graded, plain);
@@ -1745,15 +1749,20 @@ pub(crate) fn spawn_beyond(
     for (wear, piece) in pieces {
         let mut quads = Quads::default();
         quads.push(&piece.quad, &Transform::IDENTITY);
+        let pose = piece.stance.pose(piece.stance.home, &Sway::default());
         let mut entity = parent.spawn((
             piece.stance,
             Sway::default(),
             Mesh3d(meshes.add(quads.into_mesh())),
-            piece.stance.pose(piece.stance.home, &Sway::default()),
+            pose,
         ));
-        // (No pool of shade under it: the pools lie in the world in view,
-        // `contact.rs`.)
         worn(&mut entity, wear);
+        // Its pool of shade, as it will lie once you are through (laid as a
+        // piece of the area, so nothing appears under it as you cross).
+        if let Some(shade) = piece.shade {
+            let at = pose.translation;
+            contact::spawn_beyond(parent, pools.0, shade, at, pools.1.at(at), arrive);
+        }
     }
     for (i, halo) in halos.iter().enumerate() {
         lighting::spawn_halo(

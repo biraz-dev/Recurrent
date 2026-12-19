@@ -117,7 +117,7 @@ fn cluster_on_the_cpu(settings: Option<ResMut<GlobalClusterSettings>>) {
 }
 
 /// Shared meshes, pictures and materials for flames, crystals and halos.
-#[derive(Resource)]
+#[derive(Resource, Clone)]
 pub struct TorchAssets {
     flame_mesh: Handle<Mesh>,
     /// The flame as painted, and repainted in its cold ramp.
@@ -134,10 +134,52 @@ pub struct TorchAssets {
     halo_stepped: Handle<Image>,
     /// Plain torches' halo, in the place's torch colour.
     torch_halo: Handle<StandardMaterial>,
+    /// The same two in the colour of the place seen through the arch
+    /// (`beyond.rs`), so its torches burn its own colour before you cross
+    /// ([`TorchAssets::beyond`]).
+    beyond_flame: Handle<StandardMaterial>,
+    beyond_halo: Handle<StandardMaterial>,
     /// A moonbeam's crossed cards ([`shaft_mesh`]) and the picture across
     /// any shaft of light.
     moonbeam_mesh: Handle<Mesh>,
     beam_image: Handle<Image>,
+}
+
+impl TorchAssets {
+    /// These assets as the next area seen through the arch is built with:
+    /// its plain torches burn in materials of their own, kept in its
+    /// place's colour, not in this place's.
+    pub(crate) fn beyond(&self) -> TorchAssets {
+        TorchAssets {
+            flame_material: self.beyond_flame.clone(),
+            torch_halo: self.beyond_halo.clone(),
+            ..self.clone()
+        }
+    }
+}
+
+/// Make `flame` and `halo` burn `color` (if they do not already).
+fn recolour_torches(
+    materials: &mut Assets<StandardMaterial>,
+    assets: &TorchAssets,
+    (flame, halo): (&Handle<StandardMaterial>, &Handle<StandardMaterial>),
+    color: Color,
+) {
+    let glow = halo_material(&assets.halo_image, color).base_color;
+    if materials.get(halo).is_some_and(|m| m.base_color != glow)
+        && let Some(mut m) = materials.get_mut(halo)
+    {
+        m.base_color = glow;
+    }
+    let (fire, image) = (flame_color(color), assets.flame_images.of(color));
+    if materials
+        .get(flame)
+        .is_some_and(|m| m.base_color != fire || m.base_color_texture.as_ref() != Some(image))
+        && let Some(mut m) = materials.get_mut(flame)
+    {
+        m.base_color = fire;
+        m.base_color_texture = Some(image.clone());
+    }
 }
 
 /// The torch in your hand (a child of the camera).
@@ -374,8 +416,12 @@ pub(crate) fn load_assets(
         warm: images.add(textures::embedded(env::FLAME)),
         cold: images.add(cold_flame_image()),
     };
+    let beyond_flame = materials.add(flame_material(&flame_images, TORCH_COLOR));
     let flame_material = materials.add(flame_material(&flame_images, TORCH_COLOR));
+    let beyond_halo = materials.add(halo_material(&halo_image, TORCH_COLOR));
     commands.insert_resource(TorchAssets {
+        beyond_flame,
+        beyond_halo,
         halo_mesh: meshes.add(Rectangle::new(1.0, 1.0)),
         halo_image,
         halo_stepped,
@@ -392,6 +438,7 @@ pub(crate) fn load_assets(
 
 /// The flame picture, warm as painted (white core, orange body, red tips)
 /// and repainted for cold fires ([`cold_flame_image`]).
+#[derive(Clone)]
 struct Flames {
     warm: Handle<Image>,
     cold: Handle<Image>,
@@ -1398,6 +1445,7 @@ fn flicker(
     mut held: Query<&mut Transform, With<HandTorchLight>>,
     screen: Option<Res<crate::view::ScreenFade>>,
     eyes: Option<Res<crate::beyond::Eyes>>,
+    beyond: Option<Res<crate::beyond::Beyond>>,
 ) {
     let t = time.elapsed_secs();
     // The dead see no torchlight.
@@ -1422,8 +1470,13 @@ fn flicker(
             Visibility::Hidden
         }
     };
-    // The next area's, seen through the arch, burn in its colour.
-    let beyond_color = eyes.as_ref().and_then(|e| e.beyond_torch).unwrap_or(color);
+    // The next area's, seen through the arch, burn in its colour (from
+    // the moment it is built, before its eye first looks).
+    let beyond_color = beyond
+        .as_ref()
+        .and_then(|b| b.torch())
+        .or_else(|| eyes.as_ref().and_then(|e| e.beyond_torch))
+        .unwrap_or(color);
     for (f, mut light, hand, mut visibility, layers) in &mut points {
         let color = if crate::beyond::Eyes::beyond(layers) {
             beyond_color
@@ -1472,24 +1525,20 @@ fn flicker(
             light.color = color;
         }
     }
-    // Plain torches' halos and flames burn in the same colour.
-    let halo = halo_material(&assets.halo_image, color).base_color;
-    if materials
-        .get(&assets.torch_halo)
-        .is_some_and(|m| m.base_color != halo)
-        && let Some(mut m) = materials.get_mut(&assets.torch_halo)
-    {
-        m.base_color = halo;
-    }
-    let (flame, image) = (flame_color(color), assets.flame_images.of(color));
-    if materials
-        .get(&assets.flame_material)
-        .is_some_and(|m| m.base_color != flame || m.base_color_texture.as_ref() != Some(image))
-        && let Some(mut m) = materials.get_mut(&assets.flame_material)
-    {
-        m.base_color = flame;
-        m.base_color_texture = Some(image.clone());
-    }
+    // Plain torches' halos and flames burn in the same colour; those of
+    // the next area, seen through the arch, in its place's.
+    recolour_torches(
+        &mut materials,
+        &assets,
+        (&assets.flame_material, &assets.torch_halo),
+        color,
+    );
+    recolour_torches(
+        &mut materials,
+        &assets,
+        (&assets.beyond_flame, &assets.beyond_halo),
+        beyond_color,
+    );
 }
 
 /// Lava, ghost lights and crystals swell and fade, slowly and out of step;
