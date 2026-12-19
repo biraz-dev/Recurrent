@@ -299,6 +299,80 @@ fn pool_image() -> Image {
     banded_image(0)
 }
 
+// ---- real shadows (`ZRPG_SHADOWS`, `shadows.rs`; begin) ----
+/// With real shadows cast, a pool is one dark shape, not a stack of rings:
+/// whole out to this share of its radius...
+const ONE_HEART: f32 = 0.34;
+/// ...and it leans away from the lamp that casts (the one that holds the
+/// shadow cube): pushed this share of its radius from under its owner's
+/// feet, and drawn out this much longer along that line, so it lies where
+/// the cast shadow starts and the two are one shape. A lamp further off
+/// than `LEAN_REACH` leans nothing.
+const LEAN_PUSH: f32 = 0.45;
+const LEAN_LONG: f32 = 0.5;
+const LEAN_REACH: f32 = 5.0;
+
+/// How much of the heart's dark is left `d` of the way out in the one
+/// shape: whole at the heart, then falling away evenly to nothing at the
+/// rim, each texel of the picture its own shade (no rings).
+fn one_shape(d: f32) -> f32 {
+    1.0 - smoothstep(ONE_HEART, 1.0, d)
+}
+
+/// The pool's picture as one soft-edged shape.
+fn one_shape_image() -> Image {
+    let n = POOL_PX;
+    let mut data = Vec::with_capacity((n * n * 4) as usize);
+    for y in 0..n {
+        for x in 0..n {
+            let d = Vec2::new(x as f32 + 0.5, y as f32 + 0.5).distance(Vec2::splat(n as f32 / 2.0))
+                / (n as f32 / 2.0);
+            data.extend_from_slice(&[0, 0, 0, (one_shape(d) * 255.0).round() as u8]);
+        }
+    }
+    Image::new(
+        Extent3d {
+            width: n,
+            height: n,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+}
+
+/// A pool laid at `place` under a thing at `at`, leaned away from a lamp
+/// burning at `lamp`: its long side along the line from the lamp through
+/// the thing, its heart pushed down that line. Right under the lamp, or
+/// out of its reach, it lies as it was laid.
+fn leaned(place: Transform, radius: f32, at: Vec3, lamp: Vec3) -> Transform {
+    let away = (at - lamp).with_y(0.0);
+    let far = away.length();
+    if far < 1e-3 {
+        return place;
+    }
+    // Most a cell or two from the lamp, nothing right under it or far off.
+    let lean = smoothstep(0.0, 0.6, far) * (1.0 - smoothstep(0.5 * LEAN_REACH, LEAN_REACH, far));
+    if lean <= 0.0 {
+        return place;
+    }
+    let dir = away / far;
+    let across = place.scale.x.min(place.scale.z);
+    let along = place.scale.x.max(place.scale.z);
+    Transform::from_translation(place.translation + dir * (radius * LEAN_PUSH * lean))
+        // Its own X along the line from the lamp. As the lean comes on it
+        // goes from round to long down that line.
+        .with_rotation(Quat::from_rotation_y((-dir.z).atan2(dir.x)))
+        .with_scale(Vec3::new(
+            along * (1.0 + LEAN_LONG * lean),
+            1.0,
+            along + (across - along) * lean,
+        ))
+}
+// ---- real shadows (end) ----
+
 /// The pool's bands in the alpha of a picture of one grey (`level`).
 fn banded_image(level: u8) -> Image {
     let n = POOL_PX;
@@ -329,7 +403,13 @@ fn load(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let image = images.add(pool_image());
+    // [shadows] One soft shape where real shadows are cast, the bands as
+    // they always were where they are not.
+    let image = images.add(if crate::shadows::enabled() {
+        one_shape_image()
+    } else {
+        pool_image()
+    });
     // Unlit black, blended over the ground; the haze takes it with
     // distance as it takes the ground.
     let materials = core::array::from_fn(|i| {
@@ -527,6 +607,7 @@ fn follow(
         (Without<ContactShadow>, Without<crate::view::PlayerCamera>),
     >,
     mut pool_of: ResMut<Pools>,
+    cube: Option<Res<crate::shadows::Cube>>,
 ) {
     let Some(assets) = assets else {
         return;
@@ -536,6 +617,12 @@ fn follow(
         .iter()
         .next()
         .map_or(Vec3::new(0.0, 0.0, 1.0e4), |t| t.translation());
+    // [shadows] The lamp that casts, if one does: pools lean from it.
+    let lamp = cube.and_then(|cube| cube.0).map(|(_, at)| at);
+    let lean = |place: Transform, shadow: &ContactShadow, at: Vec3| match lamp {
+        Some(lamp) => leaned(place, shadow.radius, at, lamp),
+        None => place,
+    };
     for (entity, pool, mut transform, mut global, mut material, mut visibility) in &mut pools {
         let Ok((_, shadow, at)) = owners.get(pool.owner) else {
             pool_of.shade.remove(&pool.owner);
@@ -544,6 +631,7 @@ fn follow(
         };
         let at = at.translation();
         let (place, strength) = pool_under(shadow, at, ground.at(at), eye);
+        let place = lean(place, shadow, at);
         if *transform != place {
             *transform = place;
             *global = GlobalTransform::from(place);
@@ -566,6 +654,7 @@ fn follow(
         }
         let at = at.translation();
         let (place, strength) = pool_under(shadow, at, ground.at(at), eye);
+        let place = lean(place, shadow, at);
         let step = step(strength).filter(|_| shown(owner, &tree));
         let pool = commands
             .spawn((
@@ -663,6 +752,46 @@ mod tests {
         let image = banded_image(255);
         let data = image.data.as_ref().unwrap();
         assert!(data.chunks_exact(4).all(|p| p[..3] == [255, 255, 255]));
+    }
+
+    #[test]
+    fn with_real_shadows_a_pool_is_one_shape_that_leans_from_the_lamp() {
+        // One shape: whole at the heart, gone at the rim, and no ring in
+        // between (never two texels in a row of one shade on the way out).
+        let image = one_shape_image();
+        let data = image.data.as_ref().unwrap();
+        let alpha = |x: u32, y: u32| data[((y * POOL_PX + x) * 4 + 3) as usize];
+        let mid = POOL_PX / 2;
+        assert_eq!(alpha(mid, mid), 255);
+        assert_eq!(alpha(0, 0), 0);
+        let row: Vec<u8> = (0..=mid).map(|x| alpha(x, mid)).collect();
+        assert!(row.windows(2).all(|w| w[0] <= w[1]), "{row:?}");
+        let falling: Vec<u8> = row.iter().copied().filter(|&a| a > 0 && a < 255).collect();
+        assert!(falling.len() >= 8, "{row:?}");
+        assert!(falling.windows(2).all(|w| w[0] < w[1]), "{row:?}");
+        assert!(data.chunks_exact(4).all(|p| p[..3] == [0, 0, 0]));
+
+        // It leans away from the lamp: pushed down the line from the lamp
+        // through its owner, its long side along that line, still flat.
+        let shadow = ContactShadow::new(0.3);
+        let at = Vec3::new(4.5, 0.0, 7.5);
+        let eye = Vec3::new(4.5, 0.5, 10.5);
+        let (place, _) = pool_under(&shadow, at, 0.0, eye);
+        let lamp = Vec3::new(2.5, 0.6, 7.5);
+        let lean = leaned(place, shadow.radius, at, lamp);
+        assert!(lean.translation.x > at.x + 0.05, "{:?}", lean.translation);
+        assert!((lean.translation.z - at.z).abs() < 1e-5);
+        assert_eq!(lean.translation.y, place.translation.y);
+        assert!((lean.rotation * Vec3::X).x.abs() > 0.99);
+        assert!((lean.rotation * Vec3::Y).y > 0.999);
+        assert!(lean.scale.x > place.scale.x && lean.scale.x > lean.scale.z);
+        // A lamp to the north pushes it south, its long side north-south.
+        let north = leaned(place, shadow.radius, at, Vec3::new(4.5, 0.6, 5.5));
+        assert!(north.translation.z > at.z + 0.05);
+        assert!((north.rotation * Vec3::X).z.abs() > 0.99);
+        // Right under the lamp, or far out of its reach, it lies as laid.
+        assert_eq!(leaned(place, shadow.radius, at, at + Vec3::Y), place);
+        assert_eq!(leaned(place, shadow.radius, at, at + Vec3::X * 9.0), place);
     }
 
     #[test]
