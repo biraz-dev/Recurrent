@@ -23,6 +23,7 @@ mod dreamscape;
 mod enemies;
 mod equipment;
 mod fist_view;
+mod flame;
 mod glimpse;
 mod hud;
 mod input;

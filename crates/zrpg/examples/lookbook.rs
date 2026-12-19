@@ -82,7 +82,10 @@
 //! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
 //! a level, some Health and Chi spent) to look at it. `--steady` takes a
 //! sixtieth of a second a frame, whatever the frame takes to draw, so two
-//! runs (or two builds) give the same pictures. `ZRPG_WINDOW=WxH` sets the
+//! runs (or two builds) give the same pictures. `--strip COUNT,EVERY` takes,
+//! at each view's moment, that many pictures, one every so many frames
+//! (`NN-name-sKKK.png`), in place of its one: what moves (a flame, a
+//! breathing light) can then be looked at, and measured. `ZRPG_WINDOW=WxH` sets the
 //! window's size; `ZRPG_HUD=0` hides the interface and `ZRPG_PROPS=0` the
 //! stages' props, for pictures of the place alone and of it before them.
 
@@ -209,6 +212,11 @@ struct Book {
     seed: Option<u64>,
     /// Frames into the view (for strips).
     frames: u32,
+    /// `--strip COUNT,EVERY`: at each view's moment, so many pictures, one
+    /// every so many frames (`NN-name-sKK.png`), to look at what moves; and
+    /// the frame the view's first was taken at.
+    strip: Option<(u32, u32)>,
+    strip_from: Option<u32>,
 }
 
 fn main() {
@@ -267,6 +275,13 @@ fn main() {
         stock: args.iter().any(|a| a == "--stock"),
         seed: None,
         frames: 0,
+        strip: args
+            .iter()
+            .position(|a| a == "--strip")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|s| s.split_once(','))
+            .and_then(|(n, every)| Some((n.parse().ok()?, every.parse::<u32>().ok()?.max(1)))),
+        strip_from: None,
     })
     .add_systems(Update, show.in_set(Frame::Command));
     app.run();
@@ -1502,9 +1517,27 @@ fn show(
         p.energy = p.max_energy * 0.6;
     }
     book.frames = if first { 0 } else { book.frames + 1 };
+    if first {
+        book.strip_from = None;
+    }
     let shot_at = book.views[book.next].1.shot_at;
     let shots = fists.map_or(Shots::At(shot_at), |f| f.shots);
+    // A strip of the view: its pictures begin at its moment.
+    let strip = book.strip.filter(|_| fists.is_none());
+    let mut strip_done = true;
+    let mut strip_shot = None;
+    if let Some((count, every)) = strip {
+        if clock >= shot_at && book.strip_from.is_none() {
+            book.strip_from = Some(book.frames);
+        }
+        let since = book.strip_from.map(|from| book.frames - from);
+        strip_shot = since
+            .filter(|s| s.is_multiple_of(every) && s / every < count)
+            .map(|s| format!("{number:02}-{name}-s{:03}", s / every));
+        strip_done = since.is_some_and(|s| s > count.saturating_sub(1) * every + 2);
+    }
     let shot = match shots {
+        _ if strip.is_some() => strip_shot,
         Shots::At(at) => crossed(at).then(|| format!("{number:02}-{name}")),
         Shots::Strip(from, to) => (clock >= from && clock <= to && book.frames.is_multiple_of(2))
             .then(|| {
@@ -1520,7 +1553,7 @@ fn show(
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk(path));
     }
-    if clock >= STAY.max(shots.last() + 0.3) {
+    if clock >= STAY.max(shots.last() + 0.3) && strip_done {
         book.next += 1;
         book.clock = None;
     }
