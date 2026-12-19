@@ -12,6 +12,13 @@
 //! second card, drawn in no view ([`CASTER_LAYER`]), that turns to the lamp
 //! holding the cube and throws their cut-out shape from it.
 //!
+//! What casts is what stands in a place and has a shape of its own:
+//! creatures and props. The stone of the level (walls, floors, ceilings,
+//! their trim and beams) casts nothing ([`stone_casts`]): it is most of
+//! what a map would draw, six times over for a cube, and what it threw
+//! was smears across ceilings and pits in walls. So a map holds a few
+//! cards, and a lamp with none in reach holds no cube at all.
+//!
 //! The pools `contact.rs` paints under things stay: these add to them.
 //!
 //! `ZRPG_SHADOWS=0` leaves every light and every card exactly as it was.
@@ -30,10 +37,10 @@ use crate::view::PlayerCamera;
 /// seen through an arch is on 1 (`beyond::LAYER`).
 pub const CASTER_LAYER: usize = 2;
 
-/// A side of the cube, in texels. The canvas is 320 x 240: at 512 a texel
-/// of shadow is finer than a pixel of picture from where you usually stand,
-/// and six sides of it are 1.6 million texels of depth a frame.
-const CUBE_SIZE: usize = 512;
+/// A side of the cube, in texels. The canvas is 320 x 240, and a shadow's
+/// edge is laid in the picture's own steps: at 256 a card's outline still
+/// reads, and six sides are a quarter of the depth 512 was.
+const CUBE_SIZE: usize = 256;
 /// The hand torch's map: one side, a cone some 60 degrees across.
 const SPOT_SIZE: usize = 512;
 /// The sun's, in the ruins: Bevy's own default, as it always was there.
@@ -47,7 +54,7 @@ const KEEP: f32 = 1.6;
 const AHEAD: f32 = 1.2;
 /// A lamp further than this past its own reach from there cannot hold the
 /// cube.
-const PAST_REACH: f32 = 2.0;
+const PAST_REACH: f32 = 1.0;
 /// A lamp you cannot see from where you stand (round a corner, behind a
 /// wall) matters this much of what it would in plain sight: its light
 /// still reaches what you see, but the one before your eyes goes first.
@@ -56,12 +63,12 @@ const OUT_OF_SIGHT: f32 = 0.3;
 /// Biases. Along the light, in the world's units (a cell is 1 across):
 /// small, since everything stands close to its light and a wide one lifts
 /// a shadow off the feet that throw it. Along the lit face, in texels of
-/// the map: wide, since these maps are small and the floor far down a
-/// passage lies almost along the light, where a narrow one leaves rings.
-const LAMP_DEPTH_BIAS: f32 = 0.04;
-const LAMP_NORMAL_BIAS: f32 = 2.5;
+/// the map: narrow too, now that the stone a shadow falls on is in no map
+/// and cannot shade itself into rings.
+const LAMP_DEPTH_BIAS: f32 = 0.03;
+const LAMP_NORMAL_BIAS: f32 = 1.0;
 const HAND_DEPTH_BIAS: f32 = 0.03;
-const HAND_NORMAL_BIAS: f32 = 2.5;
+const HAND_NORMAL_BIAS: f32 = 1.0;
 /// A lamp burns a hand from its wall: its map starts nearer than Bevy's
 /// 0.1, so the wall it hangs on is in it.
 const LAMP_NEAR: f32 = 0.03;
@@ -69,7 +76,7 @@ const LAMP_NEAR: f32 = 0.03;
 // The web has room for these: one cube, one 2D map, small ones; and the
 // cards that only cast are on a layer no view draws.
 const _: () = assert!(
-    CUBE_SIZE <= 512
+    CUBE_SIZE <= 256
         && SPOT_SIZE <= 1024
         && CASTER_LAYER != 0
         && CASTER_LAYER != crate::beyond::LAYER
@@ -85,6 +92,22 @@ pub fn enabled() -> bool {
     {
         !std::env::var("ZRPG_SHADOWS").is_ok_and(|v| v == "0")
     }
+}
+
+/// Whether the stone of a level (its walls, floors, ceilings, trim and
+/// beams: the big meshes of `level.rs`) casts shadows. Only as it always
+/// did: with real shadows off, and under a sun (the ruins). In a dungeon
+/// with real shadows on it casts none: a lamp's cube and the hand torch's
+/// map hold only what stands in a room and throws a shape.
+pub fn stone_casts(sun: bool) -> bool {
+    sun || !enabled()
+}
+
+/// Whether anything that casts stands within `reach` of `at`.
+fn any_within(cards: &[Vec3], at: Vec3, reach: f32) -> bool {
+    cards
+        .iter()
+        .any(|card| card.distance_squared(at) <= reach * reach)
 }
 
 /// A fixture's point light that may hold the cube: how bright it burns
@@ -191,9 +214,17 @@ fn share_out(
         &InheritedVisibility,
         Option<&RenderLayers>,
     )>,
-    mut hands: Query<&mut SpotLight, With<HandTorchLight>>,
+    mut hands: Query<(&mut SpotLight, &GlobalTransform), With<HandTorchLight>>,
+    casters: Query<&GlobalTransform, With<TurnedCard>>,
+    mut cards: Local<Vec<Vec3>>,
 ) {
-    // The 2D map: the sun's where one casts, else the hand torch's.
+    // Where the things that cast stand (each has one card that only
+    // casts): a map with none of them in its light's reach is not drawn.
+    cards.clear();
+    cards.extend(casters.iter().map(GlobalTransform::translation));
+
+    // The 2D map: the sun's where one casts, else the hand torch's, while
+    // something stands in its light.
     let sun = suns
         .iter()
         .any(|(sun, seen)| sun.shadow_maps_enabled && seen.get());
@@ -201,9 +232,10 @@ fn share_out(
     if map.size != size {
         map.size = size;
     }
-    for mut spot in &mut hands {
-        if spot.shadow_maps_enabled == sun {
-            spot.shadow_maps_enabled = !sun;
+    for (mut spot, at) in &mut hands {
+        let on = !sun && any_within(&cards, at.translation(), spot.range);
+        if spot.shadow_maps_enabled != on {
+            spot.shadow_maps_enabled = on;
             spot.shadow_depth_bias = HAND_DEPTH_BIAS;
             spot.shadow_normal_bias = HAND_NORMAL_BIAS;
         }
@@ -223,8 +255,13 @@ fn share_out(
         let in_sight = run
             .as_ref()
             .is_none_or(|run| run.floor.map.in_sight(run.player.pos, lamp.cell));
-        let w = weight(lamp.lumens, light.range, at.translation(), focus)
+        let mut w = weight(lamp.lumens, light.range, at.translation(), focus)
             * if in_sight { 1.0 } else { OUT_OF_SIGHT };
+        // A lamp with nothing standing in its light throws no shadow: it
+        // holds no cube, and none is drawn for it.
+        if w > 0.0 && !any_within(&cards, at.translation(), light.range) {
+            w = 0.0;
+        }
         if cube.0.is_some_and(|(e, _)| e == entity) {
             held = Some((entity, w));
         } else if best.is_none_or(|(_, b)| w > b) {
@@ -235,7 +272,10 @@ fn share_out(
     for (entity, _, at, mut light, _, _) in &mut lamps {
         let on = now == Some(entity);
         if on {
-            cube.0 = Some((entity, at.translation()));
+            let held = Some((entity, at.translation()));
+            if cube.0 != held {
+                cube.0 = held;
+            }
         }
         if light.shadow_maps_enabled == on {
             continue;
@@ -342,6 +382,19 @@ mod tests {
         assert_eq!(choose(Some((0, far)), None), None);
         assert_eq!(choose(Some((0, far)), Some((1, 2.0))), Some(1));
         assert_eq!(choose(None::<(u8, f32)>, None), None);
+    }
+
+    #[test]
+    fn a_map_is_drawn_only_for_what_stands_in_its_light() {
+        // Under a sun the level's stone casts, as it always did; in a
+        // dungeon only with real shadows off.
+        assert!(stone_casts(true));
+        assert_eq!(stone_casts(false), !enabled());
+        // A lamp with nothing in its reach holds no cube.
+        let cards = [Vec3::new(2.0, 0.5, 0.0)];
+        assert!(any_within(&cards, Vec3::ZERO, 3.0));
+        assert!(!any_within(&cards, Vec3::ZERO, 1.5));
+        assert!(!any_within(&[], Vec3::ZERO, 100.0));
     }
 
     #[test]

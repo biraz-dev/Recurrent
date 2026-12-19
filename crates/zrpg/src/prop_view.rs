@@ -1925,10 +1925,14 @@ fn furnish(
                     let prop = &list[piece.index];
                     let mesh = meshes.add(quads.into_mesh());
                     // [shadows] A card that turns all the way to the eye
-                    // stands free: a second, drawn in no view, turns to the
-                    // lamp that holds the shadow cube (`shadows.rs`).
-                    let turned = (crate::shadows::enabled() && piece.stance.swing >= PI)
-                        .then(|| (Mesh3d(mesh.clone()), crate::shadows::turned_card()));
+                    // stands free, and so does one that stands on the
+                    // ground (a coffin, a bench, a barrel: the ones with a
+                    // pool under them): a second card, drawn in no view,
+                    // turns to the lamp that holds the shadow cube and
+                    // throws the thing's whole outline (`shadows.rs`).
+                    let turned = (crate::shadows::enabled()
+                        && (piece.stance.swing >= PI || piece.shade.is_some()))
+                    .then(|| (Mesh3d(mesh.clone()), crate::shadows::turned_card()));
                     let mut entity = parent.spawn((
                         PropPiece {
                             place: prop.place,
