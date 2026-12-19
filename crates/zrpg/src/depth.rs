@@ -3873,7 +3873,12 @@ impl<'a> Shade<'a> {
             });
             let votives = bays.votives.iter().map(|&(cell, dir)| {
                 if style.votive_torches {
-                    (rig::sconce_flame(cell, dir), TORCH_VOTIVE_HEAT)
+                    // [flame] A living fire lights the stone round it more
+                    // (`lighting::fire_bakes`; as it was with `ZRPG_FLAME=0`).
+                    (
+                        rig::sconce_flame(cell, dir),
+                        TORCH_VOTIVE_HEAT * crate::lighting::fire_bakes(),
+                    )
                 } else {
                     (
                         rig::wicks(cell, dir)[1] + Vec3::Y * rig::at::FLAME_BASE,
