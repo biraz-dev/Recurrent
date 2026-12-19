@@ -807,7 +807,12 @@ fn flame_pictures(painted: &Image, heat: &[[u8; 3]; 4], first_as_painted: bool) 
 /// a yellow, and the painting's near-white core. Drawn, they are a bright
 /// orange, two yellows and a white with a little yellow in it; none is
 /// red, and none darker than the body.
-const FLAME_HEAT: [[u8; 3]; 4] = [[240, 112, 30], [255, 170, 60], [255, 216, 120], [255, 246, 200]];
+const FLAME_HEAT: [[u8; 3]; 4] = [
+    [240, 112, 30],
+    [255, 170, 60],
+    [255, 216, 120],
+    [255, 246, 200],
+];
 /// The same for a cold fire: `COLD_RAMP`'s three and one between its last
 /// two.
 const COLD_HEAT: [[u8; 3]; 4] = [COLD_RAMP[0], COLD_RAMP[1], [180, 232, 255], COLD_RAMP[2]];
@@ -1202,11 +1207,7 @@ fn spawn_halo_card(
 /// a light throws more (`FIRE_THROWS`), so the wall behind it carries its
 /// wash too. With `ZRPG_FLAME=0`, as it was.
 pub(crate) fn fire_bakes() -> f32 {
-    if flame::living() {
-        FIRE_BAKES
-    } else {
-        1.0
-    }
+    if flame::living() { FIRE_BAKES } else { 1.0 }
 }
 
 /// How much of its glow a fire at `at` wears for the `eye` whose picture
@@ -2404,7 +2405,8 @@ mod tests {
                         drawn += 1;
                         // Every pixel is one of its heat's colours.
                         let layer = heat.iter().position(|c| c[..] == p[..3]);
-                        let layer = layer.unwrap_or_else(|| panic!("picture {k}, ({x}, {y}): {p:?}"));
+                        let layer =
+                            layer.unwrap_or_else(|| panic!("picture {k}, ({x}, {y}): {p:?}"));
                         if layer == 0 {
                             body += 1;
                         }
@@ -2430,7 +2432,10 @@ mod tests {
                 // A hot heart, and a body round it that is most of the
                 // flame's outline but not most of the flame.
                 assert!(heart >= 12, "picture {k} has a heart: {heart}");
-                assert!(body >= 30 && body * 10 < drawn * 7, "picture {k}: {body} of {drawn}");
+                assert!(
+                    body >= 30 && body * 10 < drawn * 7,
+                    "picture {k}: {body} of {drawn}"
+                );
             }
         }
         // No contour: the warm flame's body is paler than the painting's
@@ -2452,7 +2457,12 @@ mod tests {
         assert_eq!(glow(1.2, 0.5, -2.0), 1.0);
         // Off the picture to a side, over it, under it, or behind: none,
         // however near the edge its glow's own disc would still reach.
-        for (x, y, z) in [(2.05, 0.0, -2.0), (-2.3, 0.0, -2.0), (0.0, 1.6, -2.0), (0.0, -1.6, -2.0)] {
+        for (x, y, z) in [
+            (2.05, 0.0, -2.0),
+            (-2.3, 0.0, -2.0),
+            (0.0, 1.6, -2.0),
+            (0.0, -1.6, -2.0),
+        ] {
             assert_eq!(glow(x, y, z), 0.0, "({x}, {y}, {z})");
         }
         assert_eq!(glow(0.0, 0.0, 2.0), 0.0);
@@ -2472,8 +2482,14 @@ mod tests {
         assert_eq!(last, 1.0);
         // A turned eye sees by its own picture.
         let turned = Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
-        assert_eq!(in_frame(&turned, span, Vec3::new(-2.0, 0.0, 0.0), half), 1.0);
-        assert_eq!(in_frame(&turned, span, Vec3::new(0.0, 0.0, -2.0), half), 0.0);
+        assert_eq!(
+            in_frame(&turned, span, Vec3::new(-2.0, 0.0, 0.0), half),
+            1.0
+        );
+        assert_eq!(
+            in_frame(&turned, span, Vec3::new(0.0, 0.0, -2.0), half),
+            0.0
+        );
     }
 
     #[test]
