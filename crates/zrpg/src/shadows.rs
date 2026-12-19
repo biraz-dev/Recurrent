@@ -66,6 +66,15 @@ const HAND_NORMAL_BIAS: f32 = 2.5;
 /// 0.1, so the wall it hangs on is in it.
 const LAMP_NEAR: f32 = 0.03;
 
+// The web has room for these: one cube, one 2D map, small ones; and the
+// cards that only cast are on a layer no view draws.
+const _: () = assert!(
+    CUBE_SIZE <= 512
+        && SPOT_SIZE <= 1024
+        && CASTER_LAYER != 0
+        && CASTER_LAYER != crate::beyond::LAYER
+);
+
 /// Whether real shadows are cast (`ZRPG_SHADOWS=0`: none, as before).
 pub fn enabled() -> bool {
     #[cfg(target_arch = "wasm32")]
@@ -166,7 +175,7 @@ pub fn choose<T: Copy>(held: Option<(T, f32)>, best: Option<(T, f32)>) -> Option
 
 /// Share out the two maps: the 2D one to the hand torch's spot (unless a
 /// sun has it), the cube to the lamp that matters most.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn share_out(
     mut commands: Commands,
     mut cube: ResMut<Cube>,
@@ -354,13 +363,5 @@ mod tests {
             assert!(x.dot(to.normalize()).abs() < 1e-4, "{yaw} {to} {scale}");
             assert!((x.length() - scale.x).abs() < 1e-4, "{yaw} {to} {scale}");
         }
-    }
-
-    #[test]
-    fn the_web_has_room_for_these_maps() {
-        // One cube, one 2D map: small ones.
-        assert!(CUBE_SIZE <= 512 && SPOT_SIZE <= 1024);
-        assert_ne!(CASTER_LAYER, crate::beyond::LAYER);
-        assert_ne!(CASTER_LAYER, 0);
     }
 }
