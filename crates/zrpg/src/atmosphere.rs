@@ -1490,9 +1490,11 @@ pub struct DepthGradeUniform {
     /// (`sprite_normals::Relief`): x is how far that relief turns the light
     /// on it (0: it has none, as everything else; 1: as its sheet draws
     /// it); y how much of the light its card's own flat face would take it
-    /// keeps where the relief turns from that light (0: none); z how much
-    /// further its outermost rings turn away than they are drawn (0: no
-    /// further). w: spare.
+    /// keeps where the relief turns from that light (0: none); z its rim
+    /// (above 0: a light beside or behind it draws an edge down its
+    /// outline, and its outermost rings turn away this much further than
+    /// they are drawn); w how much of its whole card's hue each texel
+    /// keeps where its relief turns it to a light (0: none of it).
     relief: Vec4,
     /// Darkness (`ZRPG_AIR`, [`Dark`]): below the level a pool of light
     /// holds (z, light over paint) the light falls away as a power of
@@ -1529,7 +1531,7 @@ impl DepthGrade {
     /// A card's painted relief (`sprite_normals`): how its sheet of
     /// normals turns the light on it.
     pub(crate) fn set_relief(&mut self, relief: crate::sprite_normals::Relief) {
-        self.grade.relief = Vec4::new(relief.turn, relief.keep, relief.rim, 0.0);
+        self.grade.relief = Vec4::new(relief.turn, relief.keep, relief.rim, relief.hue);
     }
 
     /// How a card's painted relief turns the light on it, if it has one.
@@ -1540,6 +1542,7 @@ impl DepthGrade {
             turn: r.x,
             keep: r.y,
             rim: r.z,
+            hue: r.w,
         })
     }
 

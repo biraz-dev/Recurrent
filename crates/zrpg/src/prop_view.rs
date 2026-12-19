@@ -1501,7 +1501,11 @@ impl PropPictures {
         }
         let mut material = look.graded_prop(base, fill_of(key), gains.saturation, resist);
         if relief.is_some() {
-            material.extension.set_relief(sprite_normals::PROP_RELIEF);
+            // (What stands or hangs has a rim for a light to catch; what
+            // lies flat on a wall or the floor has none.)
+            material
+                .extension
+                .set_relief(sprite_normals::prop_relief(key.rounded));
         }
         let material = graded.add(material);
         place.graded.insert(key, material.clone());

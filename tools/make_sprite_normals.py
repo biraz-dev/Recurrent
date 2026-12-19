@@ -11,7 +11,7 @@ lights a creature's right side, a fixture behind it catches its edge.
 
 It reads only what is in the tree and writes beside it:
 
-    crates/zrpg/assets/creatures/<name>.png  ->  <name>_n.png   (half size)
+    crates/zrpg/assets/creatures/<name>.png  ->  <name>_n.png   (quarter size)
     crates/zrpg/assets/zombie.png            ->  zombie_n.png
     crates/zrpg/assets/props/<place>.png     ->  <place>_n.png
 
@@ -57,10 +57,12 @@ shapes, and each is a small indexed PNG. Red and green are x and y (y up
 the picture, the OpenGL way the game's other normal maps use); blue is z,
 for looking at, and the game rebuilds it from the other two.
 
-A creature's sheet is drawn at full size and reduced to half (each texel
-the mean of the paint it stands for): a creature's colours are already most
-of what a floor holds in memory, and its light needs less grain than its
-paint. The props' sheets are small and stay full size.
+A creature's sheet is drawn at full size and reduced to a quarter (each
+texel the mean of the paint it stands for): a creature's colours are
+already most of what a floor holds in memory, its light needs far less
+grain than its paint, and the game reads these sheets blended, so the light
+turns smoothly across a form whatever the sheet's own grain. The props'
+sheets are small and stay full size.
 
 Deterministic: running it again writes the same bytes. `--check` writes
 nothing and fails if a sheet in the tree is not what this would write.
@@ -132,7 +134,7 @@ class Style:
         vars(self).update(kw)
 
 
-CREATURE = Style(reduce=2, pad=3)
+CREATURE = Style(reduce=4, pad=3)
 # The zombie is a still at half the others' grain: its forms are half as
 # many texels across.
 STILL = Style(volume=0.7, round=3.0, shade=1.0, reach=5.0, soften=0.7, rim=0.6, rim_width=2.0, rim_turn=1.0, pad=2)

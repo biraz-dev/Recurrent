@@ -121,8 +121,11 @@ struct DepthGrade {
     // far that relief turns the light on it (0: it has none, as everything
     // else; 1: as its sheet draws it). y: how much of the light its card's
     // own flat face would take it keeps where the relief turns from that
-    // light (0: none). z: how much further its outermost rings turn away
-    // than they are drawn (0: no further). w: spare.
+    // light (0: none). z: its rim (above 0: a light beside or behind it
+    // draws an edge down its outline, `EDGE_*`, and its outermost rings
+    // turn away this much further than they are drawn). w: how much of its
+    // whole card's hue each texel keeps where its relief turns it to a
+    // light (0: none of it; it needs the card's own light, `y`).
     relief: vec4<f32>,
     // --- sprite relief (end) ---------------------------------------------
     // AIR. Darkness: light falls away below the pool's own level (`z`,
@@ -371,6 +374,69 @@ fn on_rim(uv: vec2<f32>, screen: vec2<f32>) -> f32 {
     return 1.0 - step(0.5, least);
 #endif
 }
+
+// --- sprite relief (begin): where a card's paint ends ---------------------
+// The rim a light beside or behind a card draws down its outline: so many
+// of the paint's own texels wide (and never under a pixel of the screen),
+// and, fainter (`EDGE_IN_LIGHT` of it), over so many times that further in.
+const EDGE_PX: f32 = 1.5;
+const EDGE_IN: f32 = 2.0;
+const EDGE_IN_LIGHT: f32 = 0.3;
+// The facet that catches it stands edge on to the eye and leans this far
+// away from it, so a light before the card (the torch in your hand) draws
+// none and one behind the card does.
+const EDGE_BACK: f32 = 0.3;
+// Outlines are painted near black, and a rim is light before it is paint:
+// its line falls on this value, by this share, in place of the paint's
+// own (the fainter light inside the line falls on the paint as it is, so
+// the drawing stays whole under it).
+const EDGE_PAINT: f32 = 0.4;
+const EDGE_OWN: f32 = 0.5;
+// How bright the rim is, against the same light square on the paint.
+const EDGE_LIGHT: f32 = 1.0;
+// Where its relief turns a card from the light, it keeps this much of
+// the hue its whole card has in that light (`relief.w` of it where the
+// relief turns it to a light).
+const HUE_IN_THE_DARK: f32 = 0.85;
+
+// Which way the clear lies from `uv` (the quad's own), where the paint
+// ends within `reach` of it: x toward greater u, y up the picture; zero
+// inside the paint.
+fn clear_lies(uv: vec2<f32>, reach: vec2<f32>) -> vec2<f32> {
+#ifdef BINDLESS
+    return vec2<f32>(0.0);
+#else
+    let across = vec2<f32>(reach.x, 0.0);
+    let down = vec2<f32>(0.0, reach.y);
+    let right = step(0.5, paint_at(uv + across));
+    let left = step(0.5, paint_at(uv - across));
+    let below = step(0.5, paint_at(uv + down));
+    let above = step(0.5, paint_at(uv - down));
+    return vec2<f32>(left - right, below - above);
+#endif
+}
+
+// A card's edge at `uv`: xy which way the clear lies (as `clear_lies`), z
+// how much of a rim's light the texel takes: all of it within `EDGE_PX`
+// of the paint's end, `EDGE_IN_LIGHT` of it within `EDGE_IN` times that,
+// none further in (`screen`: how far `uv` moves across a pixel).
+fn card_edge(uv: vec2<f32>, screen: vec2<f32>) -> vec3<f32> {
+#ifdef BINDLESS
+    return vec3<f32>(0.0);
+#else
+    let to_sheet = pbr_bindings::material.uv_transform;
+    let frame = vec2<f32>(length(to_sheet[0].xy), length(to_sheet[1].xy));
+    let size = vec2<f32>(textureDimensions(pbr_bindings::base_color_texture));
+    let reach = max(EDGE_PX / max(size * frame, vec2<f32>(1.0)), screen);
+    let near = clear_lies(uv, reach);
+    let far = clear_lies(uv, reach * EDGE_IN);
+    let on_edge = step(0.5, dot(near, near));
+    let lies = mix(far, near, on_edge);
+    let within = step(0.5, dot(lies, lies));
+    return vec3<f32>(lies, within * mix(EDGE_IN_LIGHT, 1.0, on_edge));
+#endif
+}
+// --- sprite relief (end) ----------------------------------------------------
 #endif
 
 @fragment
@@ -416,6 +482,10 @@ fn fragment(
     // is laid on the same relief and never flattens it.
     var relief_lean = vec3<f32>(0.0);
     var relief_card = vec3<f32>(0.0, 0.0, 1.0);
+    // The light its card's flat face takes (for its hue, further down) and
+    // how much of a rim's line this texel is.
+    var relief_own = vec3<f32>(0.0);
+    var relief_line = 0.0;
 #ifndef PREPASS_PIPELINE
 #ifdef VERTEX_TANGENTS
 #ifdef STANDARD_MATERIAL_NORMAL_MAP
@@ -711,6 +781,7 @@ fn fragment(
             plain.N = relief_card;
             plain.world_normal = relief_card;
             let own = apply_pbr_lighting(plain).rgb;
+            relief_own = own;
             out.color = vec4<f32>(max(out.color.rgb, own * grade.relief.y), out.color.a);
         }
         // --- sprite relief (end) -----------------------------------------
@@ -737,6 +808,60 @@ fn fragment(
             let other = apply_pbr_lighting(flank).rgb;
             out.color = vec4<f32>(max(out.color.rgb, max(one, other) * grade.fill.x), out.color.a);
         }
+        // --- sprite relief (begin): the rim a light beside or behind draws -
+        // A card has no side to turn to a light that stands beside it or
+        // behind it, and such a light is most of what a room has: the
+        // torch on the wall past a figure. Where its paint ends on the side
+        // turned to a light, that light is caught as on a facet standing
+        // edge on to the eye and leaning away from it: a line of the
+        // light's own colour a texel or two wide down that side of the
+        // outline, fainter over the few texels inside it, nothing on the
+        // side turned from it, and nothing from the torch in your own hand
+        // (it stands before the card). Every light of the place that
+        // reaches the texel (Bevy's clustered lights, as the air's glow
+        // reads them), each by its own falloff. Laid on the light, so the
+        // steps below band it like any other.
+#ifdef VERTEX_UVS_A
+#ifdef VERTEX_TANGENTS
+        if (grade.relief.z > 0.0) {
+            let edge = card_edge(in.uv, screen);
+            if (edge.z > 0.0) {
+                let along = normalize(in.world_tangent.xyz);
+                let upward = in.world_tangent.w * cross(normalize(in.world_normal), along);
+                let outward = normalize(edge.x * along + edge.y * upward);
+                let facet = normalize(outward - EDGE_BACK * pbr_input.V);
+                let rim_z = dot(vec4<f32>(
+                    view.view_from_world[0].z,
+                    view.view_from_world[1].z,
+                    view.view_from_world[2].z,
+                    view.view_from_world[3].z,
+                ), in.world_position);
+                let rim_cluster = clustering::view_fragment_cluster_index(in.position.xy, rim_z, false);
+                let rim_lights = clustering::unpack_clusterable_object_index_ranges(rim_cluster);
+                var caught = vec3<f32>(0.0);
+                for (var i: u32 = rim_lights.first_point_light_index_offset;
+                        i < rim_lights.first_reflection_probe_index_offset;
+                        i = i + 1u) {
+                    let id = clustering::get_clusterable_object_id(i);
+                    let colour = clustered_lights.data[id].color_inverse_square_range;
+                    let to_light = clustered_lights.data[id].position_radius.xyz - in.world_position.xyz;
+                    let d2 = max(dot(to_light, to_light), 1e-4);
+                    let r2 = d2 * colour.w;
+                    let reach = clamp(1.0 - r2 * r2, 0.0, 1.0);
+                    let facing = max(dot(facet, to_light * inverseSqrt(d2)), 0.0);
+                    caught = caught + colour.rgb * (reach * reach / d2 * facing);
+                }
+                relief_line = step(0.99, edge.z);
+                let edge_paint = mix(pbr_input.material.base_color.rgb, vec3<f32>(EDGE_PAINT), EDGE_OWN * relief_line);
+                out.color = vec4<f32>(
+                    out.color.rgb + edge_paint * caught * (view.exposure * EDGE_LIGHT * edge.z / 3.14159265),
+                    out.color.a,
+                );
+            }
+        }
+#endif
+#endif
+        // --- sprite relief (end) -----------------------------------------
 #ifdef VERTEX_COLORS
         // Light baked into the surface (`ink.yzw`): it falls on the paint as
         // any light does, so its joints stay dark, and it is stepped with
@@ -854,6 +979,30 @@ fn fragment(
         let shade = mix(vec3<f32>(1.0), grade.shade.rgb, grade.shade.w);
         let key = mix(vec3<f32>(1.0), grade.key.rgb, grade.key.w);
         out.color = vec4<f32>(out.color.rgb * mix(shade, key, k), out.color.a);
+        // --- sprite relief (begin): a card keeps one hue ---------------------
+        // Its relief turns a card's texels to one light and from another,
+        // and each then took that light's hue alone: turned from the
+        // torch, a warm figure went grey in the place's cold fill; turned
+        // full to a candle, it took all of the flame's orange and stood
+        // hotter than the stone beside it. A painted figure is one thing
+        // in one light: so each texel keeps a share of the hue its whole
+        // card has in the light it stands in (what its flat face takes,
+        // `relief_own`), at the value its relief gives it and in the
+        // place's own tone: `relief.w` of it where the relief turns it to
+        // a light, more as it falls out of the light, `HUE_IN_THE_DARK` of
+        // it in the dark. The shaded side sinks in the figure's own
+        // warmth, never to grey. Only the hue moves, never the value; a
+        // rim's line keeps its light's colour, a tell's glow its own.
+        let card_value = dot(relief_own, weights);
+        if (grade.relief.w > 0.0 && card_value > 1e-5) {
+            let toned = relief_own * mix(shade, key, k);
+            let value = dot(out.color.rgb, weights);
+            let own_hue = toned * (value / max(dot(toned, weights), 1e-5));
+            let tell = clamp(dot(pbr_input.material.emissive.rgb, weights) * 4.0, 0.0, 1.0);
+            let kept = mix(HUE_IN_THE_DARK, grade.relief.w, k) * (1.0 - tell) * (1.0 - relief_line);
+            out.color = vec4<f32>(mix(out.color.rgb, own_hue, kept), out.color.a);
+        }
+        // --- sprite relief (end) -----------------------------------------
     } else {
         out.color = pbr_input.material.base_color;
     }

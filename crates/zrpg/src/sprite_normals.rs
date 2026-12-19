@@ -11,14 +11,23 @@
 //! the relief is on ([`on`]), so with `ZRPG_SPRITE_NORMALS=0` every card is
 //! drawn exactly as it was before there was any.
 //!
+//! A third thing makes a figure stand in its room: where its paint ends
+//! on the side turned to a light beside or behind it, that light draws a
+//! thin edge of its own colour (`depth_grade.wgsl`, the rim). And a
+//! creature's card is turned out toward its sides ([`CREATURE_FAN`]), so a
+//! torch beside it lights the side toward it and leaves the other in the
+//! place's dark, where it keeps the figure's own hue.
+//!
 //! The sheets are small indexed PNGs laid out as their colours are (a
-//! creature's at half its colours' size: the cells line up all the same,
-//! since a material's `uv_transform` picks the cell on both). They are
-//! held as two bytes a texel (x and y; the engine rebuilds z) and read
-//! texel by texel, never blended, so the light keeps the paint's own
-//! grain. Far off, a card reads a reduced level of its sheet (each texel
-//! the mean of four), as its colours do: its light then falls on its broad
-//! forms and does not sparkle on relief finer than the screen's pixels.
+//! creature's at a quarter of its colours' size: the cells line up all
+//! the same, since a material's `uv_transform` picks the cell on both).
+//! They are held as two bytes a texel (x and y; the engine rebuilds z) and
+//! read blended (the colours are not: the paint keeps its own grain), so
+//! the light turns smoothly across a form and the place's stepped light
+//! lays its bands on it in clean lines, as on a wall. Far off, a card
+//! reads a reduced level of its sheet (each texel the mean of four), as
+//! its colours do: its light then falls on its broad forms and does not
+//! sparkle on relief finer than the screen's pixels.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -39,14 +48,22 @@ pub(crate) fn on() -> bool {
 /// much of the light its card's own flat face would take it keeps where
 /// the relief turns from that light (a floor under the relief, so a body
 /// under a light that only grazes its card never goes black between its
-/// lit ridges); and how much further its outermost rings turn away than
-/// they are drawn (a card has no sides: turned past its edge, its rim is
-/// what a light beside or behind it catches).
+/// lit ridges); its rim (above 0: a light beside or behind it draws a thin
+/// edge of its own colour down the side of the outline turned to it, and
+/// the sheet's outermost rings turn away this much further than they are
+/// drawn; 0: neither, as for what lies flat on a wall or a floor); and
+/// how much of its whole card's hue each texel keeps where the relief
+/// turns it to a light (where it turns it from the light, nearly all: a
+/// figure's shaded side sinks in the figure's own warmth, never to the
+/// grey of the place's fill, and the side turned full to a flame is no
+/// hotter than the stone beside it). That last needs the card's own
+/// light (`keep` above 0).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Relief {
     pub(crate) turn: f32,
     pub(crate) keep: f32,
     pub(crate) rim: f32,
+    pub(crate) hue: f32,
 }
 
 /// A creature: a flat card turned to the eye, so its sheet is all the form
@@ -55,20 +72,45 @@ pub(crate) const CREATURE_RELIEF: Relief = Relief {
     turn: 1.0,
     keep: 0.45,
     rim: 0.6,
+    hue: 0.4,
 };
-/// A prop: its card is already fanned by its mesh's own normals and keeps
-/// its lit flank's light by its own fill (`fill.x`), and its sheet is
-/// drawn shallower to go with both.
+/// A prop that stands or hangs: its card is already fanned by its mesh's
+/// own normals and keeps its lit flank's light by its own fill (`fill.x`),
+/// and its sheet is drawn shallower to go with both. It is graded as the
+/// stone round it is, hue and all.
 pub(crate) const PROP_RELIEF: Relief = Relief {
     turn: 1.0,
     keep: 0.0,
     rim: 0.3,
+    hue: 0.0,
 };
+/// A prop flat on a wall or on the floor: its relief, and no rim (it has no
+/// side for a light to catch).
+pub(crate) const FLAT_RELIEF: Relief = Relief {
+    turn: 1.0,
+    keep: 0.0,
+    rim: 0.0,
+    hue: 0.0,
+};
+
+/// A prop's relief: one that stands modelled round (`rounded`: a card or a
+/// flat, not a decal) has a rim for the light to catch.
+pub(crate) fn prop_relief(rounded: bool) -> Relief {
+    if rounded { PROP_RELIEF } else { FLAT_RELIEF }
+}
+
+/// How far a creature's card is turned out toward its sides (its normals,
+/// in degrees at the card's two edges: the figure itself stands in the
+/// middle third of its cell, so its own sides turn about 40 degrees). A flat
+/// card takes a light beside it alike all over, which is nearly nothing;
+/// turned, the side of the figure toward a torch takes it and the far side
+/// does not.
+pub(crate) const CREATURE_FAN: f32 = 67.0;
 
 /// How many levels a sheet of normals is held at: a creature's down to
 /// cells of 16 x 10 (its cells halve whole that far), a prop's to a
 /// quarter (its pieces stand eight clear texels apart).
-pub(crate) const CREATURE_LEVELS: u32 = 4;
+pub(crate) const CREATURE_LEVELS: u32 = 3;
 pub(crate) const PROP_LEVELS: u32 = 3;
 
 /// A creature kind's sheet of normals (the zombie's still for a kind with
@@ -112,8 +154,8 @@ pub(crate) fn sheet(png: &[u8], levels: u32) -> Image {
 
 /// A decoded sheet of normals (8-bit RGBA, as the decoder gives it) as the
 /// game holds it: its x and y alone, two bytes a texel (half of what four
-/// would take, and it is a creature's sheet that weighs), read texel by
-/// texel, at up to `levels` levels, each texel of a level the mean of the
+/// would take, and it is a creature's sheet that weighs), read blended,
+/// at up to `levels` levels, each texel of a level the mean of the
 /// four it stands for (while both its sides halve whole). A mean of
 /// leaning normals is shorter than they are, so the engine rebuilds it
 /// nearer straight out: fine relief flattens with distance, as it should.
@@ -155,7 +197,11 @@ pub(crate) fn held(decoded: Image, levels: u32) -> Image {
     );
     image.data = Some(xy);
     image.texture_descriptor.mip_level_count = made;
-    image.sampler = ImageSampler::nearest();
+    // Read blended, texel to texel and level to level (the colours are
+    // not: the paint keeps its grain). The light then turns smoothly
+    // across a form and its steps run in clean lines, as they do on a
+    // wall, and never in the blocks of the sheet's own coarser texels.
+    image.sampler = ImageSampler::linear();
     image
 }
 
@@ -196,13 +242,28 @@ pub(crate) fn tangent_at(card: Vec4, normal: Vec3) -> Vec4 {
 }
 
 /// A creature's card (a `Rectangle`: in x and y, facing +z, its picture
-/// upright) with the tangents its relief needs, while the relief is on.
+/// upright) as its relief needs it, while the relief is on: turned out
+/// toward its sides ([`CREATURE_FAN`]) and with the tangents that go with
+/// that.
 pub(crate) fn creature_card(mesh: Mesh) -> Mesh {
     if !on() {
         return mesh;
     }
-    let corners = mesh.count_vertices();
-    mesh.with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, vec![[1.0, 0.0, 0.0, 1.0]; corners])
+    let xs: Vec<f32> = match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+        Some(bevy::mesh::VertexAttributeValues::Float32x3(v)) => v.iter().map(|p| p[0]).collect(),
+        _ => Vec::new(),
+    };
+    let middle = xs.iter().sum::<f32>() / xs.len().max(1) as f32;
+    let (side, out) = CREATURE_FAN.to_radians().sin_cos();
+    let card = Vec4::new(1.0, 0.0, 0.0, 1.0);
+    let (mut normals, mut tangents) = (Vec::new(), Vec::new());
+    for x in xs {
+        let n = Vec3::new(if x < middle { -side } else { side }, 0.0, out);
+        normals.push(n.to_array());
+        tangents.push(tangent_at(card, n).to_array());
+    }
+    mesh.with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
 }
 
 #[cfg(test)]
@@ -282,21 +343,73 @@ mod tests {
     }
 
     #[test]
+    fn a_creatures_card_turns_out_toward_its_sides() {
+        // Off its middle (a sheet's card stands on its feet, not on its
+        // centre): its left corners lean left, its right ones right, by
+        // the fan, never up or down; each tangent square to its normal.
+        let mesh = Mesh::from(Rectangle::new(2.0, 1.0)).translated_by(Vec3::new(0.0, 0.3, 0.0));
+        let plain = mesh.clone();
+        let card = creature_card(mesh);
+        if !on() {
+            assert!(card.attribute(Mesh::ATTRIBUTE_TANGENT).is_none());
+            return;
+        }
+        let xs: Vec<f32> = match plain
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .expect("positions")
+        {
+            bevy::mesh::VertexAttributeValues::Float32x3(v) => v.iter().map(|p| p[0]).collect(),
+            other => panic!("{other:?}"),
+        };
+        let normals = match card.attribute(Mesh::ATTRIBUTE_NORMAL).expect("normals") {
+            bevy::mesh::VertexAttributeValues::Float32x3(v) => v.clone(),
+            other => panic!("{other:?}"),
+        };
+        let tangents = match card.attribute(Mesh::ATTRIBUTE_TANGENT).expect("tangents") {
+            bevy::mesh::VertexAttributeValues::Float32x4(v) => v.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!((normals.len(), tangents.len()), (xs.len(), xs.len()));
+        for ((x, n), t) in xs.iter().zip(&normals).zip(&tangents) {
+            let (n, t) = (Vec3::from(*n), Vec4::from(*t));
+            assert_eq!(n.x > 0.0, *x > 0.0);
+            assert!((n.x.abs() - CREATURE_FAN.to_radians().sin()).abs() < 1e-5);
+            assert!(n.y == 0.0 && n.z > 0.0 && (n.length() - 1.0).abs() < 1e-5);
+            assert!(t.truncate().dot(n).abs() < 1e-5 && t.x > 0.0 && t.w == 1.0);
+        }
+    }
+
+    #[test]
+    fn only_what_stands_has_a_rim() {
+        let (round, flat, creature) = (prop_relief(true), prop_relief(false), CREATURE_RELIEF);
+        assert_eq!((round, flat), (PROP_RELIEF, FLAT_RELIEF));
+        assert!(round.rim > 0.0 && flat.rim == 0.0);
+        // A creature's one hue is taken from its card's own light.
+        assert!(creature.rim > 0.0 && creature.keep > 0.0);
+        assert!((0.0..1.0).contains(&creature.hue));
+    }
+
+    #[test]
     fn every_sheet_of_normals_lies_as_its_colours_do() {
-        // A creature's at half its colours' size, a prop's at its own;
-        // two bytes a texel, read texel by texel.
+        // A creature's at a quarter of its colours' size, a prop's at its
+        // own; two bytes a texel, read blended.
         for kind in EnemyKind::ALL {
             let Some(colours) = crate::sheets::sheet(kind) else {
                 continue;
             };
             let c = textures::embedded(colours.png);
             let n = sheet(creature(kind), CREATURE_LEVELS);
-            assert_eq!((c.width(), c.height()), (n.width() * 2, n.height() * 2));
+            assert_eq!((c.width(), c.height()), (n.width() * 4, n.height() * 4));
+            assert!(matches!(
+                &n.sampler,
+                ImageSampler::Descriptor(d)
+                    if matches!(d.mag_filter, bevy::image::ImageFilterMode::Linear)
+            ));
             assert_eq!(n.texture_descriptor.format, TextureFormat::Rg8Unorm);
-            // Every level whole cells: 1 + 1/4 + 1/16 + 1/64 of the first.
+            // Every level whole cells: 1 + 1/4 + 1/16 of the first.
             assert_eq!(n.texture_descriptor.mip_level_count, CREATURE_LEVELS);
             let first = n.width() * n.height() * 2;
-            assert_eq!(n.data.as_ref().expect("data").len() as u32, first * 85 / 64);
+            assert_eq!(n.data.as_ref().expect("data").len() as u32, first * 21 / 16);
         }
         for colours in &crate::prop_sheets::SHEETS {
             let n = sheet(props(colours.place).expect("its normals"), PROP_LEVELS);
