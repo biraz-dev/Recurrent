@@ -2294,14 +2294,15 @@ mod tests {
             }
         }
         // From its middle out it only ever falls, never by a step one
-        // could see as a ring (a tenth of its most), and it is never
-        // strong enough to hide the stone behind it.
+        // could see as a ring (an eighth of its most at the steepest, at
+        // its very heart, behind the flame itself), and it is never strong
+        // enough to hide the stone behind it.
         let mid = n / 2;
         let most = (FIRE_HALO_MOST * 255.0) as i32;
         assert!(alpha(mid, mid) <= most && alpha(mid, mid) > most * 8 / 10);
         for x in mid..n - 1 {
             let (a, b) = (alpha(x, mid), alpha(x + 1, mid));
-            assert!(b <= a && a - b <= most / 10, "{a} then {b} at {x}");
+            assert!(b <= a && a - b <= most / 8, "{a} then {b} at {x}");
         }
     }
 

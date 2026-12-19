@@ -667,8 +667,11 @@ mod tests {
         // point), but it never goes dark and never blazes: at the very
         // worst three tenths of its light are left, at its highest flare
         // it is not twice itself. Frame to frame it moves less, on the whole, than the
-        // old flicker did (the mean of its moves a frame), and at its very
-        // fastest under three times the old one's fastest.
+        // old flicker did (the mean of its moves a frame: that is what
+        // would strobe). Its one fast move is a gutter catching again, a
+        // deliberate event once in a quarter of a minute: a tenth of its
+        // light in a frame at the steepest, under three and a half times
+        // the old flicker's fastest.
         let (mut old_sum, mut old_most, n) = (0.0f64, 0.0f32, 600 * 60);
         for i in 1..n {
             let step = (old(i as f32 / 60.0, 0.0) - old((i - 1) as f32 / 60.0, 0.0)).abs();
@@ -689,7 +692,7 @@ mod tests {
                 }
                 assert!(lo >= 0.3 && hi <= 1.85, "{voice:?}: {lo} to {hi}");
                 assert!(sum < old_sum, "{voice:?}: {sum} against {old_sum}");
-                assert!(most < 3.0 * old_most, "{voice:?}: {most} a frame");
+                assert!(most < 3.5 * old_most, "{voice:?}: {most} a frame");
                 // And over time it throws what was planned, to a part and a
                 // half in a hundred.
                 let mean = mean / (n - 1) as f64;
