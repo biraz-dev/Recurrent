@@ -17,12 +17,14 @@
 //! Each dungeon stage wears its own painted kit (`stage_kits.rs`): walls,
 //! ground, carved panels and structure from one Dreamscape theme, graded by
 //! that stage's own [`Look`]. The kits are colour art; each of their stone
-//! surfaces also wears a normal map cut from its own painting
-//! (`stage_normals.rs`, `tools/make_stage_normals.py`), so a flame rakes
-//! along its joints (`ZRPG_NORMALS=0` leaves them off, [`relief_shown`]).
-//! They have no roughness or occlusion maps; the classic set (the original
-//! dungeon) has all three. The meshes carry tangents so the normal maps
-//! line up. Every surface is lit (see `lighting.rs`).
+//! surfaces also wears the height cut from its own painting
+//! (`stage_normals.rs`, `tools/make_stage_normals.py`) where the engine
+//! looks for a normal map, so a flame rakes along its joints: the world's
+//! shader reads it as a height (`ZRPG_NORMALS=0` leaves it off,
+//! [`relief_shown`]). They have no roughness or occlusion maps; the classic
+//! set (the original dungeon) has all three, its normals real ones. The
+//! meshes carry tangents so the maps line up. Every surface is lit (see
+//! `lighting.rs`).
 //!
 //! A stage floor's lights follow its light rig (`rig.rs`): candles,
 //! braziers, lanterns, vents, grates, windows and the rest are built here
@@ -1382,9 +1384,9 @@ fn reflectance(theme: Theme) -> f32 {
     }
 }
 
-/// Whether the stages' stone wears its normal maps: `ZRPG_NORMALS=0` leaves
-/// every kit surface lit flat, as it was before it had them, for captures
-/// to compare.
+/// Whether the stages' stone wears its relief (its height maps):
+/// `ZRPG_NORMALS=0` leaves every kit surface lit flat, as it was before it
+/// had them, for captures to compare.
 pub(crate) fn relief_shown() -> bool {
     relief_asked(std::env::var("ZRPG_NORMALS").ok().as_deref())
 }
@@ -1396,7 +1398,7 @@ fn relief_asked(var: Option<&str>) -> bool {
 
 /// A stage's skin from its painted kit, graded by the stage's own look.
 /// Kit surfaces carry their base colour, brightened by the style's gains,
-/// and the normal map cut from it ([`relief_shown`]); no ORM or occlusion
+/// and the height map cut from it ([`relief_shown`]); no ORM or occlusion
 /// maps. `vent` is the lava rock the ember deep's vents show (a bounded
 /// surface: it clamps).
 #[allow(clippy::too_many_arguments)]
@@ -1417,7 +1419,7 @@ fn kit_skin(
 }
 
 /// [`kit_skin`], its stone in relief (`relief`: each painting under the
-/// normal map cut from it) or lit flat.
+/// height map cut from it) or lit flat.
 #[allow(clippy::too_many_arguments)]
 fn kit_skin_cut(
     theme: Theme,
@@ -1465,7 +1467,7 @@ fn kit_skin_cut(
     ];
     // A ceiling painted for the stage, or one cut from its kit.
     let own_ceiling = kit.ceiling.map(|png| tiling(png, 4, images));
-    // The relief of each painting (`stage_normals.rs`): the normal map cut
+    // The relief of each painting (`stage_normals.rs`): the height map cut
     // from it, by the painting it lies under, tiling as that does. Whatever
     // shows a painting shows its relief with it.
     let mut reliefs: Vec<(Handle<Image>, Handle<Image>)> = Vec::new();

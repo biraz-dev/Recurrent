@@ -207,7 +207,9 @@ const STONE_REACH: vec2<f32> = vec2<f32>(2.0, 2.6);
 // 1): far off, or on a floor seen aslant, a lip is under its pixels' reach,
 // and where it would be under the first of `STONE_SEEN` pixels deep there
 // is none (whole from the second): no hairlines, no stripes on a far floor.
-const STONE_DEEP: f32 = 0.03;
+// (A floor's joints across the view keep theirs for two cells from the
+// eye; at 0.03 they were gone at one and a half.)
+const STONE_DEEP: f32 = 0.05;
 const STONE_SEEN: vec2<f32> = vec2<f32>(0.7, 1.2);
 // How far the stone must fall (of the height's whole range) before it
 // shows at all, and from where it shows whole: a joint and a deep cut are
@@ -218,6 +220,12 @@ const STONE_DROP: vec2<f32> = vec2<f32>(0.05, 0.2);
 // to a halving: one step up, two down).
 const STONE_CAUGHT: f32 = 0.55;
 const STONE_SHADED: f32 = 1.0;
+// The lower the light, the deeper the shade: under a light that rakes the
+// stone by no more than the first (as `STONE_RAKES` counts it) a shade
+// falls by the third of these of `STONE_SHADED`, by all of it from the
+// second on: a floor's joints under a torch's pool, a wall beside its own
+// sconce.
+const STONE_LOW: vec3<f32> = vec3<f32>(0.6, 0.95, 0.7);
 // A lip rises no higher than this much light (over paint, as the steps
 // count it): beside a flame, where the stone is at the top of what the
 // picture holds, its joints are drawn by their shade alone and the lit
@@ -585,6 +593,7 @@ fn fragment(
     if (grade.relief.x <= 0.0 && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_METALLIC_ROUGHNESS_TEXTURE_BIT) == 0u) {
         let stone_flat = normalize(pbr_input.world_normal);
         pbr_input.N = stone_flat;
+#ifndef BINDLESS
         let stone_near = 1.0 - smoothstep(STONE_FAR.x, STONE_FAR.y, distance(in.world_position.xyz, view.world_position.xyz));
         if (stone_near > 0.0) {
             let stone_z = dot(vec4<f32>(
@@ -652,11 +661,13 @@ fn fragment(
                         textureSampleGrad(pbr_bindings::normal_map_texture, pbr_bindings::normal_map_sampler, at - one * (0.5 * STONE_REACH.y), across, down).r,
                         textureSampleGrad(pbr_bindings::normal_map_texture, pbr_bindings::normal_map_sampler, at - one * STONE_REACH.y, across, down).r,
                     );
+                    let low = mix(STONE_LOW.z, 1.0, smoothstep(STONE_LOW.x, STONE_LOW.y, rakes));
                     stone_turn = shown * (smoothstep(STONE_DROP.x, STONE_DROP.y, away - toward)
-                        - smoothstep(STONE_DROP.x, STONE_DROP.y, toward - away));
+                        - low * smoothstep(STONE_DROP.x, STONE_DROP.y, toward - away));
                 }
             }
         }
+#endif
     }
 #endif
 #endif
