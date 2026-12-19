@@ -49,13 +49,15 @@ const AHEAD: f32 = 1.2;
 /// cube.
 const PAST_REACH: f32 = 2.0;
 
-/// Biases, in the world's units (a cell is 1 across): small, since
-/// everything stands close to its light and a wide bias lifts a shadow off
-/// the feet that throw it.
-const LAMP_DEPTH_BIAS: f32 = 0.03;
-const LAMP_NORMAL_BIAS: f32 = 0.6;
-const HAND_DEPTH_BIAS: f32 = 0.02;
-const HAND_NORMAL_BIAS: f32 = 1.2;
+/// Biases. Along the light, in the world's units (a cell is 1 across):
+/// small, since everything stands close to its light and a wide one lifts
+/// a shadow off the feet that throw it. Along the lit face, in texels of
+/// the map: wide, since these maps are small and the floor far down a
+/// passage lies almost along the light, where a narrow one leaves rings.
+const LAMP_DEPTH_BIAS: f32 = 0.04;
+const LAMP_NORMAL_BIAS: f32 = 2.5;
+const HAND_DEPTH_BIAS: f32 = 0.03;
+const HAND_NORMAL_BIAS: f32 = 2.5;
 /// A lamp burns a hand from its wall: its map starts nearer than Bevy's
 /// 0.1, so the wall it hangs on is in it.
 const LAMP_NEAR: f32 = 0.03;

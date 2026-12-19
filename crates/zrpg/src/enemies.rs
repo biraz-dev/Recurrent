@@ -841,8 +841,11 @@ fn sync_roster(
         let turned = crate::shadows::enabled().then(|| (drawn.1.clone(), drawn.2.clone()));
         let mut sprite = commands.spawn(drawn);
         if let Some(card) = turned {
+            // The two cards cross: the one drawn takes no shadow, or half
+            // of it would stand in the other's.
             sprite
                 .remove::<NotShadowCaster>()
+                .insert(bevy::light::NotShadowReceiver)
                 .with_child((card, crate::shadows::turned_card()));
         }
         if grounded {
