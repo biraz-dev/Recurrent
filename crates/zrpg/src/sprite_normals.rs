@@ -381,10 +381,12 @@ mod tests {
 
     #[test]
     fn only_what_stands_has_a_rim() {
-        assert_eq!(prop_relief(true), PROP_RELIEF);
-        assert_eq!(prop_relief(false), FLAT_RELIEF);
-        assert!(PROP_RELIEF.rim > 0.0 && FLAT_RELIEF.rim == 0.0);
-        assert!(CREATURE_RELIEF.rim > 0.0 && (0.0..1.0).contains(&CREATURE_RELIEF.hue));
+        let (round, flat, creature) = (prop_relief(true), prop_relief(false), CREATURE_RELIEF);
+        assert_eq!((round, flat), (PROP_RELIEF, FLAT_RELIEF));
+        assert!(round.rim > 0.0 && flat.rim == 0.0);
+        // A creature's one hue is taken from its card's own light.
+        assert!(creature.rim > 0.0 && creature.keep > 0.0);
+        assert!((0.0..1.0).contains(&creature.hue));
     }
 
     #[test]
