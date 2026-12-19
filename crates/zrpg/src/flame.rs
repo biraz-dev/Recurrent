@@ -127,12 +127,13 @@ const EMBER_RISE: f32 = 0.34;
 const EMBER_DRIFT: f32 = 0.06;
 
 /// The light a fire throws on the stone round it follows its level this
-/// many times over (as a power: a tenth more flame is a fifth more light,
-/// a gutter that takes a fifth of the flame takes a third of its light),
+/// many times over (as a power: a tenth more flame is a quarter more
+/// light, a gutter that takes a fifth of the flame takes two fifths of its
+/// light),
 /// so the wall, the floor and the vault swell and sink with the flame they
 /// are lit by, by enough to see. The torch in your hand is left as it
 /// burns: it is the light you see by.
-pub const THROWN: f32 = 2.0;
+pub const THROWN: f32 = 2.3;
 /// A flame's picture changes this many times a second (each flame a little
 /// slower or faster, by `OWN_PACE`): drawn by hand, never smeared.
 const PICTURES_A_SECOND: f32 = 7.0;
@@ -664,8 +665,8 @@ mod tests {
     fn the_light_on_the_stone_follows_its_fire_and_never_strobes() {
         // What a fire throws swings further than the fire (that is the
         // point), but it never goes dark and never blazes: at the very
-        // worst a third of its light is left, at its highest flare seven
-        // tenths over. Frame to frame it moves less, on the whole, than the
+        // worst three tenths of its light are left, at its highest flare
+        // it is not twice itself. Frame to frame it moves less, on the whole, than the
         // old flicker did (the mean of its moves a frame), and at its very
         // fastest under three times the old one's fastest.
         let (mut old_sum, mut old_most, n) = (0.0f64, 0.0f32, 600 * 60);
@@ -686,13 +687,13 @@ mod tests {
                     most = most.max((is - was).abs());
                     mean += is as f64;
                 }
-                assert!(lo >= 0.33 && hi <= 1.7, "{voice:?}: {lo} to {hi}");
+                assert!(lo >= 0.3 && hi <= 1.85, "{voice:?}: {lo} to {hi}");
                 assert!(sum < old_sum, "{voice:?}: {sum} against {old_sum}");
                 assert!(most < 3.0 * old_most, "{voice:?}: {most} a frame");
-                // And over time it throws what was planned, to a part in a
-                // hundred.
+                // And over time it throws what was planned, to a part and a
+                // half in a hundred.
                 let mean = mean / (n - 1) as f64;
-                assert!((mean - 1.0).abs() < 0.01, "{voice:?}: a mean of {mean}");
+                assert!((mean - 1.0).abs() < 0.015, "{voice:?}: a mean of {mean}");
             }
         }
         assert_eq!(thrown(1.0), 1.0);

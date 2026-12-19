@@ -97,14 +97,17 @@ const FLAME_PICTURES: u32 = 4;
 /// A living fire's light follows its flame: it hangs this much higher (world
 /// units for a whole level) as the flame stands taller, and this far to the
 /// side the flame leans to at its furthest, so the pool on the stone shifts
-/// with it. And it tells the stone how much it throws just now, for the
-/// light baked round it to follow (`depth_grade.wgsl`, `FLAME_TOLD`): its
-/// `radius`, which the engine reads only for the width of a highlight, is
-/// this many times what it throws (`flame::thrown`; every other light keeps
-/// `LIGHT_RADIUS`, which tells nothing).
+/// with it (a little: the pool stays under its flame). And it tells the
+/// stone how much it throws just now, for the light baked round it to
+/// follow (`depth_grade.wgsl`, `FLAME_TOLD`): its `radius`, which the
+/// engine reads only for the width of a highlight, is the first of these
+/// when it throws what was planned (`flame::thrown` of 1), and the second
+/// more for each whole time over. Every other light keeps `LIGHT_RADIUS`,
+/// under any of those, which tells nothing; a telling light's highlights
+/// are a hair wider than they were, never tighter.
 const LIGHT_LIFTS: f32 = 0.3;
-const LIGHT_LEANS: f32 = 0.05;
-const FLAME_TOLD: f32 = 0.03;
+const LIGHT_LEANS: f32 = 0.02;
+const FLAME_TOLD: (f32, f32) = (0.056, 0.004);
 const LIGHT_RADIUS: f32 = 0.05;
 /// Sparks: a torch throws this many (each one in the air a quarter of the
 /// time or so), a brazier this many; each a square this size (about a
@@ -685,7 +688,9 @@ fn flame_pictures(painted: &Image) -> Image {
         .unwrap_or([0; 3]);
     let edge = darkest.map(|c| (c as f32 * FLAME_EDGE) as u8);
     // The rows the flame is painted in: its tip and its foot.
-    let rows: Vec<i32> = (0..h).filter(|&y| (0..w).any(|x| at(x, y).is_some())).collect();
+    let rows: Vec<i32> = (0..h)
+        .filter(|&y| (0..w).any(|x| at(x, y).is_some()))
+        .collect();
     let (tip, foot) = (
         rows.first().copied().unwrap_or(0),
         rows.last().copied().unwrap_or(h - 1),
@@ -1896,7 +1901,7 @@ fn flicker(
     let throws = |hand: bool, level: f32| {
         if living && !hand {
             let thrown = flame::thrown(level);
-            (thrown, FLAME_TOLD * thrown)
+            (thrown, FLAME_TOLD.0 + FLAME_TOLD.1 * (thrown - 1.0))
         } else {
             (level, LIGHT_RADIUS)
         }
@@ -2155,8 +2160,8 @@ fn animate_flames(
             // gutters, and it leans as it sways. A flame that stands lower
             // than its picture keeps more of its width (it is no needle).
             let level = fire.level_of(own, t);
-            let stretch = (1.0 + FLAME_STRETCH * (level - 1.0))
-                .clamp(FLAME_STRETCHES.0, FLAME_STRETCHES.1);
+            let stretch =
+                (1.0 + FLAME_STRETCH * (level - 1.0)).clamp(FLAME_STRETCHES.0, FLAME_STRETCHES.1);
             tf.rotation =
                 Quat::from_rotation_y(yaw) * Quat::from_rotation_z(FLAME_LEAN * fire.sway(own, t));
             tf.scale = Vec3::new(
@@ -2218,10 +2223,7 @@ mod tests {
         let strip = flame_pictures(&painted);
         let (w, h, n) = (painted.width(), painted.height(), FLAME_PICTURES);
         assert_eq!((strip.width(), strip.height()), (w * n, h));
-        let (old, new) = (
-            painted.data.as_ref().unwrap(),
-            strip.data.as_ref().unwrap(),
-        );
+        let (old, new) = (painted.data.as_ref().unwrap(), strip.data.as_ref().unwrap());
         let px = |data: &[u8], width: u32, x: u32, y: u32| -> [u8; 4] {
             let i = ((y * width + x) * 4) as usize;
             [data[i], data[i + 1], data[i + 2], data[i + 3]]

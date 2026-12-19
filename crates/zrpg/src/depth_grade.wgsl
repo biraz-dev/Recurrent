@@ -166,16 +166,17 @@ const AIR_DRAINS_TO_SHADE: f32 = 0.6;
 // ---- FLAME: the fire drives its light (`ZRPG_FLAME`; begin) ----
 // A living fire tells the stone how much it throws just now: its light's
 // radius (which the engine reads only for the width of a highlight) is
-// FLAME_TOLD times that (`lighting::flicker`), and so under FLAME_TELLS;
-// every other light keeps a radius over that and tells nothing. The light
+// FLAME_TOLD.x when it throws what was planned and FLAME_TOLD.y more for
+// each whole time over (`lighting::flicker`), and so over FLAME_TELLS;
+// every other light keeps a radius under that and tells nothing. The light
 // baked into the stone round a flame (a vertex's alpha above 1) follows the
 // fires that reach it, each by how near it is (1 / (d^2 + FLAME_NEAR),
 // fading out with the light's own reach, so nothing jumps where a light
 // leaves a cluster), against FLAME_STILL of no fire at all: by a flame the
 // baked glow swells and sinks with it, far from any it holds still. With
 // the old flicker (`ZRPG_FLAME=0`) no light tells anything: exactly 1.
-const FLAME_TOLD: f32 = 0.03;
-const FLAME_TELLS: f32 = 0.046;
+const FLAME_TOLD: vec2<f32> = vec2<f32>(0.056, 0.004);
+const FLAME_TELLS: f32 = 0.0515;
 const FLAME_NEAR: f32 = 0.08;
 const FLAME_STILL: f32 = 0.15;
 
@@ -196,13 +197,13 @@ fn flame_breath(frag: vec2<f32>, world: vec4<f32>) -> f32 {
             i = i + 1u) {
         let id = clustering::get_clusterable_object_id(i);
         let light = clustered_lights.data[id].position_radius;
-        if (light.w < FLAME_TELLS) {
+        if (light.w > FLAME_TELLS) {
             let off = world.xyz - light.xyz;
             let d2 = dot(off, off);
             let r2 = d2 * clustered_lights.data[id].color_inverse_square_range.w;
             let reach = clamp(1.0 - r2 * r2, 0.0, 1.0);
             let w = reach * reach / (d2 + FLAME_NEAR);
-            told = told + w * light.w / FLAME_TOLD;
+            told = told + w * (1.0 + (light.w - FLAME_TOLD.x) / FLAME_TOLD.y);
             heard = heard + w;
         }
     }
