@@ -178,9 +178,9 @@ impl Voice {
     ];
 
     /// How it burns. Between their events the fires swing no further than
-    /// the old flicker did (15% either way), and most of that slowly: the
-    /// quick part is about half the old one's, so the light's steps breathe
-    /// and never strobe.
+    /// the old flicker did (15% either way), and more of that slowly: the
+    /// quick part is smaller than the old one's and changes a third as
+    /// fast, so the light's steps breathe and never strobe.
     pub const fn temperament(self) -> Temperament {
         match self {
             // Lively, but it is the light you see by: its gutter is
@@ -203,9 +203,9 @@ impl Voice {
             // quarter of a minute or so it gutters, a fifth of its light
             // gone for a moment, and catches again with a flare.
             Voice::Torch => Temperament {
-                flicker: 0.07,
-                rate: 2.2,
-                swell: 0.065,
+                flicker: 0.09,
+                rate: 2.6,
+                swell: 0.06,
                 breath: 0.13,
                 rare: Rare {
                     every: 14.0,
@@ -218,7 +218,7 @@ impl Voice {
             },
             // Small and nervous: quick, with a flutter every few seconds.
             Voice::Candles => Temperament {
-                flicker: 0.07,
+                flicker: 0.08,
                 rate: 3.2,
                 swell: 0.04,
                 breath: 0.21,
@@ -250,9 +250,9 @@ impl Voice {
             // A big open fire: it rolls slowly and deeply, and surges as
             // its fuel shifts.
             Voice::Brazier => Temperament {
-                flicker: 0.075,
-                rate: 1.7,
-                swell: 0.075,
+                flicker: 0.085,
+                rate: 1.9,
+                swell: 0.065,
                 breath: 0.16,
                 rare: Rare {
                     every: 8.0,
@@ -491,9 +491,9 @@ mod tests {
             let m = voice.temperament();
             // Between its events a fire swings no further than the old
             // flicker did (15% either way), and the quick part of it is
-            // half the old one's at most.
+            // well under the old one's.
             assert!(m.flicker + m.swell <= 0.15 + 1e-6, "{voice:?}");
-            assert!(m.flicker <= 0.075 + 1e-6, "{voice:?}");
+            assert!(m.flicker <= 0.09 + 1e-6, "{voice:?}");
             assert!(m.rare.slot() > m.rare.length(), "{voice:?}");
             for light in lights(voice) {
                 let (mut lo, mut hi) = (f32::MAX, f32::MIN);
