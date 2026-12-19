@@ -80,11 +80,13 @@
 //! ([`Subject`]). A round one (a barrel, an urn, a cairn) turns fully
 //! toward you and is seated with its middle half its width off its walls,
 //! as a real one is; at a wall's foot only where it is slim enough to
-//! leave the lane along the wall ([`ROUND_LANE`]), else in a corner or free
-//! on a vertex. One painted from one side (a chair, a crate, a table, a
-//! coffin) stands only where no cell sees it more than [`FRONT_MOST`] off
-//! its front ([`seen`]): free on a vertex, turning to face you, or by a
-//! wall only where nobody looks along it.
+//! leave the lane along the wall ([`ROUND_LANE`]), else in a corner, free
+//! on a vertex, or (a barrel facing you) against an end wall, turning part
+//! way, where no cell sees it far off its front ([`ROUND_MOST`]). One
+//! painted from one side (a chair, a crate, a table, a coffin) stands only
+//! where no cell sees it more than [`FRONT_MOST`] off its front
+//! ([`seen`]): free on a vertex, turning to face you, or by a wall only
+//! where nobody looks along it.
 //!
 //! `ZRPG_PROPS=0` leaves every floor bare, for a picture of the place
 //! before its props.
@@ -169,8 +171,21 @@ pub const ROUND_APART: f32 = 0.2;
 /// [`VERTEX_LANE`]), past the edge of a creature walking there: one up to
 /// a third of a cell wide (a jar, a stool, a cairn) stands at a wall's
 /// foot; a wider one stands in a corner, where no lane runs on past it,
-/// or free on a vertex.
+/// free on a vertex, or against an end wall ([`ROUND_MOST`]).
 pub const ROUND_LANE: f32 = 0.17;
+/// A round piece too wide to stand fully turned at a wall's foot clear of
+/// the lane (a barrel, a sack of grain, a drum) stands there as a wide
+/// piece does ([`WIDE`]): only on a wall that ends a view or faces the way
+/// into its room, in the middle of one face, where your way does not run
+/// along it. There it stands against its wall, its middle half way between
+/// the wall and the edge of the lane (nearer the wall than half its width,
+/// as a barrel pushed back against the stone seems), and turns toward you
+/// only as far as keeps its ends off the wall and out of the lane; and
+/// only where no cell you can stand in sees it, over [`SEEN_TALL`] pixels
+/// tall, more than this far off its painted front ([`seen`]): from the
+/// room it faces it is whole, round and solid, never a disc squashed
+/// against the stone.
+pub const ROUND_MOST: f32 = 40.0 * PI / 180.0;
 /// A piece painted from one side ([`Subject::Fronted`]) stands only where
 /// no cell you can stand in sees it, on screen and over [`SEEN_TALL`]
 /// pixels tall, more than this far off its painted front, nor as a sliver
@@ -478,8 +493,9 @@ pub struct Piece {
 }
 
 impl Piece {
-    /// Whether it is a round piece seated off its walls: at a wall's foot
-    /// or in a corner, turning fully toward you.
+    /// Whether it is a round piece seated by its walls: at a wall's foot
+    /// or in a corner, turning toward you (fully, but against an end wall:
+    /// [`ROUND_MOST`]).
     pub fn seated_round(&self) -> bool {
         self.subject == Some(Subject::Round) && matches!(self.spot, Spot::Foot | Spot::Corner)
     }
@@ -1194,8 +1210,9 @@ struct Planner<'a> {
     /// asked: part after part tries the same anchors, and the answer
     /// hangs only on the floor.
     clears: RefCell<HashMap<[u32; 8], bool>>,
-    /// What [`Planner::askew`] has found, by the bits of what it was asked.
-    askews: RefCell<HashMap<[u32; 6], bool>>,
+    /// What [`Planner::seen_beyond`] has found, by the bits of what it was
+    /// asked.
+    askews: RefCell<HashMap<[u32; 7], bool>>,
     /// The lines along which the candle flames on the walls are seen from
     /// your way ([`flame_lines`]): nothing stands across them.
     flames: Vec<(Vec3, Vec3)>,
@@ -1543,10 +1560,26 @@ impl Planner<'_> {
     /// middle, of your eye while it is in view, and of the way from your
     /// eye to a creature ahead of you.
     fn clear(&self, c: Vec2, w: f32, y: (f32, f32), home: f32, swing: f32, spot: Spot) -> bool {
-        let vertex = spot == Spot::Vertex;
         // A round piece seated at a wall's foot or in a corner, turning
         // fully toward you.
-        let round = !vertex && swing >= PI && y.0 < 1e-3;
+        let round = spot != Spot::Vertex && swing >= PI && y.0 < 1e-3;
+        self.clear_as(c, w, y, home, swing, spot, round)
+    }
+
+    /// [`Planner::clear`], saying whether it is a round piece seated by its
+    /// walls (one against an end wall turns only part way: [`ROUND_MOST`]).
+    #[allow(clippy::too_many_arguments)]
+    fn clear_as(
+        &self,
+        c: Vec2,
+        w: f32,
+        y: (f32, f32),
+        home: f32,
+        swing: f32,
+        spot: Spot,
+        round: bool,
+    ) -> bool {
+        let vertex = spot == Spot::Vertex;
         let key = [
             c.x,
             c.y,
@@ -1638,10 +1671,18 @@ impl Planner<'_> {
     /// at home facing `home` and turning up to `swing` toward you, would
     /// be seen askew from any cell you can stand in ([`seen`]).
     fn askew(&self, at: Vec2, size: Vec2, home: f32, swing: f32) -> bool {
+        self.seen_beyond(at, size, home, swing, FRONT_MOST)
+    }
+
+    /// Whether a piece standing at `at` of `size`, at home facing `home`
+    /// and turning up to `swing` toward you, would be seen more than `most`
+    /// off its painted front, or as a sliver, from any cell you can stand
+    /// in ([`Seen::beyond`]).
+    fn seen_beyond(&self, at: Vec2, size: Vec2, home: f32, swing: f32, most: f32) -> bool {
         if swing >= PI {
             return false;
         }
-        let key = [at.x, at.y, size.x, size.y, home, swing].map(f32::to_bits);
+        let key = [at.x, at.y, size.x, size.y, home, swing, most].map(f32::to_bits);
         if let Some(&known) = self.askews.borrow().get(&key) {
             return known;
         }
@@ -1653,7 +1694,7 @@ impl Planner<'_> {
                 self.walk(cell)
                     && Facing::ALL.into_iter().any(|facing| {
                         seen(self.map, cell, facing, at, home, swing, size)
-                            .is_some_and(|s| s.askew())
+                            .is_some_and(|s| s.beyond(most))
                     })
             })
         });
@@ -1691,6 +1732,14 @@ impl Planner<'_> {
         }
         let room = self.room(q);
         (1..=n).any(|k| self.room((0..k).fold(q, |p, _| p + back)) != room)
+    }
+
+    /// Whether a round piece `w` wide is too wide to stand fully turned at
+    /// a wall's foot with the lane along the wall running past it: its
+    /// middle half its width off the wall, it would reach past
+    /// [`ROUND_LANE`] of the lane's middle line ([`ROUND_MOST`]).
+    fn round_against(&self, w: f32) -> bool {
+        w + self.round_gap() > 0.5 - ROUND_LANE + 1e-4
     }
 
     /// The candidates for `name` at `spot` in or against each of `cells`,
@@ -1882,6 +1931,14 @@ impl Planner<'_> {
                         } else {
                             &[(0, 0.0), (-1, -off), (1, off)]
                         };
+                        // A round piece too wide to stand fully turned clear
+                        // of the lane stands against the wall as a wide
+                        // piece does: on a wall that ends a view or faces
+                        // the way into its room, in the middle of its face,
+                        // where your way does not run along it
+                        // (`ROUND_MOST`).
+                        let against =
+                            round && !light && self.round_against(w) && self.ends_a_view(q, dir);
                         for &(slot, along) in alongs {
                             // Not at the end of a wall that stops there:
                             // seen along it, the piece would seem cut
@@ -1895,8 +1952,12 @@ impl Planner<'_> {
                                 continue;
                             }
                             out.extend(
-                                self.foot_cand(name, q, dir, slot, along)
-                                    .filter(|c| !wide || !self.sliver_from_way(c)),
+                                self.foot_cand(name, q, dir, slot, along, against && slot == 0)
+                                    .filter(|c| {
+                                        let leaning = round
+                                            && matches!(c.order.form, Form::Card { swing } if swing < PI);
+                                        !(wide || leaning) || !self.sliver_from_way(c)
+                                    }),
                             );
                         }
                     }
@@ -2098,12 +2159,14 @@ impl Planner<'_> {
     /// `name` at the foot of the wall of `q` toward `dir`, `along` its
     /// face (`slot` names which of the face's places that is). A round
     /// piece: a card that turns fully toward you, half its width out from
-    /// the wall. One painted from one side: a card that turns toward you as
-    /// far as it can without its ends reaching the wall or the lane (a wide
-    /// piece a little, a small one more), standing only where every cell
-    /// sees it within [`FRONT_MOST`] of its front. `None` where it would
-    /// reach a brazier in the corner, a pilaster or a recess, would not
-    /// stand clear, or would be seen askew.
+    /// the wall; or, `against` the wall where that will not stand clear,
+    /// one that turns part way, standing only where every cell sees it
+    /// within [`ROUND_MOST`] of its front. One painted from one side: a
+    /// card that turns toward you as far as it can without its ends
+    /// reaching the wall or the lane (a wide piece a little, a small one
+    /// more), standing only where every cell sees it within [`FRONT_MOST`]
+    /// of its front. `None` where it would reach a brazier in the corner, a
+    /// pilaster or a recess, would not stand clear, or would be seen askew.
     fn foot_cand(
         &self,
         name: &'static str,
@@ -2111,6 +2174,7 @@ impl Planner<'_> {
         dir: Facing,
         slot: i8,
         along: f32,
+        against: bool,
     ) -> Option<Cand> {
         let art = self.art(name)?;
         let [w, h] = art.size;
@@ -2139,17 +2203,36 @@ impl Planner<'_> {
         // barrel's is: seen from along its wall it is whole, not squashed
         // into the stone. Its pool of shade lies round it on open floor.
         if self.subject(name) == Subject::Round {
-            let out = half + self.round_gap();
+            let gap = self.round_gap();
+            let out = half + gap;
             let c = mid(q) + dir2(dir) * (0.5 - out) + dir2(dir.right()) * along;
+            let mut swing = PI;
+            let mut at = c;
             if !self.clear(c, w, (0.0, h), home, PI, Spot::Foot) {
-                return None;
+                if !against {
+                    return None;
+                }
+                // Against its wall: its middle half way between the wall
+                // and the edge of the lane, turning only as far as keeps
+                // its ends off the one and out of the other, and seen
+                // within ROUND_MOST of its front from every cell.
+                let out = (0.5 - ROUND_LANE + gap) * 0.5;
+                let reach = out - gap - 1e-3;
+                swing = (reach / half).min(1.0).asin();
+                at = mid(q) + dir2(dir) * (0.5 - out) + dir2(dir.right()) * along;
+                if !self.clear_as(at, w, (0.0, h), home, swing, Spot::Foot, true)
+                    || self.seen_beyond(at, size, home, swing, ROUND_MOST)
+                {
+                    return None;
+                }
             }
+            let c = at;
             return Some(Cand {
                 order: Order {
                     home,
                     ground: true,
                     shade: self.seat(h),
-                    ..Order::new(self.cast.place, name, Form::Card { swing: PI }, up(c, 0.0))
+                    ..Order::new(self.cast.place, name, Form::Card { swing }, up(c, 0.0))
                 },
                 spot: Spot::Foot,
                 cell: q,
@@ -3462,7 +3545,7 @@ impl Planner<'_> {
             for along in [*along, -*along] {
                 let slot = if along > 0.0 { 2 } else { -2 };
                 let cand = self
-                    .foot_cand(part.names[0], q, dir, slot, along)
+                    .foot_cand(part.names[0], q, dir, slot, along, false)
                     .filter(|c| self.free(c, Role::Find) && self.apart(c.at(), GROUP_FIND));
                 if let Some(cand) = cand {
                     self.put(cand, part, Role::Find, GROUP_FIND, None);
@@ -3883,8 +3966,15 @@ impl Seen {
     /// than [`SLIVER_PX`] (a slim piece far off is narrow face on, and no
     /// sliver).
     pub fn askew(&self) -> bool {
+        self.beyond(FRONT_MOST)
+    }
+
+    /// Whether it is seen, over [`SEEN_TALL`] pixels tall, more than `most`
+    /// off its front, or as a sliver ([`Seen::askew`]; a round piece against
+    /// an end wall: [`ROUND_MOST`]).
+    pub fn beyond(&self, most: f32) -> bool {
         let sliver = self.wide < SLIVER_PX && self.whole >= 2.0 * SLIVER_PX;
-        self.tall >= SEEN_TALL && (self.off > FRONT_MOST || sliver)
+        self.tall >= SEEN_TALL && (self.off > most || sliver)
     }
 }
 
@@ -4103,6 +4193,35 @@ pub struct Upright {
     pub round: bool,
 }
 
+/// Whether the card of the round piece `u`, turning part way toward an eye
+/// looking toward `facing`, passes through (or within [`WALL_GAP`] in depth
+/// of) a creature [`CREATURE_HALF`] wide standing square to that view at
+/// `at`, where the two overlap on screen.
+fn slant_through(u: &Upright, at: Vec2, facing: Facing) -> bool {
+    let (look, right) = (dir2(facing), dir2(facing.right()));
+    let half = across(yaw_for(u.home, u.swing, look)) * u.width * 0.5;
+    let (a, b) = (u.at - half - at, u.at + half - at);
+    let (sa, sb) = (a.dot(right), b.dot(right));
+    let (da, db) = (a.dot(look), b.dot(look));
+    // The share of the card, from `a` to `b`, beside the creature.
+    let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
+    if (sb - sa).abs() < 1e-6 {
+        if sa.abs() >= CREATURE_HALF {
+            return false;
+        }
+    } else {
+        let t0 = (-CREATURE_HALF - sa) / (sb - sa);
+        let t1 = (CREATURE_HALF - sa) / (sb - sa);
+        lo = lo.max(t0.min(t1));
+        hi = hi.min(t0.max(t1));
+        if lo >= hi {
+            return false;
+        }
+    }
+    let (d0, d1) = (da + (db - da) * lo, da + (db - da) * hi);
+    d0.min(d1) < WALL_GAP && d0.max(d1) > -WALL_GAP
+}
+
 /// The points across a card of `width` at `at`, turned to `yaw`: both
 /// ends, the middle and between.
 fn card_points(at: Vec2, width: f32, yaw: f32) -> [Vec2; 5] {
@@ -4296,6 +4415,10 @@ pub fn upright_clear(
     // through its middle, as whoever stands in a cell by it is through that
     // cell's: from any of the four ways the two stand apart in depth, or
     // side by side with room between them, never one in the other.
+    // (One against an end wall, turning only part way, `ROUND_MOST`, is
+    // seen from along its wall as a card at a slant: where it overlaps
+    // whoever stands in a cell by it, it stands wholly behind them or
+    // wholly before them, never through them.)
     if u.round {
         let home = cell_at(u.at);
         let apart = |depth: f32, side: f32| {
@@ -4304,8 +4427,18 @@ pub fn upright_clear(
         for dy in -1..=1 {
             for dx in -1..=1 {
                 let n = GridPos::new(home.x + dx, home.y + dy);
+                if !map.is_walkable(n) {
+                    continue;
+                }
                 let v = (u.at - mid(n)).abs();
-                if map.is_walkable(n) && !(apart(v.x, v.y) && apart(v.y, v.x)) {
+                let blocked = if u.swing >= PI {
+                    !(apart(v.x, v.y) && apart(v.y, v.x))
+                } else {
+                    Facing::ALL
+                        .into_iter()
+                        .any(|facing| slant_through(u, mid(n), facing))
+                };
+                if blocked {
                     return Err(Blocked::Middle { at: u.at, cell: n });
                 }
             }
@@ -6159,7 +6292,14 @@ mod tests {
         let mut seated = 0;
         for case in cases() {
             let map = &case.floor.map;
-            for p in case.props.pieces.iter().filter(|p| p.seated_round()) {
+            // (One against an end wall turns part way:
+            // `a_wide_round_piece_stands_against_an_end_wall`.)
+            for p in case
+                .props
+                .pieces
+                .iter()
+                .filter(|p| p.seated_round() && p.swing() >= PI)
+            {
                 seated += 1;
                 assert_eq!(
                     p.order.form,
@@ -6193,6 +6333,83 @@ mod tests {
             seated >= 300,
             "{seated} round pieces seated off their walls"
         );
+    }
+
+    #[test]
+    fn a_wide_round_piece_stands_against_an_end_wall() {
+        // A judge, of the keep seen head on: "barrel facing the camera
+        // against the back wall, round, banded and solid, looks great";
+        // the owner, of the same barrel: it "looks awesome from the front".
+        // Too wide to stand fully turned at a wall's foot clear of the lane,
+        // a barrel stands there only as a wide piece does: in the middle of
+        // a face, against its wall (nearer it than half its width, never
+        // into it), turning part way, and only where every cell you can
+        // walk to sees it within ROUND_MOST of its front.
+        let (mut against, mut barrels, mut vertex) = (0, 0, 0);
+        let mut worst: f32 = 0.0;
+        for case in cases() {
+            let map = &case.floor.map;
+            let cells = reachable(&case.floor);
+            let gap = if prop_view::INTO_STONE.contains(&cast(case.theme).place) {
+                SKIRTING_CLEAR
+            } else {
+                WALL_GAP
+            };
+            for p in case
+                .props
+                .pieces
+                .iter()
+                .filter(|p| p.upright() && !p.hangs())
+            {
+                let barrel = p.order.name.starts_with("barrel");
+                if barrel && p.spot == Spot::Vertex {
+                    vertex += 1;
+                }
+                if !(p.seated_round() && p.spot == Spot::Foot && p.swing() < PI) {
+                    continue;
+                }
+                against += 1;
+                barrels += usize::from(barrel);
+                let name = format!("{}: {p:?}", case.name);
+                let (w, swing) = (p.size.x, p.swing());
+                let wall = p.wall.expect("its wall");
+                assert!(w + gap > 0.5 - ROUND_LANE, "{name}");
+                assert!(p.order.ground && !p.order.strip, "{name}");
+                // In the middle of its face.
+                let v = p.at() - mid(p.cell);
+                assert!(v.dot(dir2(wall.right())).abs() < 1e-3, "{name}");
+                // Nearer its wall than half its width, its ends never into
+                // the stone nor into the lane, however it turns.
+                let off = 0.5 - v.dot(dir2(wall));
+                let reach = w * 0.5 * swing.sin();
+                assert!(off < w * 0.5 + gap, "{name}");
+                assert!(off - reach >= gap - 1e-3, "{name}");
+                assert!(off + reach <= 0.5 - ROUND_LANE + 1e-3, "{name}");
+                for &cell in &cells {
+                    for facing in Facing::ALL {
+                        let Some(s) = seen(map, cell, facing, p.at(), p.order.home, swing, p.size)
+                        else {
+                            continue;
+                        };
+                        if s.tall >= SEEN_TALL {
+                            worst = worst.max(s.off);
+                        }
+                        assert!(
+                            !s.beyond(ROUND_MOST),
+                            "{name} seen {:.0} degrees off its front from {cell:?} looking \
+                             {facing:?}",
+                            s.off.to_degrees()
+                        );
+                    }
+                }
+            }
+        }
+        println!(
+            "{against} round pieces against an end wall ({barrels} barrels; {vertex} barrels on \
+             a vertex), the worst seen {:.1} degrees off its front",
+            worst.to_degrees()
+        );
+        assert!(against >= 25 && barrels >= 6, "{against} {barrels}");
     }
 
     #[test]
@@ -6497,7 +6714,14 @@ mod tests {
                 match (p.spot, p.order.form) {
                     (Spot::Corner | Spot::Foot, form) if p.seated_round() => {
                         assert!(w <= CORNER_FLAT_MOST.max(FOOT_MOST), "{name}");
-                        assert_eq!(form, Form::Card { swing: PI }, "{name}");
+                        // (Fully, but against an end wall:
+                        // `a_wide_round_piece_stands_against_an_end_wall`.)
+                        let against = p.spot == Spot::Foot && p.swing() < PI;
+                        assert!(
+                            form == Form::Card { swing: PI }
+                                || (against && form == Form::Card { swing: p.swing() }),
+                            "{name}"
+                        );
                     }
                     (Spot::Vertex, form) => {
                         assert!(
