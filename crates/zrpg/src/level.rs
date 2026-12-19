@@ -8829,7 +8829,17 @@ mod tests {
             }
         }
         eprintln!("{got:x?}");
-        assert_eq!(got, PINNED_PLANS);
+        // The glimpse through an arch is painted in the next place's own
+        // far dark (`glimpse_paints`: its haze's colour), which the
+        // stages' darkness deepens (`atmosphere::Dark`, `ZRPG_AIR`): with
+        // it on, the stage floors' plans differ from the old ones by that
+        // paint and are pinned beside them; with `ZRPG_AIR=0` every plan
+        // is the old one, to the bit.
+        if crate::atmosphere::air_on() {
+            assert_eq!(got, PINNED_PLANS_IN_THE_DARK);
+        } else {
+            assert_eq!(got, PINNED_PLANS);
+        }
     }
 
     /// A level planned a step at a time (`Planning`), as it is made ahead
@@ -8900,5 +8910,29 @@ mod tests {
         (11, 7, 0x931059b953624dbe),
         (11, 8, 0xdc5d826746ceb9a9),
         (11, 9, 0x98bd1e3e7c62e31d),
+    ];
+
+    /// The same floors with the stages' darkness on (`ZRPG_AIR`, the
+    /// default): the ruins' plans (depth 1) are the old ones; a stage
+    /// floor's differs by its glimpse's paint alone.
+    const PINNED_PLANS_IN_THE_DARK: [(u64, u32, u64); 18] = [
+        (5, 1, 0xe3b0afcf1b4b4f22),
+        (5, 2, 0x5cff71be078471a6),
+        (5, 3, 0x785d115389194758),
+        (5, 4, 0x071d97765b5d140c),
+        (5, 5, 0xc7bd923e49bdee53),
+        (5, 6, 0x57d78f13c69c2f21),
+        (5, 7, 0xcb7aa713ac212af9),
+        (5, 8, 0xb27a78b987ae230e),
+        (5, 9, 0x1cc29bcdbfb3eebb),
+        (11, 1, 0x045a1b1c124de3b2),
+        (11, 2, 0x01f56090283d2ae4),
+        (11, 3, 0xa3c862fae4542a38),
+        (11, 4, 0x99531f23827d3464),
+        (11, 5, 0xc845f4b2170b7e4f),
+        (11, 6, 0x6a7945bd93c9d188),
+        (11, 7, 0x32329717f9d30d7d),
+        (11, 8, 0xd1cf4e07e74d8331),
+        (11, 9, 0x6e1f50e63c1db0d2),
     ];
 }
