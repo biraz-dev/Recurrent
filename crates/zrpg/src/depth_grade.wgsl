@@ -128,12 +128,14 @@ const CREASE_TOP: f32 = 1.0;
 const CREASE_BAKED: f32 = 0.7;
 // The air's glow round a flame: the flame's own core is this wide (so the
 // glow has no hot point), the glow thins with the distance a sight line
-// passes it by (per world unit), and the torch in your own hand (nearer
-// the eye than the first distance; whole from the second on) is no glow
-// ahead of you: you stand in it.
+// passes it by (per world unit), and a flame nearer the eye than the
+// first distance has none (whole from the second on): the torch in your
+// own hand is no glow ahead of you, you stand in it, and a sconce at your
+// shoulder does not fog the wall it hangs on (a near flame's glow covers
+// a wide angle of the view).
 const AIR_CORE: f32 = 0.14;
 const AIR_THINS: f32 = 1.8;
-const AIR_HELD: vec2<f32> = vec2<f32>(0.5, 1.6);
+const AIR_HELD: vec2<f32> = vec2<f32>(1.0, 2.8);
 // A bright flame's glow is not as many times a dim one's as its light is:
 // each glows as the mean of its own power and this one (light at a unit's
 // distance, as exposed), so a brazier does not fog its room and a ghost
