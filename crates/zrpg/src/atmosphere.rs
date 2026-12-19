@@ -1336,9 +1336,12 @@ pub struct DepthGradeUniform {
     /// drawing then stays in its far haze (0: none, as everywhere else).
     fill: Vec4,
     /// For a creature's or a prop's card with a sheet of painted normals
-    /// (`sprite_normals`): x is how far that relief turns the light on it
-    /// (0: it has none, as everything else; 1: as its sheet draws it).
-    /// y, z, w: spare.
+    /// (`sprite_normals::Relief`): x is how far that relief turns the light
+    /// on it (0: it has none, as everything else; 1: as its sheet draws
+    /// it); y how much of the light its card's own flat face would take it
+    /// keeps where the relief turns from that light (0: none); z how much
+    /// further its outermost rings turn away than they are drawn (0: no
+    /// further). w: spare.
     relief: Vec4,
 }
 
@@ -1359,15 +1362,21 @@ impl DepthGrade {
         self.grade.fill.w = -1.0 - reveal.clamp(0.0, 1.0);
     }
 
-    /// A card's painted relief (`sprite_normals`): how far its sheet of
-    /// normals turns the light on it (0: none).
-    pub fn set_relief(&mut self, relief: f32) {
-        self.grade.relief.x = relief;
+    /// A card's painted relief (`sprite_normals`): how its sheet of
+    /// normals turns the light on it.
+    pub(crate) fn set_relief(&mut self, relief: crate::sprite_normals::Relief) {
+        self.grade.relief = Vec4::new(relief.turn, relief.keep, relief.rim, 0.0);
     }
 
-    /// How far a card's painted relief turns the light on it.
-    pub fn relief(&self) -> f32 {
-        self.grade.relief.x
+    /// How a card's painted relief turns the light on it, if it has one.
+    #[cfg(test)]
+    pub(crate) fn relief(&self) -> Option<crate::sprite_normals::Relief> {
+        let r = self.grade.relief;
+        (r.x > 0.0).then_some(crate::sprite_normals::Relief {
+            turn: r.x,
+            keep: r.y,
+            rim: r.z,
+        })
     }
 
     /// How much of the window is revealed, if the surface is one.

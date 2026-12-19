@@ -16,7 +16,9 @@
 //! since a material's `uv_transform` picks the cell on both). They are
 //! held as two bytes a texel (x and y; the engine rebuilds z) and read
 //! texel by texel, never blended, so the light keeps the paint's own
-//! grain.
+//! grain. Far off, a card reads a reduced level of its sheet (each texel
+//! the mean of four), as its colours do: its light then falls on its broad
+//! forms and does not sparkle on relief finer than the screen's pixels.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -32,13 +34,42 @@ pub(crate) fn on() -> bool {
     !std::env::var("ZRPG_SPRITE_NORMALS").is_ok_and(|v| v == "0")
 }
 
-/// How far a creature's painted relief turns the light on its card (1: as
-/// its sheet draws it; `depth_grade.wgsl`, `relief.x`). A creature is a
-/// flat card turned to the eye, so its sheet is all the form it has.
-pub(crate) const CREATURE_RELIEF: f32 = 1.0;
-/// The same for a prop. A prop's card is already fanned by its mesh's own
-/// normals, and its sheet is drawn shallower to go with that.
-pub(crate) const PROP_RELIEF: f32 = 1.0;
+/// How a card takes the light by its painted relief (`depth_grade.wgsl`,
+/// `relief`): how far its sheet turns the light on it (1: as drawn); how
+/// much of the light its card's own flat face would take it keeps where
+/// the relief turns from that light (a floor under the relief, so a body
+/// under a light that only grazes its card never goes black between its
+/// lit ridges); and how much further its outermost rings turn away than
+/// they are drawn (a card has no sides: turned past its edge, its rim is
+/// what a light beside or behind it catches).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Relief {
+    pub(crate) turn: f32,
+    pub(crate) keep: f32,
+    pub(crate) rim: f32,
+}
+
+/// A creature: a flat card turned to the eye, so its sheet is all the form
+/// it has.
+pub(crate) const CREATURE_RELIEF: Relief = Relief {
+    turn: 1.0,
+    keep: 0.45,
+    rim: 0.6,
+};
+/// A prop: its card is already fanned by its mesh's own normals and keeps
+/// its lit flank's light by its own fill (`fill.x`), and its sheet is
+/// drawn shallower to go with both.
+pub(crate) const PROP_RELIEF: Relief = Relief {
+    turn: 1.0,
+    keep: 0.0,
+    rim: 0.3,
+};
+
+/// How many levels a sheet of normals is held at: a creature's down to
+/// cells of 16 x 10 (its cells halve whole that far), a prop's to a
+/// quarter (its pieces stand eight clear texels apart).
+pub(crate) const CREATURE_LEVELS: u32 = 4;
+pub(crate) const PROP_LEVELS: u32 = 3;
 
 /// A creature kind's sheet of normals (the zombie's still for a kind with
 /// no sheet of its own).
@@ -73,19 +104,41 @@ pub(crate) fn props(place: &str) -> Option<&'static [u8]> {
     })
 }
 
-/// A sheet of normals decoded, as the game holds it ([`held`]).
-pub(crate) fn sheet(png: &[u8]) -> Image {
-    held(textures::embedded_linear(png))
+/// A sheet of normals decoded, as the game holds it ([`held`]), at up to
+/// `levels` levels.
+pub(crate) fn sheet(png: &[u8], levels: u32) -> Image {
+    held(textures::embedded_linear(png), levels)
 }
 
 /// A decoded sheet of normals (8-bit RGBA, as the decoder gives it) as the
-/// game holds it: its x and y alone, two bytes a texel, one level, read
-/// texel by texel. Half of what four bytes would take, and it is a
-/// creature's sheet that weighs.
-pub(crate) fn held(decoded: Image) -> Image {
+/// game holds it: its x and y alone, two bytes a texel (half of what four
+/// would take, and it is a creature's sheet that weighs), read texel by
+/// texel, at up to `levels` levels, each texel of a level the mean of the
+/// four it stands for (while both its sides halve whole). A mean of
+/// leaning normals is shorter than they are, so the engine rebuilds it
+/// nearer straight out: fine relief flattens with distance, as it should.
+pub(crate) fn held(decoded: Image, levels: u32) -> Image {
     let (width, height) = (decoded.width(), decoded.height());
     let rgba = decoded.data.expect("a decoded sheet has data");
-    let xy: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1]]).collect();
+    let mut xy: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1]]).collect();
+    let (mut w, mut h) = (width as usize, height as usize);
+    let (mut from, mut made) = (0, 1);
+    while made < levels && w % 2 == 0 && h % 2 == 0 {
+        let (nw, nh) = (w / 2, h / 2);
+        let start = xy.len();
+        for y in 0..nh {
+            for x in 0..nw {
+                for c in 0..2 {
+                    let at = |dx: usize, dy: usize| {
+                        u32::from(xy[from + ((y * 2 + dy) * w + x * 2 + dx) * 2 + c])
+                    };
+                    let mean = (at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4;
+                    xy.push(mean as u8);
+                }
+            }
+        }
+        (from, w, h, made) = (start, nw, nh, made + 1);
+    }
     let mut image = Image::new(
         Extent3d {
             width,
@@ -97,6 +150,7 @@ pub(crate) fn held(decoded: Image) -> Image {
         TextureFormat::Rg8Unorm,
         RenderAssetUsages::RENDER_WORLD,
     );
+    image.texture_descriptor.mip_level_count = made;
     image.sampler = ImageSampler::nearest();
     image
 }
@@ -231,23 +285,57 @@ mod tests {
             let Some(colours) = crate::sheets::sheet(kind) else {
                 continue;
             };
-            let (c, n) = (textures::embedded(colours.png), sheet(creature(kind)));
+            let c = textures::embedded(colours.png);
+            let n = sheet(creature(kind), CREATURE_LEVELS);
             assert_eq!((c.width(), c.height()), (n.width() * 2, n.height() * 2));
             assert_eq!(n.texture_descriptor.format, TextureFormat::Rg8Unorm);
-            assert_eq!(n.data.as_ref().expect("data").len() as u32, n.width() * n.height() * 2);
+            // Every level whole cells: 1 + 1/4 + 1/16 + 1/64 of the first.
+            assert_eq!(n.texture_descriptor.mip_level_count, CREATURE_LEVELS);
+            let first = n.width() * n.height() * 2;
+            assert_eq!(n.data.as_ref().expect("data").len() as u32, first * 85 / 64);
         }
         for colours in &crate::prop_sheets::SHEETS {
-            let n = sheet(props(colours.place).expect("its normals"));
+            let n = sheet(props(colours.place).expect("its normals"), PROP_LEVELS);
             let c = textures::embedded(colours.png);
             assert_eq!((c.width(), c.height()), (n.width(), n.height()), "{}", colours.place);
+            assert_eq!(n.texture_descriptor.mip_level_count, PROP_LEVELS, "{}", colours.place);
         }
         assert!(props("nowhere").is_none());
+        // The zombie's still does not halve whole: one level.
+        let still = sheet(creature(EnemyKind::Zombie), CREATURE_LEVELS);
+        assert_eq!(still.texture_descriptor.mip_level_count, 1);
+    }
+
+    #[test]
+    fn a_reduced_level_is_the_mean_of_its_four() {
+        let rgba = |x: u8, y: u8| [x, y, 255, 255];
+        let data: Vec<u8> = [rgba(100, 200), rgba(102, 204), rgba(104, 208), rgba(106, 212)]
+            .into_iter()
+            .flatten()
+            .collect();
+        let decoded = Image::new(
+            Extent3d {
+                width: 2,
+                height: 2,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            data,
+            TextureFormat::Rgba8Unorm,
+            RenderAssetUsages::RENDER_WORLD,
+        );
+        let n = held(decoded, 4);
+        assert_eq!(n.texture_descriptor.mip_level_count, 2);
+        assert_eq!(
+            n.data.expect("data"),
+            [100, 200, 102, 204, 104, 208, 106, 212, 103, 206]
+        );
     }
 
     #[test]
     fn where_nothing_is_painted_the_normal_stands_straight_out() {
         // The first texel of every sheet is clear: (128, 128), no lean.
-        let n = sheet(props("tombs").expect("its normals"));
+        let n = sheet(props("tombs").expect("its normals"), 1);
         assert_eq!(n.data.as_ref().expect("data")[..2], [128, 128]);
     }
 }

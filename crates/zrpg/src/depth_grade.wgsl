@@ -98,7 +98,10 @@ struct DepthGrade {
     // --- sprite relief (begin): its row ----------------------------------
     // A creature's or a prop's card with a sheet of painted normals: x how
     // far that relief turns the light on it (0: it has none, as everything
-    // else; 1: as its sheet draws it). y, z, w: spare.
+    // else; 1: as its sheet draws it). y: how much of the light its card's
+    // own flat face would take it keeps where the relief turns from that
+    // light (0: none). z: how much further its outermost rings turn away
+    // than they are drawn (0: no further). w: spare.
     relief: vec4<f32>,
     // --- sprite relief (end) ---------------------------------------------
 }
@@ -234,6 +237,7 @@ fn fragment(
     // (`relief_lean`) for the prop's flank fill further down, so the fill
     // is laid on the same relief and never flattens it.
     var relief_lean = vec3<f32>(0.0);
+    var relief_card = vec3<f32>(0.0, 0.0, 1.0);
 #ifndef PREPASS_PIPELINE
 #ifdef VERTEX_TANGENTS
 #ifdef STANDARD_MATERIAL_NORMAL_MAP
@@ -252,7 +256,15 @@ fn fragment(
             painted_n = reflect(-painted_n, face);
             pbr_input.world_normal = card_n;
         }
-        relief_lean = (painted_n - card_n) * grade.relief.x;
+        // A card has no sides. The sheet's outermost rings are drawn
+        // turning away as a round body's edge does; turned on past the
+        // card's own edge (`relief.z`), they are what a light beside or
+        // behind it catches: a rim of that light's colour, a texel or two
+        // wide, down the side it stands on. The forms inside stay as drawn.
+        let leaning = length(painted_n - card_n * dot(painted_n, card_n));
+        let turned = 1.0 + grade.relief.z * smoothstep(0.55, 0.95, leaning);
+        relief_lean = (painted_n - card_n) * grade.relief.x * turned;
+        relief_card = card_n;
         pbr_input.N = normalize(card_n + relief_lean);
     }
 #endif
@@ -307,6 +319,21 @@ fn fragment(
     let weights = vec3<f32>(0.2126, 0.7152, 0.0722);
     if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
         out.color = apply_pbr_lighting(pbr_input);
+        // --- sprite relief (begin): the card's own light under it --------
+        // Where the relief turns a texel from the light, it keeps
+        // `relief.y` of what its card's flat face would take: under a
+        // light that only grazes the card, the forms between its lit
+        // ridges stay in a low light of their own and never go black, and
+        // straight under your torch a body's edges fall off, softly.
+        if (grade.relief.y > 0.0) {
+            var plain = pbr_input;
+            plain.material.emissive = vec4<f32>(0.0, 0.0, 0.0, pbr_input.material.emissive.a);
+            plain.N = relief_card;
+            plain.world_normal = relief_card;
+            let own = apply_pbr_lighting(plain).rgb;
+            out.color = vec4<f32>(max(out.color.rgb, own * grade.relief.y), out.color.a);
+        }
+        // --- sprite relief (end) -----------------------------------------
         // A prop's card is modelled round by its normals, turned 45
         // degrees out to either side: a light beside it lights one flank
         // and turns the other from it, and with nothing to fill it that

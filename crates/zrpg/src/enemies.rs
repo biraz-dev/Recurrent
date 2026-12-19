@@ -557,9 +557,13 @@ impl EnemyAssets {
                         None,
                     ),
                     ArtJob::Mips(mips) => (mips.finish(), None),
-                    ArtJob::Normals(image, rows) => {
-                        (image, Some(sprite_normals::held(rows.finish())))
-                    }
+                    ArtJob::Normals(image, rows) => (
+                        image,
+                        Some(sprite_normals::held(
+                            rows.finish(),
+                            sprite_normals::CREATURE_LEVELS,
+                        )),
+                    ),
                 },
                 other => {
                     self.making = other;
@@ -575,7 +579,12 @@ impl EnemyAssets {
             // Its painted relief, while that is on (decoded ahead with
             // the rest, or here).
             let normals = sprite_normals::on().then(|| {
-                normals.unwrap_or_else(|| sprite_normals::sheet(sprite_normals::creature(kind)))
+                normals.unwrap_or_else(|| {
+                    sprite_normals::sheet(
+                        sprite_normals::creature(kind),
+                        sprite_normals::CREATURE_LEVELS,
+                    )
+                })
             });
             self.kinds
                 .insert(kind, kind_art(sheet, image, normals, meshes, images));
@@ -677,11 +686,7 @@ pub(crate) fn actor_material(
     texture: Handle<Image>,
     normals: Option<Handle<Image>>,
 ) -> GradedMaterial {
-    let relief = if normals.is_some() {
-        sprite_normals::CREATURE_RELIEF
-    } else {
-        0.0
-    };
+    let relief = normals.is_some().then_some(sprite_normals::CREATURE_RELIEF);
     let mut material = look.graded_actor(StandardMaterial {
         base_color_texture: Some(texture),
         // Its painted relief (`sprite_normals`): the cell `uv_transform`
@@ -697,7 +702,9 @@ pub(crate) fn actor_material(
         uv_transform: cell_transform(0, 0),
         ..default()
     });
-    material.extension.set_relief(relief);
+    if let Some(relief) = relief {
+        material.extension.set_relief(relief);
+    }
     material
 }
 

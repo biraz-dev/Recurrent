@@ -1496,7 +1496,9 @@ impl PropPictures {
         if let Some(png) = relief {
             let normals = place
                 .normals
-                .get_or_insert_with(|| images.add(sprite_normals::sheet(png)));
+                .get_or_insert_with(|| {
+                    images.add(sprite_normals::sheet(png, sprite_normals::PROP_LEVELS))
+                });
             base.normal_map_texture = Some(normals.clone());
         }
         let mut material = look.graded_prop(base, fill_of(key), gains.saturation, resist);
@@ -2111,7 +2113,7 @@ mod tests {
     #[test]
     fn a_place_on_screen_stays_inside_its_texture_budget() {
         // A sheet with its four levels, its sheet of painted normals (two
-        // bytes a texel, one level: at most 0.24 MB), its glow mask where
+        // bytes a texel, three levels: at most 0.31 MB), its glow mask where
         // it has one, and (the dream rooms' only) its silhouettes: at most
         // 1.05 MB, or 1.85 MB where there is a glow mask. (0.8 and 1.6 MB
         // before the props had normals.)
@@ -2129,8 +2131,16 @@ mod tests {
                 "{}",
                 sheet.place
             );
-            let normals = sprite_normals::sheet(sprite_normals::props(sheet.place).expect("its normals"));
-            assert!(bytes(&normals) <= 240_000, "{}: {}", sheet.place, bytes(&normals));
+            let normals = sprite_normals::sheet(
+                sprite_normals::props(sheet.place).expect("its normals"),
+                sprite_normals::PROP_LEVELS,
+            );
+            assert!(
+                bytes(&normals) <= 310_000,
+                "{}: {}",
+                sheet.place,
+                bytes(&normals)
+            );
             let mut total = bytes(&picture) + bytes(&normals) + glow.as_ref().map_or(0, bytes);
             if sheet.place == "dream" {
                 total += bytes(&silhouette_image(sheet));
