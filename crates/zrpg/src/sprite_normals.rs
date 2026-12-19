@@ -11,12 +11,17 @@
 //! the relief is on ([`on`]), so with `ZRPG_SPRITE_NORMALS=0` every card is
 //! drawn exactly as it was before there was any.
 //!
-//! A third thing makes a figure stand in its room: where its paint ends
-//! on the side turned to a light beside or behind it, that light draws a
-//! thin edge of its own colour (`depth_grade.wgsl`, the rim). And a
-//! creature's card is turned out toward its sides ([`CREATURE_FAN`]), so a
-//! torch beside it lights the side toward it and leaves the other in the
-//! place's dark, where it keeps the figure's own hue.
+//! The relief does not bend the light: in a light laid in steps a bent
+//! normal breaks into single texels where two steps meet. A card is lit
+//! on its own smooth face (a creature's is turned out toward its sides,
+//! [`CREATURE_FAN`], so a torch beside it lights the side toward it and
+//! leaves the other in the place's dark), and one walk over the room's
+//! lamps in `depth_grade.wgsl` lays the rest on as steps of their light:
+//! a form that leans to the lamps rises a step or two, one that leans
+//! from them falls; a figure with its lamp behind it is a dark shape with
+//! a rim of that lamp's light down the side of its outline turned to it;
+//! and a prop keeps a share of what the lamps throw whatever way its card
+//! faces, so it is warm by a fire and dark in the dark.
 //!
 //! The sheets are small indexed PNGs laid out as their colours are (a
 //! creature's at a quarter of its colours' size: the cells line up all
@@ -43,54 +48,48 @@ pub(crate) fn on() -> bool {
     !std::env::var("ZRPG_SPRITE_NORMALS").is_ok_and(|v| v == "0")
 }
 
-/// How a card takes the light by its painted relief (`depth_grade.wgsl`,
-/// `relief`): how far its sheet turns the light on it (1: as drawn); how
-/// much of the light its card's own flat face would take it keeps where
-/// the relief turns from that light (a floor under the relief, so a body
-/// under a light that only grazes its card never goes black between its
-/// lit ridges); its rim (above 0: a light beside or behind it draws a thin
-/// edge of its own colour down the side of the outline turned to it, and
-/// the sheet's outermost rings turn away this much further than they are
-/// drawn; 0: neither, as for what lies flat on a wall or a floor); and
-/// how much of its whole card's hue each texel keeps where the relief
-/// turns it to a light (where it turns it from the light, nearly all: a
-/// figure's shaded side sinks in the figure's own warmth, never to the
-/// grey of the place's fill, and the side turned full to a flame is no
-/// hotter than the stone beside it). That last needs the card's own
-/// light (`keep` above 0).
+/// How a card takes the room's light (`depth_grade.wgsl`, `relief`): how
+/// far its sheet of normals counts (1: as drawn; where it leans to the
+/// room's lamps the card takes its light a step or two up, where it leans
+/// from them it falls toward the dark); the share of what the room's
+/// lamps throw that it keeps whatever way its card faces (`wrap`: a thing
+/// of the room is warm by a fire, though its card stands edge on to it);
+/// its rim (above 0: the lamps beside it draw a line of their light down
+/// that side of its outline, this bright; 0: none, as for what lies flat
+/// on a wall or a floor); and by how many halvings its face falls when the
+/// lamps stand behind it (`shade`: a dark shape against the lit stone).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Relief {
     pub(crate) turn: f32,
-    pub(crate) keep: f32,
+    pub(crate) wrap: f32,
     pub(crate) rim: f32,
-    pub(crate) hue: f32,
+    pub(crate) shade: f32,
 }
 
-/// A creature: a flat card turned to the eye, so its sheet is all the form
-/// it has.
+/// A creature: a card turned to the eye. It is shaded by the room, side
+/// to side, and takes nothing it does not face: with its lamp behind it,
+/// it is a dark shape with a rim.
 pub(crate) const CREATURE_RELIEF: Relief = Relief {
     turn: 1.0,
-    keep: 0.45,
-    rim: 0.6,
-    hue: 0.4,
+    wrap: 0.0,
+    rim: 1.0,
+    shade: 1.2,
 };
-/// A prop that stands or hangs: its card is already fanned by its mesh's
-/// own normals and keeps its lit flank's light by its own fill (`fill.x`),
-/// and its sheet is drawn shallower to go with both. It is graded as the
-/// stone round it is, hue and all.
+/// A prop that stands or hangs: a thing of the room, lit as the wall it
+/// stands against is, with a fainter rim than a figure's.
 pub(crate) const PROP_RELIEF: Relief = Relief {
     turn: 1.0,
-    keep: 0.0,
-    rim: 0.3,
-    hue: 0.0,
+    wrap: 0.6,
+    rim: 0.6,
+    shade: 0.0,
 };
-/// A prop flat on a wall or on the floor: its relief, and no rim (it has no
-/// side for a light to catch).
+/// A prop flat on a wall or on the floor: its relief alone (it is lit as
+/// the stone it lies on, and has no side for a light to catch).
 pub(crate) const FLAT_RELIEF: Relief = Relief {
     turn: 1.0,
-    keep: 0.0,
+    wrap: 0.0,
     rim: 0.0,
-    hue: 0.0,
+    shade: 0.0,
 };
 
 /// A prop's relief: one that stands modelled round (`rounded`: a card or a
@@ -384,9 +383,12 @@ mod tests {
         let (round, flat, creature) = (prop_relief(true), prop_relief(false), CREATURE_RELIEF);
         assert_eq!((round, flat), (PROP_RELIEF, FLAT_RELIEF));
         assert!(round.rim > 0.0 && flat.rim == 0.0);
-        // A creature's one hue is taken from its card's own light.
-        assert!(creature.rim > 0.0 && creature.keep > 0.0);
-        assert!((0.0..1.0).contains(&creature.hue));
+        // A figure takes only what it faces and falls dark before its
+        // lamp; a thing of the room keeps a share of the lamps' light and
+        // never falls; what lies flat is lit as its stone is.
+        assert!(creature.rim > round.rim && creature.wrap == 0.0 && creature.shade > 0.0);
+        assert!((0.0..1.0).contains(&round.wrap) && round.wrap > 0.0 && round.shade == 0.0);
+        assert!(flat.wrap == 0.0 && flat.shade == 0.0);
     }
 
     #[test]

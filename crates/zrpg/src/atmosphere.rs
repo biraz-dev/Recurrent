@@ -1513,14 +1513,12 @@ pub struct DepthGradeUniform {
     /// drawing then stays in its far haze (0: none, as everywhere else).
     fill: Vec4,
     /// For a creature's or a prop's card with a sheet of painted normals
-    /// (`sprite_normals::Relief`): x is how far that relief turns the light
-    /// on it (0: it has none, as everything else; 1: as its sheet draws
-    /// it); y how much of the light its card's own flat face would take it
-    /// keeps where the relief turns from that light (0: none); z its rim
-    /// (above 0: a light beside or behind it draws an edge down its
-    /// outline, and its outermost rings turn away this much further than
-    /// they are drawn); w how much of its whole card's hue each texel
-    /// keeps where its relief turns it to a light (0: none of it).
+    /// (`sprite_normals::Relief`): x is how far that relief counts (0: it
+    /// has none, as everything else; 1: as its sheet draws it); y the
+    /// share of what the room's lamps throw that it keeps whatever way its
+    /// card faces (0: none); z its rim (above 0: the lamps beside it draw
+    /// a line of their light down that side of its outline); w by how many
+    /// halvings its face falls when the lamps stand behind it (0: none).
     relief: Vec4,
     /// Darkness (`ZRPG_AIR`, [`Dark`]): the even fill keeps x of itself
     /// far from the eye and y near it, and what any light throws keeps all
@@ -1561,7 +1559,7 @@ impl DepthGrade {
     /// A card's painted relief (`sprite_normals`): how its sheet of
     /// normals turns the light on it.
     pub(crate) fn set_relief(&mut self, relief: crate::sprite_normals::Relief) {
-        self.grade.relief = Vec4::new(relief.turn, relief.keep, relief.rim, relief.hue);
+        self.grade.relief = Vec4::new(relief.turn, relief.wrap, relief.rim, relief.shade);
     }
 
     /// How a card's painted relief turns the light on it, if it has one.
@@ -1570,9 +1568,9 @@ impl DepthGrade {
         let r = self.grade.relief;
         (r.x > 0.0).then_some(crate::sprite_normals::Relief {
             turn: r.x,
-            keep: r.y,
+            wrap: r.y,
             rim: r.z,
-            hue: r.w,
+            shade: r.w,
         })
     }
 

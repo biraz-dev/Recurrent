@@ -1468,14 +1468,14 @@ mod tests {
         let without = actor_material(&look, Handle::default(), None);
         assert!(without.base.normal_map_texture.is_none());
         assert_eq!(without.extension.relief(), None);
-        // A creature keeps a floor of its card's own light and turns its
-        // rim; a prop has its own fill for that and turns its rim less.
+        // A creature is shaded by the room alone (nothing of the lamps'
+        // light on the side it turns from them) and has the brighter rim;
+        // a prop is a thing of the room and keeps a share of that light.
         let (c, p) = (sprite_normals::CREATURE_RELIEF, sprite_normals::PROP_RELIEF);
-        assert!(c.turn > 0.0 && (0.0..1.0).contains(&c.keep) && c.rim > p.rim);
-        assert!(p.turn > 0.0 && p.keep == 0.0);
-        // A creature keeps one hue across its lit and shaded sides; a prop
-        // is graded as the stone round it is.
-        assert!(c.hue > 0.0 && p.hue == 0.0);
+        assert!(c.turn > 0.0 && c.wrap == 0.0 && c.rim > p.rim);
+        assert!(p.turn > 0.0 && p.wrap > 0.0);
+        // Before its lamp a creature is a dark shape; a prop is not.
+        assert!(c.shade > 0.0 && p.shade == 0.0);
     }
 
     #[test]
