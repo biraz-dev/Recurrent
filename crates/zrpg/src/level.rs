@@ -7319,10 +7319,7 @@ mod tests {
                 assert!(p[0] == p[1] && p[1] == p[2] && p[0] <= 235, "{what}: {p:?}");
                 flat += (p[0] >= 190) as usize;
             }
-            assert!(
-                flat * 5 >= data.len() / 4 * 2,
-                "{what}: {flat} flat texels"
-            );
+            assert!(flat * 5 >= data.len() / 4 * 2, "{what}: {flat} flat texels");
         };
         for (kit, cut) in KITS.iter().zip(&NORMALS) {
             for (i, role) in ["wall", "ground", "structure", "detail"].iter().enumerate() {

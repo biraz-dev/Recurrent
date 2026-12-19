@@ -1355,7 +1355,10 @@ mod tests {
             );
             assert_eq!(row(&drawn, level, y + 1), 204, "level {level}: the face");
         }
-        // Far off it is the plain mean again: nothing crawls.
-        assert_eq!(row(&drawn, 4, 0), row(&mean, 4, 0));
+        // Past the levels it is kept in, a level is the plain mean of the
+        // one before it (kept one level only: 112.2 and the face, 158).
+        let once = with_height_mipmaps(joint(), &[0.8]);
+        assert_eq!(row(&once, 1, 2), 112);
+        assert_eq!(row(&once, 2, 1), 158);
     }
 }
