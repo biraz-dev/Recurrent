@@ -1863,7 +1863,7 @@ fn fade_shafts(
 /// Flames face the camera (like the enemies) and dance; crystals face it
 /// and hold still; halos face it too, move with their light and fade into
 /// the haze as they recede.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn animate_flames(
     time: Res<Time>,
     run: Res<Run>,
