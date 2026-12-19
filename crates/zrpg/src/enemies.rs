@@ -1449,7 +1449,10 @@ mod tests {
         let look = Look::stage(Theme::Tombs);
         let with = actor_material(&look, Handle::default(), Some(Handle::default()));
         assert!(with.base.normal_map_texture.is_some());
-        assert_eq!(with.extension.relief(), Some(sprite_normals::CREATURE_RELIEF));
+        assert_eq!(
+            with.extension.relief(),
+            Some(sprite_normals::CREATURE_RELIEF)
+        );
         let without = actor_material(&look, Handle::default(), None);
         assert!(without.base.normal_map_texture.is_none());
         assert_eq!(without.extension.relief(), None);
