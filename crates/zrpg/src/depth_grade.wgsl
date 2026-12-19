@@ -415,8 +415,8 @@ const CARD_HAND_COUNTS: f32 = 0.25;
 // faces (`relief.y`: the stone round a flame holds far more of its glow
 // than the flame's own light gives a card beside it) never lifts it above
 // this share of the level a pool of light holds in the place (`dark.z`):
-// it stands in the same bands as the wall behind it, never over them.
-const CARD_WRAP_MOST: f32 = 0.8;
+// it stands a band or two under the wall behind it, never over it.
+const CARD_WRAP_MOST: f32 = 0.5;
 // The rim the room's lamps draw down the side of a card's outline that is
 // turned to them (its left or its right, whichever they stand toward: a
 // run down the figure, never a scatter along its top): so many of the

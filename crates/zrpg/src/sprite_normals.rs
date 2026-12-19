@@ -77,12 +77,13 @@ pub(crate) const CREATURE_RELIEF: Relief = Relief {
 };
 /// A prop that stands or hangs: a thing of the room, lit as the wall it
 /// stands against is (that stone holds a flame's glow baked into it, far
-/// more than the flame's own light gives a card: so a prop keeps twice
-/// what its lamps throw, held under the level of their pool by the
-/// shader), with a fainter rim than a figure's.
+/// more than the flame's own light gives a card: so a prop keeps a
+/// little more than its lamps throw, held well under the level of their
+/// pool by the shader; at twice, a dark table by a fire stood out salmon
+/// and brighter than its wall), with a fainter rim than a figure's.
 pub(crate) const PROP_RELIEF: Relief = Relief {
     turn: 1.0,
-    wrap: 2.0,
+    wrap: 1.2,
     rim: 0.4,
     shade: 0.0,
 };
