@@ -82,11 +82,12 @@
 //! as a real one is; at a wall's foot only where it is slim enough to
 //! leave the lane along the wall ([`ROUND_LANE`]), else in a corner, free
 //! on a vertex, or (a barrel facing you) against an end wall, turning part
-//! way, where no cell sees it far off its front ([`ROUND_MOST`]). One
-//! painted from one side (a chair, a crate, a table, a coffin) stands only
-//! where no cell sees it more than [`FRONT_MOST`] off its front
-//! ([`seen`]): free on a vertex, turning to face you, or by a wall only
-//! where nobody looks along it.
+//! way, where no cell sees it far off its front ([`ROUND_MOST`]) and no
+//! light falls on it far more strongly than on the stone behind it
+//! ([`LIT_AGAINST`]). One painted from one side (a chair, a crate, a
+//! table, a coffin) stands only where no cell sees it more than
+//! [`FRONT_MOST`] off its front ([`seen`]): free on a vertex, turning to
+//! face you, or by a wall only where nobody looks along it.
 //!
 //! `ZRPG_PROPS=0` leaves every floor bare, for a picture of the place
 //! before its props.
@@ -186,6 +187,16 @@ pub const ROUND_LANE: f32 = 0.17;
 /// room it faces it is whole, round and solid, never a disc squashed
 /// against the stone.
 pub const ROUND_MOST: f32 = 40.0 * PI / 180.0;
+/// A round piece against an end wall ([`ROUND_MOST`]) stands only where
+/// the rig's lights fall on it at most this many times as strongly as on
+/// the stone behind it ([`lit_over_wall`]). Seen against that stone, it is
+/// told apart by its own dark paint: lit twice as strongly (an ember
+/// deep's kettle a third of a cell from the lava vent in its cell's
+/// middle, between the lava and the wall), its iron and coals burned to
+/// the lit rock's own orange, and it stood as a faint ghost against the
+/// glow behind it. Under a lantern in the cell's middle, or by a torch or
+/// an arch along the wall, it takes at most about half as much again.
+pub const LIT_AGAINST: f32 = 1.6;
 /// A piece painted from one side ([`Subject::Fronted`]) stands only where
 /// no cell you can stand in sees it, on screen and over [`SEEN_TALL`]
 /// pixels tall, more than this far off its painted front, nor as a sliver
@@ -2214,14 +2225,16 @@ impl Planner<'_> {
                 }
                 // Against its wall: its middle half way between the wall
                 // and the edge of the lane, turning only as far as keeps
-                // its ends off the one and out of the other, and seen
-                // within ROUND_MOST of its front from every cell.
+                // its ends off the one and out of the other, seen within
+                // ROUND_MOST of its front from every cell, and lit no
+                // more than LIT_AGAINST over the stone behind it.
                 let out = (0.5 - ROUND_LANE + gap) * 0.5;
                 let reach = out - gap - 1e-3;
                 swing = (reach / half).min(1.0).asin();
                 at = mid(q) + dir2(dir) * (0.5 - out) + dir2(dir.right()) * along;
                 if !self.clear_as(at, w, (0.0, h), home, swing, Spot::Foot, true)
                     || self.seen_beyond(at, size, home, swing, ROUND_MOST)
+                    || lit_over_wall(self.map, self.rig, at, h, dir) > LIT_AGAINST
                 {
                     return None;
                 }
@@ -4047,6 +4060,36 @@ pub fn lights(map: &Map, f: &Fixture, p: Vec2) -> bool {
     f.light.cone.is_none_or(|cone| {
         (up(p, 0.0) - at).normalize_or_zero().dot(f.light_dir()) >= cone.outer.cos()
     })
+}
+
+/// How many times as much light the fixtures of `rig` that see its cell
+/// throw on a piece `h` tall standing at `at`, its back to the wall of its
+/// cell toward `wall`, as on the stone of that wall right behind it, over
+/// its height: each as a point light dying out at its reach, on a face
+/// turned out from the wall. A light low on the floor before it and near
+/// (a lava vent in the cell's middle) falls on the piece about twice as
+/// strongly as on the stone, whose foot it meets further off and more
+/// aslant; a lantern overhead, or a light along the wall, about as
+/// strongly ([`LIT_AGAINST`]).
+pub fn lit_over_wall(map: &Map, rig: &[Fixture], at: Vec2, h: f32, wall: Facing) -> f32 {
+    let q = cell_at(at);
+    let back = dir2(wall);
+    let behind = at + back * (0.5 - (at - mid(q)).dot(back));
+    let out = up(-back, 0.0);
+    let falls = |p: Vec3, f: &Fixture| {
+        let to = f.light_at() - p;
+        let d = to.length().max(1e-3);
+        let fade = (1.0 - (d / f.light.range).powi(4)).max(0.0).powi(2);
+        f.light.lumens * fade * out.dot(to / d).max(0.0) / (d * d)
+    };
+    let (mut piece, mut stone) = (0.0, 0.0);
+    for f in rig.iter().filter(|f| map.in_sight(f.cell, q)) {
+        for k in [0.15, 0.5, 0.85] {
+            piece += falls(up(at, h * k), f);
+            stone += falls(up(behind, h * k), f);
+        }
+    }
+    piece / stone.max(1e-6)
 }
 
 /// Whether a fixture of `rig` (with `flames`: one that burns, a torch,
@@ -6385,6 +6428,10 @@ mod tests {
                 assert!(off < w * 0.5 + gap, "{name}");
                 assert!(off - reach >= gap - 1e-3, "{name}");
                 assert!(off + reach <= 0.5 - ROUND_LANE + 1e-3, "{name}");
+                // No light falls on it far more strongly than on the stone
+                // it is seen against.
+                let lit = lit_over_wall(map, &case.rig, p.at(), p.size.y, wall);
+                assert!(lit <= LIT_AGAINST, "{name} lit {lit:.2} times its wall");
                 for &cell in &cells {
                     for facing in Facing::ALL {
                         let Some(s) = seen(map, cell, facing, p.at(), p.order.home, swing, p.size)
@@ -6410,6 +6457,55 @@ mod tests {
             worst.to_degrees()
         );
         assert!(against >= 25 && barrels >= 6, "{against} {barrels}");
+    }
+
+    #[test]
+    fn a_piece_against_an_end_wall_is_not_lit_far_over_its_stone() {
+        // An ember deep's kettle against the wall a view ends on read as a
+        // faint, washed-out ghost against the glow behind it. It
+        // stood a third of a cell from the lava vent in its cell's middle,
+        // between the lava and the wall, and took about twice the light
+        // the stone behind it did: its dark iron and coals burned to the
+        // rock's own lit orange. A lantern overhead in the same place
+        // lights the piece and its wall alike, as the keep's barrels are.
+        let mut map = Map::filled(5, 5, Tile::Wall);
+        for y in 1..4 {
+            for x in 1..4 {
+                map.set(GridPos::new(x, y), Tile::Floor);
+            }
+        }
+        let q = GridPos::new(2, 2);
+        let light = |kind, mount, lumens, range| Fixture {
+            kind,
+            role: rig::Role::Key,
+            cell: q,
+            mount,
+            light: rig::Light {
+                color: Color::WHITE,
+                lumens,
+                range,
+                cone: None,
+                recolour: false,
+            },
+        };
+        let vent = light(rig::Kind::LavaVent, rig::Mount::Floor, 19500.0, 1.5);
+        let lantern = light(rig::Kind::CeilingLantern, rig::Mount::Ceiling, 33000.0, 3.6);
+        // (The ember deep seats nothing off its skirting: `WALL_GAP`.)
+        let out = (0.5 - ROUND_LANE + WALL_GAP) * 0.5;
+        for wall in Facing::ALL {
+            // The kettle on its tripod, as it stood against the wall.
+            let at = mid(q) + dir2(wall) * (0.5 - out);
+            let by_vent = lit_over_wall(&map, &[vent], at, 0.6, wall);
+            let by_lantern = lit_over_wall(&map, &[lantern], at, 0.6, wall);
+            assert!(by_vent > LIT_AGAINST, "{wall:?}: {by_vent:.2}");
+            assert!(by_lantern < 1.2, "{wall:?}: {by_lantern:.2}");
+            // A light in a room behind the wall lights neither.
+            let behind = Fixture {
+                cell: q + wall + wall,
+                ..vent
+            };
+            assert_eq!(lit_over_wall(&map, &[behind], at, 0.6, wall), 0.0);
+        }
     }
 
     #[test]
