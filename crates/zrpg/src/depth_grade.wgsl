@@ -154,9 +154,10 @@ const CREASE_BAKED: f32 = 0.7;
 const CREASE_LIT: f32 = 0.3;
 // The dark's own hue (`cool`) is whole where the light (over paint) is
 // under the first share of the level a pool holds (`dark.z`), and gone
-// from the second on, by the light's own halvings: band by band the stone
-// goes from the fire's colour to the dark's.
-const COOL_BAND: vec2<f32> = vec2<f32>(0.05, 0.6);
+// from the second on (the pool itself is all the fire's), by the light's
+// own halvings: band by band the stone goes from the fire's colour to the
+// dark's.
+const COOL_BAND: vec2<f32> = vec2<f32>(0.08, 1.0);
 // The air's glow round a flame: the flame's own core is this wide (so the
 // glow has no hot point), the glow thins with the distance a sight line
 // passes it by (per world unit), and a flame nearer the eye than the

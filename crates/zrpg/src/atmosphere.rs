@@ -171,6 +171,9 @@ const DARK_BY: f32 = 4.5;
 /// the wall a cell away is no brighter for it. (Less far than when the
 /// dark also dimmed what the torch threw: it no longer does.)
 const HAND_IN_THE_DARK: (f32, f32) = (1.0, 1.3);
+/// In the dark a prop keeps this share of the painted colour its walls
+/// keep ([`Look::graded_prop`]).
+const PROP_IN_THE_DARK: f32 = 0.8;
 /// A creature loses this share of the fill the stone behind it loses
 /// ([`Look::graded_actor`]): it is seen before the wall is.
 const ACTOR_IN_THE_DARK: f32 = 0.45;
@@ -212,23 +215,26 @@ impl Dark {
             // Firelit sandstone: the old haze was a mid umber the passages
             // ended on; now they end in a deep brown dark with the far
             // brazier an island in it.
+            // Past the fire's reach the umber stone goes to a dusky
+            // mauve, its fill's own hue: cooler than the fire, never blue.
             Theme::Tombs => Dark {
                 sky: [0.07, 0.046, 0.036],
                 fill: (0.2, 0.42),
                 pool: 1.2,
-                cool: ([0.86, 0.84, 1.16], 0.7),
-                glow: 0.009,
+                cool: ([0.86, 0.84, 1.16], 0.8),
+                glow: 0.012,
                 mist: (2.0, 0.22),
                 crease: 0.5,
             },
             // The crypt's cold fill is its drawing (the limestone block by
-            // block between two candles): it falls a little less steeply.
+            // block between two candles), and nearly twice any other
+            // stage's: a little less of it is kept far off.
             Theme::Crypt => Dark {
                 sky: [0.028, 0.03, 0.058],
                 fill: (0.18, 0.42),
                 pool: 0.7,
                 cool: ([0.74, 0.88, 1.5], 0.75),
-                glow: 0.009,
+                glow: 0.012,
                 mist: (2.5, 0.25),
                 crease: 0.5,
             },
@@ -238,8 +244,8 @@ impl Dark {
                 sky: [0.04, 0.042, 0.05],
                 fill: (0.2, 0.42),
                 pool: 2.0,
-                cool: ([0.78, 0.92, 1.3], 0.7),
-                glow: 0.009,
+                cool: ([0.78, 0.92, 1.3], 0.75),
+                glow: 0.012,
                 mist: (2.0, 0.22),
                 crease: 0.5,
             },
@@ -250,7 +256,7 @@ impl Dark {
                 fill: (0.2, 0.42),
                 pool: 0.5,
                 cool: ([0.7, 0.86, 1.5], 0.7),
-                glow: 0.009,
+                glow: 0.012,
                 mist: (2.5, 0.25),
                 crease: 0.5,
             },
@@ -260,8 +266,8 @@ impl Dark {
                 sky: [0.03, 0.034, 0.046],
                 fill: (0.18, 0.42),
                 pool: 0.55,
-                cool: ([0.8, 0.93, 1.25], 0.7),
-                glow: 0.009,
+                cool: ([0.8, 0.93, 1.25], 0.75),
+                glow: 0.012,
                 mist: (2.0, 0.22),
                 crease: 0.5,
             },
@@ -270,8 +276,8 @@ impl Dark {
                 sky: [0.034, 0.026, 0.025],
                 fill: (0.2, 0.42),
                 pool: 1.6,
-                cool: ([0.9, 0.9, 1.15], 0.6),
-                glow: 0.009,
+                cool: ([0.9, 0.9, 1.15], 0.65),
+                glow: 0.012,
                 mist: (2.0, 0.25),
                 crease: 0.5,
             },
@@ -1135,6 +1141,13 @@ impl Look {
         look.grade.fill.x = fill;
         // A piece is not the room's stone: no crease runs across it.
         look.grade.glow.w = 0.0;
+        // In the dark a piece keeps a little less of its painted colour
+        // than the stone does: warm wood under a flame was the one
+        // saturated thing in a room gone to its dark, and read as lit
+        // from within.
+        if look.grade.dark.w > 0.0 {
+            look.grade.surface.x *= PROP_IN_THE_DARK;
+        }
         look.graded(base)
     }
 
@@ -1821,8 +1834,8 @@ mod tests {
                     [0.07, 0.046, 0.036],
                     (0.2, 0.42),
                     1.2,
-                    ([0.86, 0.84, 1.16], 0.7),
-                    0.009,
+                    ([0.86, 0.84, 1.16], 0.8),
+                    0.012,
                     (2.0, 0.22),
                     0.5,
                 ),
@@ -1831,7 +1844,7 @@ mod tests {
                     (0.18, 0.42),
                     0.7,
                     ([0.74, 0.88, 1.5], 0.75),
-                    0.009,
+                    0.012,
                     (2.5, 0.25),
                     0.5,
                 ),
@@ -1839,8 +1852,8 @@ mod tests {
                     [0.04, 0.042, 0.05],
                     (0.2, 0.42),
                     2.0,
-                    ([0.78, 0.92, 1.3], 0.7),
-                    0.009,
+                    ([0.78, 0.92, 1.3], 0.75),
+                    0.012,
                     (2.0, 0.22),
                     0.5,
                 ),
@@ -1849,7 +1862,7 @@ mod tests {
                     (0.2, 0.42),
                     0.5,
                     ([0.7, 0.86, 1.5], 0.7),
-                    0.009,
+                    0.012,
                     (2.5, 0.25),
                     0.5,
                 ),
@@ -1857,8 +1870,8 @@ mod tests {
                     [0.03, 0.034, 0.046],
                     (0.18, 0.42),
                     0.55,
-                    ([0.8, 0.93, 1.25], 0.7),
-                    0.009,
+                    ([0.8, 0.93, 1.25], 0.75),
+                    0.012,
                     (2.0, 0.22),
                     0.5,
                 ),
@@ -1866,8 +1879,8 @@ mod tests {
                     [0.034, 0.026, 0.025],
                     (0.2, 0.42),
                     1.6,
-                    ([0.9, 0.9, 1.15], 0.6),
-                    0.009,
+                    ([0.9, 0.9, 1.15], 0.65),
+                    0.012,
                     (2.0, 0.25),
                     0.5,
                 ),
