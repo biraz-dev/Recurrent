@@ -107,14 +107,15 @@ pub fn drawn_kit_image(png: &[u8], repeat: bool) -> Image {
 
 /// Decode the normal map cut from a kit painting (`stage_normals.rs`:
 /// tangent space, +Y to the top of the picture, the size of its painting)
-/// with mips that stay unit length and the kits' sampler, tiling or clamped
-/// as its painting is. `drawn`: its painting's mips keep their joints
-/// ([`drawn_kit_image`]), so the map's keep the joints' lips as far
-/// ([`with_normal_mipmaps`]); else both are plain means.
-pub fn kit_normal_image(png: &[u8], repeat: bool, drawn: bool) -> Image {
-    let keep: &[f32] = if drawn { &JOINTS_KEPT } else { &[] };
+/// with mips that stay unit length and keep a joint's lips as far as a
+/// drawn painting's keep the joint ([`with_normal_mipmaps`],
+/// [`JOINTS_KEPT`]), and the kits' sampler, tiling or clamped as its
+/// painting is. Every map's do, also under a painting whose own mips are
+/// plain means (the Fallen Keep's): a relief reduced by plain means is flat
+/// stone two cells off, where most of a wall is seen.
+pub fn kit_normal_image(png: &[u8], repeat: bool) -> Image {
     kit_sampler(
-        with_normal_mipmaps(embedded_linear(png), keep, repeat, NORMALS_IN_TWO),
+        with_normal_mipmaps(embedded_linear(png), &JOINTS_KEPT, repeat, NORMALS_IN_TWO),
         repeat,
     )
 }
@@ -428,7 +429,8 @@ fn reduce_normals(level: &[Vec2], w: usize, h: usize, pull: f32, repeat: bool) -
         .map(|i| {
             let (x, y) = ((i % hw) << sx, (i / hw) << sy);
             // Left then right, top then bottom.
-            let px = [(x, y), (x + sx, y), (x, y + sy), (x + sx, y + sy)].map(|(x, y)| level[y * w + x]);
+            let px =
+                [(x, y), (x + sx, y), (x, y + sy), (x + sx, y + sy)].map(|(x, y)| level[y * w + x]);
             let mean = px.iter().sum::<Vec2>() / 4.0;
             let lip = px
                 .iter()
@@ -1491,11 +1493,16 @@ mod tests {
         let grooved = |image: &Image, level: usize, least: f32| {
             let (leans, lw) = level_of(image, 32, 32, level);
             let rows: Vec<f32> = leans.chunks_exact(lw).map(|row| row[0].y).collect();
-            assert!(leans.chunks_exact(lw).all(|row| row.iter().all(|n| *n == row[0])));
+            assert!(
+                leans
+                    .chunks_exact(lw)
+                    .all(|row| row.iter().all(|n| *n == row[0]))
+            );
             (0..rows.len() - 1).any(|i| {
                 rows[i] <= -least
                     && (rows[i + 1] >= least
-                        || (rows[i + 1].abs() < least && rows.get(i + 2).is_some_and(|r| *r >= least)))
+                        || (rows[i + 1].abs() < least
+                            && rows.get(i + 2).is_some_and(|r| *r >= least)))
             })
         };
         let mut lost = 0;
@@ -1521,10 +1528,18 @@ mod tests {
         // A joint along the very top edge: the lip under it is in the map,
         // the one over it would be past the edge.
         let top = |repeat: bool| {
-            let map = leaning(16, 16, |_, y| Vec2::new(0.0, [-0.46, 0.46][(y == 1) as usize] * ((y < 2) as u8 as f32)));
+            let map = leaning(16, 16, |_, y| {
+                Vec2::new(
+                    0.0,
+                    [-0.46, 0.46][(y == 1) as usize] * ((y < 2) as u8 as f32),
+                )
+            });
             let image = with_normal_mipmaps(map, &JOINTS_KEPT, repeat, true);
             let (leans, lw) = level_of(&image, 16, 16, 1);
-            leans.chunks_exact(lw).map(|row| row[0].y).collect::<Vec<f32>>()
+            leans
+                .chunks_exact(lw)
+                .map(|row| row[0].y)
+                .collect::<Vec<f32>>()
         };
         // Row 0 leans down and row 1 up: one groove, whole in the first
         // reduced texel, so that is its bed and the texels beside it take
@@ -1532,7 +1547,15 @@ mod tests {
         let (tiled, clamped) = (top(true), top(false));
         assert!(tiled[0].abs() < 0.02 && clamped[0].abs() < 0.02, "its bed");
         assert!(tiled[1] > 0.3 && clamped[1] > 0.3, "the lip under it");
-        assert!(tiled[7] < -0.3, "the lip over it, round the edge: {}", tiled[7]);
-        assert!(clamped[7].abs() < 0.02, "no lip past the edge: {}", clamped[7]);
+        assert!(
+            tiled[7] < -0.3,
+            "the lip over it, round the edge: {}",
+            tiled[7]
+        );
+        assert!(
+            clamped[7].abs() < 0.02,
+            "no lip past the edge: {}",
+            clamped[7]
+        );
     }
 }

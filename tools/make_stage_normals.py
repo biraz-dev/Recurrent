@@ -25,7 +25,7 @@ field in a few flat levels is built from what the painter drew:
   gaps between boards or columns, the outline of a moulding. Where a
   joint is darkest is its bed, the lowest level (`BED`).
 - The faces. A block rises from its joints' beds in rings a texel wide
-  (`RINGS`: its arris steep, then a faint shoulder) and is flat inside:
+  (`RINGS`: its arris steep, a shoulder, then a faint third) and is flat inside:
   slightly pillowed, never domed. Nothing is blurred; a face's middle is
   the flat normal exactly, so the painting there is lit as it always was.
 - The cuts. A crack, a chisel mark, a carved line, a joint's chipped lip
@@ -35,7 +35,7 @@ field in a few flat levels is built from what the painter drew:
   texels (`PITS`) are pits, one small step deep; the painter's grain
   stays paint, so a wall seen aslant under a flame is stone, not static.
 - The lean. Every block (the faces the joints part, each found whole
-  round the tile's edges) leans a degree or two its own way, by a hash of
+  round the tile's edges) leans three to six degrees its own way, by a hash of
   where it lies (`LEAN`): as the light's steps cross a wall they break
   along its stones, and no two take it alike.
 
@@ -131,8 +131,10 @@ BED = 0.5
 # twice this wide closed.
 CLOSE = 3
 # A block rises from its joint (height 0) through these, a texel a ring;
-# past the last it is flat at 1.
-RINGS = (0.7, 0.96)
+# past the last it is flat at 1: an arris of about 27 degrees, a shoulder
+# of 14 and a faint third ring. (Two rings, 0.7 and 0.96, lit a joint as a
+# hairline: at 320 x 240 the wall looked the same with the map as without.)
+RINGS = (0.55, 0.9, 0.98)
 # A cut that is no joint and runs this far is a crack or a chisel mark;
 # shorter, a speck of the grain.
 CRACK = 4
@@ -148,7 +150,7 @@ PIT_OFF = 0.2
 PIT = 0.07
 # A block leans up to this much (slope), by a hash of where it lies; one
 # over this many texels is no block (the rock between cuts) and does not.
-LEAN = 0.04
+LEAN = 0.1
 LEAN_MOST = 9000
 # A height of 1 across one texel is this slope before `STRENGTH`.
 RELIEF = 1.0
