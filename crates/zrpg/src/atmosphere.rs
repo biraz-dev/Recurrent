@@ -208,9 +208,9 @@ impl Dark {
                 sky: [0.07, 0.046, 0.036],
                 steep: (1.75, 1.45),
                 pool: 1.2,
-                glow: 0.0022,
+                glow: 0.003,
                 mist: (2.0, 0.22),
-                crease: 0.45,
+                crease: 0.5,
             },
             // The crypt's cold fill is its drawing (the limestone block by
             // block between two candles): it falls a little less steeply.
@@ -218,9 +218,9 @@ impl Dark {
                 sky: [0.028, 0.03, 0.058],
                 steep: (1.9, 1.45),
                 pool: 0.7,
-                glow: 0.0022,
+                glow: 0.003,
                 mist: (2.5, 0.25),
-                crease: 0.45,
+                crease: 0.5,
             },
             // The catacombs' fill is the brightest of any stage, and so is
             // the level its lanterns' pools hold.
@@ -228,9 +228,9 @@ impl Dark {
                 sky: [0.04, 0.042, 0.05],
                 steep: (1.7, 1.45),
                 pool: 2.0,
-                glow: 0.0022,
+                glow: 0.003,
                 mist: (2.0, 0.22),
-                crease: 0.45,
+                crease: 0.5,
             },
             // Moonlit halls: the night-blue far plane goes to a deep
             // indigo, and the mist lies thick on the marble.
@@ -238,9 +238,9 @@ impl Dark {
                 sky: [0.06, 0.07, 0.115],
                 steep: (1.75, 1.45),
                 pool: 0.5,
-                glow: 0.0022,
+                glow: 0.003,
                 mist: (2.5, 0.25),
-                crease: 0.45,
+                crease: 0.5,
             },
             // The keep is the darkest already: its slate keeps its boards
             // and blocks.
@@ -248,18 +248,18 @@ impl Dark {
                 sky: [0.03, 0.034, 0.046],
                 steep: (1.9, 1.45),
                 pool: 0.55,
-                glow: 0.0022,
+                glow: 0.003,
                 mist: (2.0, 0.22),
-                crease: 0.45,
+                crease: 0.5,
             },
             // Black basalt: the smoke the vents light.
             Theme::EmberDeep => Dark {
                 sky: [0.034, 0.026, 0.025],
                 steep: (1.75, 1.45),
                 pool: 1.6,
-                glow: 0.0022,
+                glow: 0.003,
                 mist: (2.0, 0.25),
-                crease: 0.45,
+                crease: 0.5,
             },
         }
     }
@@ -1706,12 +1706,12 @@ mod tests {
         type Pinned = ([f32; 3], (f32, f32), f32, f32, (f32, f32), f32);
         let pinned = |theme| -> Pinned {
             match theme {
-                Theme::Tombs => ([0.07, 0.046, 0.036], (1.75, 1.45), 1.2, 0.0022, (2.0, 0.22), 0.45),
-                Theme::Crypt => ([0.028, 0.03, 0.058], (1.9, 1.45), 0.7, 0.0022, (2.5, 0.25), 0.45),
-                Theme::Catacombs => ([0.04, 0.042, 0.05], (1.7, 1.45), 2.0, 0.0022, (2.0, 0.22), 0.45),
-                Theme::Haunted => ([0.06, 0.07, 0.115], (1.75, 1.45), 0.5, 0.0022, (2.5, 0.25), 0.45),
-                Theme::FallenKeep => ([0.03, 0.034, 0.046], (1.9, 1.45), 0.55, 0.0022, (2.0, 0.22), 0.45),
-                Theme::EmberDeep => ([0.034, 0.026, 0.025], (1.75, 1.45), 1.6, 0.0022, (2.0, 0.25), 0.45),
+                Theme::Tombs => ([0.07, 0.046, 0.036], (1.75, 1.45), 1.2, 0.003, (2.0, 0.22), 0.5),
+                Theme::Crypt => ([0.028, 0.03, 0.058], (1.9, 1.45), 0.7, 0.003, (2.5, 0.25), 0.5),
+                Theme::Catacombs => ([0.04, 0.042, 0.05], (1.7, 1.45), 2.0, 0.003, (2.0, 0.22), 0.5),
+                Theme::Haunted => ([0.06, 0.07, 0.115], (1.75, 1.45), 0.5, 0.003, (2.5, 0.25), 0.5),
+                Theme::FallenKeep => ([0.03, 0.034, 0.046], (1.9, 1.45), 0.55, 0.003, (2.0, 0.22), 0.5),
+                Theme::EmberDeep => ([0.034, 0.026, 0.025], (1.75, 1.45), 1.6, 0.003, (2.0, 0.25), 0.5),
             }
         };
         for theme in Theme::ALL {

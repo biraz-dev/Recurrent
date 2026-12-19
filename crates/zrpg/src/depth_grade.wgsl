@@ -122,8 +122,8 @@ const DARK_NEAR: f32 = 0.3;
 // A wall darkens toward its foot over this height and toward its top over
 // this one (world units; the walls stand `CREASE_TOP` high), and where its
 // corners are baked dark (its vertices' shade) by this much more.
-const CREASE_FOOT: f32 = 0.16;
-const CREASE_HEAD: f32 = 0.22;
+const CREASE_FOOT: f32 = 0.2;
+const CREASE_HEAD: f32 = 0.28;
 const CREASE_TOP: f32 = 1.0;
 const CREASE_BAKED: f32 = 0.7;
 // The air's glow round a flame: the flame's own core is this wide (so the
@@ -132,8 +132,16 @@ const CREASE_BAKED: f32 = 0.7;
 // the eye than the first distance; whole from the second on) is no glow
 // ahead of you: you stand in it.
 const AIR_CORE: f32 = 0.14;
-const AIR_THINS: f32 = 0.9;
-const AIR_HELD: vec2<f32> = vec2<f32>(0.45, 1.1);
+const AIR_THINS: f32 = 1.8;
+const AIR_HELD: vec2<f32> = vec2<f32>(0.5, 1.6);
+// A bright flame's glow is not as many times a dim one's as its light is:
+// each glows as the mean of its own power and this one (light at a unit's
+// distance, as exposed), so a brazier does not fog its room and a ghost
+// light still stands in a halo. And the glow is laid in at least this many
+// steps to a halving, dithered, where a place's own light is smooth: air
+// in the picture's own pixels, never an airbrushed haze.
+const AIR_EVEN: f32 = 2.0;
+const AIR_STEPS: f32 = 3.0;
 // The faintest glow shown (linear): fainter, it is gone, never a veil over
 // the dark.
 const AIR_FAINT: f32 = 0.005;
@@ -401,7 +409,7 @@ fn fragment(
                 let y = in.world_position.y;
                 let foot = (1.0 - smoothstep(0.0, CREASE_FOOT, y)) * step(-0.02, y);
                 let head = (1.0 - smoothstep(0.0, CREASE_HEAD, CREASE_TOP - y)) * step(y, CREASE_TOP + 0.02);
-                var crease = upright * max(foot * foot, head * head);
+                var crease = upright * max(foot, head);
 #ifdef VERTEX_COLORS
                 crease = max(crease, CREASE_BAKED * (1.0 - clamp(dot(in.color.rgb, weights), 0.0, 1.0)));
 #endif
@@ -533,17 +541,16 @@ fn fragment(
             // The low mist: where the sight line passes nearest the light.
             let nearest = eye.y + dir.y * clamp(b, 0.0, len);
             let low = 1.0 - smoothstep(0.0, max(grade.glow.z, 1e-3), nearest);
-            scattered = scattered + colour.rgb * (through * ahead * reach * reach * (1.0 + grade.glow.y * low));
+            let even = sqrt(AIR_EVEN / max(dot(colour.rgb, weights) * view.exposure, 1e-3));
+            scattered = scattered + colour.rgb * (even * through * ahead * reach * reach * (1.0 + grade.glow.y * low));
         }
         scattered = scattered * (grade.glow.x * view.exposure);
         let glow = dot(scattered, weights);
         if (glow > AIR_FAINT) {
-            var shown = glow;
-            if (grade.light.x > 0.0) {
-                let e = log2(glow) * grade.light.x;
-                let up = smoothstep(0.25, 0.75, fract(e));
-                shown = exp2((floor(e) + step(bayer4(in.position.xy), up)) / grade.light.x);
-            }
+            let steps = max(grade.light.x, AIR_STEPS);
+            let e = log2(glow) * steps;
+            let up = smoothstep(0.25, 0.75, fract(e));
+            var shown = exp2((floor(e) + step(bayer4(in.position.xy), up)) / steps);
             shown = shown * smoothstep(AIR_FAINT, 2.0 * AIR_FAINT, shown);
             out.color = vec4<f32>(out.color.rgb + scattered * (shown / glow), out.color.a);
         }
