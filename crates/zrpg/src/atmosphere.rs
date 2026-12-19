@@ -152,6 +152,109 @@ const HAUNTED_ACTOR: (f32, f32) = (0.9, 0.72);
 /// place's firelight, never a saturated red cut-out glowing on its own.
 const EMBER_ACTOR: (f32, f32) = (0.75, 0.82);
 
+/// Whether the stages have their darkness and their air: on, unless the
+/// environment says `ZRPG_AIR=0` (the web build has no environment: on).
+/// Off, every stage is to the last number the look it had before
+/// ([`Look::stage_plain`]).
+pub fn air_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("ZRPG_AIR").is_ok_and(|v| v == "0"))
+}
+
+/// The fill falls away between these distances from the eye (world units;
+/// a cell is 1): nearer than the first a surface keeps the near share of
+/// it ([`Dark::keep`]), from the second on the far share.
+const DARK_FROM: f32 = 2.5;
+const DARK_BY: f32 = 6.5;
+/// In the dark the torch in your hand burns this much brighter and reaches
+/// this much further (times its lumens, times its range): what stands
+/// three or four cells ahead is seen by it, warm, now that the fill there
+/// is nearly gone.
+const HAND_IN_THE_DARK: (f32, f32) = (1.2, 1.35);
+/// A creature far off keeps at least this share of what the fill keeps
+/// near the eye ([`Look::graded_actor`]).
+const ACTOR_IN_THE_DARK: f32 = 0.7;
+
+/// A stage's darkness and its air (`ZRPG_AIR`, `depth_grade.wgsl`): light
+/// comes in pools and the rest is dark on purpose, in the place's own hue.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Dark {
+    /// The colour the far distance goes to (sRGB): the place's own dark, a
+    /// deep shade of its old haze, never a mid-tone.
+    sky: [f32; 3],
+    /// How much of the fill a surface keeps, far from the eye and near it.
+    keep: (f32, f32),
+    /// How much of a flame's light the air scatters toward the eye: a glow
+    /// in the air round it, laid in the light's own steps.
+    glow: f32,
+    /// The low mist: how many times thicker than the air it is, and how
+    /// high it lies (world units).
+    mist: (f32, f32),
+    /// How far the stone darkens in its creases.
+    crease: f32,
+}
+
+impl Dark {
+    pub(crate) fn of(theme: Theme) -> Dark {
+        match theme {
+            // Firelit sandstone: the old haze was a mid umber the passages
+            // ended on; now they end in a deep brown dark with the far
+            // brazier an island in it.
+            Theme::Tombs => Dark {
+                sky: [0.07, 0.046, 0.036],
+                keep: (0.14, 0.5),
+                glow: 0.0009,
+                mist: (2.0, 0.22),
+                crease: 0.45,
+            },
+            // The crypt's cold fill is its drawing (the limestone block by
+            // block between two candles): it keeps a little more of it.
+            Theme::Crypt => Dark {
+                sky: [0.028, 0.03, 0.058],
+                keep: (0.2, 0.55),
+                glow: 0.0009,
+                mist: (3.0, 0.25),
+                crease: 0.45,
+            },
+            // The catacombs' fill is the brightest of any stage: the most
+            // goes.
+            Theme::Catacombs => Dark {
+                sky: [0.04, 0.042, 0.05],
+                keep: (0.14, 0.45),
+                glow: 0.0009,
+                mist: (2.0, 0.22),
+                crease: 0.45,
+            },
+            // Moonlit halls: the night-blue far plane goes to a deep
+            // indigo, and the mist lies thick on the marble.
+            Theme::Haunted => Dark {
+                sky: [0.06, 0.07, 0.115],
+                keep: (0.2, 0.55),
+                glow: 0.0009,
+                mist: (3.0, 0.25),
+                crease: 0.45,
+            },
+            // The keep is the darkest already: its slate keeps its boards
+            // and blocks.
+            Theme::FallenKeep => Dark {
+                sky: [0.03, 0.034, 0.046],
+                keep: (0.2, 0.55),
+                glow: 0.0009,
+                mist: (2.0, 0.22),
+                crease: 0.45,
+            },
+            // Black basalt: the smoke the vents light.
+            Theme::EmberDeep => Dark {
+                sky: [0.034, 0.026, 0.025],
+                keep: (0.14, 0.45),
+                glow: 0.0009,
+                mist: (2.5, 0.25),
+                crease: 0.45,
+            },
+        }
+    }
+}
+
 /// Everything about how a place looks at a distance, and how it is lit
 /// when no torch is near.
 #[derive(Clone, Debug)]
@@ -207,6 +310,8 @@ impl Look {
             ink: Vec4::ZERO,
             reach: Vec4::ZERO,
             fill: Vec4::ZERO,
+            dark: Vec4::ZERO,
+            glow: Vec4::ZERO,
         },
         ambient_color: crate::lighting::AMBIENT_COLOR,
         ambient_brightness: 30.0,
@@ -261,6 +366,8 @@ impl Look {
             ink: Vec4::ZERO,
             reach: Vec4::new(0.3, 1.6, 0.0, 0.0),
             fill: Vec4::ZERO,
+            dark: Vec4::ZERO,
+            glow: Vec4::ZERO,
         },
         // The sky and the sunlit stone fill the shade between them: a warm
         // grey that the split tone turns to umber, a band darker than the
@@ -334,6 +441,8 @@ impl Look {
             // most, their feet the least (they stand 2.4 units high, to
             // their coping).
             fill: Vec4::new(0.0, DREAM_SKYLIGHT, 2.4, 0.0),
+            dark: Vec4::ZERO,
+            glow: Vec4::ZERO,
         },
         // The sky's light: its horizon's glow, dim.
         ambient_color: Color::srgb(0.80, 0.66, 0.84),
@@ -424,6 +533,17 @@ impl Look {
     /// haunted halls lay it in steps and frame the view in a dark near
     /// frame (`Air::steps`, `Air::frame`).
     pub(crate) fn stage(theme: Theme) -> Look {
+        let look = Look::stage_plain(theme);
+        if air_on() {
+            look.in_the_dark(Dark::of(theme))
+        } else {
+            look
+        }
+    }
+
+    /// A stage as it was before its darkness and its air (`ZRPG_AIR=0`):
+    /// every number here is the old look's, to the last one.
+    pub(crate) fn stage_plain(theme: Theme) -> Look {
         struct Air {
             sky: [f32; 3],
             density: f32,
@@ -871,6 +991,20 @@ impl Look {
         }
     }
 
+    /// The same place with its darkness and its air ([`Dark`]): the far
+    /// distance goes to its own dark, the fill falls away from the eye, the
+    /// air round a flame carries its light, the stone darkens in its
+    /// creases, and the torch in your hand reaches a little further into
+    /// the dark it is now the one light of.
+    fn in_the_dark(mut self, dark: Dark) -> Look {
+        self.sky = Color::srgb(dark.sky[0], dark.sky[1], dark.sky[2]);
+        self.grade.dark = Vec4::new(dark.keep.0, dark.keep.1, DARK_FROM, DARK_BY);
+        self.grade.glow = Vec4::new(dark.glow, dark.mist.0, dark.mist.1, dark.crease);
+        self.hand_torch.lumens *= HAND_IN_THE_DARK.0;
+        self.hand_torch.range *= HAND_IN_THE_DARK.1;
+        self
+    }
+
     /// The haze colour that, once tonemapped, matches the sky (which is not
     /// tonemapped), so the far distance melts into it without a seam.
     pub fn fog_color(&self) -> Color {
@@ -968,6 +1102,8 @@ impl Look {
         look.grade.surface.x = saturation;
         look.grade.surface.w = resist;
         look.grade.fill.x = fill;
+        // A piece is not the room's stone: no crease runs across it.
+        look.grade.glow.w = 0.0;
         look.graded(base)
     }
 
@@ -985,6 +1121,10 @@ impl Look {
         look.grade.light.z = 0.0;
         look.grade.light.w = 0.0;
         look.grade.ink = Vec4::ZERO;
+        // In the dark a creature keeps more of the fill than the stone
+        // behind it does, far off as near: it is seen before the wall is.
+        look.grade.dark.x = look.grade.dark.x.max(look.grade.dark.y * ACTOR_IN_THE_DARK);
+        look.grade.glow.w = 0.0;
         look.graded(base)
     }
 }
@@ -1332,6 +1472,18 @@ pub struct DepthGradeUniform {
     /// light on a dream room. w: the mean of a dream room's paint, whose
     /// drawing then stays in its far haze (0: none, as everywhere else).
     fill: Vec4,
+    /// Darkness (`ZRPG_AIR`, [`Dark`]): how much of the place's fill a
+    /// surface keeps, x far from the eye and y near it, between the
+    /// distances z and w (world units; w of 0: the fill is as it always
+    /// was, as everywhere but the stages).
+    dark: Vec4,
+    /// The air (`ZRPG_AIR`, [`Dark`]): x how much of a flame's light the
+    /// air between it and the eye scatters (0: none), y how many times
+    /// thicker the low mist is than the air, z how high it lies (world
+    /// units). w: how far the stone darkens in its creases, where a wall
+    /// meets the floor and the ceiling and where its corners are baked
+    /// dark (0: not at all).
+    glow: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -1449,8 +1601,9 @@ mod tests {
 
     #[test]
     fn the_uniform_keeps_whole_rows() {
-        // Eleven rows of four floats: WebGL2 takes a uniform in whole rows.
-        assert_eq!(DepthGradeUniform::min_size().get(), 176);
+        // Thirteen rows of four floats: WebGL2 takes a uniform in whole
+        // rows (eleven, and two for the dark and the air, `ZRPG_AIR`).
+        assert_eq!(DepthGradeUniform::min_size().get(), 208);
     }
 
     #[test]

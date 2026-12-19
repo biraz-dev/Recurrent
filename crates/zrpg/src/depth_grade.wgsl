@@ -37,6 +37,18 @@
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
     pbr_types::{STANDARD_MATERIAL_FLAGS_UNLIT_BIT, STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT},
 }
+// AIR (`ZRPG_AIR`): the fill the dark takes back, and the lights whose
+// glow the air carries (Bevy's own clustered lights: the uniform path on
+// WebGL2).
+#import bevy_pbr::{
+    mesh_view_bindings::{lights, clustered_lights},
+    clustered_forward as clustering,
+    pbr_types::{
+        STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS,
+        STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE,
+        STANDARD_MATERIAL_FLAGS_ALPHA_MODE_MASK,
+    },
+}
 #endif
 
 struct DepthGrade {
@@ -92,7 +104,42 @@ struct DepthGrade {
     // least. w: the mean of a dream room's paint (linear luma), whose
     // drawing then stays in its far haze (0: none, as everywhere else).
     fill: vec4<f32>,
+    // AIR. Darkness: how much of the place's fill a surface keeps, x far
+    // from the eye and y near it, between the distances z and w (w of 0:
+    // the fill is as it always was).
+    dark: vec4<f32>,
+    // AIR. x: how much of a flame's light the air between it and the eye
+    // scatters (0: none); y: how many times thicker than the air the low
+    // mist is, z: how high it lies. w: how far the stone darkens in its
+    // creases (0: not at all).
+    glow: vec4<f32>,
 }
+
+// ---- AIR: darkness and air (`ZRPG_AIR`; begin) ----
+// The share of the fill that reaches a diffuse surface (`atmosphere.rs`:
+// with no DFG table, 0.452 of its albedo).
+const FILL_SHARE: f32 = 0.452;
+// A wall darkens toward its foot over this height and toward its top over
+// this one (world units; the walls stand `CREASE_TOP` high), and where its
+// corners are baked dark (its vertices' shade) by this much more.
+const CREASE_FOOT: f32 = 0.16;
+const CREASE_HEAD: f32 = 0.22;
+const CREASE_TOP: f32 = 1.0;
+const CREASE_BAKED: f32 = 0.7;
+// The air's glow round a flame: the flame's own core is this wide (so the
+// glow has no hot point), the glow thins with the distance a sight line
+// passes it by (per world unit), and the torch in your own hand (nearer
+// the eye than the first distance; whole from the second on) is no glow
+// ahead of you: you stand in it.
+const AIR_CORE: f32 = 0.14;
+const AIR_THINS: f32 = 0.9;
+const AIR_HELD: vec2<f32> = vec2<f32>(0.45, 1.1);
+// The faintest glow shown (linear): fainter, it is gone, never a veil over
+// the dark.
+const AIR_FAINT: f32 = 0.004;
+// How far the colours distance drains turn to the place's own shade.
+const AIR_DRAINS_TO_SHADE: f32 = 0.6;
+// ---- AIR (end) ----
 
 // Where on a sprite blows land, in its quad's UVs: about the chest.
 const IMPACT_AT: vec2<f32> = vec2<f32>(0.5, 0.45);
@@ -326,6 +373,40 @@ fn fragment(
             let open = pbr_input.diffuse_occlusion.x;
             out.color = vec4<f32>(out.color.rgb * (1.0 + grade.reach.w * crest * up_facing * open), out.color.a);
         }
+        // ---- AIR: darkness and creases (`ZRPG_AIR`; begin) ----
+        // Light comes in pools and the rest is dark on purpose: the
+        // place's fill (its ambient light, the one light that reaches
+        // every stone alike) is taken back, most of it far from the eye
+        // and less of it near (`dark`), so what a flame or the torch in
+        // your hand lights keeps every bit of its light and the stone
+        // between two pools falls away to the place's own dark. The fill
+        // is taken off as light, in its own colour, before the steps and
+        // the split tone below: the dark is stepped and tinted like any
+        // other light, never a grey multiplied over the picture.
+        if (grade.dark.w > 0.0) {
+            let from_eye = distance(in.world_position.xyz, view.world_position.xyz);
+            let keep = mix(grade.dark.y, grade.dark.x, smoothstep(grade.dark.z, grade.dark.w, from_eye));
+            let filled = pbr_input.material.base_color.rgb * lights.ambient_color.rgb * (FILL_SHARE * view.exposure);
+            var dark = max(out.color.rgb - filled * (1.0 - keep), out.color.rgb * keep);
+            // Creases (`glow.w`): the stone darkens where a wall meets the
+            // floor and where it meets the ceiling (the level is a grid of
+            // cells, its floor at 0 and its ceiling at `CREASE_TOP`), and
+            // more where its corners are already baked dark, so a room has
+            // weight before any shadow is cast in it.
+            if (grade.glow.w > 0.0) {
+                let upright = 1.0 - smoothstep(0.3, 0.7, abs(in.world_normal.y));
+                let y = in.world_position.y;
+                let foot = (1.0 - smoothstep(0.0, CREASE_FOOT, y)) * step(-0.02, y);
+                let head = (1.0 - smoothstep(0.0, CREASE_HEAD, CREASE_TOP - y)) * step(y, CREASE_TOP + 0.02);
+                var crease = upright * max(foot * foot, head * head);
+#ifdef VERTEX_COLORS
+                crease = max(crease, CREASE_BAKED * (1.0 - clamp(dot(in.color.rgb, weights), 0.0, 1.0)));
+#endif
+                dark = dark * (1.0 - grade.glow.w * crease);
+            }
+            out.color = vec4<f32>(dark, out.color.a);
+        }
+        // ---- AIR: darkness and creases (end) ----
         // How lit this pixel is, against its own paint: albedo and baked
         // shading cancel out, so dark paint is never taken for shadow.
         let paint = max(dot(pbr_input.material.base_color.rgb, weights), 1e-3);
@@ -378,7 +459,10 @@ fn fragment(
     let luma = dot(out.color.rgb, weights);
     // Bright pixels resist the distance grade.
     let td = t * (1.0 - grade.surface.w * smoothstep(0.25, 0.9, luma));
-    let drained = mix(out.color.rgb, vec3<f32>(luma) * grade.tint.rgb, td * grade.params.z);
+    // AIR: in the dark, what distance drains turns to the place's own
+    // shade, not to a tinted grey (`dark.w` of 0: as it always did).
+    let drain_to = mix(grade.tint.rgb, grade.shade.rgb, AIR_DRAINS_TO_SHADE * step(1e-6, grade.dark.w));
+    let drained = mix(out.color.rgb, vec3<f32>(luma) * drain_to, td * grade.params.z);
     out.color = vec4<f32>(drained * mix(1.0, grade.params.w, td), out.color.a);
     // The darks fall to black (`ink.x`): a surface keeps l / (l + x) of its
     // light l, so a joint in the cold fill goes to ink while the faces
@@ -394,6 +478,74 @@ fn fragment(
     out.color = vec4<f32>(out.color.rgb + vec3<f32>(1.0, 0.9, 0.8) * 0.35 * impact_glow * caught, out.color.a);
     // The rim of a wind-up burns over everything.
     out.color = vec4<f32>(out.color.rgb + RIM_GLOW * rim_glow, out.color.a);
+    // ---- AIR: the air carries light (`ZRPG_AIR`; begin) ----
+    // The air between the eye and this surface scatters the light of every
+    // flame that reaches it (`glow.x`): for a point light the light
+    // scattered along a sight line has a closed form, the integral of
+    // 1 / r^2 along the line from the eye to the surface,
+    //   (atan((len - b) / h) + atan(b / h)) / h,
+    // with h how far the line passes the light by and b how far along it
+    // that is. So a flame stands in a soft glow that the stone behind it
+    // and the things before it cut to their own shapes (the line ends at
+    // this surface's own world position: depth without a depth texture),
+    // and the low mist (`glow.y`, below `glow.z`), thicker than the air,
+    // lies lit on the floor round it. Laid in the light's own steps and
+    // dither; the faintest of it is gone, so it is never a veil over the
+    // dark. Solid surfaces only: what is blended over them (mist cards,
+    // glows) already shows theirs.
+    let solid = pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
+    if (grade.glow.x > 0.0 && (solid == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE || solid == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_MASK)) {
+        let eye = view.world_position.xyz;
+        let sight = in.world_position.xyz - eye;
+        let len = max(length(sight), 1e-3);
+        let dir = sight / len;
+        let view_z = dot(vec4<f32>(
+            view.view_from_world[0].z,
+            view.view_from_world[1].z,
+            view.view_from_world[2].z,
+            view.view_from_world[3].z,
+        ), in.world_position);
+        let cluster = clustering::view_fragment_cluster_index(in.position.xy, view_z, false);
+        let lit_by = clustering::unpack_clusterable_object_index_ranges(cluster);
+        var scattered = vec3<f32>(0.0);
+        // Point lights, then spot lights (a hanging lantern's flame glows
+        // all round, whatever its hood lights).
+        for (var i: u32 = lit_by.first_point_light_index_offset;
+                i < lit_by.first_reflection_probe_index_offset;
+                i = i + 1u) {
+            let id = clustering::get_clusterable_object_id(i);
+            let colour = clustered_lights.data[id].color_inverse_square_range;
+            let to_light = clustered_lights.data[id].position_radius.xyz - eye;
+            let apart = length(to_light);
+            let ahead = smoothstep(AIR_HELD.x, AIR_HELD.y, apart);
+            let b = dot(to_light, dir);
+            let h = sqrt(max(apart * apart - b * b, 0.0) + AIR_CORE * AIR_CORE);
+            let through = (atan((len - b) / h) + atan(b / h)) / h * exp(-AIR_THINS * h);
+            // As far as the light itself reaches this surface, by its own
+            // falloff: no glow stands against stone the flame does not
+            // light, and none is cut off at a cluster's edge.
+            let off = in.world_position.xyz - eye - to_light;
+            let r2 = dot(off, off) * colour.w;
+            let reach = clamp(1.0 - r2 * r2, 0.0, 1.0);
+            // The low mist: where the sight line passes nearest the light.
+            let nearest = eye.y + dir.y * clamp(b, 0.0, len);
+            let low = 1.0 - smoothstep(0.0, max(grade.glow.z, 1e-3), nearest);
+            scattered = scattered + colour.rgb * (through * ahead * reach * reach * (1.0 + grade.glow.y * low));
+        }
+        scattered = scattered * (grade.glow.x * view.exposure);
+        let glow = dot(scattered, weights);
+        if (glow > AIR_FAINT) {
+            var shown = glow;
+            if (grade.light.x > 0.0) {
+                let e = log2(glow) * grade.light.x;
+                let up = smoothstep(0.25, 0.75, fract(e));
+                shown = exp2((floor(e) + step(bayer4(in.position.xy), up)) / grade.light.x);
+            }
+            shown = shown * smoothstep(AIR_FAINT, 2.0 * AIR_FAINT, shown);
+            out.color = vec4<f32>(out.color.rgb + scattered * (shown / glow), out.color.a);
+        }
+    }
+    // ---- AIR: the air carries light (end) ----
     // Mist lies ahead of you, never around you.
     if (grade.air.y > 0.0) {
         out.color = vec4<f32>(out.color.rgb, out.color.a * smoothstep(grade.air.x, grade.air.y, d));
