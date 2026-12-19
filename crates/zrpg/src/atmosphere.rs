@@ -163,12 +163,13 @@ pub fn air_on() -> bool {
 
 /// The dark is at its deepest from this far from the eye on (world units;
 /// a cell is 1), and at its shallowest near it (`depth_grade.wgsl`).
-const DARK_BY: f32 = 6.0;
-/// In the dark the torch in your hand burns this much brighter and reaches
-/// this much further (times its lumens, times its range): what stands
-/// three or four cells ahead is seen by it, warm, now that the fill there
-/// is nearly gone.
-const HAND_IN_THE_DARK: (f32, f32) = (1.2, 1.35);
+const DARK_BY: f32 = 4.5;
+/// In the dark the torch in your hand burns as bright as it did and
+/// reaches this much further (times its lumens, times its range): its
+/// light is not cut off at four cells, so what stands three or four cells
+/// ahead is seen by it, warm, now that the fill there is nearly gone, and
+/// the wall a cell away is no brighter for it.
+const HAND_IN_THE_DARK: (f32, f32) = (1.0, 1.6);
 /// A creature falls into the dark this much less steeply than the stone
 /// behind it ([`Look::graded_actor`]): it is seen before the wall is.
 const ACTOR_IN_THE_DARK: f32 = 0.45;
@@ -184,7 +185,7 @@ pub(crate) struct Dark {
     /// itself, far from the eye and near it (1: as it always did).
     steep: (f32, f32),
     /// The level a pool of light holds (light over paint): what is lit
-    /// this much or more keeps all of it. Each place's own, about six
+    /// this much or more keeps all of it. Each place's own, about nine
     /// times its fill.
     pool: f32,
     /// How much of a flame's light the air scatters toward the eye: a glow
@@ -205,8 +206,8 @@ impl Dark {
             // brazier an island in it.
             Theme::Tombs => Dark {
                 sky: [0.07, 0.046, 0.036],
-                steep: (2.0, 1.3),
-                pool: 0.8,
+                steep: (1.75, 1.45),
+                pool: 1.2,
                 glow: 0.0022,
                 mist: (2.0, 0.22),
                 crease: 0.45,
@@ -215,18 +216,18 @@ impl Dark {
             // block between two candles): it falls a little less steeply.
             Theme::Crypt => Dark {
                 sky: [0.028, 0.03, 0.058],
-                steep: (1.8, 1.25),
-                pool: 0.5,
+                steep: (1.9, 1.45),
+                pool: 0.7,
                 glow: 0.0022,
-                mist: (3.0, 0.25),
+                mist: (2.5, 0.25),
                 crease: 0.45,
             },
             // The catacombs' fill is the brightest of any stage, and so is
             // the level its lanterns' pools hold.
             Theme::Catacombs => Dark {
                 sky: [0.04, 0.042, 0.05],
-                steep: (2.0, 1.3),
-                pool: 1.4,
+                steep: (1.7, 1.45),
+                pool: 2.0,
                 glow: 0.0022,
                 mist: (2.0, 0.22),
                 crease: 0.45,
@@ -235,18 +236,18 @@ impl Dark {
             // indigo, and the mist lies thick on the marble.
             Theme::Haunted => Dark {
                 sky: [0.06, 0.07, 0.115],
-                steep: (1.8, 1.25),
-                pool: 0.36,
+                steep: (1.75, 1.45),
+                pool: 0.5,
                 glow: 0.0022,
-                mist: (3.0, 0.25),
+                mist: (2.5, 0.25),
                 crease: 0.45,
             },
             // The keep is the darkest already: its slate keeps its boards
             // and blocks.
             Theme::FallenKeep => Dark {
                 sky: [0.03, 0.034, 0.046],
-                steep: (1.8, 1.25),
-                pool: 0.4,
+                steep: (1.9, 1.45),
+                pool: 0.55,
                 glow: 0.0022,
                 mist: (2.0, 0.22),
                 crease: 0.45,
@@ -254,10 +255,10 @@ impl Dark {
             // Black basalt: the smoke the vents light.
             Theme::EmberDeep => Dark {
                 sky: [0.034, 0.026, 0.025],
-                steep: (2.0, 1.3),
-                pool: 1.2,
+                steep: (1.75, 1.45),
+                pool: 1.6,
                 glow: 0.0022,
-                mist: (2.5, 0.25),
+                mist: (2.0, 0.25),
                 crease: 0.45,
             },
         }
@@ -1615,6 +1616,112 @@ mod tests {
         // Thirteen rows of four floats: WebGL2 takes a uniform in whole
         // rows (eleven, and two for the dark and the air, `ZRPG_AIR`).
         assert_eq!(DepthGradeUniform::min_size().get(), 208);
+    }
+
+    /// The uniform with its darkness and air rows put by, for comparing
+    /// the rest of it.
+    fn out_of_the_dark(mut grade: DepthGradeUniform) -> String {
+        grade.dark = Vec4::ZERO;
+        grade.glow = Vec4::ZERO;
+        format!("{grade:?}")
+    }
+
+    #[test]
+    fn out_of_the_dark_a_stage_is_the_look_it_always_had() {
+        // `ZRPG_AIR=0` gives `Look::stage_plain`: no darkness, no glow in
+        // the air, no crease (the shader's blocks are off at zero), and
+        // every other number is the old stage's (the tests below pin them
+        // through `Look::stage`, whose other rows the dark leaves be). No
+        // place but a stage has any of it.
+        for theme in Theme::ALL {
+            let plain = Look::stage_plain(theme);
+            assert_eq!(plain.grade.dark, Vec4::ZERO, "{theme:?}");
+            assert_eq!(plain.grade.glow, Vec4::ZERO, "{theme:?}");
+        }
+        let mut others = vec![Look::DUNGEON, Look::RUINS, Look::SANCTUM, Look::DREAM];
+        others.extend((0..crate::dream_pool::THEMES.len()).map(crate::dreamscape::theme_look));
+        for look in others {
+            assert_eq!(look.grade.dark, Vec4::ZERO);
+            assert_eq!(look.grade.glow, Vec4::ZERO);
+        }
+    }
+
+    #[test]
+    fn the_dark_changes_only_what_it_names() {
+        for theme in Theme::ALL {
+            let plain = Look::stage_plain(theme);
+            let dark = Dark::of(theme);
+            let look = plain.clone().in_the_dark(dark);
+            // The far distance goes to a deeper shade of the place's own
+            // haze: darker in every channel, never black, and the haze
+            // still meets it (`Look::fog_color` follows the sky).
+            let (was, is) = (plain.sky.to_linear(), look.sky.to_linear());
+            assert!(is.red < was.red && is.green < was.green && is.blue < was.blue, "{theme:?}");
+            assert!(is.luminance() > 0.3 * was.luminance(), "{theme:?}");
+            // The grade's other rows, the fill, the haze's thickness and
+            // the far plane are the old ones.
+            assert_eq!(out_of_the_dark(look.grade), out_of_the_dark(plain.grade), "{theme:?}");
+            assert_eq!(look.ambient_brightness, plain.ambient_brightness, "{theme:?}");
+            assert_eq!(look.ambient_color, plain.ambient_color, "{theme:?}");
+            assert_eq!(format!("{:?}", look.fog), format!("{:?}", plain.fog), "{theme:?}");
+            assert_eq!(look.view_distance, plain.view_distance, "{theme:?}");
+            assert_eq!(look.actor, plain.actor, "{theme:?}");
+            // The torch in your hand burns as it did and reaches further,
+            // hooded and held as it was.
+            assert_eq!(look.hand_torch.lumens, plain.hand_torch.lumens * HAND_IN_THE_DARK.0);
+            assert_eq!(look.hand_torch.range, plain.hand_torch.range * HAND_IN_THE_DARK.1);
+            assert_eq!(look.hand_torch.cone, plain.hand_torch.cone, "{theme:?}");
+            assert_eq!(look.hand_torch.spill, plain.hand_torch.spill, "{theme:?}");
+            assert_eq!(look.hand_torch.held_at, plain.hand_torch.held_at, "{theme:?}");
+            // Light falls away below the pool's level, steeper far from
+            // the eye than near it, and never less steeply than it did.
+            let (far, near) = dark.steep;
+            assert!(far > near && near >= 1.0, "{theme:?}");
+            assert_eq!(look.grade.dark, Vec4::new(far, near, dark.pool, DARK_BY));
+            // A pool holds its level well above the place's fill, so the
+            // fill alone is in the dark (`atmosphere.rs`: the fill lights
+            // a surface 0.00446 x its linear luminance x its brightness).
+            let fill = 0.00446 * plain.ambient_color.to_linear().luminance() * plain.ambient_brightness;
+            assert!(dark.pool > 5.0 * fill && dark.pool < 14.0 * fill, "{theme:?}: {fill}");
+            assert_eq!(
+                look.grade.glow,
+                Vec4::new(dark.glow, dark.mist.0, dark.mist.1, dark.crease)
+            );
+            // A creature falls into the dark less steeply than the stone,
+            // and no crease runs across it or across a prop.
+            let actor = look.graded_actor(StandardMaterial::default()).extension.grade;
+            assert!(actor.dark.x > 1.0 && actor.dark.x < far, "{theme:?}");
+            assert!(actor.dark.y > 1.0 && actor.dark.y < near, "{theme:?}");
+            assert_eq!(actor.glow.w, 0.0);
+            let prop = look.graded_prop(StandardMaterial::default(), 0.5, 1.0, 0.6);
+            assert_eq!(prop.extension.grade.glow.w, 0.0);
+            assert_eq!(prop.extension.grade.dark, look.grade.dark);
+        }
+    }
+
+    #[test]
+    fn each_stage_has_its_own_dark() {
+        // (the far dark, sRGB; how steeply light falls far and near; the
+        // level a pool holds; the air's glow; the mist; the crease)
+        type Pinned = ([f32; 3], (f32, f32), f32, f32, (f32, f32), f32);
+        let pinned = |theme| -> Pinned {
+            match theme {
+                Theme::Tombs => ([0.07, 0.046, 0.036], (1.75, 1.45), 1.2, 0.0022, (2.0, 0.22), 0.45),
+                Theme::Crypt => ([0.028, 0.03, 0.058], (1.9, 1.45), 0.7, 0.0022, (2.5, 0.25), 0.45),
+                Theme::Catacombs => ([0.04, 0.042, 0.05], (1.7, 1.45), 2.0, 0.0022, (2.0, 0.22), 0.45),
+                Theme::Haunted => ([0.06, 0.07, 0.115], (1.75, 1.45), 0.5, 0.0022, (2.5, 0.25), 0.45),
+                Theme::FallenKeep => ([0.03, 0.034, 0.046], (1.9, 1.45), 0.55, 0.0022, (2.0, 0.22), 0.45),
+                Theme::EmberDeep => ([0.034, 0.026, 0.025], (1.75, 1.45), 1.6, 0.0022, (2.0, 0.25), 0.45),
+            }
+        };
+        for theme in Theme::ALL {
+            let dark = Dark::of(theme);
+            assert_eq!(
+                (dark.sky, dark.steep, dark.pool, dark.glow, dark.mist, dark.crease),
+                pinned(theme),
+                "{theme:?}"
+            );
+        }
     }
 
     #[test]

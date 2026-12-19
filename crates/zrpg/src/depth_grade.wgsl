@@ -118,7 +118,7 @@ struct DepthGrade {
 // ---- AIR: darkness and air (`ZRPG_AIR`; begin) ----
 // The dark is at its shallowest (`dark.y`) nearer the eye than this share
 // of the distance it is deepest from (`dark.w`).
-const DARK_NEAR: f32 = 0.35;
+const DARK_NEAR: f32 = 0.3;
 // A wall darkens toward its foot over this height and toward its top over
 // this one (world units; the walls stand `CREASE_TOP` high), and where its
 // corners are baked dark (its vertices' shade) by this much more.
