@@ -1405,6 +1405,8 @@ pub fn spawn_fixture(
             // [shadows] It may hold the one shadow cube (`shadows.rs`).
             crate::shadows::Lamp {
                 lumens: light.lumens,
+                cell: fixture.cell,
+                holds: fixture.kind != Kind::Arch,
             },
         )),
     };

@@ -48,6 +48,10 @@ const AHEAD: f32 = 1.2;
 /// A lamp further than this past its own reach from there cannot hold the
 /// cube.
 const PAST_REACH: f32 = 2.0;
+/// A lamp you cannot see from where you stand (round a corner, behind a
+/// wall) matters this much of what it would in plain sight: its light
+/// still reaches what you see, but the one before your eyes goes first.
+const OUT_OF_SIGHT: f32 = 0.3;
 
 /// Biases. Along the light, in the world's units (a cell is 1 across):
 /// small, since everything stands close to its light and a wide one lifts
@@ -79,6 +83,11 @@ pub fn enabled() -> bool {
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Lamp {
     pub lumens: f32,
+    /// The cell it burns in.
+    pub cell: zrpg_core::GridPos,
+    /// Whether it may hold the cube at all: the light from beyond an arch
+    /// is a glow through the way on, not a flame, and never does.
+    pub holds: bool,
 }
 
 /// A card that only casts, turned to the lamp that holds the cube; a child
@@ -162,6 +171,7 @@ fn share_out(
     mut commands: Commands,
     mut cube: ResMut<Cube>,
     mut map: ResMut<DirectionalLightShadowMap>,
+    run: Option<Res<crate::Run>>,
     cams: Query<&GlobalTransform, With<PlayerCamera>>,
     suns: Query<(&DirectionalLight, &InheritedVisibility)>,
     mut lamps: Query<(
@@ -198,10 +208,14 @@ fn share_out(
     let (mut held, mut best) = (None, None::<(Entity, f32)>);
     for (entity, lamp, at, light, seen, layers) in &lamps {
         // The next area's lamps, seen through the arch, light another view.
-        if !seen.get() || crate::beyond::Eyes::beyond(layers) {
+        if !seen.get() || !lamp.holds || crate::beyond::Eyes::beyond(layers) {
             continue;
         }
-        let w = weight(lamp.lumens, light.range, at.translation(), focus);
+        let in_sight = run
+            .as_ref()
+            .is_none_or(|run| run.floor.map.in_sight(run.player.pos, lamp.cell));
+        let w = weight(lamp.lumens, light.range, at.translation(), focus)
+            * if in_sight { 1.0 } else { OUT_OF_SIGHT };
         if cube.0.is_some_and(|(e, _)| e == entity) {
             held = Some((entity, w));
         } else if best.is_none_or(|(_, b)| w > b) {
@@ -250,21 +264,33 @@ fn turn_cards(
         };
         visibility.set_if_neq(Visibility::Inherited);
         let to = lamp - parent.translation;
-        let turn = turn_to(parent.rotation.to_euler(EulerRot::YXZ).0, to.x, to.z);
-        let rotation = Quat::from_rotation_y(turn);
-        if transform.rotation != rotation {
+        let (yaw, pitch, roll) = parent.rotation.to_euler(EulerRot::YXZ);
+        let (turn, wide) = turn_to(yaw, to.x, to.z, parent.scale.x, parent.scale.z);
+        // Its parent's lean stays its own: it turns about the upright
+        // under it.
+        let lean = Quat::from_rotation_x(pitch) * Quat::from_rotation_z(roll);
+        let rotation = lean.inverse() * Quat::from_rotation_y(turn) * lean;
+        let scale = Vec3::new(wide, 1.0, 1.0);
+        if transform.rotation != rotation || transform.scale != scale {
             transform.rotation = rotation;
+            transform.scale = scale;
         }
     }
 }
 
-/// How far a card whose parent is turned `yaw` about the upright turns, on
-/// top of that, to face a lamp `x`, `z` from it (a card faces along +z).
-pub fn turn_to(yaw: f32, x: f32, z: f32) -> f32 {
-    if x == 0.0 && z == 0.0 {
-        return 0.0;
+/// How far a card turns on top of its parent's `yaw` about the upright to
+/// face a lamp `x`, `z` from it (a card faces along +z), and how wide it
+/// is drawn to stay as wide as its parent, whose own width and depth are
+/// scaled by `sx` and `sz` (a creature's card is scaled across, not
+/// through: turned under it, a card would thin or shear).
+pub fn turn_to(yaw: f32, x: f32, z: f32, sx: f32, sz: f32) -> (f32, f32) {
+    if (x == 0.0 && z == 0.0) || sx <= 0.0 || sz <= 0.0 {
+        return (0.0, 1.0);
     }
-    x.atan2(z) - yaw
+    let want = x.atan2(z) - yaw;
+    let turn = (sx * want.sin()).atan2(sz * want.cos());
+    let wide = sx / (sx * turn.cos()).hypot(sz * turn.sin());
+    (turn, wide)
 }
 
 #[cfg(test)]
@@ -311,15 +337,23 @@ mod tests {
 
     #[test]
     fn a_card_that_only_casts_faces_its_lamp() {
-        // Its parent faces the eye to the south (+z); the lamp is east.
-        let turn = turn_to(0.0, 1.0, 0.0);
-        let normal = Quat::from_rotation_y(turn) * Vec3::Z;
-        assert!(normal.distance(Vec3::X) < 1e-5);
-        // Whatever way the parent is turned, the two turns together face it.
-        let yaw = 2.1;
-        let both = Quat::from_rotation_y(yaw) * Quat::from_rotation_y(turn_to(yaw, -1.0, -1.0));
-        let want = Vec3::new(-1.0, 0.0, -1.0).normalize();
-        assert!((both * Vec3::Z).distance(want) < 1e-5);
+        // Where its parent's own turn, scale and its turn leave the card's
+        // width (its x): square to the lamp, and as wide as its parent.
+        let across = |yaw: f32, to: Vec3, scale: Vec3| {
+            let (turn, wide) = turn_to(yaw, to.x, to.z, scale.x, scale.z);
+            let child = Quat::from_rotation_y(turn) * (Vec3::X * wide);
+            Quat::from_rotation_y(yaw) * (scale * child)
+        };
+        for (yaw, to, scale) in [
+            (0.0, Vec3::X, Vec3::ONE),
+            (2.1, Vec3::new(-1.0, 0.0, -1.0), Vec3::ONE),
+            (0.4, Vec3::new(0.3, 0.0, 2.0), Vec3::new(0.8, 0.8, 1.0)),
+            (-2.6, Vec3::new(-2.0, 0.0, 0.1), Vec3::new(0.85, 0.9, 1.0)),
+        ] {
+            let x = across(yaw, to, scale);
+            assert!(x.dot(to.normalize()).abs() < 1e-4, "{yaw} {to} {scale}");
+            assert!((x.length() - scale.x).abs() < 1e-4, "{yaw} {to} {scale}");
+        }
     }
 
     #[test]
