@@ -123,14 +123,14 @@ struct DepthGrade {
     fill: vec4<f32>,
     // --- sprite relief (begin): its row ----------------------------------
     // A creature's or a prop's card with a sheet of painted normals: x how
-    // far that relief turns the light on it (0: it has none, as everything
-    // else; 1: as its sheet draws it). y: how much of the light its card's
-    // own flat face would take it keeps where the relief turns from that
-    // light (0: none). z: its rim (above 0: a light beside or behind it
-    // draws an edge down its outline, `EDGE_*`, and its outermost rings
-    // turn away this much further than they are drawn). w: how much of its
-    // whole card's hue each texel keeps where its relief turns it to a
-    // light (0: none of it; it needs the card's own light, `y`).
+    // far that relief counts (0: it has none, as everything else; 1: as its
+    // sheet draws it): where it leans to the room's lamps the card takes
+    // its light a step or two up, where it leans from them it falls toward
+    // the dark. y: the share of what the room's lamps throw that it keeps
+    // whatever way its card faces (0: none). z: its rim (above 0: the
+    // lamps beside it draw a line of their light down that side of its
+    // outline, this bright). w: by how many halvings its face falls when
+    // the lamps stand behind it (0: not at all).
     relief: vec4<f32>,
     // --- sprite relief (end) ---------------------------------------------
     // AIR. Darkness: the even fill (the place's ambient light) keeps x of
@@ -414,65 +414,59 @@ fn on_rim(uv: vec2<f32>, screen: vec2<f32>) -> f32 {
 #endif
 }
 
-// --- sprite relief (begin): where a card's paint ends ---------------------
-// The rim a light beside or behind a card draws down its outline: so many
-// of the paint's own texels wide (and never under a pixel of the screen),
-// and, fainter (`EDGE_IN_LIGHT` of it), over so many times that further in.
-const EDGE_PX: f32 = 1.5;
-const EDGE_IN: f32 = 2.0;
-const EDGE_IN_LIGHT: f32 = 0.3;
-// The facet that catches it stands edge on to the eye and leans this far
-// away from it, so a light before the card (the torch in your hand) draws
-// none and one behind the card does.
-const EDGE_BACK: f32 = 0.3;
-// Outlines are painted near black, and a rim is light before it is paint:
-// its line falls on this value, by this share, in place of the paint's
-// own (the fainter light inside the line falls on the paint as it is, so
-// the drawing stays whole under it).
-const EDGE_PAINT: f32 = 0.4;
-const EDGE_OWN: f32 = 0.5;
-// How bright the rim is, against the same light square on the paint.
-const EDGE_LIGHT: f32 = 1.0;
-// Where its relief turns a card from the light, it keeps this much of
-// the hue its whole card has in that light (`relief.w` of it where the
-// relief turns it to a light).
-const HUE_IN_THE_DARK: f32 = 0.85;
+// --- sprite relief (begin): a card in the room's light --------------------
+// A card's painted relief does not bend the light (in a light laid in
+// steps a bent normal breaks into single texels where two steps meet). The
+// card is lit on its own smooth face; where its relief leans to the room's
+// lamps it takes its light this many halvings up, where it leans from them
+// this many down (all of either from a lean of `CARD_LEANS` on), and the
+// lamps count from this much light on, as they do for the stone's edges.
+const CARD_CAUGHT: f32 = 0.8;
+const CARD_SHADED: f32 = 1.4;
+const CARD_LEANS: f32 = 0.45;
+const CARD_LIT: vec2<f32> = vec2<f32>(0.015, 0.1);
+// A light nearer the eye than this is the torch in your own hand: it
+// stands before every card, and says where the room's light comes from
+// only by this share of what it gives (a figure is shaded by the room).
+const CARD_HAND: f32 = 0.7;
+const CARD_HAND_COUNTS: f32 = 0.25;
+// What a thing of the room keeps of its lamps' light whatever way its card
+// faces (`relief.y`: the stone round a flame holds far more of its glow
+// than the flame's own light gives a card beside it) never lifts it above
+// this share of the level a pool of light holds in the place (`dark.z`):
+// it stands a band or two under the wall behind it, never over it.
+const CARD_WRAP_MOST: f32 = 0.5;
+// The rim the room's lamps draw down the side of a card's outline that is
+// turned to them (its left or its right, whichever they stand toward: a
+// run down the figure, never a scatter along its top): so many of the
+// screen's own pixels deep nearer than the first distance (a cell is 1)
+// and one pixel deep further off, fading from the second and gone from
+// the third. It needs this share of the light to come from beside the card
+// (none below the first, whole from the second; light from behind it
+// counts for `CARD_RIM_BEHIND` of that, and with none at all from either
+// side there is no rim), and it is never above this share of the level a
+// pool of light holds in the place (`dark.z`), so it is never brighter
+// than the lit wall behind the figure.
+const CARD_RIM_DEEP: f32 = 2.0;
+const CARD_RIM_FAR: vec3<f32> = vec3<f32>(2.5, 4.5, 6.0);
+const CARD_RIM_BESIDE: vec2<f32> = vec2<f32>(0.15, 0.4);
+const CARD_RIM_BEHIND: f32 = 0.5;
+const CARD_RIM_SIDED: f32 = 0.04;
+const CARD_RIM_MOST: f32 = 1.0;
 
-// Which way the clear lies from `uv` (the quad's own), where the paint
-// ends within `reach` of it: x toward greater u, y up the picture; zero
-// inside the paint.
-fn clear_lies(uv: vec2<f32>, reach: vec2<f32>) -> vec2<f32> {
+// How opaque the picture is at `uv` (the quad's own) as the screen shows it
+// there: read at the level of the sheet a pixel of the screen covers
+// (`level`), so the rim follows the outline that is drawn.
+fn paint_seen(uv: vec2<f32>, level: f32) -> f32 {
 #ifdef BINDLESS
-    return vec2<f32>(0.0);
+    return 1.0;
 #else
-    let across = vec2<f32>(reach.x, 0.0);
-    let down = vec2<f32>(0.0, reach.y);
-    let right = step(0.5, paint_at(uv + across));
-    let left = step(0.5, paint_at(uv - across));
-    let below = step(0.5, paint_at(uv + down));
-    let above = step(0.5, paint_at(uv - down));
-    return vec2<f32>(left - right, below - above);
-#endif
-}
-
-// A card's edge at `uv`: xy which way the clear lies (as `clear_lies`), z
-// how much of a rim's light the texel takes: all of it within `EDGE_PX`
-// of the paint's end, `EDGE_IN_LIGHT` of it within `EDGE_IN` times that,
-// none further in (`screen`: how far `uv` moves across a pixel).
-fn card_edge(uv: vec2<f32>, screen: vec2<f32>) -> vec3<f32> {
-#ifdef BINDLESS
-    return vec3<f32>(0.0);
-#else
-    let to_sheet = pbr_bindings::material.uv_transform;
-    let frame = vec2<f32>(length(to_sheet[0].xy), length(to_sheet[1].xy));
-    let size = vec2<f32>(textureDimensions(pbr_bindings::base_color_texture));
-    let reach = max(EDGE_PX / max(size * frame, vec2<f32>(1.0)), screen);
-    let near = clear_lies(uv, reach);
-    let far = clear_lies(uv, reach * EDGE_IN);
-    let on_edge = step(0.5, dot(near, near));
-    let lies = mix(far, near, on_edge);
-    let within = step(0.5, dot(lies, lies));
-    return vec3<f32>(lies, within * mix(EDGE_IN_LIGHT, 1.0, on_edge));
+    return textureSampleLevel(
+        pbr_bindings::base_color_texture,
+        pbr_bindings::base_color_sampler,
+        (pbr_bindings::material.uv_transform * vec3<f32>(uv, 1.0)).xy,
+        level,
+    ).a;
 #endif
 }
 // --- sprite relief (end) ----------------------------------------------------
@@ -520,22 +514,16 @@ fn fragment(
     );
     // --- sprite relief (begin): the painted normals of a card -------------
     // A creature or a prop is a painting on a card, with a sheet of normals
-    // drawn from that painting (`relief.x`: how far they turn the light).
-    // What the sheet leans a texel's normal by, off its card's own, is kept
-    // (`relief_lean`) for the prop's flank fill further down, so the fill
-    // is laid on the same relief and never flattens it.
+    // drawn from that painting (`relief.x`: how far they count). The card
+    // is lit on its own smooth face (a creature's is turned out toward its
+    // sides, a prop's by its mesh); what the sheet leans a texel by, off
+    // that face, is kept (`relief_lean`) and laid on further down as steps
+    // of the room's own light.
     var relief_lean = vec3<f32>(0.0);
-    var relief_card = vec3<f32>(0.0, 0.0, 1.0);
-    // The light its card's flat face takes (for its hue, further down) and
-    // how much of a rim's line this texel is.
-    var relief_own = vec3<f32>(0.0);
-    var relief_line = 0.0;
 #ifndef PREPASS_PIPELINE
 #ifdef VERTEX_TANGENTS
 #ifdef STANDARD_MATERIAL_NORMAL_MAP
     if (grade.relief.x > 0.0) {
-        // The card's own normal (a prop's is turned out to its sides by
-        // its mesh) and the painted one the engine made of it.
         var card_n = normalize(in.world_normal);
         var painted_n = pbr_input.N;
         if (!is_front && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_DOUBLE_SIDED_BIT) != 0u) {
@@ -548,16 +536,8 @@ fn fragment(
             painted_n = reflect(-painted_n, face);
             pbr_input.world_normal = card_n;
         }
-        // A card has no sides. The sheet's outermost rings are drawn
-        // turning away as a round body's edge does; turned on past the
-        // card's own edge (`relief.z`), they are what a light beside or
-        // behind it catches: a rim of that light's colour, a texel or two
-        // wide, down the side it stands on. The forms inside stay as drawn.
-        let leaning = length(painted_n - card_n * dot(painted_n, card_n));
-        let turned = 1.0 + grade.relief.z * smoothstep(0.55, 0.95, leaning);
-        relief_lean = (painted_n - card_n) * grade.relief.x * turned;
-        relief_card = card_n;
-        pbr_input.N = normalize(card_n + relief_lean);
+        relief_lean = (painted_n - card_n) * grade.relief.x;
+        pbr_input.N = card_n;
     }
 #endif
 #endif
@@ -822,22 +802,6 @@ fn fragment(
             }
         }
         // ---- SHADOWS (end) ----
-        // --- sprite relief (begin): the card's own light under it --------
-        // Where the relief turns a texel from the light, it keeps
-        // `relief.y` of what its card's flat face would take: under a
-        // light that only grazes the card, the forms between its lit
-        // ridges stay in a low light of their own and never go black, and
-        // straight under your torch a body's edges fall off, softly.
-        if (grade.relief.y > 0.0) {
-            var plain = pbr_input;
-            plain.material.emissive = vec4<f32>(0.0, 0.0, 0.0, pbr_input.material.emissive.a);
-            plain.N = relief_card;
-            plain.world_normal = relief_card;
-            let own = apply_pbr_lighting(plain).rgb;
-            relief_own = own;
-            out.color = vec4<f32>(max(out.color.rgb, own * grade.relief.y), out.color.a);
-        }
-        // --- sprite relief (end) -----------------------------------------
         // A prop's card is modelled round by its normals, turned 45
         // degrees out to either side: a light beside it lights one flank
         // and turns the other from it, and with nothing to fill it that
@@ -851,65 +815,111 @@ fn fragment(
             let across = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), n));
             var flank = pbr_input;
             flank.material.emissive = vec4<f32>(0.0, 0.0, 0.0, pbr_input.material.emissive.a);
-            // --- sprite relief: each flank leans as the painting does
-            // (`relief_lean`, zero for a card with no sheet of normals) ---
-            flank.N = normalize(normalize(n - across) + relief_lean);
+            flank.N = normalize(n - across);
             flank.world_normal = flank.N;
             let one = apply_pbr_lighting(flank).rgb;
-            flank.N = normalize(normalize(n + across) + relief_lean);
+            flank.N = normalize(n + across);
             flank.world_normal = flank.N;
             let other = apply_pbr_lighting(flank).rgb;
             out.color = vec4<f32>(max(out.color.rgb, max(one, other) * grade.fill.x), out.color.a);
         }
-        // --- sprite relief (begin): the rim a light beside or behind draws -
-        // A card has no side to turn to a light that stands beside it or
-        // behind it, and such a light is most of what a room has: the
-        // torch on the wall past a figure. Where its paint ends on the side
-        // turned to a light, that light is caught as on a facet standing
-        // edge on to the eye and leaning away from it: a line of the
-        // light's own colour a texel or two wide down that side of the
-        // outline, fainter over the few texels inside it, nothing on the
-        // side turned from it, and nothing from the torch in your own hand
-        // (it stands before the card). Every light of the place that
-        // reaches the texel (Bevy's clustered lights, as the air's glow
-        // reads them), each by its own falloff. Laid on the light, so the
-        // steps below band it like any other.
+        // --- sprite relief (begin): a card in the room's light -----------
+        // One walk over the place's lights that reach the texel (Bevy's
+        // clustered lights), for all a card takes of the room: where their
+        // light comes from as one (`card_from`), how much of it there is
+        // (`card_all`; the torch in your own hand counts little in both,
+        // `CARD_HAND_COUNTS`), and what of the room's lamps a thing
+        // standing in the room takes on every side (`card_thrown`: all of
+        // a lamp before it, half of one beside it, none of one behind it).
+        // Then, on the light, so the steps below band it:
+        // - its relief: a form that leans to the lamps rises, one that
+        //   leans from them falls toward the place's dark (the torch in
+        //   your hand stands before the card and turns nothing);
+        // - a lamp behind it (`relief.w`): its face falls by so many
+        //   halvings, a dark shape against the lit stone;
+        // - a thing of the room (`relief.y`): it keeps that share of what
+        //   the lamps throw whatever way its card faces, warm by a fire;
+        // - its rim (`relief.z`): down the side of its outline turned to
+        //   the lamps, in their colour, one run on the paint as drawn.
 #ifdef VERTEX_UVS_A
 #ifdef VERTEX_TANGENTS
-        if (grade.relief.z > 0.0) {
-            let edge = card_edge(in.uv, screen);
-            if (edge.z > 0.0) {
-                let along = normalize(in.world_tangent.xyz);
-                let upward = in.world_tangent.w * cross(normalize(in.world_normal), along);
-                let outward = normalize(edge.x * along + edge.y * upward);
-                let facet = normalize(outward - EDGE_BACK * pbr_input.V);
-                let rim_z = dot(vec4<f32>(
-                    view.view_from_world[0].z,
-                    view.view_from_world[1].z,
-                    view.view_from_world[2].z,
-                    view.view_from_world[3].z,
-                ), in.world_position);
-                let rim_cluster = clustering::view_fragment_cluster_index(in.position.xy, rim_z, false);
-                let rim_lights = clustering::unpack_clusterable_object_index_ranges(rim_cluster);
-                var caught = vec3<f32>(0.0);
-                for (var i: u32 = rim_lights.first_point_light_index_offset;
-                        i < rim_lights.first_reflection_probe_index_offset;
-                        i = i + 1u) {
-                    let id = clustering::get_clusterable_object_id(i);
-                    let colour = clustered_lights.data[id].color_inverse_square_range;
-                    let to_light = clustered_lights.data[id].position_radius.xyz - in.world_position.xyz;
-                    let d2 = max(dot(to_light, to_light), 1e-4);
-                    let r2 = d2 * colour.w;
-                    let reach = clamp(1.0 - r2 * r2, 0.0, 1.0);
-                    let facing = max(dot(facet, to_light * inverseSqrt(d2)), 0.0);
-                    caught = caught + colour.rgb * (reach * reach / d2 * facing);
+        if (grade.relief.x > 0.0) {
+            let flat = select(-face, face, dot(face, pbr_input.V) >= 0.0);
+            let card_z = dot(vec4<f32>(
+                view.view_from_world[0].z,
+                view.view_from_world[1].z,
+                view.view_from_world[2].z,
+                view.view_from_world[3].z,
+            ), in.world_position);
+            let card_cluster = clustering::view_fragment_cluster_index(in.position.xy, card_z, false);
+            let card_lights = clustering::unpack_clusterable_object_index_ranges(card_cluster);
+            var card_from = vec3<f32>(0.0);
+            var card_all = vec3<f32>(0.0);
+            var card_thrown = vec3<f32>(0.0);
+            for (var i: u32 = card_lights.first_point_light_index_offset;
+                    i < card_lights.first_reflection_probe_index_offset;
+                    i = i + 1u) {
+                let id = clustering::get_clusterable_object_id(i);
+                let colour = clustered_lights.data[id].color_inverse_square_range;
+                let to_light = clustered_lights.data[id].position_radius.xyz - in.world_position.xyz;
+                let d2 = max(dot(to_light, to_light), 1e-4);
+                let r2 = d2 * colour.w;
+                let reach = clamp(1.0 - r2 * r2, 0.0, 1.0);
+                let from_eye = clustered_lights.data[id].position_radius.xyz - view.world_position.xyz;
+                let in_hand = dot(from_eye, from_eye) < CARD_HAND * CARD_HAND;
+                let dir = to_light * inverseSqrt(d2);
+                let got = colour.rgb * (reach * reach / d2);
+                let counted = got * select(1.0, CARD_HAND_COUNTS, in_hand);
+                card_from = card_from + dir * dot(counted, weights);
+                card_all = card_all + counted;
+                card_thrown = card_thrown + got * select(0.5 + 0.5 * dot(flat, dir), 0.0, in_hand);
+            }
+            let card_falls = dot(card_all, weights);
+            let card_lit = smoothstep(CARD_LIT.x, CARD_LIT.y, card_falls * view.exposure);
+            if (card_lit > 0.0) {
+                let lit_by = card_from / card_falls;
+                let behind = max(-dot(lit_by, flat), 0.0);
+                let beside = lit_by - flat * dot(lit_by, flat);
+                let turn = clamp(dot(relief_lean, beside) / CARD_LEANS, -1.0, 1.0);
+                let halvings = turn * select(CARD_SHADED, CARD_CAUGHT, turn > 0.0) - grade.relief.w * behind;
+                let paint_rgb = pbr_input.material.base_color.rgb;
+                var card_rgb = out.color.rgb * exp2(halvings * card_lit);
+                let pool = select(1.0, grade.dark.z, grade.dark.z > 0.0);
+                let thrown = card_thrown * (view.exposure * grade.relief.y * 0.31830987);
+                let wrapped = min(1.0, CARD_WRAP_MOST * pool / max(dot(thrown, weights), 1e-5));
+                card_rgb = max(card_rgb, paint_rgb * thrown * wrapped);
+                // Which side the lamps stand toward, across the picture
+                // (u runs along the card's tangent), and how much of their
+                // light comes from there.
+                let along = normalize(in.world_tangent.xyz - flat * dot(in.world_tangent.xyz, flat));
+                let across = dot(beside, along);
+                let sided = abs(across) + CARD_RIM_BEHIND * behind;
+                let far_off = distance(in.world_position.xyz, view.world_position.xyz);
+                let rim = grade.relief.z * card_lit
+                    * smoothstep(CARD_RIM_BESIDE.x, CARD_RIM_BESIDE.y, sided)
+                    * step(CARD_RIM_SIDED, abs(across))
+                    * (1.0 - smoothstep(CARD_RIM_FAR.y, CARD_RIM_FAR.z, far_off));
+                if (rim > 0.0) {
+                    // So many pixels of the screen toward that side: paint
+                    // as far in again (a wisp has no rim), clear as far
+                    // out. On the paint as it is: an outline drawn dark
+                    // stays dark under it.
+                    let deep = select(1.0, CARD_RIM_DEEP, far_off < CARD_RIM_FAR.x);
+                    let out_by = vec2<f32>(sign(across) * screen.x * deep, 0.0);
+                    var level = 0.0;
+#ifndef BINDLESS
+                    let to_sheet = pbr_bindings::material.uv_transform;
+                    let texels = screen * vec2<f32>(length(to_sheet[0].xy), length(to_sheet[1].xy))
+                        * vec2<f32>(textureDimensions(pbr_bindings::base_color_texture));
+                    level = log2(max(max(texels.x, texels.y), 1.0));
+#endif
+                    let on_edge = step(0.5, paint_seen(in.uv - out_by, level))
+                        * (1.0 - step(0.5, paint_seen(in.uv + out_by, level)));
+                    let caught = card_all * (sided * view.exposure * 0.31830987);
+                    let held = min(1.0, CARD_RIM_MOST * pool / max(dot(caught, weights), 1e-5));
+                    card_rgb = max(card_rgb, paint_rgb * caught * (held * rim * on_edge));
                 }
-                relief_line = step(0.99, edge.z);
-                let edge_paint = mix(pbr_input.material.base_color.rgb, vec3<f32>(EDGE_PAINT), EDGE_OWN * relief_line);
-                out.color = vec4<f32>(
-                    out.color.rgb + edge_paint * caught * (view.exposure * EDGE_LIGHT * edge.z / 3.14159265),
-                    out.color.a,
-                );
+                out.color = vec4<f32>(card_rgb, out.color.a);
             }
         }
 #endif
@@ -1051,30 +1061,6 @@ fn fragment(
         let shade = mix(vec3<f32>(1.0), grade.shade.rgb, grade.shade.w);
         let key = mix(vec3<f32>(1.0), grade.key.rgb, grade.key.w);
         out.color = vec4<f32>(out.color.rgb * mix(shade, key, k), out.color.a);
-        // --- sprite relief (begin): a card keeps one hue ---------------------
-        // Its relief turns a card's texels to one light and from another,
-        // and each then took that light's hue alone: turned from the
-        // torch, a warm figure went grey in the place's cold fill; turned
-        // full to a candle, it took all of the flame's orange and stood
-        // hotter than the stone beside it. A painted figure is one thing
-        // in one light: so each texel keeps a share of the hue its whole
-        // card has in the light it stands in (what its flat face takes,
-        // `relief_own`), at the value its relief gives it and in the
-        // place's own tone: `relief.w` of it where the relief turns it to
-        // a light, more as it falls out of the light, `HUE_IN_THE_DARK` of
-        // it in the dark. The shaded side sinks in the figure's own
-        // warmth, never to grey. Only the hue moves, never the value; a
-        // rim's line keeps its light's colour, a tell's glow its own.
-        let card_value = dot(relief_own, weights);
-        if (grade.relief.w > 0.0 && card_value > 1e-5) {
-            let toned = relief_own * mix(shade, key, k);
-            let value = dot(out.color.rgb, weights);
-            let own_hue = toned * (value / max(dot(toned, weights), 1e-5));
-            let tell = clamp(dot(pbr_input.material.emissive.rgb, weights) * 4.0, 0.0, 1.0);
-            let kept = mix(HUE_IN_THE_DARK, grade.relief.w, k) * (1.0 - tell) * (1.0 - relief_line);
-            out.color = vec4<f32>(mix(out.color.rgb, own_hue, kept), out.color.a);
-        }
-        // --- sprite relief (end) -----------------------------------------
         // ---- AIR: the dark's own hue (`ZRPG_AIR`; begin) ----
         // Two temperatures: what a fire lights stays the fire's colour,
         // and band by band below its pool the stone turns to the place's
