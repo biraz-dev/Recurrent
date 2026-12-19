@@ -80,7 +80,7 @@ pub(crate) const CREATURE_RELIEF: Relief = Relief {
 pub(crate) const PROP_RELIEF: Relief = Relief {
     turn: 1.0,
     wrap: 0.8,
-    rim: 0.6,
+    rim: 0.4,
     shade: 0.0,
 };
 /// A prop flat on a wall or on the floor: its relief alone (it is lit as

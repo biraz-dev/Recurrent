@@ -411,16 +411,22 @@ const CARD_LIT: vec2<f32> = vec2<f32>(0.015, 0.1);
 // only by this share of what it gives (a figure is shaded by the room).
 const CARD_HAND: f32 = 0.7;
 const CARD_HAND_COUNTS: f32 = 0.25;
-// The rim the lamps beside a card draw down the side of its outline turned
-// to them: so many of the screen's own pixels deep nearer than the first
-// distance (a cell is 1) and one pixel deep further off, fading from the
-// second and gone from the third; only once this share of the light comes
-// from beside the card (none below the first, whole from the second), and
-// never above this share of the level a pool of light holds in the place
-// (`dark.z`), so it is never brighter than the lit wall behind the figure.
+// The rim the room's lamps draw down the side of a card's outline that is
+// turned to them (its left or its right, whichever they stand toward: a
+// run down the figure, never a scatter along its top): so many of the
+// screen's own pixels deep nearer than the first distance (a cell is 1)
+// and one pixel deep further off, fading from the second and gone from
+// the third. It needs this share of the light to come from beside the card
+// (none below the first, whole from the second; light from behind it
+// counts for `CARD_RIM_BEHIND` of that, and with none at all from either
+// side there is no rim), and it is never above this share of the level a
+// pool of light holds in the place (`dark.z`), so it is never brighter
+// than the lit wall behind the figure.
 const CARD_RIM_DEEP: f32 = 2.0;
 const CARD_RIM_FAR: vec3<f32> = vec3<f32>(2.5, 4.5, 6.0);
 const CARD_RIM_BESIDE: vec2<f32> = vec2<f32>(0.15, 0.4);
+const CARD_RIM_BEHIND: f32 = 0.5;
+const CARD_RIM_SIDED: f32 = 0.04;
 const CARD_RIM_MOST: f32 = 1.0;
 
 // How opaque the picture is at `uv` (the quad's own) as the screen shows it
@@ -795,7 +801,7 @@ fn fragment(
         // - a thing of the room (`relief.y`): it keeps that share of what
         //   the lamps throw whatever way its card faces, warm by a fire;
         // - its rim (`relief.z`): down the side of its outline turned to
-        //   the lamps, in their colour, one unbroken run on solid paint.
+        //   the lamps, in their colour, one run on the paint as drawn.
 #ifdef VERTEX_UVS_A
 #ifdef VERTEX_TANGENTS
         if (grade.relief.x > 0.0) {
@@ -840,22 +846,24 @@ fn fragment(
                 let paint_rgb = pbr_input.material.base_color.rgb;
                 var card_rgb = out.color.rgb * exp2(halvings * card_lit);
                 card_rgb = max(card_rgb, paint_rgb * card_thrown * (view.exposure * grade.relief.y * 0.31830987));
-                let side = length(beside);
+                // Which side the lamps stand toward, across the picture
+                // (u runs along the card's tangent), and how much of their
+                // light comes from there.
+                let along = normalize(in.world_tangent.xyz - flat * dot(in.world_tangent.xyz, flat));
+                let across = dot(beside, along);
+                let sided = abs(across) + CARD_RIM_BEHIND * behind;
                 let far_off = distance(in.world_position.xyz, view.world_position.xyz);
                 let rim = grade.relief.z * card_lit
-                    * smoothstep(CARD_RIM_BESIDE.x, CARD_RIM_BESIDE.y, side)
+                    * smoothstep(CARD_RIM_BESIDE.x, CARD_RIM_BESIDE.y, sided)
+                    * step(CARD_RIM_SIDED, abs(across))
                     * (1.0 - smoothstep(CARD_RIM_FAR.y, CARD_RIM_FAR.z, far_off));
                 if (rim > 0.0) {
-                    // Toward the lamps across the picture (u along the
-                    // card's tangent, v down it), so many pixels of the
-                    // screen: paint as far in again (a wisp has no rim),
-                    // clear as far out. On the paint as it is: an outline
-                    // drawn dark stays dark under it.
-                    let along = normalize(in.world_tangent.xyz - flat * dot(in.world_tangent.xyz, flat));
-                    let upward = normalize(in.world_tangent.w * cross(in.world_normal, in.world_tangent.xyz));
-                    let way = vec2<f32>(dot(beside, along), -dot(beside, upward)) / side;
+                    // So many pixels of the screen toward that side: paint
+                    // as far in again (a wisp has no rim), clear as far
+                    // out. On the paint as it is: an outline drawn dark
+                    // stays dark under it.
                     let deep = select(1.0, CARD_RIM_DEEP, far_off < CARD_RIM_FAR.x);
-                    let out_by = way * screen * deep;
+                    let out_by = vec2<f32>(sign(across) * screen.x * deep, 0.0);
                     var level = 0.0;
 #ifndef BINDLESS
                     let to_sheet = pbr_bindings::material.uv_transform;
@@ -865,7 +873,7 @@ fn fragment(
 #endif
                     let on_edge = step(0.5, paint_seen(in.uv - out_by, level))
                         * (1.0 - step(0.5, paint_seen(in.uv + out_by, level)));
-                    let caught = card_all * (side * view.exposure * 0.31830987);
+                    let caught = card_all * (sided * view.exposure * 0.31830987);
                     let most = CARD_RIM_MOST * select(1.0, grade.dark.z, grade.dark.z > 0.0);
                     let held = min(1.0, most / max(dot(caught, weights), 1e-5));
                     card_rgb = max(card_rgb, paint_rgb * caught * (held * rim * on_edge));
