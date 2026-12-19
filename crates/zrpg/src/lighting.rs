@@ -102,6 +102,7 @@ const POOL_IN: f32 = 0.06;
 /// walked for it that was not.
 const FIRE_THROWS: f32 = 1.6;
 const FIRE_REACHES: f32 = 0.85;
+const FIRE_BAKES: f32 = 1.8;
 /// A living flame's card follows its fire's level this many times over in
 /// its height (a gutter is a low flame, a flare a tall one; never lower or
 /// taller than these), and leans this far (radians) as it sways. A torch's
@@ -1193,8 +1194,21 @@ fn spawn_halo_card(
     ));
 }
 
+/// A torch left burning with no light of its own (`depth::Bays::votives`,
+/// the fallen keep's) has its light baked into the stone round it: a living
+/// one bakes this many times as much (`FIRE_BAKES`), as a living fire with
+/// a light throws more (`FIRE_THROWS`), so the wall behind it carries its
+/// wash too. With `ZRPG_FLAME=0`, as it was.
+pub(crate) fn fire_bakes() -> f32 {
+    if flame::living() {
+        knob("ZRPG_TUNE_BAKE", FIRE_BAKES) // TUNE
+    } else {
+        1.0
+    }
+}
+
 // TUNE (temporary): a number from the environment, to try values without a build.
-fn knob(name: &str, default: f32) -> f32 {
+pub(crate) fn knob(name: &str, default: f32) -> f32 {
     std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
@@ -1845,18 +1859,15 @@ pub fn spawn_fixture(
     };
     let home = fixture.light_at() + wall_dir(fixture) * pool;
     // A living fire lights what is round it: more light, held nearer
-    // (`FIRE_THROWS`). A lantern's cone keeps its reach: its pool is its
-    // cone's.
-    let (throws, reaches) = if living && fire.is_some() {
+    // (`FIRE_THROWS`). A lantern's cone is left as planned: its pool on the
+    // flags is its cone's, and the room under it is lit as it was.
+    let (throws, reaches) = if living && fire.is_some() && light.cone.is_none() {
         (knob("ZRPG_TUNE_THROWS", FIRE_THROWS), knob("ZRPG_TUNE_REACHES", FIRE_REACHES)) // TUNE
     } else {
         (1.0, 1.0)
     };
     let lumens = light.lumens * throws;
-    let range = match light.cone {
-        Some(_) => light.range - pool,
-        None => (light.range - pool) * reaches,
-    };
+    let range = (light.range - pool) * reaches;
     let place = Transform::from_translation(home);
     let mut lamp = match light.cone {
         // Spots shine down: from the ceiling straight down, from a window
@@ -2429,6 +2440,43 @@ mod tests {
         // red rim, which it no longer wears, and far from red.
         assert!(luma(&FLAME_HEAT[0]) > rim * 1.25);
         assert!(FLAME_HEAT[0][1] as f32 > 0.4 * FLAME_HEAT[0][0] as f32);
+    }
+
+    #[test]
+    fn a_fires_glow_is_worn_only_where_its_flame_stands_whole_in_the_picture() {
+        // An eye at the origin looking down -Z, its picture four by three
+        // and a unit either way at a unit ahead across.
+        let eye = Transform::IDENTITY;
+        let span = Vec2::new(1.0, 0.75);
+        let half = FLAME_SIZE * FLAME_IN_FRAME;
+        let glow = |x: f32, y: f32, z: f32| in_frame(&eye, span, Vec3::new(x, y, z), half);
+        // Ahead, in the middle of the picture: all of it.
+        assert_eq!(glow(0.0, 0.0, -2.0), 1.0);
+        assert_eq!(glow(1.2, 0.5, -2.0), 1.0);
+        // Off the picture to a side, over it, under it, or behind: none,
+        // however near the edge its glow's own disc would still reach.
+        for (x, y, z) in [(2.05, 0.0, -2.0), (-2.3, 0.0, -2.0), (0.0, 1.6, -2.0), (0.0, -1.6, -2.0)] {
+            assert_eq!(glow(x, y, z), 0.0, "({x}, {y}, {z})");
+        }
+        assert_eq!(glow(0.0, 0.0, 2.0), 0.0);
+        assert_eq!(glow(0.0, 0.0, 0.0), 0.0);
+        // Cut by the frame's edge (its middle in, its side out): none.
+        assert_eq!(glow(2.0 - 0.5 * half.x, 0.0, -2.0), 0.0);
+        assert_eq!(glow(0.0, 1.5 - 0.5 * half.y, -2.0), 0.0);
+        // And it comes back smoothly as the flame comes in from the edge:
+        // never a pop.
+        let mut last = 0.0;
+        for i in 0..=100 {
+            let x = 2.0 - half.x - 0.3 * i as f32 / 100.0;
+            let k = glow(x, 0.0, -2.0);
+            assert!(k >= last && k - last < 0.06, "{last} then {k}");
+            last = k;
+        }
+        assert_eq!(last, 1.0);
+        // A turned eye sees by its own picture.
+        let turned = Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
+        assert_eq!(in_frame(&turned, span, Vec3::new(-2.0, 0.0, 0.0), half), 1.0);
+        assert_eq!(in_frame(&turned, span, Vec3::new(0.0, 0.0, -2.0), half), 0.0);
     }
 
     #[test]
