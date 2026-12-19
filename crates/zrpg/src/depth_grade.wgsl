@@ -37,6 +37,9 @@
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
     pbr_types::{STANDARD_MATERIAL_FLAGS_UNLIT_BIT, STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT},
 }
+// --- sprite relief (begin): its one import -------------------------------
+#import bevy_pbr::pbr_types::STANDARD_MATERIAL_FLAGS_DOUBLE_SIDED_BIT
+// --- sprite relief (end) --------------------------------------------------
 #endif
 
 struct DepthGrade {
@@ -92,6 +95,12 @@ struct DepthGrade {
     // least. w: the mean of a dream room's paint (linear luma), whose
     // drawing then stays in its far haze (0: none, as everywhere else).
     fill: vec4<f32>,
+    // --- sprite relief (begin): its row ----------------------------------
+    // A creature's or a prop's card with a sheet of painted normals: x how
+    // far that relief turns the light on it (0: it has none, as everything
+    // else; 1: as its sheet draws it). y, z, w: spare.
+    relief: vec4<f32>,
+    // --- sprite relief (end) ---------------------------------------------
 }
 
 // Where on a sprite blows land, in its quad's UVs: about the chest.
@@ -218,6 +227,38 @@ fn fragment(
         mix(vec3<f32>(albedo_luma), albedo, grade.surface.x),
         pbr_input.material.base_color.a,
     );
+    // --- sprite relief (begin): the painted normals of a card -------------
+    // A creature or a prop is a painting on a card, with a sheet of normals
+    // drawn from that painting (`relief.x`: how far they turn the light).
+    // What the sheet leans a texel's normal by, off its card's own, is kept
+    // (`relief_lean`) for the prop's flank fill further down, so the fill
+    // is laid on the same relief and never flattens it.
+    var relief_lean = vec3<f32>(0.0);
+#ifndef PREPASS_PIPELINE
+#ifdef VERTEX_TANGENTS
+#ifdef STANDARD_MATERIAL_NORMAL_MAP
+    if (grade.relief.x > 0.0) {
+        // The card's own normal (a prop's is turned out to its sides by
+        // its mesh) and the painted one the engine made of it.
+        var card_n = normalize(in.world_normal);
+        var painted_n = pbr_input.N;
+        if (!is_front && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_DOUBLE_SIDED_BIT) != 0u) {
+            // From behind, a card shows its picture mirrored, and its
+            // relief is the front's in that mirror: still out toward the
+            // eye, still leaning the way the picture does. (The engine
+            // turns the painted normal right round instead, and leaves the
+            // card's own facing away.)
+            card_n = reflect(card_n, face);
+            painted_n = reflect(-painted_n, face);
+            pbr_input.world_normal = card_n;
+        }
+        relief_lean = (painted_n - card_n) * grade.relief.x;
+        pbr_input.N = normalize(card_n + relief_lean);
+    }
+#endif
+#endif
+#endif
+    // --- sprite relief (end) ----------------------------------------------
 #ifndef PREPASS_PIPELINE
     // A creature's tells glow in its own picture: the light they add takes
     // the paint's colour and value, so highlights flare, mid-tones warm and
@@ -279,10 +320,12 @@ fn fragment(
             let across = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), n));
             var flank = pbr_input;
             flank.material.emissive = vec4<f32>(0.0, 0.0, 0.0, pbr_input.material.emissive.a);
-            flank.N = normalize(n - across);
+            // --- sprite relief: each flank leans as the painting does
+            // (`relief_lean`, zero for a card with no sheet of normals) ---
+            flank.N = normalize(normalize(n - across) + relief_lean);
             flank.world_normal = flank.N;
             let one = apply_pbr_lighting(flank).rgb;
-            flank.N = normalize(n + across);
+            flank.N = normalize(normalize(n + across) + relief_lean);
             flank.world_normal = flank.N;
             let other = apply_pbr_lighting(flank).rgb;
             out.color = vec4<f32>(max(out.color.rgb, max(one, other) * grade.fill.x), out.color.a);

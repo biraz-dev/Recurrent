@@ -62,7 +62,7 @@ use crate::prop_sheets::{PropSheet, SHEETS};
 use crate::stage_kits::KITS;
 use crate::steps::{self, Steps};
 use crate::view::PlayerCamera;
-use crate::{Frame, Run, depth, life, mist, textures};
+use crate::{Frame, Run, depth, life, mist, sprite_normals, textures};
 
 /// A floor decal lies this far above the ground: over panels set into the
 /// floor, under the pools of shade.
@@ -745,6 +745,9 @@ fn halo_at(order: &Order, art: &PropArt) -> Vec3 {
 struct Quads {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
+    /// Which way each quad's picture runs across it, for its painted
+    /// relief (`sprite_normals`).
+    tangents: Vec<[f32; 4]>,
     uvs: Vec<[f32; 2]>,
     colors: Vec<[f32; 4]>,
     indices: Vec<u32>,
@@ -754,11 +757,18 @@ impl Quads {
     /// Add `quad`, set where `place` puts it.
     fn push(&mut self, quad: &Quad, place: &Transform) {
         let base = self.positions.len() as u32;
+        let card = sprite_normals::card_tangent(quad.corners, quad.uvs);
         for i in 0..4 {
             self.positions
                 .push(place.transform_point(quad.corners[i]).to_array());
             self.normals
                 .push((place.rotation * quad.normals[i]).normalize().to_array());
+            let tangent = sprite_normals::tangent_at(card, quad.normals[i]);
+            self.tangents.push(
+                (place.rotation * tangent.truncate())
+                    .extend(tangent.w)
+                    .to_array(),
+            );
             self.uvs.push(quad.uvs[i]);
             let s = quad.shade[i];
             self.colors.push([s, s, s, 1.0]);
@@ -779,6 +789,7 @@ impl Quads {
         {
             self.positions.push(corner.to_array());
             self.normals.push([0.0, 1.0, 0.0]);
+            self.tangents.push([1.0, 0.0, 0.0, 1.0]);
             self.uvs.push(uv);
             self.colors.push([1.0; 4]);
         }
@@ -791,7 +802,7 @@ impl Quads {
     }
 
     fn into_mesh(self) -> Mesh {
-        Mesh::new(
+        let mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::RENDER_WORLD,
         )
@@ -799,7 +810,14 @@ impl Quads {
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs)
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
-        .with_inserted_indices(Indices::U32(self.indices))
+        .with_inserted_indices(Indices::U32(self.indices));
+        // Tangents only while the painted relief is on: a mesh that has
+        // them is lit another way from behind, relief or none.
+        if sprite_normals::on() {
+            mesh.with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, self.tangents)
+        } else {
+            mesh
+        }
     }
 }
 
@@ -1389,6 +1407,9 @@ async fn silhouette_image_steps(sheet: &PropSheet) -> Image {
 /// One place's pictures and the materials made from them so far.
 struct PlacePictures {
     sheet: Handle<Image>,
+    /// Its sheet of painted normals (`sprite_normals`), once a material
+    /// wears it.
+    normals: Option<Handle<Image>>,
     /// Its glow mask, once made (none if nothing on it glows).
     glow: Option<Option<Handle<Image>>>,
     graded: HashMap<PaintKey, Handle<GradedMaterial>>,
@@ -1427,6 +1448,7 @@ impl PropPictures {
             .entry(key.place)
             .or_insert_with(|| PlacePictures {
                 sheet: images.add(sheet_image(sheet)),
+                normals: None,
                 glow: Some(sheet_glow(sheet).map(|mask| images.add(mask))),
                 graded: HashMap::default(),
                 silhouette: None,
@@ -1465,7 +1487,23 @@ impl PropPictures {
         } else {
             look.resist()
         };
-        let material = graded.add(look.graded_prop(base, fill_of(key), gains.saturation, resist));
+        // Its painted relief, while that is on: the place's sheet of
+        // normals, laid out as its colours are (a small sheet: decoded
+        // when the first material wears it).
+        let relief = sprite_normals::on()
+            .then(|| sprite_normals::props(key.place))
+            .flatten();
+        if let Some(png) = relief {
+            let normals = place
+                .normals
+                .get_or_insert_with(|| images.add(sprite_normals::sheet(png)));
+            base.normal_map_texture = Some(normals.clone());
+        }
+        let mut material = look.graded_prop(base, fill_of(key), gains.saturation, resist);
+        if relief.is_some() {
+            material.extension.set_relief(sprite_normals::PROP_RELIEF);
+        }
+        let material = graded.add(material);
         place.graded.insert(key, material.clone());
         Some(Wear::Graded(material))
     }
@@ -1513,6 +1551,7 @@ impl PropPictures {
                     key.place,
                     PlacePictures {
                         sheet: images.add(made),
+                        normals: None,
                         glow: None,
                         graded: HashMap::default(),
                         silhouette: None,
@@ -2071,9 +2110,11 @@ mod tests {
 
     #[test]
     fn a_place_on_screen_stays_inside_its_texture_budget() {
-        // A sheet with its four levels, its glow mask where it has one,
-        // and (the dream rooms' only) its silhouettes: at most 0.8 MB, or
-        // 1.6 MB where there is a glow mask.
+        // A sheet with its four levels, its sheet of painted normals (two
+        // bytes a texel, one level: at most 0.24 MB), its glow mask where
+        // it has one, and (the dream rooms' only) its silhouettes: at most
+        // 1.05 MB, or 1.85 MB where there is a glow mask. (0.8 and 1.6 MB
+        // before the props had normals.)
         for sheet in &SHEETS {
             let bytes = |image: &Image| image.data.as_ref().expect("data").len();
             let picture = sheet_image(sheet);
@@ -2088,11 +2129,13 @@ mod tests {
                 "{}",
                 sheet.place
             );
-            let mut total = bytes(&picture) + glow.as_ref().map_or(0, bytes);
+            let normals = sprite_normals::sheet(sprite_normals::props(sheet.place).expect("its normals"));
+            assert!(bytes(&normals) <= 240_000, "{}: {}", sheet.place, bytes(&normals));
+            let mut total = bytes(&picture) + bytes(&normals) + glow.as_ref().map_or(0, bytes);
             if sheet.place == "dream" {
                 total += bytes(&silhouette_image(sheet));
             }
-            let budget = if glow.is_some() { 1_600_000 } else { 800_000 };
+            let budget = if glow.is_some() { 1_850_000 } else { 1_050_000 };
             assert!(total <= budget, "{}: {total} bytes", sheet.place);
         }
     }

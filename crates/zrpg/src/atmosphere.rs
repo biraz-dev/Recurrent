@@ -207,6 +207,7 @@ impl Look {
             ink: Vec4::ZERO,
             reach: Vec4::ZERO,
             fill: Vec4::ZERO,
+            relief: Vec4::ZERO,
         },
         ambient_color: crate::lighting::AMBIENT_COLOR,
         ambient_brightness: 30.0,
@@ -261,6 +262,7 @@ impl Look {
             ink: Vec4::ZERO,
             reach: Vec4::new(0.3, 1.6, 0.0, 0.0),
             fill: Vec4::ZERO,
+            relief: Vec4::ZERO,
         },
         // The sky and the sunlit stone fill the shade between them: a warm
         // grey that the split tone turns to umber, a band darker than the
@@ -334,6 +336,7 @@ impl Look {
             // most, their feet the least (they stand 2.4 units high, to
             // their coping).
             fill: Vec4::new(0.0, DREAM_SKYLIGHT, 2.4, 0.0),
+            relief: Vec4::ZERO,
         },
         // The sky's light: its horizon's glow, dim.
         ambient_color: Color::srgb(0.80, 0.66, 0.84),
@@ -1332,6 +1335,11 @@ pub struct DepthGradeUniform {
     /// light on a dream room. w: the mean of a dream room's paint, whose
     /// drawing then stays in its far haze (0: none, as everywhere else).
     fill: Vec4,
+    /// For a creature's or a prop's card with a sheet of painted normals
+    /// (`sprite_normals`): x is how far that relief turns the light on it
+    /// (0: it has none, as everything else; 1: as its sheet draws it).
+    /// y, z, w: spare.
+    relief: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -1349,6 +1357,17 @@ impl DepthGrade {
     /// (`fill.w` below -1; a dream room's paint mean is never negative.)
     pub fn set_window(&mut self, reveal: f32) {
         self.grade.fill.w = -1.0 - reveal.clamp(0.0, 1.0);
+    }
+
+    /// A card's painted relief (`sprite_normals`): how far its sheet of
+    /// normals turns the light on it (0: none).
+    pub fn set_relief(&mut self, relief: f32) {
+        self.grade.relief.x = relief;
+    }
+
+    /// How far a card's painted relief turns the light on it.
+    pub fn relief(&self) -> f32 {
+        self.grade.relief.x
     }
 
     /// How much of the window is revealed, if the surface is one.
@@ -1449,8 +1468,9 @@ mod tests {
 
     #[test]
     fn the_uniform_keeps_whole_rows() {
-        // Eleven rows of four floats: WebGL2 takes a uniform in whole rows.
-        assert_eq!(DepthGradeUniform::min_size().get(), 176);
+        // Twelve rows of four floats: WebGL2 takes a uniform in whole rows.
+        // (The twelfth is the cards' painted relief, `relief`.)
+        assert_eq!(DepthGradeUniform::min_size().get(), 192);
     }
 
     #[test]
