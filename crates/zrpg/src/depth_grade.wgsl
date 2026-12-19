@@ -144,9 +144,10 @@ struct DepthGrade {
     // mist is, z: how high it lies. w: how far the stone darkens in its
     // creases (0: not at all).
     glow: vec4<f32>,
-    // AIR. The dark's own hue: rgb the tint (luminance 1) the deepest
-    // bands of light turn to, w how far (0: not at all). Fire stays warm;
-    // what it does not reach is the place's own cool dark.
+    // AIR. The dark's own hue: rgb the filter (its strongest channel 1,
+    // so no channel of a texel ever rises under it) the deepest bands of
+    // light are seen through, w how far (0: not at all). Fire stays warm;
+    // what it does not reach is the place's own cool dark, and darker.
     cool: vec4<f32>,
 }
 
@@ -167,10 +168,10 @@ const CREASE_BAKED: f32 = 0.7;
 const CREASE_LIT: f32 = 0.3;
 // The dark's own hue (`cool`) is whole where the light (over paint) is
 // under the first share of the level a pool holds (`dark.z`), and gone
-// from the second on (the pool itself is all the fire's), by the light's
-// own halvings: band by band the stone goes from the fire's colour to the
-// dark's.
-const COOL_BAND: vec2<f32> = vec2<f32>(0.08, 1.0);
+// from the second on (the pool and its skirt are all the fire's), by the
+// light's own halvings: band by band the stone goes from the fire's
+// colour to the dark's.
+const COOL_BAND: vec2<f32> = vec2<f32>(0.09, 0.7);
 // The air's glow round a flame: the flame's own core is this wide (so the
 // glow has no hot point), the glow thins with the distance a sight line
 // passes it by (per world unit), and a flame nearer the eye than the
@@ -179,7 +180,7 @@ const COOL_BAND: vec2<f32> = vec2<f32>(0.08, 1.0);
 // shoulder does not fog the wall it hangs on (a near flame's glow covers
 // a wide angle of the view).
 const AIR_CORE: f32 = 0.12;
-const AIR_THINS: f32 = 3.0;
+const AIR_THINS: f32 = 4.2;
 const AIR_HELD: vec2<f32> = vec2<f32>(1.8, 3.4);
 // A bright flame's glow is not as many times a dim one's as its light is:
 // each glows as the mean of its own power and this one (light at a unit's
@@ -190,8 +191,15 @@ const AIR_HELD: vec2<f32> = vec2<f32>(1.8, 3.4);
 const AIR_EVEN: f32 = 2.0;
 const AIR_STEPS: f32 = 3.0;
 // The faintest glow shown (linear): fainter, it is gone, never a veil over
-// the dark.
-const AIR_FAINT: f32 = 0.005;
+// the dark (a dark room has no even wash: the air glows only close round
+// a light that is there to scatter).
+const AIR_FAINT: f32 = 0.011;
+// The glow lies on the stone behind it as light does, over its paint:
+// this share of it follows the paint (against a mid stone, within these
+// bounds), so the joints and the courses of a lit wall far off still draw
+// it through the glow, and it is never a flat plate of the flame's colour.
+const AIR_OVER_PAINT: f32 = 0.85;
+const AIR_PAINT: vec2<f32> = vec2<f32>(0.12, 1.3);
 // How far the colours distance drains turn to the place's own shade.
 const AIR_DRAINS_TO_SHADE: f32 = 0.6;
 // ---- AIR (end) ----
@@ -1040,16 +1048,17 @@ fn fragment(
         // --- sprite relief (end) -----------------------------------------
         // ---- AIR: the dark's own hue (`ZRPG_AIR`; begin) ----
         // Two temperatures: what a fire lights stays the fire's colour,
-        // and band by band below its pool the stone turns to the place's
-        // own cool dark (`cool`), its value kept (the tint has a luminance
-        // of 1), so the joints and the shapes are still drawn in it. Read
-        // from the stepped light, so each band has one hue and the two
-        // meet in the same dither.
+        // and band by band below its pool the stone is seen through the
+        // place's own cool dark (`cool`): a filter, never a wash. Each
+        // texel keeps its own paint's colour under it (navy stays navy, a
+        // joint a joint) and loses the warm of it; no channel rises, so
+        // the dark is cooler and deeper, never lifted to grey. Read from
+        // the stepped light, so each band has one hue and the two meet
+        // in the same dither.
         if (grade.cool.w > 0.0) {
             let pool = max(grade.dark.z, 1e-3);
             let deep = 1.0 - smoothstep(log2(COOL_BAND.x * pool), log2(COOL_BAND.y * pool), log2(max(illum, 1e-4)));
-            let value = dot(out.color.rgb, weights);
-            out.color = vec4<f32>(mix(out.color.rgb, value * grade.cool.rgb, grade.cool.w * deep), out.color.a);
+            out.color = vec4<f32>(out.color.rgb * mix(vec3<f32>(1.0), grade.cool.rgb, grade.cool.w * deep), out.color.a);
         }
         // ---- AIR: the dark's own hue (end) ----
     } else {
@@ -1166,7 +1175,8 @@ fn fragment(
             let up = smoothstep(0.25, 0.75, fract(e));
             var shown = exp2((floor(e) + step(bayer4(in.position.xy), up)) / steps);
             shown = shown * smoothstep(AIR_FAINT, 2.0 * AIR_FAINT, shown);
-            out.color = vec4<f32>(out.color.rgb + scattered * (shown / glow), out.color.a);
+            let drawn = mix(1.0, clamp(albedo_luma / OWN_MID, AIR_PAINT.x, AIR_PAINT.y), AIR_OVER_PAINT);
+            out.color = vec4<f32>(out.color.rgb + scattered * (shown / glow * drawn), out.color.a);
         }
     }
     // ---- AIR: the air carries light (end) ----
