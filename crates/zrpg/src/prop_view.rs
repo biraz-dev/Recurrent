@@ -1880,6 +1880,12 @@ fn furnish(
                     let mut quads = Quads::default();
                     quads.push(&piece.quad, &Transform::IDENTITY);
                     let prop = &list[piece.index];
+                    let mesh = meshes.add(quads.into_mesh());
+                    // [shadows] A card that turns all the way to the eye
+                    // stands free: a second, drawn in no view, turns to the
+                    // lamp that holds the shadow cube (`shadows.rs`).
+                    let turned = (crate::shadows::enabled() && piece.stance.swing >= PI)
+                        .then(|| (Mesh3d(mesh.clone()), crate::shadows::turned_card()));
                     let mut entity = parent.spawn((
                         PropPiece {
                             place: prop.place,
@@ -1887,14 +1893,27 @@ fn furnish(
                         },
                         piece.stance,
                         Sway::default(),
-                        Mesh3d(meshes.add(quads.into_mesh())),
+                        Mesh3d(mesh),
                         // Where it stands until it is first turned.
                         piece.stance.pose(piece.stance.home, &Sway::default()),
                     ));
-                    match wear {
-                        Some(Wear::Graded(m)) => entity.insert(MeshMaterial3d(m)),
-                        Some(Wear::Plain(m)) => entity.insert(MeshMaterial3d(m)),
-                        None => &mut entity,
+                    // The two cards cross: the one drawn takes no shadow,
+                    // or half of it would stand in the other's.
+                    if turned.is_some() {
+                        entity.insert(bevy::light::NotShadowReceiver);
+                    }
+                    match (wear, turned) {
+                        (Some(Wear::Graded(m)), Some(card)) => {
+                            entity.with_child((card, MeshMaterial3d(m.clone())));
+                            entity.insert(MeshMaterial3d(m))
+                        }
+                        (Some(Wear::Plain(m)), Some(card)) => {
+                            entity.with_child((card, MeshMaterial3d(m.clone())));
+                            entity.insert(MeshMaterial3d(m))
+                        }
+                        (Some(Wear::Graded(m)), None) => entity.insert(MeshMaterial3d(m)),
+                        (Some(Wear::Plain(m)), None) => entity.insert(MeshMaterial3d(m)),
+                        (None, _) => &mut entity,
                     };
                     if let Some(shade) = piece.shade {
                         entity.insert(shade);
