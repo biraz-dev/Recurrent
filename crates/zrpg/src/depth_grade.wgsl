@@ -37,6 +37,9 @@
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
     pbr_types::{STANDARD_MATERIAL_FLAGS_UNLIT_BIT, STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT},
 }
+// --- sprite relief (begin): its one import -------------------------------
+#import bevy_pbr::pbr_types::STANDARD_MATERIAL_FLAGS_DOUBLE_SIDED_BIT
+// --- sprite relief (end) --------------------------------------------------
 #endif
 
 struct DepthGrade {
@@ -92,6 +95,15 @@ struct DepthGrade {
     // least. w: the mean of a dream room's paint (linear luma), whose
     // drawing then stays in its far haze (0: none, as everywhere else).
     fill: vec4<f32>,
+    // --- sprite relief (begin): its row ----------------------------------
+    // A creature's or a prop's card with a sheet of painted normals: x how
+    // far that relief turns the light on it (0: it has none, as everything
+    // else; 1: as its sheet draws it). y: how much of the light its card's
+    // own flat face would take it keeps where the relief turns from that
+    // light (0: none). z: how much further its outermost rings turn away
+    // than they are drawn (0: no further). w: spare.
+    relief: vec4<f32>,
+    // --- sprite relief (end) ---------------------------------------------
 }
 
 // Where on a sprite blows land, in its quad's UVs: about the chest.
@@ -218,6 +230,47 @@ fn fragment(
         mix(vec3<f32>(albedo_luma), albedo, grade.surface.x),
         pbr_input.material.base_color.a,
     );
+    // --- sprite relief (begin): the painted normals of a card -------------
+    // A creature or a prop is a painting on a card, with a sheet of normals
+    // drawn from that painting (`relief.x`: how far they turn the light).
+    // What the sheet leans a texel's normal by, off its card's own, is kept
+    // (`relief_lean`) for the prop's flank fill further down, so the fill
+    // is laid on the same relief and never flattens it.
+    var relief_lean = vec3<f32>(0.0);
+    var relief_card = vec3<f32>(0.0, 0.0, 1.0);
+#ifndef PREPASS_PIPELINE
+#ifdef VERTEX_TANGENTS
+#ifdef STANDARD_MATERIAL_NORMAL_MAP
+    if (grade.relief.x > 0.0) {
+        // The card's own normal (a prop's is turned out to its sides by
+        // its mesh) and the painted one the engine made of it.
+        var card_n = normalize(in.world_normal);
+        var painted_n = pbr_input.N;
+        if (!is_front && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_DOUBLE_SIDED_BIT) != 0u) {
+            // From behind, a card shows its picture mirrored, and its
+            // relief is the front's in that mirror: still out toward the
+            // eye, still leaning the way the picture does. (The engine
+            // turns the painted normal right round instead, and leaves the
+            // card's own facing away.)
+            card_n = reflect(card_n, face);
+            painted_n = reflect(-painted_n, face);
+            pbr_input.world_normal = card_n;
+        }
+        // A card has no sides. The sheet's outermost rings are drawn
+        // turning away as a round body's edge does; turned on past the
+        // card's own edge (`relief.z`), they are what a light beside or
+        // behind it catches: a rim of that light's colour, a texel or two
+        // wide, down the side it stands on. The forms inside stay as drawn.
+        let leaning = length(painted_n - card_n * dot(painted_n, card_n));
+        let turned = 1.0 + grade.relief.z * smoothstep(0.55, 0.95, leaning);
+        relief_lean = (painted_n - card_n) * grade.relief.x * turned;
+        relief_card = card_n;
+        pbr_input.N = normalize(card_n + relief_lean);
+    }
+#endif
+#endif
+#endif
+    // --- sprite relief (end) ----------------------------------------------
 #ifndef PREPASS_PIPELINE
     // A creature's tells glow in its own picture: the light they add takes
     // the paint's colour and value, so highlights flare, mid-tones warm and
@@ -266,6 +319,21 @@ fn fragment(
     let weights = vec3<f32>(0.2126, 0.7152, 0.0722);
     if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
         out.color = apply_pbr_lighting(pbr_input);
+        // --- sprite relief (begin): the card's own light under it --------
+        // Where the relief turns a texel from the light, it keeps
+        // `relief.y` of what its card's flat face would take: under a
+        // light that only grazes the card, the forms between its lit
+        // ridges stay in a low light of their own and never go black, and
+        // straight under your torch a body's edges fall off, softly.
+        if (grade.relief.y > 0.0) {
+            var plain = pbr_input;
+            plain.material.emissive = vec4<f32>(0.0, 0.0, 0.0, pbr_input.material.emissive.a);
+            plain.N = relief_card;
+            plain.world_normal = relief_card;
+            let own = apply_pbr_lighting(plain).rgb;
+            out.color = vec4<f32>(max(out.color.rgb, own * grade.relief.y), out.color.a);
+        }
+        // --- sprite relief (end) -----------------------------------------
         // A prop's card is modelled round by its normals, turned 45
         // degrees out to either side: a light beside it lights one flank
         // and turns the other from it, and with nothing to fill it that
@@ -279,10 +347,12 @@ fn fragment(
             let across = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), n));
             var flank = pbr_input;
             flank.material.emissive = vec4<f32>(0.0, 0.0, 0.0, pbr_input.material.emissive.a);
-            flank.N = normalize(n - across);
+            // --- sprite relief: each flank leans as the painting does
+            // (`relief_lean`, zero for a card with no sheet of normals) ---
+            flank.N = normalize(normalize(n - across) + relief_lean);
             flank.world_normal = flank.N;
             let one = apply_pbr_lighting(flank).rgb;
-            flank.N = normalize(n + across);
+            flank.N = normalize(normalize(n + across) + relief_lean);
             flank.world_normal = flank.N;
             let other = apply_pbr_lighting(flank).rgb;
             out.color = vec4<f32>(max(out.color.rgb, max(one, other) * grade.fill.x), out.color.a);

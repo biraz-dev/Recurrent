@@ -601,10 +601,10 @@ fn build_copy(
             }
         }
         for &kind in residents.iter() {
-            if let Some((mesh, texture)) = creatures.made(kind) {
+            if let Some((mesh, texture, relief)) = creatures.made(kind) {
                 parent.spawn((
                     Mesh3d(mesh),
-                    MeshMaterial3d(graded.add(actor_material(&look, texture))),
+                    MeshMaterial3d(graded.add(actor_material(&look, texture, relief))),
                     NotShadowCaster,
                 ));
             }

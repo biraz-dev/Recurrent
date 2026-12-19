@@ -61,7 +61,7 @@ use crate::contact::{ContactShadow, GlowPool};
 use crate::level::{GroundHeights, WALL_HEIGHT, cell_center};
 use crate::view::PlayerCamera;
 use crate::weapon_view::Shown;
-use crate::{Frame, Run, depth, sheets, textures};
+use crate::{Frame, Run, depth, sheets, sprite_normals, textures};
 
 /// The zombie, made from `art/zombie-reference.png` by `tools/make_sprite.py`.
 /// Embedded so no platform has to load files at runtime.
@@ -510,6 +510,8 @@ impl Plugin for EnemiesPlugin {
 struct KindArt {
     mesh: Handle<Mesh>,
     texture: Handle<Image>,
+    /// Its painted relief (`sprite_normals`), while that is on.
+    normals: Option<Handle<Image>>,
     sheet: Option<&'static Sheet>,
     outline: Outline,
 }
@@ -522,12 +524,14 @@ pub(crate) struct EnemyAssets {
     making: Option<(EnemyKind, ArtJob)>,
 }
 
-/// A sheet on its way: decoding, then its levels. (One at a time, ahead
-/// of an area: its size does not matter.)
+/// A sheet on its way: decoding, then its levels, then (its colours made)
+/// its sheet of normals decoding. (One at a time, ahead of an area: its
+/// size does not matter.)
 #[allow(clippy::large_enum_variant)]
 enum ArtJob {
     Rows(textures::PngRows),
     Mips(textures::SpriteMips),
+    Normals(Image, textures::PngRows),
 }
 
 /// How much of a sheet a step of making it ahead takes on: rows decoded,
@@ -546,25 +550,44 @@ impl EnemyAssets {
         if !self.kinds.contains_key(&kind) {
             let sheet = sheets::sheet(kind);
             // Begun ahead: finished now; else made whole here.
-            let image = match self.making.take() {
+            let (image, normals) = match self.making.take() {
                 Some((k, job)) if k == kind => match job {
-                    ArtJob::Rows(rows) => {
-                        textures::sprite_mipmaps(rows.finish(), CELL_PX.as_uvec2())
-                    }
-                    ArtJob::Mips(mips) => mips.finish(),
+                    ArtJob::Rows(rows) => (
+                        textures::sprite_mipmaps(rows.finish(), CELL_PX.as_uvec2()),
+                        None,
+                    ),
+                    ArtJob::Mips(mips) => (mips.finish(), None),
+                    ArtJob::Normals(image, rows) => (
+                        image,
+                        Some(sprite_normals::held(
+                            rows.finish(),
+                            sprite_normals::CREATURE_LEVELS,
+                        )),
+                    ),
                 },
                 other => {
                     self.making = other;
-                    match sheet {
+                    let image = match sheet {
                         Some(s) => {
                             textures::sprite_mipmaps(textures::embedded(s.png), CELL_PX.as_uvec2())
                         }
                         None => textures::embedded(ZOMBIE_PNG),
-                    }
+                    };
+                    (image, None)
                 }
             };
+            // Its painted relief, while that is on (decoded ahead with
+            // the rest, or here).
+            let normals = sprite_normals::on().then(|| {
+                normals.unwrap_or_else(|| {
+                    sprite_normals::sheet(
+                        sprite_normals::creature(kind),
+                        sprite_normals::CREATURE_LEVELS,
+                    )
+                })
+            });
             self.kinds
-                .insert(kind, kind_art(sheet, image, meshes, images));
+                .insert(kind, kind_art(sheet, image, normals, meshes, images));
         }
         &self.kinds[&kind]
     }
@@ -574,11 +597,16 @@ impl EnemyAssets {
         self.kinds.contains_key(&kind)
     }
 
-    /// `kind`'s card and sheet, once made.
-    pub(crate) fn made(&self, kind: EnemyKind) -> Option<(Handle<Mesh>, Handle<Image>)> {
+    /// `kind`'s card, sheet and painted relief (while that is on), once
+    /// made.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn made(
+        &self,
+        kind: EnemyKind,
+    ) -> Option<(Handle<Mesh>, Handle<Image>, Option<Handle<Image>>)> {
         self.kinds
             .get(&kind)
-            .map(|a| (a.mesh.clone(), a.texture.clone()))
+            .map(|a| (a.mesh.clone(), a.texture.clone(), a.normals.clone()))
     }
 
     /// One step of making `kind`'s art ahead of the area it stands in (a
@@ -623,7 +651,25 @@ impl EnemyAssets {
             }
             ArtJob::Mips(mips) => {
                 let _span = crate::spans::span("residents:mips");
-                mips.step(PIXELS_A_STEP)
+                let done = mips.step(PIXELS_A_STEP);
+                // Its colours made: its relief next, while that is on,
+                // decoded a few rows a step as they were.
+                let relief = (done && sprite_normals::on())
+                    .then(|| textures::PngRows::new(sprite_normals::creature(kind)))
+                    .flatten();
+                match relief {
+                    Some(rows) => {
+                        if let Some((_, ArtJob::Mips(mips))) = self.making.take() {
+                            self.making = Some((kind, ArtJob::Normals(mips.finish(), rows)));
+                        }
+                        false
+                    }
+                    None => done,
+                }
+            }
+            ArtJob::Normals(_, rows) => {
+                let _span = crate::spans::span("residents:relief");
+                rows.step(ROWS_A_STEP)
             }
         };
         if made {
@@ -635,9 +681,17 @@ impl EnemyAssets {
 }
 
 /// What a creature is drawn in, in `look`'s place: its sheet, cut out.
-pub(crate) fn actor_material(look: &Look, texture: Handle<Image>) -> GradedMaterial {
-    look.graded_actor(StandardMaterial {
+pub(crate) fn actor_material(
+    look: &Look,
+    texture: Handle<Image>,
+    normals: Option<Handle<Image>>,
+) -> GradedMaterial {
+    let relief = normals.is_some().then_some(sprite_normals::CREATURE_RELIEF);
+    let mut material = look.graded_actor(StandardMaterial {
         base_color_texture: Some(texture),
+        // Its painted relief (`sprite_normals`): the cell `uv_transform`
+        // picks on its colours it picks on its normals too.
+        normal_map_texture: normals,
         alpha_mode: AlphaMode::Mask(0.5),
         // Lit like the walls: enemies loom out of the dark as torchlight
         // finds them. The wind-up and hit tells also glow (emissive), so
@@ -647,13 +701,18 @@ pub(crate) fn actor_material(look: &Look, texture: Handle<Image>) -> GradedMater
         cull_mode: None,
         uv_transform: cell_transform(0, 0),
         ..default()
-    })
+    });
+    if let Some(relief) = relief {
+        material.extension.set_relief(relief);
+    }
+    material
 }
 
 /// A kind's art from its sheet's picture, decoded and with its levels.
 fn kind_art(
     sheet: Option<&'static Sheet>,
     image: Image,
+    normals: Option<Image>,
     meshes: &mut Assets<Mesh>,
     images: &mut Assets<Image>,
 ) -> KindArt {
@@ -672,8 +731,10 @@ fn kind_art(
         }
     };
     KindArt {
-        mesh: meshes.add(mesh),
+        // With the tangents its relief needs, while that is on.
+        mesh: meshes.add(sprite_normals::creature_card(mesh)),
         texture: images.add(image),
+        normals: normals.map(|n| images.add(n)),
         sheet,
         outline,
     }
@@ -898,7 +959,11 @@ fn sprite_of(
 ) {
     let art = assets.art(enemy.kind, meshes, images);
     // One material each so a blow bends only the enemy that was hit.
-    let material = materials.add(actor_material(look, art.texture.clone()));
+    let material = materials.add(actor_material(
+        look,
+        art.texture.clone(),
+        art.normals.clone(),
+    ));
     let at = cell_center(enemy.pos);
     let hovers = art.sheet.is_some_and(Sheet::hovers);
     let stance = Stance::of(&art.outline, hovers, &headroom);
@@ -1372,12 +1437,42 @@ mod tests {
             crate::synth::tests::longest(&took)
         );
         let mut once = EnemyAssets::default();
-        let stepped = ahead.made(kind).expect("made").1;
-        let at_once = once.art(kind, &mut meshes, &mut images).texture.clone();
+        let (_, stepped, relief) = ahead.made(kind).expect("made");
+        let art = once.art(kind, &mut meshes, &mut images);
+        let (at_once, relief_at_once) = (art.texture.clone(), art.normals.clone());
         let (a, b) = (images.get(&stepped).unwrap(), images.get(&at_once).unwrap());
         assert_eq!(a.texture_descriptor, b.texture_descriptor);
         assert!(a.data == b.data, "the very same sheet and levels");
+        // And its painted relief, decoded in steps after them.
+        assert_eq!(relief.is_some(), sprite_normals::on());
+        if let (Some(a), Some(b)) = (relief, relief_at_once) {
+            let (a, b) = (images.get(&a).unwrap(), images.get(&b).unwrap());
+            assert_eq!(a.texture_descriptor, b.texture_descriptor);
+            assert!(a.data == b.data, "the very same relief");
+        }
         assert!(took.len() > 100, "{} steps", took.len());
+    }
+
+    #[test]
+    fn a_creature_wears_its_painted_relief_only_with_its_sheet_of_normals() {
+        // With its sheet of normals: the sheet on its material, read with
+        // the cell its colours are, and how it turns the light. Without
+        // (`ZRPG_SPRITE_NORMALS=0`): nothing of it, the material as it was.
+        let look = Look::stage(Theme::Tombs);
+        let with = actor_material(&look, Handle::default(), Some(Handle::default()));
+        assert!(with.base.normal_map_texture.is_some());
+        assert_eq!(
+            with.extension.relief(),
+            Some(sprite_normals::CREATURE_RELIEF)
+        );
+        let without = actor_material(&look, Handle::default(), None);
+        assert!(without.base.normal_map_texture.is_none());
+        assert_eq!(without.extension.relief(), None);
+        // A creature keeps a floor of its card's own light and turns its
+        // rim; a prop has its own fill for that and turns its rim less.
+        let (c, p) = (sprite_normals::CREATURE_RELIEF, sprite_normals::PROP_RELIEF);
+        assert!(c.turn > 0.0 && (0.0..1.0).contains(&c.keep) && c.rim > p.rim);
+        assert!(p.turn > 0.0 && p.keep == 0.0);
     }
 
     #[test]
