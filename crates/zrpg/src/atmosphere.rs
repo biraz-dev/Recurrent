@@ -1533,9 +1533,9 @@ pub struct DepthGradeUniform {
     /// meets the floor and the ceiling and where its corners are baked
     /// dark (0: not at all).
     glow: Vec4,
-    /// The dark's own hue (`ZRPG_AIR`, [`Dark`]): rgb the tint (luminance
-    /// 1) the deepest bands of light turn to, w how far (0: not at all, as
-    /// everywhere but the stages).
+    /// The dark's own hue (`ZRPG_AIR`, [`Dark`]): rgb the tint, of a
+    /// luminance of 1, that the deepest bands of light turn to; w how far
+    /// they do (0: not at all, as everywhere but the stages).
     cool: Vec4,
 }
 
