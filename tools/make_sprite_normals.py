@@ -132,7 +132,7 @@ class Style:
         vars(self).update(kw)
 
 
-CREATURE = Style(reduce=2, pad=3)
+CREATURE = Style(reduce=4, pad=3)
 # The zombie is a still at half the others' grain: its forms are half as
 # many texels across.
 STILL = Style(volume=0.7, round=3.0, shade=1.0, reach=5.0, soften=0.7, rim=0.6, rim_width=2.0, rim_turn=1.0, pad=2)
