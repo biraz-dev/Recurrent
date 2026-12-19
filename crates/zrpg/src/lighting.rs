@@ -28,6 +28,7 @@ use bevy::pbr::FogFalloff;
 use bevy::prelude::*;
 
 use crate::atmosphere::Look;
+use crate::flame;
 use crate::level::{self, QuadBuilder, cell_center, grid_dir, smoothstep};
 use crate::rig::{self, Fixture, Kind, Mount};
 use crate::textures::{self, env};
@@ -64,6 +65,31 @@ const HALO_STRENGTH: f32 = 0.5;
 /// its wall.
 const WINDOW_HALO_RADIUS: f32 = 0.25;
 const GHOST_HALO_RADIUS: f32 = 0.18;
+/// A living fire's glow (`ZRPG_FLAME`): its layered picture
+/// ([`fire_halo_image`]) is drawn this much wider than a plain halo, so
+/// its hot core stays by the flame and its skirt reaches out; and its
+/// size follows its fire's level this many times over.
+const FIRE_HALO_WIDER: f32 = 1.5;
+const FIRE_HALO_PX: u32 = 40;
+const HALO_PULSE: f32 = 1.5;
+/// A living fire on a wall hangs its light this much nearer the stone (of
+/// `rig::at::TORCH_STANDOFF`'s quarter of a cell), so its pool on the wall
+/// behind it is tight and strongest by the flame; its reach draws in by as
+/// much, so it lights nothing behind its wall that it did not.
+const POOL_IN: f32 = 0.1;
+/// A living flame's card follows its fire's level this many times over in
+/// its height (a gutter is a low flame, a flare a tall one), and leans
+/// this far (radians) as it sways.
+const FLAME_STRETCH: f32 = 1.4;
+const FLAME_LEAN: f32 = 0.11;
+/// Sparks: a torch throws this many (each one in the air a quarter of the
+/// time or so), a brazier this many; each a square this size (about a
+/// pixel of the picture from a cell and a half off), this colour (linear,
+/// over the flame's orange).
+const TORCH_EMBERS: u32 = 2;
+const BRAZIER_EMBERS: u32 = 3;
+const EMBER_SIZE: f32 = 0.016;
+const EMBER_COLOR: LinearRgba = LinearRgba::new(1.7, 0.62, 0.18, 1.0);
 /// The halo texture's size, in pixels.
 const HALO_PX: u32 = 32;
 const STEPPED_PX: u32 = 20;
@@ -132,6 +158,11 @@ pub struct TorchAssets {
     /// The glow of a cluster of candles: the same falloff laid in a few
     /// flat rings that meet in a dither, as painted.
     halo_stepped: Handle<Image>,
+    /// A living fire's glow: a hot core and a few flat rings out to a
+    /// faint skirt ([`fire_halo_image`]).
+    fire_halo: Handle<Image>,
+    /// A spark's square, glowing.
+    ember: Handle<StandardMaterial>,
     /// Plain torches' halo, in the place's torch colour.
     torch_halo: Handle<StandardMaterial>,
     /// The same two in the colour of the place seen through the arch
@@ -197,6 +228,9 @@ pub struct Halo {
     phase: f32,
     motion: Motion,
     walls: Walls,
+    /// The fire it glows round, if it is one's: it swells and sinks with
+    /// it (`ZRPG_FLAME`).
+    fire: Option<flame::Source>,
 }
 
 /// The walls beside a halo (none, its wall, or a corner's two): each as
@@ -207,12 +241,34 @@ type Walls = [Option<(Vec3, f32)>; 2];
 /// How bright the torch in your hand burns right now, around 1.0; the
 /// sword in the HUD flickers with it.
 pub fn hand_torch_flicker(t: f32) -> f32 {
-    Flicker {
-        base: 1.0,
-        phase: 0.0,
-        recolour: false,
+    if flame::living() {
+        flame::Source::hand().level(t)
+    } else {
+        old_flicker(0.0, t)
     }
-    .factor(t)
+}
+
+/// The old flicker of the light at `phase`: a few out-of-step sines.
+/// What every fire did before the living flame, and still does with
+/// `ZRPG_FLAME=0`.
+fn old_flicker(phase: f32, t: f32) -> f32 {
+    let p = phase;
+    1.0 + 0.07 * (t * 7.3 + p).sin()
+        + 0.05 * (t * 13.1 + p * 1.7).sin()
+        + 0.03 * (t * 23.9 + p * 2.9).sin()
+}
+
+/// The fire a kind of fixture burns as, if it is one.
+fn voice_of(kind: Kind) -> Option<flame::Voice> {
+    match kind {
+        Kind::WallTorch => Some(flame::Voice::Torch),
+        Kind::Candles | Kind::CandleLedge | Kind::Candelabrum | Kind::CandleRing => {
+            Some(flame::Voice::Candles)
+        }
+        Kind::Brazier => Some(flame::Voice::Brazier),
+        Kind::CeilingLantern => Some(flame::Voice::Lantern),
+        _ => None,
+    }
 }
 
 /// Wobbles a light's intensity (and a flame's height) around `base`.
@@ -224,15 +280,30 @@ struct Flicker {
     /// places: the hand torch and plain wall torches. A rig's motif lights
     /// keep their own colours.
     recolour: bool,
+    /// The living flame it burns as (`ZRPG_FLAME`), where its light hangs
+    /// (it wanders a hair about there) and the colour it was given (its
+    /// own wanders about that with its brightness).
+    fire: flame::Source,
+    home: Vec3,
+    own: Color,
 }
 
 impl Flicker {
-    /// A few out-of-step sines read as fire, without any randomness.
+    /// How bright it burns at `t`, around 1: as a living flame, or the old
+    /// flicker.
     fn factor(&self, t: f32) -> f32 {
-        let p = self.phase;
-        1.0 + 0.07 * (t * 7.3 + p).sin()
-            + 0.05 * (t * 13.1 + p * 1.7).sin()
-            + 0.03 * (t * 23.9 + p * 2.9).sin()
+        if flame::living() {
+            self.fire.level(t)
+        } else {
+            old_flicker(self.phase, t)
+        }
+    }
+
+    /// The colour a living flame of `base` burns at `level`: deeper when
+    /// it is low, paler as it flares.
+    fn tint(&self, base: Color, level: f32) -> Color {
+        let warmth = self.fire.voice.temperament().warmth;
+        Color::LinearRgba(flame::tint(base.to_linear(), warmth, level))
     }
 }
 
@@ -323,6 +394,19 @@ pub struct Flame {
     pace: f32,
     /// Whether it crackles (only fire does, and only one flame of a pair).
     crackles: bool,
+    /// The fire it burns as, and which flame of it this is (its own seed;
+    /// the fire's own for the one that is in step with its light): none
+    /// for what is no fire (a ghost light).
+    fire: Option<(flame::Source, u32)>,
+}
+
+/// A spark of a fire: it rises from the flame's `tip` and cools
+/// (`flame::ember`).
+#[derive(Component)]
+struct Ember {
+    tip: Vec3,
+    seed: u32,
+    k: u32,
 }
 
 impl Flame {
@@ -411,15 +495,32 @@ pub(crate) fn load_assets(
 ) {
     let halo_image = images.add(halo_image());
     let halo_stepped = images.add(stepped_halo_image());
-    let torch_halo = materials.add(halo_material(&halo_image, TORCH_COLOR));
+    let fire_halo = images.add(fire_halo_image());
+    // Plain torches' glow: layered where fires live (`ZRPG_FLAME`).
+    let torch_glow = if flame::living() {
+        &fire_halo
+    } else {
+        &halo_image
+    };
+    let torch_halo = materials.add(halo_material(torch_glow, TORCH_COLOR));
     let flame_images = Flames {
         warm: images.add(textures::embedded(env::FLAME)),
         cold: images.add(cold_flame_image()),
     };
     let beyond_flame = materials.add(flame_material(&flame_images, TORCH_COLOR));
     let flame_material = materials.add(flame_material(&flame_images, TORCH_COLOR));
-    let beyond_halo = materials.add(halo_material(&halo_image, TORCH_COLOR));
+    let beyond_halo = materials.add(halo_material(torch_glow, TORCH_COLOR));
+    let ember = materials.add(StandardMaterial {
+        base_color: Color::LinearRgba(EMBER_COLOR),
+        unlit: true,
+        fog_enabled: false,
+        alpha_mode: AlphaMode::Add,
+        cull_mode: None,
+        ..default()
+    });
     commands.insert_resource(TorchAssets {
+        fire_halo,
+        ember,
         beyond_flame,
         beyond_halo,
         halo_mesh: meshes.add(Rectangle::new(1.0, 1.0)),
@@ -575,6 +676,51 @@ fn stepped_halo_image() -> Image {
             let level = e.floor() + if up > threshold { 1.0 } else { 0.0 };
             let a = (level / rings).min(1.0);
             data.extend_from_slice(&[255, 255, 255, (a * 255.0) as u8]);
+        }
+    }
+    rgba_image(n, n, data)
+}
+
+/// A living fire's glow: a hot core by the flame, then flat rings, each
+/// fainter and a little deeper in colour than the one inside it, out to a
+/// faint wide skirt; rings meet in a 4 x 4 ordered dither, as the light on
+/// the stone is laid. Its colours multiply the fire's own.
+fn fire_halo_image() -> Image {
+    const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+    // Each ring: out to this far (of the card's half width), this strong,
+    // this colour.
+    const RINGS: [(f32, f32, [f32; 3]); 6] = [
+        (0.13, 1.0, [1.0, 1.0, 1.0]),
+        (0.24, 0.6, [1.0, 0.93, 0.82]),
+        (0.38, 0.32, [1.0, 0.86, 0.7]),
+        (0.56, 0.15, [1.0, 0.79, 0.58]),
+        (0.78, 0.065, [1.0, 0.73, 0.5]),
+        (1.0, 0.025, [1.0, 0.7, 0.46]),
+    ];
+    // Two rings meet over this much either side of their edge.
+    const MEET: f32 = 0.035;
+    let n = FIRE_HALO_PX;
+    let mut data = Vec::with_capacity((n * n * 4) as usize);
+    for y in 0..n {
+        for x in 0..n {
+            let dx = (x as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+            let dy = (y as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+            let r = (dx * dx + dy * dy).sqrt();
+            let threshold = (BAYER[(y % 4) as usize][(x % 4) as usize] as f32 + 0.5) / 16.0;
+            // The ring this pixel takes: the first whose edge, moved in or
+            // out by the dither, it is inside of.
+            let ring = RINGS
+                .iter()
+                .find(|(edge, _, _)| r < edge + MEET * (threshold * 2.0 - 1.0));
+            match ring {
+                Some(&(_, a, [cr, cg, cb])) => data.extend_from_slice(&[
+                    (cr * 255.0) as u8,
+                    (cg * 255.0) as u8,
+                    (cb * 255.0) as u8,
+                    (a * 255.0) as u8,
+                ]),
+                None => data.extend_from_slice(&[255, 255, 255, 0]),
+            }
         }
     }
     rgba_image(n, n, data)
@@ -809,6 +955,8 @@ pub fn spawn_halo(
         phase,
         motion,
         walls: [None; 2],
+        fire: matches!(motion, Motion::Flicker)
+            .then(|| flame::Source::new(flame::Voice::Torch, phase, at)),
     };
     spawn_halo_card(parent, assets, material, halo);
 }
@@ -899,6 +1047,9 @@ fn light_hand_torch(mut commands: Commands, cams: Query<Entity, With<PlayerCamer
                 base: torch.lumens,
                 phase: 0.0,
                 recolour: true,
+                fire: flame::Source::hand(),
+                home: torch.held_at,
+                own: TORCH_COLOR,
             },
             Transform::from_translation(torch.held_at),
         ));
@@ -920,6 +1071,9 @@ fn light_hand_torch(mut commands: Commands, cams: Query<Entity, With<PlayerCamer
                 base: torch.lumens,
                 phase: 0.0,
                 recolour: true,
+                fire: flame::Source::hand(),
+                home: torch.held_at,
+                own: TORCH_COLOR,
             },
             Transform::from_translation(torch.held_at)
                 .with_rotation(Quat::from_rotation_x(-HOOD_DIP)),
@@ -1108,8 +1262,14 @@ pub fn spawn_votives(
             materials.add(halo_material(&assets.halo_image, rig::CANDLE)),
         )
     };
+    let (voice, wider) = if torches && flame::living() {
+        (flame::Voice::Torch, FIRE_HALO_WIDER)
+    } else {
+        (flame::Voice::Candles, 1.0)
+    };
     for (i, &(cell, dir)) in walls.iter().enumerate() {
         let phase = 0.9 + i as f32 * 3.7;
+        let fire = flame::Source::new(voice, phase, cell_center(cell) + grid_dir(dir) * 0.4);
         // Its glow keeps clear of its wall, as a wall fixture's does.
         let beside = |at: Vec3| -> Walls {
             let f = grid_dir(dir);
@@ -1147,6 +1307,7 @@ pub fn spawn_votives(
                             size,
                             pace,
                             crackles,
+                            fire: Some((fire, fire.member(at))),
                         },
                         Mesh3d(assets.flame_mesh.clone()),
                         MeshMaterial3d(flame.clone()),
@@ -1156,10 +1317,11 @@ pub fn spawn_votives(
                 Part::Halo { at, radius } => {
                     let halo = Halo {
                         at,
-                        radius,
+                        radius: radius * wider,
                         phase,
                         motion: Motion::Flicker,
                         walls: beside(at),
+                        fire: Some(fire),
                     };
                     spawn_halo_card(parent, assets, glow.clone(), halo);
                 }
@@ -1236,6 +1398,7 @@ pub fn spawn_small_flames(
     for (i, &foot) in feet.iter().enumerate() {
         let (phase, pace) = kind.dance(i);
         let at = foot + Vec3::Y * rig::at::FLAME_BASE * size;
+        let fire = flame::Source::new(flame::Voice::Candles, phase, at);
         parent.spawn((
             Flame {
                 foot,
@@ -1243,6 +1406,7 @@ pub fn spawn_small_flames(
                 size,
                 pace,
                 crackles: false,
+                fire: Some((fire, fire.seed)),
             },
             Mesh3d(assets.flame_mesh.clone()),
             MeshMaterial3d(flame.clone()),
@@ -1255,6 +1419,7 @@ pub fn spawn_small_flames(
                 phase,
                 motion: Motion::Flicker,
                 walls: [None; 2],
+                fire: Some(fire),
             };
             spawn_halo_card(parent, assets, glow.clone(), halo);
         }
@@ -1274,6 +1439,16 @@ pub fn spawn_fixture(
     halo: bool,
 ) {
     let light = &fixture.light;
+    let living = flame::living();
+    // The fire it burns as, if it is one: its light, its flames and its
+    // glow move together.
+    let fire = voice_of(fixture.kind).map(|v| flame::Source::new(v, phase, fixture.light_at()));
+    // Candles' glow, laid in steps (a ledge's cluster, a ring's), never
+    // airbrushed.
+    let stepped = matches!(fixture.kind, Kind::CandleLedge | Kind::CandleRing);
+    // A living fire's glow is layered, and wider (a plain torch's always:
+    // its shared material's is; a motif's unless it burns cold).
+    let layered = living && fire.is_some() && !stepped && (light.recolour || !is_cold(light.color));
     // A plain torch burns the place's colour, in the shared materials; a
     // motif light keeps its own.
     let (flame_material, halo_material) = if light.recolour {
@@ -1282,10 +1457,10 @@ pub fn spawn_fixture(
         (
             materials.add(flame_material(&assets.flame_images, light.color)),
             materials.add(halo_material(
-                // Candles' glow, laid in steps (a ledge's cluster, a
-                // ring's), never airbrushed.
-                if matches!(fixture.kind, Kind::CandleLedge | Kind::CandleRing) {
+                if stepped {
                     &assets.halo_stepped
+                } else if layered {
+                    &assets.fire_halo
                 } else {
                     &assets.halo_image
                 },
@@ -1311,6 +1486,7 @@ pub fn spawn_fixture(
             })
         }
     };
+    let mut flames = 0;
     for part in parts(fixture) {
         match part {
             Part::Flame {
@@ -1319,6 +1495,10 @@ pub fn spawn_fixture(
                 pace,
                 crackles,
             } => {
+                // The first flame is in step with the light; the others of
+                // a cluster flutter by themselves over what they share.
+                let own = fire.map(|f| (f, if flames == 0 { f.seed } else { f.member(at) }));
+                flames += 1;
                 parent.spawn((
                     Flame {
                         foot: at - Vec3::Y * rig::at::FLAME_BASE * size,
@@ -1326,11 +1506,33 @@ pub fn spawn_fixture(
                         size,
                         pace,
                         crackles,
+                        fire: own,
                     },
                     Mesh3d(assets.flame_mesh.clone()),
                     MeshMaterial3d(flame_material.clone()),
                     Transform::from_translation(at).with_scale(Vec3::splat(size)),
                 ));
+                // A torch and a brazier throw a spark now and then.
+                let sparks = match fixture.kind {
+                    Kind::WallTorch => TORCH_EMBERS,
+                    Kind::Brazier => BRAZIER_EMBERS,
+                    _ => 0,
+                };
+                if let (true, Some((f, _))) = (living, own) {
+                    for k in 0..sparks {
+                        parent.spawn((
+                            Ember {
+                                tip: at + Vec3::Y * FLAME_SIZE.y * size * 0.35,
+                                seed: f.seed,
+                                k,
+                            },
+                            Mesh3d(assets.halo_mesh.clone()),
+                            MeshMaterial3d(assets.ember.clone()),
+                            Transform::from_translation(at).with_scale(Vec3::ZERO),
+                            NotShadowCaster,
+                        ));
+                    }
+                }
             }
             Part::Crystal { at } => {
                 let color = light.color.to_linear() * CRYSTAL_HDR;
@@ -1353,10 +1555,11 @@ pub fn spawn_fixture(
             Part::Halo { at, radius } => {
                 let halo = Halo {
                     at,
-                    radius,
+                    radius: radius * if layered { FIRE_HALO_WIDER } else { 1.0 },
                     phase,
                     motion,
                     walls: walls_beside(fixture, at),
+                    fire,
                 };
                 spawn_halo_card(parent, assets, halo_material.clone(), halo);
             }
@@ -1369,7 +1572,19 @@ pub fn spawn_fixture(
             ),
         }
     }
-    let place = Transform::from_translation(fixture.light_at());
+    // A living fire on a wall hangs nearer its stone: its pool is tight,
+    // and strongest by the flame.
+    let pool = if living
+        && matches!(fixture.kind, Kind::WallTorch | Kind::Candles)
+        && matches!(fixture.mount, Mount::Wall(_))
+    {
+        POOL_IN
+    } else {
+        0.0
+    };
+    let home = fixture.light_at() + wall_dir(fixture) * pool;
+    let range = light.range - pool;
+    let place = Transform::from_translation(home);
     let mut lamp = match light.cone {
         // Spots shine down: from the ceiling straight down, from a window
         // down into the room.
@@ -1380,7 +1595,7 @@ pub fn spawn_fixture(
                 SpotLight {
                     color: light.color,
                     intensity: light.lumens,
-                    range: light.range,
+                    range,
                     radius: 0.05,
                     shadow_maps_enabled: false,
                     outer_angle: cone.outer,
@@ -1394,7 +1609,7 @@ pub fn spawn_fixture(
             PointLight {
                 color: light.color,
                 intensity: light.lumens,
-                range: light.range,
+                range,
                 radius: 0.05,
                 shadow_maps_enabled: false,
                 ..default()
@@ -1408,6 +1623,9 @@ pub fn spawn_fixture(
                 base: light.lumens,
                 phase,
                 recolour: light.recolour,
+                fire: fire.unwrap_or(flame::Source::new(flame::Voice::Torch, phase, home)),
+                home,
+                own: light.color,
             });
         }
         Motion::Breath(breath) => {
@@ -1430,6 +1648,7 @@ fn flicker(
             Has<HandTorchLight>,
             &mut Visibility,
             Option<&RenderLayers>,
+            &mut Transform,
         ),
         Without<SpotLight>,
     >,
@@ -1439,15 +1658,16 @@ fn flicker(
             &mut SpotLight,
             Has<HandTorchLight>,
             &mut Visibility,
+            &mut Transform,
         ),
         Without<PointLight>,
     >,
-    mut held: Query<&mut Transform, With<HandTorchLight>>,
     screen: Option<Res<crate::view::ScreenFade>>,
     eyes: Option<Res<crate::beyond::Eyes>>,
     beyond: Option<Res<crate::beyond::Beyond>>,
 ) {
     let t = time.elapsed_secs();
+    let living = flame::living();
     // The dead see no torchlight.
     let fade = if run.player.is_alive() { 1.0 } else { 0.35 };
     // The torch in your hand dims as the picture dithers into an arch's
@@ -1477,7 +1697,22 @@ fn flicker(
         .and_then(|b| b.torch())
         .or_else(|| eyes.as_ref().and_then(|e| e.beyond_torch))
         .unwrap_or(color);
-    for (f, mut light, hand, mut visibility, layers) in &mut points {
+    // Where a light hangs now: the torch in your hand where the place
+    // holds it, any other where it was hung; a living flame's wanders a
+    // hair about there.
+    let hangs = |f: &Flicker, hand: bool| {
+        let home = if hand {
+            look.hand_torch.held_at
+        } else {
+            f.home
+        };
+        if living {
+            home + f.fire.wander(t)
+        } else {
+            home
+        }
+    };
+    for (f, mut light, hand, mut visibility, layers, mut tf) in &mut points {
         let color = if crate::beyond::Eyes::beyond(layers) {
             beyond_color
         } else {
@@ -1488,32 +1723,52 @@ fn flicker(
             (true, None) => (look.hand_torch.lumens, look.hand_torch.range),
             (true, Some(_)) => (spill, spill_range),
         };
-        light.intensity = base * f.factor(t) * if hand { held_fade } else { fade };
+        let level = f.factor(t);
+        light.intensity = base * level * if hand { held_fade } else { fade };
         if hand {
             visibility.set_if_neq(lit(base > 0.0));
             if light.range != range {
                 light.range = range;
             }
         }
-        if f.recolour && light.color != color {
+        if living {
+            // Its colour follows its brightness, about the colour it
+            // burns (the place's, or its own).
+            let burns = f.tint(if f.recolour { color } else { f.own }, level);
+            if light.color != burns {
+                light.color = burns;
+            }
+        } else if f.recolour && light.color != color {
             light.color = color;
         }
-    }
-    for mut tf in &mut held {
-        if tf.translation != look.hand_torch.held_at {
-            tf.translation = look.hand_torch.held_at;
+        let at = hangs(f, hand);
+        if (hand || living) && tf.translation != at {
+            tf.translation = at;
         }
     }
-    for (f, mut light, hand, mut visibility) in &mut spots {
+    for (f, mut light, hand, mut visibility, mut tf) in &mut spots {
+        let at = hangs(f, hand);
+        if (hand || living) && tf.translation != at {
+            tf.translation = at;
+        }
         if !hand {
-            light.intensity = f.base * f.factor(t) * fade;
+            let level = f.factor(t);
+            light.intensity = f.base * level * fade;
+            if living {
+                let burns = f.tint(f.own, level);
+                if light.color != burns {
+                    light.color = burns;
+                }
+            }
             continue;
         }
         visibility.set_if_neq(lit(hood.is_some()));
         let Some((inner, outer)) = hood else {
             continue;
         };
-        light.intensity = look.hand_torch.lumens * f.factor(t) * held_fade;
+        let level = f.factor(t);
+        let color = if living { f.tint(color, level) } else { color };
+        light.intensity = look.hand_torch.lumens * level * held_fade;
         if light.range != look.hand_torch.range {
             light.range = look.hand_torch.range;
         }
@@ -1618,6 +1873,10 @@ fn animate_flames(
         (&Flame, &mut Transform, Option<&RenderLayers>),
         (Without<Halo>, Without<Card>),
     >,
+    mut embers: Query<
+        (&Ember, &mut Transform, Option<&RenderLayers>),
+        (Without<Halo>, Without<Card>, Without<Flame>),
+    >,
     mut cards: Query<
         (&mut Transform, Option<&RenderLayers>),
         (With<Card>, Without<Halo>, Without<Flame>),
@@ -1659,17 +1918,17 @@ fn animate_flames(
         (yaw, at.translation, density)
     };
     let t = time.elapsed_secs();
+    let living = flame::living();
     for (halo, mut tf, at, layers) in &mut halos {
         let (yaw, eye, density) = eye_of(layers);
-        let swell = match halo.motion {
-            Motion::Flicker => Flicker {
-                base: 1.0,
-                phase: halo.phase,
-                recolour: false,
+        let swell = match (halo.motion, halo.fire) {
+            // A living fire's glow swells and sinks with it.
+            (Motion::Flicker, Some(fire)) if living => {
+                1.0 + HALO_PULSE * (fire.level(t) - 1.0)
             }
-            .factor(t),
-            Motion::Breath(b) => b.factor(t),
-            Motion::Steady => 1.0,
+            (Motion::Flicker, _) => old_flicker(halo.phase, t),
+            (Motion::Breath(b), _) => b.factor(t),
+            (Motion::Steady, _) => 1.0,
         };
         let d = at.translation().distance(eye);
         let haze = (-(d * density).powi(2)).exp().powf(0.6);
@@ -1683,15 +1942,32 @@ fn animate_flames(
     for (mut tf, layers) in &mut cards {
         tf.rotation = Quat::from_rotation_y(eye_of(layers).0);
     }
+    for (ember, mut tf, layers) in &mut embers {
+        match flame::ember(ember.seed, ember.k, t) {
+            Some((off, size)) => {
+                tf.rotation = Quat::from_rotation_y(eye_of(layers).0);
+                tf.translation = ember.tip + off;
+                tf.scale = Vec3::splat(EMBER_SIZE * size);
+            }
+            None => tf.scale = Vec3::ZERO,
+        }
+    }
     for (flame, mut tf, layers) in &mut flames {
         let yaw = eye_of(layers).0;
-        let f = Flicker {
-            base: 1.0,
-            phase: flame.phase,
-            recolour: false,
-        };
+        if let (true, Some((fire, own))) = (living, flame.fire) {
+            // In step with its light: tall as it flares, low as it
+            // gutters, and it leans as it sways.
+            let level = fire.level_of(own, t);
+            let stretch = (1.0 + FLAME_STRETCH * (level - 1.0)).clamp(0.6, 1.4);
+            tf.rotation = Quat::from_rotation_y(yaw)
+                * Quat::from_rotation_z(FLAME_LEAN * fire.sway(own, t));
+            tf.scale = Vec3::new(1.0 + 0.5 * (1.0 - stretch), stretch, 1.0) * flame.size;
+            tf.translation =
+                flame.foot + tf.rotation * Vec3::Y * (rig::at::FLAME_BASE * tf.scale.y);
+            continue;
+        }
         let pace = flame.pace;
-        let stretch = f.factor(t * 1.3 * pace);
+        let stretch = old_flicker(flame.phase, t * 1.3 * pace);
         tf.rotation = Quat::from_rotation_y(yaw)
             * Quat::from_rotation_z(0.06 * (t * 5.0 * pace + flame.phase).sin());
         tf.scale = Vec3::new(2.0 - stretch, stretch, 1.0) * flame.size;
