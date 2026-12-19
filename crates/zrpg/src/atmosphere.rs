@@ -171,9 +171,6 @@ const DARK_BY: f32 = 4.5;
 /// the wall a cell away is no brighter for it. (Less far than when the
 /// dark also dimmed what the torch threw: it no longer does.)
 const HAND_IN_THE_DARK: (f32, f32) = (1.0, 1.3);
-/// In the dark a prop keeps this share of the painted colour its walls
-/// keep ([`Look::graded_prop`]).
-const PROP_IN_THE_DARK: f32 = 0.8;
 /// A creature loses this share of the fill the stone behind it loses
 /// ([`Look::graded_actor`]): it is seen before the wall is.
 const ACTOR_IN_THE_DARK: f32 = 0.45;
@@ -1141,13 +1138,6 @@ impl Look {
         look.grade.fill.x = fill;
         // A piece is not the room's stone: no crease runs across it.
         look.grade.glow.w = 0.0;
-        // In the dark a piece keeps a little less of its painted colour
-        // than the stone does: warm wood under a flame was the one
-        // saturated thing in a room gone to its dark, and read as lit
-        // from within.
-        if look.grade.dark.w > 0.0 {
-            look.grade.surface.x *= PROP_IN_THE_DARK;
-        }
         look.graded(base)
     }
 
