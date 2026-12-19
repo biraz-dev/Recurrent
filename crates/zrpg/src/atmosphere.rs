@@ -161,19 +161,17 @@ pub fn air_on() -> bool {
     *ON.get_or_init(|| !std::env::var("ZRPG_AIR").is_ok_and(|v| v == "0"))
 }
 
-/// The fill falls away between these distances from the eye (world units;
-/// a cell is 1): nearer than the first a surface keeps the near share of
-/// it ([`Dark::keep`]), from the second on the far share.
-const DARK_FROM: f32 = 2.5;
-const DARK_BY: f32 = 6.5;
+/// The dark is at its deepest from this far from the eye on (world units;
+/// a cell is 1), and at its shallowest near it (`depth_grade.wgsl`).
+const DARK_BY: f32 = 6.0;
 /// In the dark the torch in your hand burns this much brighter and reaches
 /// this much further (times its lumens, times its range): what stands
 /// three or four cells ahead is seen by it, warm, now that the fill there
 /// is nearly gone.
 const HAND_IN_THE_DARK: (f32, f32) = (1.2, 1.35);
-/// A creature far off keeps at least this share of what the fill keeps
-/// near the eye ([`Look::graded_actor`]).
-const ACTOR_IN_THE_DARK: f32 = 0.7;
+/// A creature falls into the dark this much less steeply than the stone
+/// behind it ([`Look::graded_actor`]): it is seen before the wall is.
+const ACTOR_IN_THE_DARK: f32 = 0.45;
 
 /// A stage's darkness and its air (`ZRPG_AIR`, `depth_grade.wgsl`): light
 /// comes in pools and the rest is dark on purpose, in the place's own hue.
@@ -182,8 +180,13 @@ pub(crate) struct Dark {
     /// The colour the far distance goes to (sRGB): the place's own dark, a
     /// deep shade of its old haze, never a mid-tone.
     sky: [f32; 3],
-    /// How much of the fill a surface keeps, far from the eye and near it.
-    keep: (f32, f32),
+    /// Below the pool's level the light falls away as this power of
+    /// itself, far from the eye and near it (1: as it always did).
+    steep: (f32, f32),
+    /// The level a pool of light holds (light over paint): what is lit
+    /// this much or more keeps all of it. Each place's own, about six
+    /// times its fill.
+    pool: f32,
     /// How much of a flame's light the air scatters toward the eye: a glow
     /// in the air round it, laid in the light's own steps.
     glow: f32,
@@ -202,26 +205,29 @@ impl Dark {
             // brazier an island in it.
             Theme::Tombs => Dark {
                 sky: [0.07, 0.046, 0.036],
-                keep: (0.14, 0.5),
-                glow: 0.0009,
+                steep: (2.0, 1.3),
+                pool: 0.8,
+                glow: 0.0022,
                 mist: (2.0, 0.22),
                 crease: 0.45,
             },
             // The crypt's cold fill is its drawing (the limestone block by
-            // block between two candles): it keeps a little more of it.
+            // block between two candles): it falls a little less steeply.
             Theme::Crypt => Dark {
                 sky: [0.028, 0.03, 0.058],
-                keep: (0.2, 0.55),
-                glow: 0.0009,
+                steep: (1.8, 1.25),
+                pool: 0.5,
+                glow: 0.0022,
                 mist: (3.0, 0.25),
                 crease: 0.45,
             },
-            // The catacombs' fill is the brightest of any stage: the most
-            // goes.
+            // The catacombs' fill is the brightest of any stage, and so is
+            // the level its lanterns' pools hold.
             Theme::Catacombs => Dark {
                 sky: [0.04, 0.042, 0.05],
-                keep: (0.14, 0.45),
-                glow: 0.0009,
+                steep: (2.0, 1.3),
+                pool: 1.4,
+                glow: 0.0022,
                 mist: (2.0, 0.22),
                 crease: 0.45,
             },
@@ -229,8 +235,9 @@ impl Dark {
             // indigo, and the mist lies thick on the marble.
             Theme::Haunted => Dark {
                 sky: [0.06, 0.07, 0.115],
-                keep: (0.2, 0.55),
-                glow: 0.0009,
+                steep: (1.8, 1.25),
+                pool: 0.36,
+                glow: 0.0022,
                 mist: (3.0, 0.25),
                 crease: 0.45,
             },
@@ -238,16 +245,18 @@ impl Dark {
             // and blocks.
             Theme::FallenKeep => Dark {
                 sky: [0.03, 0.034, 0.046],
-                keep: (0.2, 0.55),
-                glow: 0.0009,
+                steep: (1.8, 1.25),
+                pool: 0.4,
+                glow: 0.0022,
                 mist: (2.0, 0.22),
                 crease: 0.45,
             },
             // Black basalt: the smoke the vents light.
             Theme::EmberDeep => Dark {
                 sky: [0.034, 0.026, 0.025],
-                keep: (0.14, 0.45),
-                glow: 0.0009,
+                steep: (2.0, 1.3),
+                pool: 1.2,
+                glow: 0.0022,
                 mist: (2.5, 0.25),
                 crease: 0.45,
             },
@@ -992,13 +1001,13 @@ impl Look {
     }
 
     /// The same place with its darkness and its air ([`Dark`]): the far
-    /// distance goes to its own dark, the fill falls away from the eye, the
+    /// distance goes to its own dark, light falls away below its pools, the
     /// air round a flame carries its light, the stone darkens in its
     /// creases, and the torch in your hand reaches a little further into
     /// the dark it is now the one light of.
     fn in_the_dark(mut self, dark: Dark) -> Look {
         self.sky = Color::srgb(dark.sky[0], dark.sky[1], dark.sky[2]);
-        self.grade.dark = Vec4::new(dark.keep.0, dark.keep.1, DARK_FROM, DARK_BY);
+        self.grade.dark = Vec4::new(dark.steep.0, dark.steep.1, dark.pool, DARK_BY);
         self.grade.glow = Vec4::new(dark.glow, dark.mist.0, dark.mist.1, dark.crease);
         self.hand_torch.lumens *= HAND_IN_THE_DARK.0;
         self.hand_torch.range *= HAND_IN_THE_DARK.1;
@@ -1121,9 +1130,10 @@ impl Look {
         look.grade.light.z = 0.0;
         look.grade.light.w = 0.0;
         look.grade.ink = Vec4::ZERO;
-        // In the dark a creature keeps more of the fill than the stone
+        // In the dark a creature falls away less steeply than the stone
         // behind it does, far off as near: it is seen before the wall is.
-        look.grade.dark.x = look.grade.dark.x.max(look.grade.dark.y * ACTOR_IN_THE_DARK);
+        look.grade.dark.x = 1.0 + (look.grade.dark.x - 1.0).max(0.0) * ACTOR_IN_THE_DARK;
+        look.grade.dark.y = 1.0 + (look.grade.dark.y - 1.0).max(0.0) * ACTOR_IN_THE_DARK;
         look.grade.glow.w = 0.0;
         look.graded(base)
     }
@@ -1472,10 +1482,11 @@ pub struct DepthGradeUniform {
     /// light on a dream room. w: the mean of a dream room's paint, whose
     /// drawing then stays in its far haze (0: none, as everywhere else).
     fill: Vec4,
-    /// Darkness (`ZRPG_AIR`, [`Dark`]): how much of the place's fill a
-    /// surface keeps, x far from the eye and y near it, between the
-    /// distances z and w (world units; w of 0: the fill is as it always
-    /// was, as everywhere but the stages).
+    /// Darkness (`ZRPG_AIR`, [`Dark`]): below the level a pool of light
+    /// holds (z, light over paint) the light falls away as a power of
+    /// itself, x far from the eye and y near it; far is from w on (world
+    /// units; 0: light falls as it always did, as everywhere but the
+    /// stages).
     dark: Vec4,
     /// The air (`ZRPG_AIR`, [`Dark`]): x how much of a flame's light the
     /// air between it and the eye scatters (0: none), y how many times

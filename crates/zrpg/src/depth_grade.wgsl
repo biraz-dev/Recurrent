@@ -37,11 +37,10 @@
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
     pbr_types::{STANDARD_MATERIAL_FLAGS_UNLIT_BIT, STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT},
 }
-// AIR (`ZRPG_AIR`): the fill the dark takes back, and the lights whose
-// glow the air carries (Bevy's own clustered lights: the uniform path on
-// WebGL2).
+// AIR (`ZRPG_AIR`): the lights whose glow the air carries (Bevy's own
+// clustered lights: the uniform path on WebGL2).
 #import bevy_pbr::{
-    mesh_view_bindings::{lights, clustered_lights},
+    mesh_view_bindings::clustered_lights,
     clustered_forward as clustering,
     pbr_types::{
         STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS,
@@ -104,9 +103,10 @@ struct DepthGrade {
     // least. w: the mean of a dream room's paint (linear luma), whose
     // drawing then stays in its far haze (0: none, as everywhere else).
     fill: vec4<f32>,
-    // AIR. Darkness: how much of the place's fill a surface keeps, x far
-    // from the eye and y near it, between the distances z and w (w of 0:
-    // the fill is as it always was).
+    // AIR. Darkness: light falls away below the pool's own level (`z`,
+    // light over paint) as a power of it, x far from the eye and y near
+    // it; far is from `w` on (world units; 0: light falls as it always
+    // did), near up to `DARK_NEAR` of that.
     dark: vec4<f32>,
     // AIR. x: how much of a flame's light the air between it and the eye
     // scatters (0: none); y: how many times thicker than the air the low
@@ -116,9 +116,9 @@ struct DepthGrade {
 }
 
 // ---- AIR: darkness and air (`ZRPG_AIR`; begin) ----
-// The share of the fill that reaches a diffuse surface (`atmosphere.rs`:
-// with no DFG table, 0.452 of its albedo).
-const FILL_SHARE: f32 = 0.452;
+// The dark is at its shallowest (`dark.y`) nearer the eye than this share
+// of the distance it is deepest from (`dark.w`).
+const DARK_NEAR: f32 = 0.35;
 // A wall darkens toward its foot over this height and toward its top over
 // this one (world units; the walls stand `CREASE_TOP` high), and where its
 // corners are baked dark (its vertices' shade) by this much more.
@@ -136,7 +136,7 @@ const AIR_THINS: f32 = 0.9;
 const AIR_HELD: vec2<f32> = vec2<f32>(0.45, 1.1);
 // The faintest glow shown (linear): fainter, it is gone, never a veil over
 // the dark.
-const AIR_FAINT: f32 = 0.004;
+const AIR_FAINT: f32 = 0.005;
 // How far the colours distance drains turn to the place's own shade.
 const AIR_DRAINS_TO_SHADE: f32 = 0.6;
 // ---- AIR (end) ----
@@ -374,20 +374,23 @@ fn fragment(
             out.color = vec4<f32>(out.color.rgb * (1.0 + grade.reach.w * crest * up_facing * open), out.color.a);
         }
         // ---- AIR: darkness and creases (`ZRPG_AIR`; begin) ----
-        // Light comes in pools and the rest is dark on purpose: the
-        // place's fill (its ambient light, the one light that reaches
-        // every stone alike) is taken back, most of it far from the eye
-        // and less of it near (`dark`), so what a flame or the torch in
-        // your hand lights keeps every bit of its light and the stone
-        // between two pools falls away to the place's own dark. The fill
-        // is taken off as light, in its own colour, before the steps and
-        // the split tone below: the dark is stepped and tinted like any
-        // other light, never a grey multiplied over the picture.
+        // Light comes in pools and the rest is dark on purpose: below the
+        // level a pool of light holds (`dark.z`, light over paint, so
+        // dark paint is never taken for shadow) the light falls away as a
+        // power of itself, steeper far from the eye (`dark.x`) than near
+        // it (`dark.y`). What a flame or the torch in your hand lights
+        // keeps every bit of its light; a few cells from it the stone has
+        // fallen to the place's own dark, and a far fixture is an island
+        // in it. Done on the light, before the steps and the split tone
+        // below: the dark is stepped and tinted like any other light
+        // (more steps to the same stretch of stone, never fewer), not a
+        // grey multiplied over the picture.
         if (grade.dark.w > 0.0) {
             let from_eye = distance(in.world_position.xyz, view.world_position.xyz);
-            let keep = mix(grade.dark.y, grade.dark.x, smoothstep(grade.dark.z, grade.dark.w, from_eye));
-            let filled = pbr_input.material.base_color.rgb * lights.ambient_color.rgb * (FILL_SHARE * view.exposure);
-            var dark = max(out.color.rgb - filled * (1.0 - keep), out.color.rgb * keep);
+            let steep = mix(grade.dark.y, grade.dark.x, smoothstep(DARK_NEAR * grade.dark.w, grade.dark.w, from_eye));
+            let painted = max(dot(pbr_input.material.base_color.rgb, weights), 1e-3);
+            let lit = max(dot(out.color.rgb, weights), 0.0) / painted;
+            var dark = out.color.rgb * pow(clamp(lit / grade.dark.z, 1e-4, 1.0), steep - 1.0);
             // Creases (`glow.w`): the stone darkens where a wall meets the
             // floor and where it meets the ceiling (the level is a grid of
             // cells, its floor at 0 and its ceiling at `CREASE_TOP`), and
