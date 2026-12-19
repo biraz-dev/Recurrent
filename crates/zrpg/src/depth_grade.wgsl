@@ -61,6 +61,11 @@
     mesh_view_types::{POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT, POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE},
 }
 // --- shadows (end) ---------------------------------------------------------
+// AIR: the even fill (Bevy's own ambient term), which the dark takes back.
+#import bevy_pbr::{
+    ambient::ambient_light,
+    pbr_functions::{calculate_diffuse_color, calculate_F0},
+}
 #endif
 
 struct DepthGrade {
@@ -128,16 +133,21 @@ struct DepthGrade {
     // light (0: none of it; it needs the card's own light, `y`).
     relief: vec4<f32>,
     // --- sprite relief (end) ---------------------------------------------
-    // AIR. Darkness: light falls away below the pool's own level (`z`,
-    // light over paint) as a power of it, x far from the eye and y near
-    // it; far is from `w` on (world units; 0: light falls as it always
-    // did), near up to `DARK_NEAR` of that.
+    // AIR. Darkness: the even fill (the place's ambient light) keeps x of
+    // itself far from the eye and y near it; what any light throws keeps
+    // all of its own. `z`: the level a pool of light holds (light over
+    // paint); far is from `w` on (world units; 0: the fill is whole, as it
+    // always was), near up to `DARK_NEAR` of that.
     dark: vec4<f32>,
     // AIR. x: how much of a flame's light the air between it and the eye
     // scatters (0: none); y: how many times thicker than the air the low
     // mist is, z: how high it lies. w: how far the stone darkens in its
     // creases (0: not at all).
     glow: vec4<f32>,
+    // AIR. The dark's own hue: rgb the tint (luminance 1) the deepest
+    // bands of light turn to, w how far (0: not at all). Fire stays warm;
+    // what it does not reach is the place's own cool dark.
+    cool: vec4<f32>,
 }
 
 // ---- AIR: darkness and air (`ZRPG_AIR`; begin) ----
@@ -151,6 +161,16 @@ const CREASE_FOOT: f32 = 0.2;
 const CREASE_HEAD: f32 = 0.28;
 const CREASE_TOP: f32 = 1.0;
 const CREASE_BAKED: f32 = 0.7;
+// A crease is a want of the fill: of what a light throws into it, it takes
+// only this share of what it takes of the fill, so a flame's pool runs
+// whole up its wall to the ceiling and down to the flags.
+const CREASE_LIT: f32 = 0.3;
+// The dark's own hue (`cool`) is whole where the light (over paint) is
+// under the first share of the level a pool holds (`dark.z`), and gone
+// from the second on (the pool itself is all the fire's), by the light's
+// own halvings: band by band the stone goes from the fire's colour to the
+// dark's.
+const COOL_BAND: vec2<f32> = vec2<f32>(0.08, 1.0);
 // The air's glow round a flame: the flame's own core is this wide (so the
 // glow has no hot point), the glow thins with the distance a sight line
 // passes it by (per world unit), and a flame nearer the eye than the
@@ -158,9 +178,9 @@ const CREASE_BAKED: f32 = 0.7;
 // own hand is no glow ahead of you, you stand in it, and a sconce at your
 // shoulder does not fog the wall it hangs on (a near flame's glow covers
 // a wide angle of the view).
-const AIR_CORE: f32 = 0.14;
-const AIR_THINS: f32 = 1.8;
-const AIR_HELD: vec2<f32> = vec2<f32>(2.2, 4.5);
+const AIR_CORE: f32 = 0.12;
+const AIR_THINS: f32 = 3.0;
+const AIR_HELD: vec2<f32> = vec2<f32>(1.8, 3.4);
 // A bright flame's glow is not as many times a dim one's as its light is:
 // each glows as the mean of its own power and this one (light at a unit's
 // distance, as exposed), so a brazier does not fog its room and a ghost
@@ -907,28 +927,42 @@ fn fragment(
             out.color = vec4<f32>(out.color.rgb * (1.0 + grade.reach.w * crest * up_facing * open), out.color.a);
         }
         // ---- AIR: darkness and creases (`ZRPG_AIR`; begin) ----
-        // Light comes in pools and the rest is dark on purpose: below the
-        // level a pool of light holds (`dark.z`, light over paint, so
-        // dark paint is never taken for shadow) the light falls away as a
-        // power of itself, steeper far from the eye (`dark.x`) than near
-        // it (`dark.y`). What a flame or the torch in your hand lights
-        // keeps every bit of its light; a few cells from it the stone has
-        // fallen to the place's own dark, and a far fixture is an island
-        // in it. Done on the light, before the steps and the split tone
-        // below: the dark is stepped and tinted like any other light
-        // (more steps to the same stretch of stone, never fewer), not a
-        // grey multiplied over the picture.
+        // Light comes in pools and the rest is dark on purpose, and the
+        // dark is made by taking back the even fill, never by dimming a
+        // source. The fill is the place's ambient light, the one term
+        // here that falls on every stone alike (Bevy's own, worked out
+        // again as `apply_pbr_lighting` added it): it keeps `dark.y` of
+        // itself near the eye and `dark.x` far from it. What a flame, a
+        // ghost light, a vent, the moon or the torch in your hand throws,
+        // and the light baked round a flame, keeps every bit of its own
+        // however faint: each light stands in its own pool, in its own
+        // colour, falling off as its distance has it, with the place's
+        // dark between. Done on the light, before the steps and the split
+        // tone below, so the dark is stepped and tinted like any light.
         if (grade.dark.w > 0.0) {
             let from_eye = distance(in.world_position.xyz, view.world_position.xyz);
-            let steep = mix(grade.dark.y, grade.dark.x, smoothstep(DARK_NEAR * grade.dark.w, grade.dark.w, from_eye));
-            let painted = max(dot(pbr_input.material.base_color.rgb, weights), 1e-3);
-            let lit = max(dot(out.color.rgb, weights), 0.0) / painted;
-            var dark = out.color.rgb * pow(clamp(lit / grade.dark.z, 1e-4, 1.0), steep - 1.0);
+            let far = smoothstep(DARK_NEAR * grade.dark.w, grade.dark.w, from_eye);
+            let stone = pbr_input.material;
+            let even = ambient_light(
+                in.world_position,
+                pbr_input.N,
+                pbr_input.V,
+                max(dot(pbr_input.N, pbr_input.V), 0.0001),
+                calculate_diffuse_color(stone.base_color.rgb, stone.metallic, stone.specular_transmission, stone.diffuse_transmission),
+                calculate_F0(stone.base_color.rgb, stone.metallic, stone.reflectance),
+                stone.perceptual_roughness,
+                pbr_input.diffuse_occlusion,
+            ) * view.exposure;
+            let fill = min(max(even, vec3<f32>(0.0)), max(out.color.rgb, vec3<f32>(0.0)));
+            var thrown = out.color.rgb - fill;
+            var kept = mix(grade.dark.y, grade.dark.x, far);
             // Creases (`glow.w`): the stone darkens where a wall meets the
             // floor and where it meets the ceiling (the level is a grid of
             // cells, its floor at 0 and its ceiling at `CREASE_TOP`), and
             // more where its corners are already baked dark, so a room has
-            // weight before any shadow is cast in it.
+            // weight before any shadow is cast in it. A crease is a want
+            // of the fill; a light's own pool crosses it nearly whole
+            // (`CREASE_LIT`).
             if (grade.glow.w > 0.0) {
                 let upright = 1.0 - smoothstep(0.3, 0.7, abs(in.world_normal.y));
                 let y = in.world_position.y;
@@ -938,9 +972,10 @@ fn fragment(
 #ifdef VERTEX_COLORS
                 crease = max(crease, CREASE_BAKED * (1.0 - clamp(dot(in.color.rgb, weights), 0.0, 1.0)));
 #endif
-                dark = dark * (1.0 - grade.glow.w * crease);
+                kept = kept * (1.0 - grade.glow.w * crease);
+                thrown = thrown * (1.0 - CREASE_LIT * grade.glow.w * crease);
             }
-            out.color = vec4<f32>(dark, out.color.a);
+            out.color = vec4<f32>(thrown + fill * kept, out.color.a);
         }
         // ---- AIR: darkness and creases (end) ----
         // ---- SHADOWS: the drop itself (`ZRPG_SHADOWS`) ----
@@ -1003,6 +1038,20 @@ fn fragment(
             out.color = vec4<f32>(mix(out.color.rgb, own_hue, kept), out.color.a);
         }
         // --- sprite relief (end) -----------------------------------------
+        // ---- AIR: the dark's own hue (`ZRPG_AIR`; begin) ----
+        // Two temperatures: what a fire lights stays the fire's colour,
+        // and band by band below its pool the stone turns to the place's
+        // own cool dark (`cool`), its value kept (the tint has a luminance
+        // of 1), so the joints and the shapes are still drawn in it. Read
+        // from the stepped light, so each band has one hue and the two
+        // meet in the same dither.
+        if (grade.cool.w > 0.0) {
+            let pool = max(grade.dark.z, 1e-3);
+            let deep = 1.0 - smoothstep(log2(COOL_BAND.x * pool), log2(COOL_BAND.y * pool), log2(max(illum, 1e-4)));
+            let value = dot(out.color.rgb, weights);
+            out.color = vec4<f32>(mix(out.color.rgb, value * grade.cool.rgb, grade.cool.w * deep), out.color.a);
+        }
+        // ---- AIR: the dark's own hue (end) ----
     } else {
         out.color = pbr_input.material.base_color;
     }
