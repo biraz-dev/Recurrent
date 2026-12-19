@@ -290,7 +290,11 @@ impl Game {
             for _ in 0..n {
                 offer.push(*Perk::ALL.get(r.u8()? as usize)?);
             }
-            pending.push(offer);
+            // The game never banks an offer of nothing: one in a damaged
+            // save could never be answered, so it is left out.
+            if !offer.is_empty() {
+                pending.push(offer);
+            }
         }
         game.pending = pending;
 
@@ -471,6 +475,32 @@ mod tests {
             }
         }
         g
+    }
+
+    #[test]
+    fn an_offer_of_nothing_in_a_damaged_save_is_left_out() {
+        // The game never banks one; a damaged save might hold one. It could
+        // never be answered, and counting it would index into nothing.
+        let mut g = Game::new(3);
+        g.pending.push(Vec::new());
+        g.pending.push(alloc::vec![Perk::ALL[0]]);
+        let mut back = Game::load(&g.save()).expect("the rest of the run is sound");
+        assert_eq!(back.pending, alloc::vec![alloc::vec![Perk::ALL[0]]]);
+        // And one that got in some other way does no harm at a level-up.
+        back.pending.insert(0, Vec::new());
+        let before = back.player.level;
+        let needed = back.player.xp_needed();
+        back.player.xp = needed - 1;
+        back.enemies = alloc::vec![crate::enemy::Enemy::new(
+            1,
+            back.player.pos + back.player.facing,
+        )];
+        back.enemies[0].hp = 1;
+        back.player.attack_cooldown = 0.0;
+        let mut out = Vec::new();
+        back.apply(Command::Attack, &mut out);
+        assert!(out.iter().any(|e| matches!(e, Event::EnemyDied { .. })));
+        assert_eq!(back.player.level, before + 1);
     }
 
     #[test]
