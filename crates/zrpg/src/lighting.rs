@@ -1923,9 +1923,7 @@ fn animate_flames(
         let (yaw, eye, density) = eye_of(layers);
         let swell = match (halo.motion, halo.fire) {
             // A living fire's glow swells and sinks with it.
-            (Motion::Flicker, Some(fire)) if living => {
-                1.0 + HALO_PULSE * (fire.level(t) - 1.0)
-            }
+            (Motion::Flicker, Some(fire)) if living => 1.0 + HALO_PULSE * (fire.level(t) - 1.0),
             (Motion::Flicker, _) => old_flicker(halo.phase, t),
             (Motion::Breath(b), _) => b.factor(t),
             (Motion::Steady, _) => 1.0,
@@ -1959,8 +1957,8 @@ fn animate_flames(
             // gutters, and it leans as it sways.
             let level = fire.level_of(own, t);
             let stretch = (1.0 + FLAME_STRETCH * (level - 1.0)).clamp(0.75, 1.3);
-            tf.rotation = Quat::from_rotation_y(yaw)
-                * Quat::from_rotation_z(FLAME_LEAN * fire.sway(own, t));
+            tf.rotation =
+                Quat::from_rotation_y(yaw) * Quat::from_rotation_z(FLAME_LEAN * fire.sway(own, t));
             tf.scale = Vec3::new(1.0 + 0.5 * (1.0 - stretch), stretch, 1.0) * flame.size;
             tf.translation =
                 flame.foot + tf.rotation * Vec3::Y * (rig::at::FLAME_BASE * tf.scale.y);

@@ -159,7 +159,10 @@ impl Rare {
         let into = ((x - i) * slot - begin) / pace;
         let deep = SHALLOWEST + (1.0 - SHALLOWEST) * deep;
         let dip = pulse(into / self.dip, DIP_PEAK);
-        let recover = pulse((into - RECOVER_FROM * self.dip) / self.recover, RECOVER_PEAK);
+        let recover = pulse(
+            (into - RECOVER_FROM * self.dip) / self.recover,
+            RECOVER_PEAK,
+        );
         deep * (self.rebound() * recover - self.depth * dip)
     }
 }
@@ -352,7 +355,8 @@ impl Source {
     /// never the same way twice.
     pub fn sway(&self, own: u32, t: f32) -> f32 {
         let x = t * self.voice.temperament().rate * SWAYS + share(roll(own ^ SALT_SWAY, -1));
-        0.7 * noise(own ^ SALT_SWAY, x) + 0.3 * noise(own ^ SALT_SWAY.wrapping_mul(2), x * 2.3 + 3.1)
+        0.7 * noise(own ^ SALT_SWAY, x)
+            + 0.3 * noise(own ^ SALT_SWAY.wrapping_mul(2), x * 2.3 + 3.1)
     }
 
     /// How far its light is from where it hangs, at `t`: it wanders a
@@ -504,7 +508,10 @@ mod tests {
                 // within three tenths over. The corridor stays readable.
                 assert!(lo >= 0.6 && hi <= 1.3, "{voice:?}: {lo} to {hi}");
                 // And it is alive: it uses a good part of its swing.
-                assert!(hi - lo > 0.6 * (m.flicker + m.swell), "{voice:?}: {lo} to {hi}");
+                assert!(
+                    hi - lo > 0.6 * (m.flicker + m.swell),
+                    "{voice:?}: {lo} to {hi}"
+                );
             }
         }
     }
@@ -592,7 +599,11 @@ mod tests {
         for voice in Voice::ALL {
             let runs: Vec<Vec<f32>> = lights(voice)
                 .iter()
-                .map(|light| (0..40 * 60 * 10).map(|i| light.level(i as f32 / 10.0)).collect())
+                .map(|light| {
+                    (0..40 * 60 * 10)
+                        .map(|i| light.level(i as f32 / 10.0))
+                        .collect()
+                })
                 .collect();
             for i in 0..runs.len() {
                 for j in i + 1..runs.len() {
