@@ -1,4 +1,4 @@
-//! Portable ZRPG game logic.
+//! Portable Recurrent game logic.
 //!
 //! This crate knows nothing about rendering, input devices or Bevy. It is
 //! `no_std` (with `alloc`) and has no dependencies so that the same rules can

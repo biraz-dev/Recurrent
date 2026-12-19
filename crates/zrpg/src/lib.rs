@@ -1,4 +1,4 @@
-//! ZRPG - an RPG for busy people.
+//! Recurrent - an RPG for busy people.
 //!
 //! Bevy front-end. All rules live in `zrpg_core`; this crate turns them into
 //! pixels and turns buttons into commands. It is a library so each platform
@@ -195,7 +195,7 @@ fn build(saves: bool) -> App {
     let mut plugins = DefaultPlugins
         .set(WindowPlugin {
             primary_window: Some(Window {
-                title: "ZRPG".into(),
+                title: "Recurrent".into(),
                 resolution: platform::window_resolution(),
                 ..platform::window()
             }),

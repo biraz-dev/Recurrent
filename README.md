@@ -1,9 +1,9 @@
-# ZRPG
+# Recurrent
 
 *An RPG for busy people.*
 
-ZRPG is an open-source, minimalist, first-person dungeon crawler roguelike in
-the spirit of Dungeon Hack, Lands of Lore, Eye of the Beholder and Anvil of
+Recurrent is an open-source, minimalist, first-person dungeon crawler roguelike
+in the spirit of Dungeon Hack, Lands of Lore, Eye of the Beholder and Anvil of
 Dawn: grid movement, 90° turns, real-time combat, and an endless seeded labyrinth.
 Pick it up, play an area, put it down.
 
@@ -27,7 +27,7 @@ scripts/build-android.sh            # APK (needs the Android SDK + NDK)
 On the web, `?seed=42` and `?auto` in the page URL do the same as the flags.
 Every push to the default branch that passes the tests publishes the web
 build to GitHub Pages (CI's `pages` job), at the organisation's Pages
-address followed by `/Recurant/`.
+address followed by `/recurrent/`.
 See [docs/PLATFORMS.md](docs/PLATFORMS.md) for web and Android details and
 [docs/TOOLCHAIN.md](docs/TOOLCHAIN.md) for versions and Linux packages.
 
