@@ -99,7 +99,9 @@ const POOL_IN: f32 = 0.06;
 /// beyond that is no brighter for it (at two thirds of its old reach it
 /// gives what it gave, further out less). The light's own steps are the
 /// stone's (`depth_grade.wgsl`): nothing is drawn for it and nothing is
-/// walked for it that was not.
+/// walked for it that was not. A lantern's cone is left as planned. A torch
+/// left burning with no light of its own has its light baked into the
+/// stone round it, the last of these times as much ([`fire_bakes`]).
 const FIRE_THROWS: f32 = 1.6;
 const FIRE_REACHES: f32 = 0.85;
 const FIRE_BAKES: f32 = 1.8;
@@ -1201,15 +1203,10 @@ fn spawn_halo_card(
 /// wash too. With `ZRPG_FLAME=0`, as it was.
 pub(crate) fn fire_bakes() -> f32 {
     if flame::living() {
-        knob("ZRPG_TUNE_BAKE", FIRE_BAKES) // TUNE
+        FIRE_BAKES
     } else {
         1.0
     }
-}
-
-// TUNE (temporary): a number from the environment, to try values without a build.
-pub(crate) fn knob(name: &str, default: f32) -> f32 {
-    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
 /// How much of its glow a fire at `at` wears for the `eye` whose picture
@@ -1538,7 +1535,7 @@ pub fn spawn_votives(
                 Part::Halo {
                     at,
                     radius: if flame::living() {
-                        TORCH_HALO_RADIUS * knob("ZRPG_TUNE_HALO", FIRE_HALO_WIDER) // TUNE
+                        TORCH_HALO_RADIUS * FIRE_HALO_WIDER
                     } else {
                         TORCH_HALO_RADIUS
                     },
@@ -1563,7 +1560,7 @@ pub fn spawn_votives(
                             pace,
                             crackles,
                             fire: Some((fire, fire.member(at))),
-                            stands: if torches { knob("ZRPG_TUNE_STANDS", TORCH_STANDS) } else { 1.0 }, // TUNE
+                            stands: if torches { TORCH_STANDS } else { 1.0 },
                         },
                         Mesh3d(assets.flame_mesh.clone()),
                         MeshMaterial3d(flame.clone()),
@@ -1757,7 +1754,7 @@ pub fn spawn_fixture(
                 let own = fire.map(|f| (f, if flames == 0 { f.seed } else { f.member(at) }));
                 flames += 1;
                 let stands = if fixture.kind == Kind::WallTorch {
-                    knob("ZRPG_TUNE_STANDS", TORCH_STANDS) // TUNE
+                    TORCH_STANDS
                 } else {
                     1.0
                 };
@@ -1827,7 +1824,7 @@ pub fn spawn_fixture(
                 let halo = Halo {
                     at,
                     radius: if layered {
-                        radius * knob("ZRPG_TUNE_HALO", FIRE_HALO_WIDER) // TUNE
+                        radius * FIRE_HALO_WIDER
                     } else {
                         radius
                     },
@@ -1853,7 +1850,7 @@ pub fn spawn_fixture(
         && matches!(fixture.kind, Kind::WallTorch | Kind::Candles)
         && matches!(fixture.mount, Mount::Wall(_))
     {
-        knob("ZRPG_TUNE_POOL", POOL_IN) // TUNE
+        POOL_IN
     } else {
         0.0
     };
@@ -1862,7 +1859,7 @@ pub fn spawn_fixture(
     // (`FIRE_THROWS`). A lantern's cone is left as planned: its pool on the
     // flags is its cone's, and the room under it is lit as it was.
     let (throws, reaches) = if living && fire.is_some() && light.cone.is_none() {
-        (knob("ZRPG_TUNE_THROWS", FIRE_THROWS), knob("ZRPG_TUNE_REACHES", FIRE_REACHES)) // TUNE
+        (FIRE_THROWS, FIRE_REACHES)
     } else {
         (1.0, 1.0)
     };
