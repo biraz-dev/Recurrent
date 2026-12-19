@@ -170,20 +170,26 @@ const AIR_DRAINS_TO_SHADE: f32 = 0.6;
 // shows whole (the cosine it gains or loses): a block's own slight tilt
 // and the grain of its face stay under the first, so a face is lit exactly
 // as flat stone is.
-const STONE_EDGE: vec2<f32> = vec2<f32>(0.11, 0.27);
+const STONE_EDGE: vec2<f32> = vec2<f32>(0.14, 0.3);
 // The step an edge turned to the light rises by and one turned from it
 // falls by, in halvings of the light (a place that lays its light in two
-// steps to a halving: one step up, a little over one down).
-const STONE_CAUGHT: f32 = 0.5;
-const STONE_SHADED: f32 = 0.62;
+// steps to a halving: a little over one step either way).
+const STONE_CAUGHT: f32 = 0.6;
+const STONE_SHADED: f32 = 0.7;
 // No edge shows where no flame reaches the stone (the light of all of
 // them at this spot, as exposed): none below the first, whole from the
 // second.
-const STONE_LIT: vec2<f32> = vec2<f32>(0.03, 0.2);
-// Nor far off, where an edge is finer than the picture's own pixels and
-// would crawl: whole while a texel of the map covers this much of a pixel
-// (texels to a pixel), gone from the second on.
-const STONE_FINE: vec2<f32> = vec2<f32>(1.1, 2.4);
+const STONE_LIT: vec2<f32> = vec2<f32>(0.015, 0.1);
+// Nor far off, where the map is drawn from its reduced levels (texels of
+// it to a pixel, the way it is drawn smallest): whole up to the first,
+// gone from the second, where a joint's lips are no longer kept apart.
+const STONE_FINE: vec2<f32> = vec2<f32>(3.5, 7.0);
+// A reduced texel on stone seen aslant is as many pixels wide as the stone
+// is foreshortened. A joint that runs across the view is still a line a
+// pixel deep there; one that runs away from the eye would be a band this
+// many pixels wide: none wider than the second shows, whole up to the
+// first (the stripes a far floor wore).
+const STONE_BAND: vec2<f32> = vec2<f32>(1.7, 3.0);
 // --- stone relief (end) ---------------------------------------------------
 
 // Where on a sprite blows land, in its quad's UVs: about the chest.
@@ -377,17 +383,30 @@ fn fragment(
         let stone_flat = normalize(pbr_input.world_normal);
         let stone_lean = pbr_input.N - stone_flat * dot(pbr_input.N, stone_flat);
         pbr_input.N = stone_flat;
-        // How fine the map is drawn here: texels of it to a pixel.
-        var stone_near = 1.0 - smoothstep(4.0, 7.0, distance(in.world_position.xyz, view.world_position.xyz));
+        // How fine the map is drawn here (texels of it to a pixel, the
+        // way the stone is seen smallest and the way it is seen largest):
+        // what is kept of an edge that leans along the first way (a joint
+        // across the view) and of one that leans across it (a joint that
+        // runs away from the eye).
+        let stone_far = 1.0 - smoothstep(4.0, 7.0, distance(in.world_position.xyz, view.world_position.xyz));
+        var stone_kept = vec2<f32>(stone_far);
 #ifndef BINDLESS
         let stone_sheet = pbr_bindings::material.uv_transform;
         let stone_size = vec2<f32>(textureDimensions(pbr_bindings::normal_map_texture));
         let stone_x = (stone_sheet * vec3<f32>(stone_across, 0.0)).xy * stone_size;
         let stone_y = (stone_sheet * vec3<f32>(stone_down, 0.0)).xy * stone_size;
-        let stone_fine = sqrt(abs(stone_x.x * stone_y.y - stone_x.y * stone_y.x));
-        stone_near = 1.0 - smoothstep(STONE_FINE.x, STONE_FINE.y, stone_fine);
+        let stone_a = dot(stone_x, stone_x);
+        let stone_b = dot(stone_y, stone_y);
+        let stone_c = dot(stone_x, stone_y);
+        let stone_mid = 0.5 * (stone_a + stone_b);
+        let stone_off = sqrt(0.25 * (stone_a - stone_b) * (stone_a - stone_b) + stone_c * stone_c);
+        let stone_most = sqrt(stone_mid + stone_off);
+        let stone_least = sqrt(max(stone_mid - stone_off, 1e-6));
+        let stone_fine = 1.0 - smoothstep(STONE_FINE.x, STONE_FINE.y, stone_most);
+        let stone_band = mix(1.0, stone_most / stone_least, smoothstep(0.8, 1.3, stone_most));
+        stone_kept = vec2<f32>(stone_fine, stone_fine * (1.0 - smoothstep(STONE_BAND.x, STONE_BAND.y, stone_band)));
 #endif
-        if (stone_near > 0.0 && dot(stone_lean, stone_lean) > STONE_EDGE.x * STONE_EDGE.x) {
+        if (stone_kept.x > 0.0 && dot(stone_lean, stone_lean) > STONE_EDGE.x * STONE_EDGE.x) {
             let stone_z = dot(vec4<f32>(
                 view.view_from_world[0].z,
                 view.view_from_world[1].z,
@@ -416,9 +435,19 @@ fn fragment(
                 stone_falls = stone_falls + falls;
             }
             if (stone_falls > 0.0) {
-                let gains = dot(stone_lean, stone_from) / stone_falls;
+                // The way the stone is seen smallest: toward the eye, along
+                // its own face.
+                let to_eye = view.world_position.xyz - in.world_position.xyz;
+                let along = to_eye - stone_flat * dot(to_eye, stone_flat);
+                let seen = along * inverseSqrt(max(dot(along, along), 1e-8));
+                let lean_along = seen * dot(stone_lean, seen);
+                let gain_along = dot(lean_along, stone_from) / stone_falls;
+                let gain_across = dot(stone_lean - lean_along, stone_from) / stone_falls;
+                let gains = gain_along + gain_across;
+                let kept = (abs(gain_along) * stone_kept.x + abs(gain_across) * stone_kept.y)
+                    / (abs(gain_along) + abs(gain_across) + 1e-5);
                 let lit = smoothstep(STONE_LIT.x, STONE_LIT.y, stone_falls * view.exposure);
-                stone_turn = sign(gains) * smoothstep(STONE_EDGE.x, STONE_EDGE.y, abs(gains)) * lit * stone_near;
+                stone_turn = sign(gains) * smoothstep(STONE_EDGE.x, STONE_EDGE.y, abs(gains)) * lit * kept;
             }
         }
     }
