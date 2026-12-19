@@ -155,6 +155,11 @@ struct DepthGrade {
 // The dark is at its shallowest (`dark.y`) nearer the eye than this share
 // of the distance it is deepest from (`dark.w`).
 const DARK_NEAR: f32 = 0.3;
+// With its fill taken back a stone keeps this much of the hue it had with
+// it, at the value it has without: the place's cold fill is the colour of
+// its dark (the navy under an arch), and what is left when the fill goes
+// is not the brown tail of a far torch.
+const DARK_KEEPS_HUE: f32 = 0.85;
 // A wall darkens toward its foot over this height and toward its top over
 // this one (world units; the walls stand `CREASE_TOP` high), and where its
 // corners are baked dark (its vertices' shade) by this much more.
@@ -199,7 +204,12 @@ const AIR_FAINT: f32 = 0.011;
 // bounds), so the joints and the courses of a lit wall far off still draw
 // it through the glow, and it is never a flat plate of the flame's colour.
 const AIR_OVER_PAINT: f32 = 0.85;
-const AIR_PAINT: vec2<f32> = vec2<f32>(0.12, 1.3);
+const AIR_PAINT: vec2<f32> = vec2<f32>(0.12, 1.0);
+// The glow stands against what is behind its flame: a sight line that
+// ends this far short of the flame carries none of it (whole from this
+// far past it). The stone before a lamp is lit by the lamp itself; a glow
+// laid on it as well was a pale wedge down the floor and the ceiling.
+const AIR_PAST: f32 = 0.3;
 // How far the colours distance drains turn to the place's own shade.
 const AIR_DRAINS_TO_SHADE: f32 = 0.6;
 // ---- AIR (end) ----
@@ -983,7 +993,10 @@ fn fragment(
                 kept = kept * (1.0 - grade.glow.w * crease);
                 thrown = thrown * (1.0 - CREASE_LIT * grade.glow.w * crease);
             }
-            out.color = vec4<f32>(thrown + fill * kept, out.color.a);
+            let dimmed = thrown + fill * kept;
+            let was = max(out.color.rgb, vec3<f32>(0.0));
+            let hue = was * (dot(dimmed, weights) / max(dot(was, weights), 1e-5));
+            out.color = vec4<f32>(mix(dimmed, hue, DARK_KEEPS_HUE), out.color.a);
         }
         // ---- AIR: darkness and creases (end) ----
         // ---- SHADOWS: the drop itself (`ZRPG_SHADOWS`) ----
@@ -1154,7 +1167,8 @@ fn fragment(
             let ahead = smoothstep(AIR_HELD.x, AIR_HELD.y, apart);
             let b = dot(to_light, dir);
             let h = sqrt(max(apart * apart - b * b, 0.0) + AIR_CORE * AIR_CORE);
-            let through = (atan((len - b) / h) + atan(b / h)) / h * exp(-AIR_THINS * h);
+            let through = (atan((len - b) / h) + atan(b / h)) / h * exp(-AIR_THINS * h)
+                * smoothstep(-AIR_PAST, AIR_PAST, len - b);
             // As far as the light itself reaches this surface, by its own
             // falloff: no glow stands against stone the flame does not
             // light, and none is cut off at a cluster's edge.

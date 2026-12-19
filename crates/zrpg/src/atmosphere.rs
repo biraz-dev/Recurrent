@@ -177,7 +177,9 @@ const HAND_IN_THE_DARK: (f32, f32) = (1.0, 1.3);
 /// the light falls away band by band to the edges of the view, and the
 /// walls at your shoulders stand in the place's dark, lit by no light that
 /// has no source in the picture (an even flood from nowhere, as it read).
-const HOOD_IN_THE_DARK: ((f32, f32), f32) = ((0.5, 0.78), 0.45);
+/// Its cone still ends outside the view's own edge, in every stage: nothing
+/// in view is cut off black.
+const HOOD_IN_THE_DARK: ((f32, f32), f32) = ((0.55, 0.9), 0.65);
 /// A creature loses this share of the fill the stone behind it loses
 /// ([`Look::graded_actor`]): it is seen before the wall is.
 const ACTOR_IN_THE_DARK: f32 = 0.45;
@@ -225,9 +227,9 @@ impl Dark {
             // mauve, its fill's own hue: cooler than the fire, never blue.
             Theme::Tombs => Dark {
                 sky: [0.07, 0.046, 0.036],
-                fill: (0.2, 0.3),
+                fill: (0.22, 0.4),
                 pool: 1.2,
-                cool: ([0.5, 0.56, 1.0], 0.85),
+                cool: ([0.58, 0.64, 1.0], 0.8),
                 glow: 0.008,
                 mist: (2.0, 0.22),
                 crease: 0.5,
@@ -237,7 +239,7 @@ impl Dark {
             // stage's: a little less of it is kept far off.
             Theme::Crypt => Dark {
                 sky: [0.028, 0.03, 0.058],
-                fill: (0.18, 0.3),
+                fill: (0.14, 0.24),
                 pool: 0.7,
                 cool: ([0.5, 0.62, 1.0], 0.8),
                 glow: 0.008,
@@ -248,9 +250,9 @@ impl Dark {
             // the level its lanterns' pools hold.
             Theme::Catacombs => Dark {
                 sky: [0.04, 0.042, 0.05],
-                fill: (0.2, 0.3),
+                fill: (0.22, 0.4),
                 pool: 2.0,
-                cool: ([0.55, 0.66, 1.0], 0.8),
+                cool: ([0.6, 0.7, 1.0], 0.75),
                 glow: 0.008,
                 mist: (2.0, 0.22),
                 crease: 0.5,
@@ -259,9 +261,9 @@ impl Dark {
             // indigo, and the mist lies thick on the marble.
             Theme::Haunted => Dark {
                 sky: [0.06, 0.07, 0.115],
-                fill: (0.2, 0.3),
+                fill: (0.22, 0.4),
                 pool: 0.5,
-                cool: ([0.5, 0.62, 1.0], 0.75),
+                cool: ([0.55, 0.66, 1.0], 0.75),
                 glow: 0.008,
                 mist: (2.5, 0.25),
                 crease: 0.5,
@@ -270,9 +272,9 @@ impl Dark {
             // and blocks.
             Theme::FallenKeep => Dark {
                 sky: [0.03, 0.034, 0.046],
-                fill: (0.18, 0.3),
+                fill: (0.18, 0.36),
                 pool: 0.55,
-                cool: ([0.55, 0.68, 1.0], 0.8),
+                cool: ([0.6, 0.72, 1.0], 0.75),
                 glow: 0.008,
                 mist: (2.0, 0.22),
                 crease: 0.5,
@@ -280,9 +282,9 @@ impl Dark {
             // Black basalt: the smoke the vents light.
             Theme::EmberDeep => Dark {
                 sky: [0.034, 0.026, 0.025],
-                fill: (0.2, 0.3),
+                fill: (0.2, 0.36),
                 pool: 1.6,
-                cool: ([0.66, 0.68, 1.0], 0.7),
+                cool: ([0.68, 0.7, 1.0], 0.7),
                 glow: 0.008,
                 mist: (2.0, 0.25),
                 crease: 0.5,
@@ -1047,10 +1049,7 @@ impl Look {
         self.hand_torch.lumens *= HAND_IN_THE_DARK.0;
         self.hand_torch.range *= HAND_IN_THE_DARK.1;
         let ((inner, outer), spill) = HOOD_IN_THE_DARK;
-        self.hand_torch.cone = self
-            .hand_torch
-            .cone
-            .map(|(i, o)| (i * inner, o * outer));
+        self.hand_torch.cone = self.hand_torch.cone.map(|(i, o)| (i * inner, o * outer));
         self.hand_torch.spill.0 *= spill;
         self
     }
@@ -1797,10 +1796,7 @@ mod tests {
             );
             assert_eq!(
                 look.hand_torch.spill,
-                (
-                    plain.hand_torch.spill.0 * spill,
-                    plain.hand_torch.spill.1
-                ),
+                (plain.hand_torch.spill.0 * spill, plain.hand_torch.spill.1),
                 "{theme:?}"
             );
             assert_eq!(
@@ -1918,55 +1914,55 @@ mod tests {
             match theme {
                 Theme::Tombs => (
                     [0.07, 0.046, 0.036],
-                    (0.2, 0.42),
+                    (0.22, 0.4),
                     1.2,
-                    ([0.86, 0.84, 1.16], 0.8),
-                    0.012,
+                    ([0.58, 0.64, 1.0], 0.8),
+                    0.008,
                     (2.0, 0.22),
                     0.5,
                 ),
                 Theme::Crypt => (
                     [0.028, 0.03, 0.058],
-                    (0.18, 0.42),
+                    (0.14, 0.24),
                     0.7,
-                    ([0.74, 0.88, 1.5], 0.75),
-                    0.012,
+                    ([0.5, 0.62, 1.0], 0.8),
+                    0.008,
                     (2.5, 0.25),
                     0.5,
                 ),
                 Theme::Catacombs => (
                     [0.04, 0.042, 0.05],
-                    (0.2, 0.42),
+                    (0.22, 0.4),
                     2.0,
-                    ([0.78, 0.92, 1.3], 0.75),
-                    0.012,
+                    ([0.6, 0.7, 1.0], 0.75),
+                    0.008,
                     (2.0, 0.22),
                     0.5,
                 ),
                 Theme::Haunted => (
                     [0.06, 0.07, 0.115],
-                    (0.2, 0.42),
+                    (0.22, 0.4),
                     0.5,
-                    ([0.7, 0.86, 1.5], 0.7),
-                    0.012,
+                    ([0.55, 0.66, 1.0], 0.75),
+                    0.008,
                     (2.5, 0.25),
                     0.5,
                 ),
                 Theme::FallenKeep => (
                     [0.03, 0.034, 0.046],
-                    (0.18, 0.42),
+                    (0.18, 0.36),
                     0.55,
-                    ([0.8, 0.93, 1.25], 0.75),
-                    0.012,
+                    ([0.6, 0.72, 1.0], 0.75),
+                    0.008,
                     (2.0, 0.22),
                     0.5,
                 ),
                 Theme::EmberDeep => (
                     [0.034, 0.026, 0.025],
-                    (0.2, 0.42),
+                    (0.2, 0.36),
                     1.6,
-                    ([0.9, 0.9, 1.15], 0.65),
-                    0.012,
+                    ([0.68, 0.7, 1.0], 0.7),
+                    0.008,
                     (2.0, 0.25),
                     0.5,
                 ),
