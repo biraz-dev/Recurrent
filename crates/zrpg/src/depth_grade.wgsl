@@ -163,6 +163,29 @@ const AIR_FAINT: f32 = 0.005;
 const AIR_DRAINS_TO_SHADE: f32 = 0.6;
 // ---- AIR (end) ----
 
+// --- stone relief (begin): its measures (`ZRPG_NORMALS`) -----------------
+// A cut edge of the stone (an arris, a chip, a crack's lip: what its normal
+// map leans) takes the light in a step of its own. How far an edge must
+// turn to or from the light before it shows at all, and from where it
+// shows whole (the cosine it gains or loses): a block's own slight tilt
+// and the grain of its face stay under the first, so a face is lit exactly
+// as flat stone is.
+const STONE_EDGE: vec2<f32> = vec2<f32>(0.11, 0.27);
+// The step an edge turned to the light rises by and one turned from it
+// falls by, in halvings of the light (a place that lays its light in two
+// steps to a halving: one step up, a little over one down).
+const STONE_CAUGHT: f32 = 0.5;
+const STONE_SHADED: f32 = 0.62;
+// No edge shows where no flame reaches the stone (the light of all of
+// them at this spot, as exposed): none below the first, whole from the
+// second.
+const STONE_LIT: vec2<f32> = vec2<f32>(0.03, 0.2);
+// Nor far off, where an edge is finer than the picture's own pixels and
+// would crawl: whole while a texel of the map covers this much of a pixel
+// (texels to a pixel), gone from the second on.
+const STONE_FINE: vec2<f32> = vec2<f32>(1.1, 2.4);
+// --- stone relief (end) ---------------------------------------------------
+
 // Where on a sprite blows land, in its quad's UVs: about the chest.
 const IMPACT_AT: vec2<f32> = vec2<f32>(0.5, 0.45);
 
@@ -272,6 +295,9 @@ fn fragment(
     // How far the quad's UVs move across one pixel of the screen (asked
     // before any pixel is discarded).
     let screen = fwidth(in.uv);
+    // --- stone relief: the same, each way apart ---
+    let stone_across = dpdx(in.uv);
+    let stone_down = dpdy(in.uv);
     if (grade.dream.z > 0.0) {
         let hit = impact(in.uv, grade.dream.z, grade.dream.w);
         bent_in.uv = hit.xy;
@@ -328,6 +354,79 @@ fn fragment(
 #endif
 #endif
     // --- sprite relief (end) ----------------------------------------------
+    // --- stone relief (begin): the stone's cut edges (`ZRPG_NORMALS`) -----
+    // A stage's stone wears the normal map cut from its painting
+    // (`stage_normals.rs`). The light here is laid in steps, and a normal
+    // turned a little never crosses a step on a face and breaks into single
+    // texels where two steps meet; so the map does not bend the light.
+    // The stone is lit flat, exactly as it is without its map, and what the
+    // map leans is kept for the edges alone: an edge turned toward the
+    // flames that light this spot rises a step, one turned from them falls
+    // one (`stone_turn`, -1 to 1; laid on after the light's own steps,
+    // below), as a painter draws a lit arris and a shaded one on every
+    // block, but turning with the light as you walk. The flames are the
+    // place's own lights (the torch in your hand, its fixtures), each by
+    // what of its light reaches here: the glow baked into the stone round a
+    // sconce comes from that same flame, so its edges turn with it too.
+    var stone_turn = 0.0;
+#ifndef PREPASS_PIPELINE
+#ifdef VERTEX_UVS_A
+#ifdef VERTEX_TANGENTS
+#ifdef STANDARD_MATERIAL_NORMAL_MAP
+    if (grade.relief.x <= 0.0) {
+        let stone_flat = normalize(pbr_input.world_normal);
+        let stone_lean = pbr_input.N - stone_flat * dot(pbr_input.N, stone_flat);
+        pbr_input.N = stone_flat;
+        // How fine the map is drawn here: texels of it to a pixel.
+        var stone_near = 1.0 - smoothstep(4.0, 7.0, distance(in.world_position.xyz, view.world_position.xyz));
+#ifndef BINDLESS
+        let stone_sheet = pbr_bindings::material.uv_transform;
+        let stone_size = vec2<f32>(textureDimensions(pbr_bindings::normal_map_texture));
+        let stone_x = (stone_sheet * vec3<f32>(stone_across, 0.0)).xy * stone_size;
+        let stone_y = (stone_sheet * vec3<f32>(stone_down, 0.0)).xy * stone_size;
+        let stone_fine = sqrt(abs(stone_x.x * stone_y.y - stone_x.y * stone_y.x));
+        stone_near = 1.0 - smoothstep(STONE_FINE.x, STONE_FINE.y, stone_fine);
+#endif
+        if (stone_near > 0.0 && dot(stone_lean, stone_lean) > STONE_EDGE.x * STONE_EDGE.x) {
+            let stone_z = dot(vec4<f32>(
+                view.view_from_world[0].z,
+                view.view_from_world[1].z,
+                view.view_from_world[2].z,
+                view.view_from_world[3].z,
+            ), in.world_position);
+            let stone_cluster = clustering::view_fragment_cluster_index(in.position.xy, stone_z, false);
+            let stone_lit_by = clustering::unpack_clusterable_object_index_ranges(stone_cluster);
+            // Which way the light comes from, and how much of it.
+            var stone_from = vec3<f32>(0.0);
+            var stone_falls = 0.0;
+            for (var i: u32 = stone_lit_by.first_point_light_index_offset;
+                    i < stone_lit_by.first_reflection_probe_index_offset;
+                    i = i + 1u) {
+                let id = clustering::get_clusterable_object_id(i);
+                let colour = clustered_lights.data[id].color_inverse_square_range;
+                let to_light = clustered_lights.data[id].position_radius.xyz - in.world_position.xyz;
+                let apart2 = max(dot(to_light, to_light), 1e-4);
+                let dir = to_light * inverseSqrt(apart2);
+                let r2 = apart2 * colour.w;
+                let reach = clamp(1.0 - r2 * r2, 0.0, 1.0);
+                // Only a light before the stone's face lights it.
+                let before = step(0.0, dot(stone_flat, dir));
+                let falls = dot(colour.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)) * reach * reach * before / apart2;
+                stone_from = stone_from + dir * falls;
+                stone_falls = stone_falls + falls;
+            }
+            if (stone_falls > 0.0) {
+                let gains = dot(stone_lean, stone_from) / stone_falls;
+                let lit = smoothstep(STONE_LIT.x, STONE_LIT.y, stone_falls * view.exposure);
+                stone_turn = sign(gains) * smoothstep(STONE_EDGE.x, STONE_EDGE.y, abs(gains)) * lit * stone_near;
+            }
+        }
+    }
+#endif
+#endif
+#endif
+#endif
+    // --- stone relief (end) -----------------------------------------------
 #ifndef PREPASS_PIPELINE
     // A creature's tells glow in its own picture: the light they add takes
     // the paint's colour and value, so highlights flare, mid-tones warm and
@@ -506,6 +605,17 @@ fn fragment(
             out.color = vec4<f32>(out.color.rgb * (stepped / max(illum, 1e-4)), out.color.a);
             illum = stepped;
         }
+        // --- stone relief (begin): its edges take their own step ----------
+        // After the light's steps, so an edge is a clean line a step above
+        // or below its face and never a scatter of the dither; and before
+        // the split tone, so a lit edge warms and a shaded one cools as the
+        // place's own light and shade do.
+        if (stone_turn != 0.0) {
+            let stone_step = exp2(stone_turn * select(STONE_SHADED, STONE_CAUGHT, stone_turn > 0.0));
+            out.color = vec4<f32>(out.color.rgb * stone_step, out.color.a);
+            illum = illum * stone_step;
+        }
+        // --- stone relief (end) -------------------------------------------
         let k = smoothstep(grade.surface.y, grade.surface.z, illum);
         let shade = mix(vec3<f32>(1.0), grade.shade.rgb, grade.shade.w);
         let key = mix(vec3<f32>(1.0), grade.key.rgb, grade.key.w);
