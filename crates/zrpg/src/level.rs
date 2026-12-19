@@ -2594,8 +2594,13 @@ impl Plan {
     }
 }
 
-/// Spawn one piece of a level, made (`Plan::finish`).
-fn spawn_piece(parent: &mut ChildSpawnerCommands, piece: &Piece) -> Option<Entity> {
+/// Spawn one piece of a level, made (`Plan::finish`). [shadows] Its stone
+/// casts shadows only where `stone_casts` (`shadows::stone_casts`).
+fn spawn_piece(
+    parent: &mut ChildSpawnerCommands,
+    piece: &Piece,
+    stone_casts: bool,
+) -> Option<Entity> {
     let Shape::Made(mesh) = &piece.shape else {
         debug_assert!(false, "a piece spawned unmade");
         return None;
@@ -2606,8 +2611,8 @@ fn spawn_piece(parent: &mut ChildSpawnerCommands, piece: &Piece) -> Option<Entit
         Wears::Plain(m) => parent.spawn((mesh, MeshMaterial3d(m.clone()))),
     };
     match piece.role {
-        PieceRole::Solid => {}
-        PieceRole::NoShadow => {
+        PieceRole::Solid if stone_casts => {}
+        PieceRole::Solid | PieceRole::NoShadow => {
             entity.insert(bevy::light::NotShadowCaster);
         }
         PieceRole::Threshold { at, near, far } => {
@@ -2685,12 +2690,15 @@ impl Plan {
             (Place::Dream(_), Some(built)) => dreamscape::spawn(parent, built, torch_assets, plain),
             _ => {}
         }
+        // [shadows] The level's stone casts only under a sun, or with real
+        // shadows off.
+        let stone_casts = crate::shadows::stone_casts(self.place == Place::Ruins);
         for piece in &self.before {
-            spawn_piece(parent, piece);
+            spawn_piece(parent, piece, stone_casts);
         }
         // The glimpse: a view on, with nothing burning on it.
         if let Glimpse::Done(piece) = &self.card {
-            spawned.card = spawn_piece(parent, piece);
+            spawned.card = spawn_piece(parent, piece, stone_casts);
         }
         if let Some(glow) = glow {
             let c = glow.color;
@@ -2725,10 +2733,10 @@ impl Plan {
             ));
         }
         for piece in &self.after {
-            spawn_piece(parent, piece);
+            spawn_piece(parent, piece, stone_casts);
         }
         if live && let Some(piece) = &self.window {
-            spawned.window = spawn_piece(parent, piece);
+            spawned.window = spawn_piece(parent, piece, stone_casts);
         }
         for (i, fixture) in self.fixtures.iter().enumerate() {
             let halo = self.halos || fixture.kind != Kind::ColdWindow;
@@ -2792,7 +2800,10 @@ impl Plan {
                 Wears::Graded(m) => parent.spawn((mesh, MeshMaterial3d(m.clone()))),
                 Wears::Plain(m) => parent.spawn((mesh, MeshMaterial3d(m.clone()))),
             };
-            if piece.role != PieceRole::Solid {
+            // [shadows] As `spawn_piece` has it.
+            if piece.role != PieceRole::Solid
+                || !crate::shadows::stone_casts(self.place == Place::Ruins)
+            {
                 entity.insert(bevy::light::NotShadowCaster);
             }
         }
