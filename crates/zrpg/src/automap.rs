@@ -168,8 +168,19 @@ fn blank(w: u32, h: u32) -> Image {
     )
 }
 
-fn cycle(actions: Res<Actions>, mut mode: ResMut<MapMode>) {
-    if actions.just_pressed(Action::Map) {
+/// The map button steps the map on, but only a map that can be seen: not
+/// from under the level-up cards or the equipment screen, nor once you have
+/// fallen. (A press there showed nothing, and the next run, or the screen's
+/// closing, could come back to the full map and a world held still.)
+fn cycle(
+    actions: Res<Actions>,
+    run: Res<Run>,
+    picker: Res<crate::picker::Picker>,
+    sheet: Res<crate::equipment::Sheet>,
+    mut mode: ResMut<MapMode>,
+) {
+    let unseen = !run.player.is_alive() || picker.is_open() || sheet.is_open();
+    if actions.just_pressed(Action::Map) && !unseen {
         *mode = mode.next();
     }
 }
@@ -421,6 +432,28 @@ mod tests {
                 MapMode::Corner
             ]
         );
+    }
+
+    #[test]
+    fn the_map_button_does_nothing_to_a_map_that_cannot_be_seen() {
+        let mut app = crate::testing::app(crate::testing::corridor(10));
+        app.add_systems(Update, cycle.after(crate::picker::drive));
+        let mode = |app: &App| *app.world().resource::<MapMode>();
+        crate::testing::press(&mut app, &[Action::Map]);
+        assert_eq!(mode(&app), MapMode::Corner);
+        // Fallen: the map is put away, and the button leaves it be, so the
+        // next run does not open on the full map with the world held.
+        app.world_mut().resource_mut::<Run>().player.hp = 0;
+        crate::testing::press(&mut app, &[Action::Map]);
+        assert_eq!(mode(&app), MapMode::Corner);
+        // Under the level-up cards likewise.
+        let mut g = crate::testing::corridor(10);
+        g.pending.push(zrpg_core::Perk::ALL[..3].to_vec());
+        let mut app = crate::testing::app(g);
+        app.add_systems(Update, cycle.after(crate::picker::drive));
+        crate::testing::press(&mut app, &[Action::Map]);
+        assert!(app.world().resource::<crate::picker::Picker>().is_open());
+        assert_eq!(mode(&app), MapMode::Hidden);
     }
 
     #[test]

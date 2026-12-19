@@ -7,7 +7,6 @@
 //! (see "Sound beds" below). `M` mutes.
 
 use std::f32::consts::FRAC_PI_2;
-use std::time::Duration;
 
 use bevy::audio::{
     AudioSinkPlayback, DefaultSpatialScale, PlaybackMode, SpatialAudioSink, SpatialListener,
@@ -129,6 +128,8 @@ mod mix {
 const SPATIAL_SCALE: f32 = 0.45;
 /// Distance between the listener's ears, in world units.
 const EAR_GAP: f32 = 0.3;
+/// How many points in its loop a fire's crackle can begin from.
+const CRACKLE_STARTS: usize = 8;
 /// Sounds come from about head height.
 const SOUND_HEIGHT: f32 = 0.5;
 /// How many footstep variations to cycle through.
@@ -203,7 +204,8 @@ struct Sounds {
     draught: Handle<AudioSource>,
     threshold: Handle<AudioSource>,
     arch_air: Handle<AudioSource>,
-    crackle: Handle<AudioSource>,
+    /// The one loop, begun at [`CRACKLE_STARTS`] different points.
+    crackles: Vec<Handle<AudioSource>>,
     level_up: Handle<AudioSource>,
     perk: Handle<AudioSource>,
     coins: Handle<AudioSource>,
@@ -260,7 +262,10 @@ fn synthesize(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) 
         draught: add(synth::draught(15)),
         threshold: add(synth::threshold(45)),
         arch_air: add(synth::arch_air(17)),
-        crackle: add(synth::crackle(16)),
+        crackles: crackle_loops(synth::crackle(16))
+            .into_iter()
+            .map(&mut add)
+            .collect(),
         level_up: add(synth::level_up(17)),
         perk: add(synth::perk(18)),
         coins: add(synth::coins(19)),
@@ -297,7 +302,19 @@ fn synthesize(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) 
 /// The player's ears ride on the camera, so sounds pan as you turn.
 fn listen(mut commands: Commands, cams: Query<Entity, With<PlayerCamera>>) {
     for cam in &cams {
-        commands.entity(cam).insert(SpatialListener::new(EAR_GAP));
+        commands.entity(cam).insert(ears());
+    }
+}
+
+/// The listener's ears, crossed over. With ears this close together the
+/// playback library leans a sound toward the ear it calls *farther* from
+/// it (its distance falloff, which would pull the other way, barely differs
+/// between them), so the ear it calls left sits on the right. See
+/// [`ear_gains`], which does the same sums.
+fn ears() -> SpatialListener {
+    SpatialListener {
+        left_ear_offset: Vec3::X * EAR_GAP / 2.0,
+        right_ear_offset: Vec3::X * EAR_GAP / -2.0,
     }
 }
 
@@ -436,7 +453,9 @@ fn play_event_sounds(
             Event::Descended { .. } | Event::GainedXp { .. } => {}
             Event::LeveledUp { .. } => sfx(&sounds.level_up, mix::LEVEL_UP, None),
             Event::PerkTaken { .. } => sfx(&sounds.perk, mix::PERK, None),
-            Event::Dodged { id } => sfx(&sounds.whiff, mix::WHIFF, enemy_at(id)),
+            // A dodged blow is heard once, as the blow that met nothing
+            // (the `EnemyStruck` for no damage that follows it).
+            Event::Dodged { .. } => {}
             Event::GoldTaken { .. } => sfx(&sounds.coins, mix::COINS, None),
             Event::ItemTaken { .. } => sfx(&sounds.pickup, mix::PICKUP, None),
             Event::ItemUsed { .. } => sfx(&sounds.perk, mix::USE_ITEM, None),
@@ -604,6 +623,20 @@ fn voice_arches(
     }
 }
 
+/// The crackle's loop, begun at [`CRACKLE_STARTS`] evenly spaced points.
+/// (The loop joins itself without a seam, so it can begin anywhere. A
+/// start position on the playback would not do: a loop given one plays
+/// only what follows it, round and round, and a late start is a buzz.)
+fn crackle_loops(lp: Vec<f32>) -> Vec<Vec<f32>> {
+    (0..CRACKLE_STARTS)
+        .map(|i| {
+            let mut turned = lp.clone();
+            turned.rotate_left(i * lp.len() / CRACKLE_STARTS);
+            turned
+        })
+        .collect()
+}
+
 /// Every new fire (a torch, a brazier, a pair of candles) gets its own
 /// crackle, started at a different point in the loop so neighbouring fires
 /// don't crackle in unison. Ghost lights and lantern flames are quiet.
@@ -629,18 +662,18 @@ fn crackle_torches(
             && !beyond.is_some_and(|root| crate::ahead::under(*e, root, &parents))
     }) {
         *count = count.wrapping_add(1);
-        let offset = (zrpg_core::rng::mix64(*count as u64) % 2000) as f32 / 1000.0;
+        let turn = zrpg_core::rng::mix64(*count as u64) % sounds.crackles.len() as u64;
         let mut settings = PlaybackSettings {
             mode: PlaybackMode::Loop,
             volume: Volume::Linear(mix::CRACKLE),
-            start_position: Some(Duration::from_secs_f32(offset)),
             ..PlaybackSettings::LOOP
         }
         .with_spatial(true);
         settings.muted = muted.0;
-        commands
-            .entity(flame)
-            .insert((AudioPlayer::new(sounds.crackle.clone()), settings));
+        commands.entity(flame).insert((
+            AudioPlayer::new(sounds.crackles[turn as usize].clone()),
+            settings,
+        ));
     }
 }
 
@@ -1239,9 +1272,12 @@ fn play_beds(
 /// its scale and ear gap.
 fn ear_gains(offset: Vec3) -> (f32, f32) {
     let emitter = offset * SPATIAL_SCALE;
-    let ear = Vec3::X * EAR_GAP / 2.0 * SPATIAL_SCALE;
-    let (left, right) = (emitter.distance(-ear), emitter.distance(ear));
-    let lean = (left - right) / (2.0 * ear.length());
+    let ears = ears();
+    let (left, right) = (
+        emitter.distance(ears.left_ear_offset * SPATIAL_SCALE),
+        emitter.distance(ears.right_ear_offset * SPATIAL_SCALE),
+    );
+    let lean = (left - right) / (EAR_GAP * SPATIAL_SCALE);
     let side = |lean: f32, distance: f32| {
         ((lean + 1.0) / 4.0 + 0.5).min(1.0) * (1.0 / (distance * distance)).min(1.0)
     };
@@ -1865,16 +1901,29 @@ mod tests {
     }
 
     #[test]
+    fn every_fire_crackles_the_whole_loop_from_its_own_start() {
+        let lp = synth::crackle(16);
+        let loops = crackle_loops(lp.clone());
+        assert_eq!(loops.len(), CRACKLE_STARTS);
+        for (i, turned) in loops.iter().enumerate() {
+            // All of it, whichever point it begins from.
+            assert_eq!(turned.len(), lp.len());
+            let at = i * lp.len() / CRACKLE_STARTS;
+            assert_eq!(turned[0], lp[at]);
+            assert_eq!(turned[lp.len() - at - 1], lp[lp.len() - 1]);
+        }
+        assert_ne!(loops[0], loops[1]);
+    }
+
+    #[test]
     fn a_far_sound_is_quieter_and_a_side_sound_leans() {
         let (ahead, _) = ear_gains(Vec3::new(0.0, 0.0, -4.0));
         let (far, _) = ear_gains(Vec3::new(0.0, 0.0, -8.0));
         assert!(far < ahead / 3.0 && ahead <= 1.0, "{ahead} {far}");
         let (left, right) = ear_gains(Vec3::new(4.0, 0.0, 0.0));
         let (mirror_left, mirror_right) = ear_gains(Vec3::new(-4.0, 0.0, 0.0));
-        assert!(
-            (left - right).abs() > 0.2 * left.max(right),
-            "{left} {right}"
-        );
+        // A sound on the right is louder in the right ear, and clearly.
+        assert!(right - left > 0.2 * right, "{left} {right}");
         assert!(
             (left - mirror_right).abs() < 0.02 * left,
             "{left} {mirror_right}"

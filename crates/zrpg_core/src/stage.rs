@@ -158,7 +158,9 @@ pub fn kind_for(theme: Theme, depth: u32, roll: u64) -> EnemyKind {
     if r < 40 {
         pool[0]
     } else {
-        pool[(roll / 100) as usize % pool.len()]
+        // Reduced before it is narrowed: a 32-bit build (the web) would
+        // otherwise drop the roll's top half first and pick another kind.
+        pool[((roll / 100) % pool.len() as u64) as usize]
     }
 }
 

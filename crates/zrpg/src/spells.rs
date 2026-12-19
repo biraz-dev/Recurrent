@@ -736,9 +736,9 @@ fn update_bar(
     for (count, mut text) in &mut counts {
         let label = match Spell::ALL[count.0] {
             Spell::PsionicBlade if p.blade > 0 => p.blade.to_string(),
-            Spell::MagicHammer => {
-                (zrpg_core::spells::tuning::HAMMERS - run.hammers_out()).to_string()
-            }
+            Spell::MagicHammer => zrpg_core::spells::tuning::HAMMERS
+                .saturating_sub(run.hammers_out())
+                .to_string(),
             _ => String::new(),
         };
         if text.0 != label {

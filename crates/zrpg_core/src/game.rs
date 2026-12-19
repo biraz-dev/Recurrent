@@ -697,7 +697,9 @@ impl Game {
             // waiting counted, so no offer can overflow an ability's cap.
             let mut planned = self.player.perks;
             for offer in &self.pending {
-                planned.add(offer[0]);
+                if let Some(&first) = offer.first() {
+                    planned.add(first);
+                }
             }
             let offer = progression::roll_offer(&mut self.rng, &planned);
             self.pending.push(offer);
@@ -1133,7 +1135,19 @@ impl Game {
             let mut f = self.flights[i];
             let step = f.missile.speed() * dt;
             let mut done = false;
-            if f.returning {
+            // Creatures step after missiles each tick, so one can walk into
+            // the cell a missile is already in. It is struck there, before
+            // the missile flies on past it.
+            let met = (!f.returning && f.entered > 0)
+                .then(|| self.enemies.iter().position(|e| e.pos == f.cell))
+                .flatten();
+            if let Some(e) = met {
+                self.missile_strikes(&mut f, e, out);
+                done = f.missile != Missile::Hammer;
+            }
+            if done {
+                // Spent on what stepped into it.
+            } else if f.returning {
                 // Home along the way it came; nothing stops it now.
                 f.dist -= step;
                 if f.dist <= 0.0 {
@@ -1449,10 +1463,15 @@ impl Game {
         if self.enemies.is_empty() {
             return;
         }
-        // One flow field from the player serves every enemy this tick.
+        // One flow field from the player serves every enemy this tick: how
+        // far off you are, to notice you by. Creatures keep out of the way
+        // on, so they walk by a second field that goes round it. Where the
+        // way on stands in open ground (the ruins, the dreams) the first
+        // would lead them up to it and leave them standing there.
         let dist = self.floor.map.distances(self.player.pos);
+        let round = self.floor.map.distances_round_the_way_on(self.player.pos);
         for i in 0..self.enemies.len() {
-            self.tick_enemy(i, dt, &dist, out);
+            self.tick_enemy(i, dt, &dist, &round, out);
             if !self.player.is_alive() {
                 out.push(Event::PlayerDied);
                 return;
@@ -1460,7 +1479,14 @@ impl Game {
         }
     }
 
-    fn tick_enemy(&mut self, i: usize, dt: f32, dist: &[Option<u32>], out: &mut Vec<Event>) {
+    fn tick_enemy(
+        &mut self,
+        i: usize,
+        dt: f32,
+        dist: &[Option<u32>],
+        round: &[Option<u32>],
+        out: &mut Vec<Event>,
+    ) {
         let map = &self.floor.map;
         let player_pos = self.player.pos;
         let adjacent = map.within_reach(self.enemies[i].pos, player_pos);
@@ -1489,6 +1515,7 @@ impl Game {
                 }
                 e.step_timer = stats.step_interval;
                 let from = e.pos;
+                let here = round[map.index(from)];
                 // Step to the open neighbour closest to the player.
                 let next = Facing::ALL
                     .into_iter()
@@ -1497,8 +1524,8 @@ impl Game {
                     .filter(|&n| n != player_pos)
                     // The way on is the player's; creatures keep out of it.
                     .filter(|&n| map.get(n) != Tile::StairsDown)
-                    .filter_map(|n| dist[map.index(n)].map(|d| (d, n)))
-                    .filter(|&(d, _)| walk_dist.is_none_or(|w| d < w))
+                    .filter_map(|n| round[map.index(n)].map(|d| (d, n)))
+                    .filter(|&(d, _)| here.is_none_or(|w| d < w))
                     .min_by_key(|&(d, _)| d);
                 if let Some((_, to)) = next {
                     self.enemies[i].pos = to;
@@ -2687,6 +2714,67 @@ mod tests {
         );
         assert!(g.enemies.first().is_none_or(|e| e.hp < hp));
         assert!(g.flights.is_empty());
+    }
+
+    #[test]
+    fn a_missile_strikes_a_creature_that_steps_into_its_cell() {
+        // Creatures step after missiles each tick, so a creature walking up
+        // the corridor can step into the cell the missile is in. Whatever
+        // moment of its step it is shot at, it is struck.
+        for missile in [Missile::Arrow, Missile::Hammer] {
+            for phase in 1..=36 {
+                let mut g = corridor(6);
+                g.enemies[0].state = EnemyState::Chasing;
+                g.enemies[0].hp = 1000;
+                g.enemies[0].step_timer = phase as f32 * DT;
+                let mut out = Vec::new();
+                g.apply(
+                    match missile {
+                        Missile::Hammer => Command::Cast(Spell::MagicHammer),
+                        _ => Command::Shoot,
+                    },
+                    &mut out,
+                );
+                out.extend(run(&mut g, 1.5));
+                let hits = out
+                    .iter()
+                    .filter(|e| matches!(e, Event::MissileHit { enemy: 7, .. }))
+                    .count();
+                assert_eq!(hits, 1, "{missile:?} at step phase {phase}: {out:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn creatures_walk_round_a_way_on_that_stands_in_the_open() {
+        // The ruins' gate has ground on both sides. A creature whose
+        // shortest way to you runs through it goes round, not up to it to
+        // stand there.
+        let mut g = Game::new(7);
+        assert_eq!(g.floor.place, Place::Ruins);
+        let gate = g.floor.stairs;
+        let (west, east) = (gate + Facing::West, gate + Facing::East);
+        assert!(g.floor.map.is_walkable(west) && g.floor.map.is_walkable(east));
+        g.player.pos = west;
+        g.player.facing = Facing::East;
+        let mut watcher = Enemy::of_kind(0, east, EnemyKind::Undead);
+        watcher.state = EnemyState::Chasing;
+        watcher.hp = 1000;
+        g.enemies = alloc::vec![watcher];
+        g.still = false;
+        g.unaware = 0.0;
+        let out = run(&mut g, 30.0);
+        assert!(
+            out.iter()
+                .any(|e| matches!(e, Event::EnemyWindUp { id: 0 })),
+            "it never reached you: it stands at {:?}",
+            g.enemies[0].pos
+        );
+        assert!(
+            !out.iter()
+                .any(|e| matches!(e, Event::EnemyMoved { to, .. } if *to == gate)),
+            "the way on is still the player's"
+        );
     }
 
     #[test]

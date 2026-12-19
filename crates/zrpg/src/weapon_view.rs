@@ -895,6 +895,12 @@ impl WeaponView {
     /// struck, the contact frame holds (longer for a stagger). The
     /// gauntlets' runes show what it left lit, and sparks burst where it
     /// landed.
+    /// A blow has been swung whose effect is yet to be seen: it lands at
+    /// its contact frame.
+    pub fn blow_in_the_air(&self) -> bool {
+        self.blow.is_some()
+    }
+
     fn land(&mut self, shown: &mut Vec<Event>) {
         let Some(blow) = self.blow.take() else {
             return;
@@ -3725,5 +3731,43 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_level_up_cards_wait_for_the_blow_that_earned_them() {
+        // A kill that brings a level: the cards come up once the blow is
+        // seen to land, not over a swing held half way with its kill and
+        // its fanfare still to come.
+        let mut g = crate::testing::corridor(10);
+        let mut foe = zrpg_core::Enemy::new(1, zrpg_core::GridPos::new(3, 1));
+        foe.hp = 1;
+        g.enemies = vec![foe];
+        g.player.xp = g.player.xp_needed() - 1;
+        g.player.attack_cooldown = 0.0;
+        let mut app = crate::testing::app(g);
+        app.init_resource::<WeaponView>()
+            .init_resource::<Shown>()
+            .add_systems(Update, react.after(crate::simulate));
+        let mut landed = false;
+        let mut opened = false;
+        for i in 0..60 {
+            let held: &[crate::input::Action] = if i == 0 {
+                &[crate::input::Action::Attack]
+            } else {
+                &[]
+            };
+            crate::testing::frame(&mut app, held);
+            let world = app.world();
+            landed |= world
+                .resource::<Shown>()
+                .iter()
+                .any(|e| matches!(e, Event::EnemyDied { .. }));
+            if world.resource::<crate::picker::Picker>().is_open() {
+                opened = true;
+                break;
+            }
+        }
+        assert!(opened, "the cards come up");
+        assert!(landed, "over a blow still in the air");
     }
 }
