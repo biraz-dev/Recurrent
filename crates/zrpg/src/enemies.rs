@@ -939,8 +939,12 @@ const BEYOND_ID: EnemyId = 1 << 31;
 /// Spawn under `parent` the residents of the next area (`next`, as it will
 /// be walked into) as they stand when it comes into view: for the next
 /// area seen through the arch (`beyond.rs`). Nothing of this area moves
-/// them; they turn to the eye that sees them. (No pool of shade under
-/// them: the pools lie in the world in view, `contact.rs`.)
+/// them; they turn to the eye that sees them. Where they will stand in a
+/// pool of shade once you are through (and in the haunted halls, what
+/// hovers in its pale light), they stand in it here too, laid as a piece
+/// of the area (`contact::spawn_beyond`), so nothing appears under them as
+/// you step through.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_beyond(
     parent: &mut ChildSpawnerCommands,
     next: &zrpg_core::Game,
@@ -951,13 +955,19 @@ pub(crate) fn spawn_beyond(
         &mut Assets<Image>,
         &mut Assets<GradedMaterial>,
     ),
+    contact: Option<&crate::contact::ContactAssets>,
+    plain: &mut Assets<StandardMaterial>,
+    ground: &crate::level::GroundHeights,
 ) {
     let (assets, meshes, images, materials) = made;
     let look = Look::of(&next.floor);
     let headroom = Headroom::of(&next.floor);
     let player = cell_center(next.player.pos);
+    // As `sync_roster` grounds them.
+    let grounded = next.floor.place == Place::Dungeon && next.floor.stage.is_some();
+    let haunted = next.floor.stage.is_some_and(|s| s.theme == Theme::Haunted);
     for enemy in residents {
-        let (drawn, _, _) = sprite_of(
+        let (drawn, height, hovers) = sprite_of(
             enemy,
             enemy.id | BEYOND_ID,
             &look,
@@ -965,7 +975,33 @@ pub(crate) fn spawn_beyond(
             player,
             (&mut *assets, &mut *meshes, &mut *images, &mut *materials),
         );
+        let at = drawn.3.translation;
         parent.spawn(drawn);
+        if grounded {
+            let under = ground.at(at);
+            crate::contact::spawn_beyond(
+                parent,
+                contact,
+                ContactShadow::new(height * SHADOW_REACH),
+                at,
+                under,
+                player,
+            );
+            if haunted && hovers {
+                crate::contact::spawn_beyond_glow(
+                    parent,
+                    contact,
+                    plain,
+                    GlowPool {
+                        radius: height * SHADOW_REACH,
+                        color: HOVER_GLOW,
+                    },
+                    at,
+                    under,
+                    player,
+                );
+            }
+        }
     }
 }
 
