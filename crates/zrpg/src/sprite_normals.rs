@@ -139,6 +139,9 @@ pub(crate) fn held(decoded: Image, levels: u32) -> Image {
         }
         (from, w, h, made) = (start, nw, nh, made + 1);
     }
+    // The engine makes an image of its first level's bytes; the reduced
+    // levels follow them.
+    let first = (width * height * 2) as usize;
     let mut image = Image::new(
         Extent3d {
             width,
@@ -146,10 +149,11 @@ pub(crate) fn held(decoded: Image, levels: u32) -> Image {
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        xy,
+        xy[..first].to_vec(),
         TextureFormat::Rg8Unorm,
         RenderAssetUsages::RENDER_WORLD,
     );
+    image.data = Some(xy);
     image.texture_descriptor.mip_level_count = made;
     image.sampler = ImageSampler::nearest();
     image
