@@ -1,0 +1,330 @@
+//! Real cast shadows, within what the web can draw.
+//!
+//! WebGL2 in Bevy 0.19 has room for ONE point-light shadow cube and ONE 2D
+//! shadow map. The 2D map is the hand torch's (its hooded spot; in the
+//! ruins the sun keeps it, as it always has). The cube goes to the wall
+//! fixture that matters most where you stand and look, and stays with it
+//! until another matters clearly more ([`KEEP`]), so it does not hop
+//! between two lamps as you walk between them.
+//!
+//! Creatures and the props that turn are cards facing the eye: a lamp at
+//! their side sees them edge-on and would throw a sliver. Each carries a
+//! second card, drawn in no view ([`CASTER_LAYER`]), that turns to the lamp
+//! holding the cube and throws their cut-out shape from it.
+//!
+//! The pools `contact.rs` paints under things stay: these add to them.
+//!
+//! `ZRPG_SHADOWS=0` leaves every light and every card exactly as it was.
+
+use bevy::camera::visibility::RenderLayers;
+use bevy::light::{
+    DirectionalLightShadowMap, NotShadowCaster, PointLightShadowMap, ShadowFilteringMethod,
+};
+use bevy::prelude::*;
+
+use crate::lighting::HandTorchLight;
+use crate::view::PlayerCamera;
+
+/// The layer of the cards that only cast: no camera draws it; the lamp
+/// that holds the cube sees it beside the world's own (0). The next area
+/// seen through an arch is on 1 (`beyond::LAYER`).
+pub const CASTER_LAYER: usize = 2;
+
+/// A side of the cube, in texels. The canvas is 320 x 240: at 512 a texel
+/// of shadow is finer than a pixel of picture from where you usually stand,
+/// and six sides of it are 1.6 million texels of depth a frame.
+const CUBE_SIZE: usize = 512;
+/// The hand torch's map: one side, a cone some 60 degrees across.
+const SPOT_SIZE: usize = 512;
+/// The sun's, in the ruins: Bevy's own default, as it always was there.
+const SUN_SIZE: usize = 2048;
+
+/// The lamp that holds the cube keeps it until another matters this many
+/// times more.
+const KEEP: f32 = 1.6;
+/// Lamps are weighed from this far ahead of your eyes: the one you look
+/// toward before the one behind you.
+const AHEAD: f32 = 1.2;
+/// A lamp further than this past its own reach from there cannot hold the
+/// cube.
+const PAST_REACH: f32 = 2.0;
+
+/// Biases, in the world's units (a cell is 1 across): small, since
+/// everything stands close to its light and a wide bias lifts a shadow off
+/// the feet that throw it.
+const LAMP_DEPTH_BIAS: f32 = 0.03;
+const LAMP_NORMAL_BIAS: f32 = 0.6;
+const HAND_DEPTH_BIAS: f32 = 0.02;
+const HAND_NORMAL_BIAS: f32 = 1.2;
+/// A lamp burns a hand from its wall: its map starts nearer than Bevy's
+/// 0.1, so the wall it hangs on is in it.
+const LAMP_NEAR: f32 = 0.03;
+
+/// Whether real shadows are cast (`ZRPG_SHADOWS=0`: none, as before).
+pub fn enabled() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        true
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        !std::env::var("ZRPG_SHADOWS").is_ok_and(|v| v == "0")
+    }
+}
+
+/// A fixture's point light that may hold the cube: how bright it burns
+/// before it flickers.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Lamp {
+    pub lumens: f32,
+}
+
+/// A card that only casts, turned to the lamp that holds the cube; a child
+/// of the card it stands for.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct TurnedCard;
+
+/// What a card that only casts is made of besides its mesh and material.
+pub fn turned_card() -> (TurnedCard, RenderLayers, Transform, Visibility) {
+    (
+        TurnedCard,
+        RenderLayers::layer(CASTER_LAYER),
+        Transform::IDENTITY,
+        Visibility::Hidden,
+    )
+}
+
+/// The lamp that holds the cube, and where it burns.
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct Cube(pub Option<(Entity, Vec3)>);
+
+pub struct ShadowsPlugin;
+
+impl Plugin for ShadowsPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Cube>();
+        if !enabled() {
+            return;
+        }
+        app.insert_resource(PointLightShadowMap { size: CUBE_SIZE })
+            .add_systems(Update, (crisp, unlit_cards, share_out, turn_cards).chain());
+    }
+}
+
+/// Shadows keep the picture's grain: hard-edged, one comparison a texel,
+/// never a blur.
+fn crisp(mut commands: Commands, cams: Query<Entity, Added<PlayerCamera>>) {
+    for cam in &cams {
+        commands
+            .entity(cam)
+            .insert(ShadowFilteringMethod::Hardware2x2);
+    }
+}
+
+/// A flame is its lamp's light, a hand from where the lamp burns: it throws
+/// no shadow of its own.
+fn unlit_cards(mut commands: Commands, flames: Query<Entity, Added<crate::lighting::Flame>>) {
+    for flame in &flames {
+        commands.entity(flame).insert(NotShadowCaster);
+    }
+}
+
+/// How much a lamp of `lumens` and `range` at `at` matters to someone whose
+/// eyes rest on `focus`: its light there, more or less; nothing once it is
+/// well out of reach.
+pub fn weight(lumens: f32, range: f32, at: Vec3, focus: Vec3) -> f32 {
+    let d = at.distance(focus);
+    if d > range + PAST_REACH {
+        return 0.0;
+    }
+    lumens / (d * d + 0.5)
+}
+
+/// Which lamp holds the cube: `held` (its weight now) unless the best of
+/// the others matters [`KEEP`] times more.
+pub fn choose<T: Copy>(held: Option<(T, f32)>, best: Option<(T, f32)>) -> Option<T> {
+    let held = held.filter(|&(_, w)| w > 0.0);
+    let best = best.filter(|&(_, w)| w > 0.0);
+    match (held, best) {
+        (Some((h, hw)), Some((b, bw))) => Some(if bw > hw * KEEP { b } else { h }),
+        (Some((h, _)), None) => Some(h),
+        (None, Some((b, _))) => Some(b),
+        (None, None) => None,
+    }
+}
+
+/// Share out the two maps: the 2D one to the hand torch's spot (unless a
+/// sun has it), the cube to the lamp that matters most.
+#[allow(clippy::type_complexity)]
+fn share_out(
+    mut commands: Commands,
+    mut cube: ResMut<Cube>,
+    mut map: ResMut<DirectionalLightShadowMap>,
+    cams: Query<&GlobalTransform, With<PlayerCamera>>,
+    suns: Query<(&DirectionalLight, &InheritedVisibility)>,
+    mut lamps: Query<(
+        Entity,
+        &Lamp,
+        &GlobalTransform,
+        &mut PointLight,
+        &InheritedVisibility,
+        Option<&RenderLayers>,
+    )>,
+    mut hands: Query<&mut SpotLight, With<HandTorchLight>>,
+) {
+    // The 2D map: the sun's where one casts, else the hand torch's.
+    let sun = suns
+        .iter()
+        .any(|(sun, seen)| sun.shadow_maps_enabled && seen.get());
+    let size = if sun { SUN_SIZE } else { SPOT_SIZE };
+    if map.size != size {
+        map.size = size;
+    }
+    for mut spot in &mut hands {
+        if spot.shadow_maps_enabled == sun {
+            spot.shadow_maps_enabled = !sun;
+            spot.shadow_depth_bias = HAND_DEPTH_BIAS;
+            spot.shadow_normal_bias = HAND_NORMAL_BIAS;
+        }
+    }
+
+    // The cube.
+    let Ok(cam) = cams.single() else {
+        return;
+    };
+    let focus = cam.translation() + cam.forward() * AHEAD;
+    let (mut held, mut best) = (None, None::<(Entity, f32)>);
+    for (entity, lamp, at, light, seen, layers) in &lamps {
+        // The next area's lamps, seen through the arch, light another view.
+        if !seen.get() || crate::beyond::Eyes::beyond(layers) {
+            continue;
+        }
+        let w = weight(lamp.lumens, light.range, at.translation(), focus);
+        if cube.0.is_some_and(|(e, _)| e == entity) {
+            held = Some((entity, w));
+        } else if best.is_none_or(|(_, b)| w > b) {
+            best = Some((entity, w));
+        }
+    }
+    let now = choose(held, best);
+    for (entity, _, at, mut light, _, _) in &mut lamps {
+        let on = now == Some(entity);
+        if on {
+            cube.0 = Some((entity, at.translation()));
+        }
+        if light.shadow_maps_enabled == on {
+            continue;
+        }
+        light.shadow_maps_enabled = on;
+        if on {
+            light.shadow_depth_bias = LAMP_DEPTH_BIAS;
+            light.shadow_normal_bias = LAMP_NORMAL_BIAS;
+            light.shadow_map_near_z = LAMP_NEAR;
+            // It sees the cards that only cast.
+            commands
+                .entity(entity)
+                .insert(RenderLayers::from_layers(&[0, CASTER_LAYER]));
+        } else {
+            commands.entity(entity).remove::<RenderLayers>();
+        }
+    }
+    if now.is_none() && cube.0.is_some() {
+        cube.0 = None;
+    }
+}
+
+/// Turn every card that only casts to the lamp that holds the cube (about
+/// the upright, as the card it stands for turns to the eye); with no such
+/// lamp, it casts nothing.
+fn turn_cards(
+    cube: Res<Cube>,
+    parents: Query<&Transform, Without<TurnedCard>>,
+    mut cards: Query<(&ChildOf, &mut Transform, &mut Visibility), With<TurnedCard>>,
+) {
+    for (child_of, mut transform, mut visibility) in &mut cards {
+        let (Some((_, lamp)), Ok(parent)) = (cube.0, parents.get(child_of.parent())) else {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        visibility.set_if_neq(Visibility::Inherited);
+        let to = lamp - parent.translation;
+        let turn = turn_to(parent.rotation.to_euler(EulerRot::YXZ).0, to.x, to.z);
+        let rotation = Quat::from_rotation_y(turn);
+        if transform.rotation != rotation {
+            transform.rotation = rotation;
+        }
+    }
+}
+
+/// How far a card whose parent is turned `yaw` about the upright turns, on
+/// top of that, to face a lamp `x`, `z` from it (a card faces along +z).
+pub fn turn_to(yaw: f32, x: f32, z: f32) -> f32 {
+    if x == 0.0 && z == 0.0 {
+        return 0.0;
+    }
+    x.atan2(z) - yaw
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_lamp_that_holds_the_cube_keeps_it_between_two() {
+        // Two lamps alike, three cells apart; you walk from one to the other.
+        let (a, b) = (Vec3::new(0.0, 0.6, 0.0), Vec3::new(3.0, 0.6, 0.0));
+        let mut held = None::<u8>;
+        let mut changes = 0;
+        let walk = (0..=30).chain((0..=30).rev()).chain(0..=30);
+        for step in walk {
+            let focus = Vec3::new(step as f32 * 0.1, 0.5, 0.0);
+            let w = |at| weight(800.0, 4.0, at, focus);
+            let (wa, wb) = (w(a), w(b));
+            let h = held.map(|h| (h, if h == 0 { wa } else { wb }));
+            let best = match held {
+                Some(0) => Some((1, wb)),
+                Some(_) => Some((0, wa)),
+                None if wa >= wb => Some((0, wa)),
+                None => Some((1, wb)),
+            };
+            let now = choose(h, best);
+            if now != held {
+                changes += 1;
+            }
+            held = now;
+        }
+        // Taken once, handed over once each way: never back and forth in
+        // the middle.
+        assert_eq!(changes, 4);
+    }
+
+    #[test]
+    fn a_lamp_out_of_reach_gives_the_cube_up() {
+        let far = weight(800.0, 4.0, Vec3::ZERO, Vec3::X * 7.0);
+        assert_eq!(far, 0.0);
+        assert_eq!(choose(Some((0, far)), None), None);
+        assert_eq!(choose(Some((0, far)), Some((1, 2.0))), Some(1));
+        assert_eq!(choose(None::<(u8, f32)>, None), None);
+    }
+
+    #[test]
+    fn a_card_that_only_casts_faces_its_lamp() {
+        // Its parent faces the eye to the south (+z); the lamp is east.
+        let turn = turn_to(0.0, 1.0, 0.0);
+        let normal = Quat::from_rotation_y(turn) * Vec3::Z;
+        assert!(normal.distance(Vec3::X) < 1e-5);
+        // Whatever way the parent is turned, the two turns together face it.
+        let yaw = 2.1;
+        let both = Quat::from_rotation_y(yaw) * Quat::from_rotation_y(turn_to(yaw, -1.0, -1.0));
+        let want = Vec3::new(-1.0, 0.0, -1.0).normalize();
+        assert!((both * Vec3::Z).distance(want) < 1e-5);
+    }
+
+    #[test]
+    fn the_web_has_room_for_these_maps() {
+        // One cube, one 2D map: small ones.
+        assert!(CUBE_SIZE <= 512 && SPOT_SIZE <= 1024);
+        assert_ne!(CASTER_LAYER, crate::beyond::LAYER);
+        assert_ne!(CASTER_LAYER, 0);
+    }
+}

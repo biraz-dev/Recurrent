@@ -48,6 +48,7 @@ pub mod rig;
 mod ruins;
 mod screen;
 mod script;
+pub mod shadows;
 mod sheets;
 pub mod spans;
 mod spells;
@@ -254,6 +255,7 @@ fn build(saves: bool) -> App {
             prop_view::PropViewPlugin,
             props::PropsPlugin,
             ruins::RuinsPlugin,
+            shadows::ShadowsPlugin,
             dream_sky::DreamSkyPlugin,
             dream_dressing::DreamDressingPlugin,
             life::LifePlugin,

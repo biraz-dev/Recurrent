@@ -835,7 +835,16 @@ fn sync_roster(
             player,
             (&mut assets, &mut meshes, &mut images, &mut materials),
         );
+        // [shadows] The card casts toward the torch in your hand, which it
+        // faces; a second, drawn in no view, turns to the lamp that holds
+        // the shadow cube and casts from it (`shadows.rs`).
+        let turned = crate::shadows::enabled().then(|| (drawn.1.clone(), drawn.2.clone()));
         let mut sprite = commands.spawn(drawn);
+        if let Some(card) = turned {
+            sprite
+                .remove::<NotShadowCaster>()
+                .with_child((card, crate::shadows::turned_card()));
+        }
         if grounded {
             sprite.insert(ContactShadow::new(height * SHADOW_REACH));
             // In the haunted halls what hovers glows: its pale light lies

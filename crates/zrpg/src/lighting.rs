@@ -1336,6 +1336,8 @@ pub fn spawn_fixture(
                 let color = light.color.to_linear() * CRYSTAL_HDR;
                 parent.spawn((
                     Card,
+                    // [shadows] It is its light: it throws none of its own.
+                    NotShadowCaster,
                     Mesh3d(assets.crystal_mesh.clone()),
                     MeshMaterial3d(materials.add(StandardMaterial {
                         base_color: Color::LinearRgba(color.with_alpha(1.0)),
@@ -1400,6 +1402,10 @@ pub fn spawn_fixture(
                 ..default()
             },
             place,
+            // [shadows] It may hold the one shadow cube (`shadows.rs`).
+            crate::shadows::Lamp {
+                lumens: light.lumens,
+            },
         )),
     };
     match motion {
