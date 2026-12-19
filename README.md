@@ -542,4 +542,4 @@ first-person sword from the asset kits.
 
 ## License
 
-MIT OR Apache-2.0.
+Apache-2.0. The full text is in [LICENSE](LICENSE).

@@ -120,6 +120,17 @@ impl Map {
     /// Breadth-first walking distance from `from` to every cell
     /// (`None` = unreachable). Indexed like the tile array.
     pub fn distances(&self, from: GridPos) -> Vec<Option<u32>> {
+        self.flood(from, true)
+    }
+
+    /// As [`Map::distances`], for those who may not step onto the way on:
+    /// no path goes through it, though it may start there. The way on
+    /// itself still gets its distance.
+    pub fn distances_round_the_way_on(&self, from: GridPos) -> Vec<Option<u32>> {
+        self.flood(from, false)
+    }
+
+    fn flood(&self, from: GridPos, through_the_way_on: bool) -> Vec<Option<u32>> {
         let mut dist = vec![None; self.tiles.len()];
         if !self.is_walkable(from) {
             return dist;
@@ -128,6 +139,9 @@ impl Map {
         dist[self.index(from)] = Some(0);
         queue.push_back(from);
         while let Some(p) = queue.pop_front() {
+            if !through_the_way_on && p != from && self.get(p) == Tile::StairsDown {
+                continue;
+            }
             let d = dist[self.index(p)].unwrap_or(0);
             for dir in Facing::ALL {
                 let n = p + dir;

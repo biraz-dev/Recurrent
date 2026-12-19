@@ -177,10 +177,14 @@ pub enum Met {
 /// follow the runes and the hands as the game throws them, before perks and
 /// Chi.
 pub fn string_dps(connects: &[bool]) -> f32 {
+    // No blows, no damage.
+    if connects.is_empty() {
+        return 0.0;
+    }
     let (mut hand, mut runes) = (Hand::Left, 0u8);
     let (mut damage, mut secs) = (0.0f32, 0.0f32);
     // Long enough for any short pattern to settle into its cycle.
-    for k in 0..connects.len().max(1) * 60 {
+    for k in 0..connects.len() * 60 {
         let blow = Blow::with(hand, runes);
         secs += blow.cooldown();
         hand = blow.next_hand();
@@ -212,6 +216,11 @@ pub fn sword_dps() -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_string_of_no_blows_does_no_damage() {
+        assert_eq!(string_dps(&[]), 0.0);
+    }
 
     #[test]
     fn the_runes_count_the_string() {

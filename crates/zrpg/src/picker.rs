@@ -170,11 +170,13 @@ fn spawn(mut commands: Commands, cams: Query<Entity, With<PlayerCamera>>) {
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn drive(
     time: Res<Time>,
     actions: Res<Actions>,
     auto: Res<AutoMode>,
     mut picker: ResMut<Picker>,
+    weapon: Option<Res<crate::weapon_view::WeaponView>>,
     mut run: ResMut<Run>,
     mut writer: MessageWriter<GameEvent>,
     mut buf: Local<Vec<zrpg_core::Event>>,
@@ -182,7 +184,10 @@ pub(crate) fn drive(
     let dt = time.delta_secs();
     picker.settle = (picker.settle - dt).max(0.0);
     let waiting = !run.pending.is_empty() && run.player.is_alive();
-    let open = waiting && !auto.0;
+    // A blow that earned the level is seen to land first (the cards hold
+    // the weapon still, and the kill and its fanfare with it).
+    let landed = !weapon.is_some_and(|w| w.blow_in_the_air());
+    let open = waiting && !auto.0 && (landed || picker.open);
     if open && !picker.open {
         picker.selected = 1;
         picker.arming = Arming::default();
