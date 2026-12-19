@@ -82,7 +82,10 @@
 //! (each keeps its number), and `--stock` fills the HUD (potions, gold, half
 //! a level, some Health and Chi spent) to look at it. `--steady` takes a
 //! sixtieth of a second a frame, whatever the frame takes to draw, so two
-//! runs (or two builds) give the same pictures. `ZRPG_WINDOW=WxH` sets the
+//! runs (or two builds) give the same pictures. `--strip COUNT,EVERY` takes,
+//! at each view's moment, that many pictures, one every so many frames
+//! (`NN-name-sKKK.png`), in place of its one: what moves (a flame, a
+//! breathing light) can then be looked at, and measured. `ZRPG_WINDOW=WxH` sets the
 //! window's size; `ZRPG_HUD=0` hides the interface and `ZRPG_PROPS=0` the
 //! stages' props, for pictures of the place alone and of it before them.
 
