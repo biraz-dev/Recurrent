@@ -1442,6 +1442,28 @@ mod tests {
     }
 
     #[test]
+    fn a_creature_wears_its_painted_relief_only_with_its_sheet_of_normals() {
+        // With its sheet of normals: the sheet on its material, read with
+        // the cell its colours are, and how it turns the light. Without
+        // (`ZRPG_SPRITE_NORMALS=0`): nothing of it, the material as it was.
+        let look = Look::stage(Theme::Tombs);
+        let with = actor_material(&look, Handle::default(), Some(Handle::default()));
+        assert!(with.base.normal_map_texture.is_some());
+        assert_eq!(
+            with.extension.relief(),
+            Some(sprite_normals::CREATURE_RELIEF)
+        );
+        let without = actor_material(&look, Handle::default(), None);
+        assert!(without.base.normal_map_texture.is_none());
+        assert_eq!(without.extension.relief(), None);
+        // A creature keeps a floor of its card's own light and turns its
+        // rim; a prop has its own fill for that and turns its rim less.
+        let (c, p) = (sprite_normals::CREATURE_RELIEF, sprite_normals::PROP_RELIEF);
+        assert!(c.turn > 0.0 && (0.0..1.0).contains(&c.keep) && c.rim > p.rim);
+        assert!(p.turn > 0.0 && p.keep == 0.0);
+    }
+
+    #[test]
     fn views_follow_heading_relative_to_the_camera() {
         // Camera looking north (-Z), right is +X; the creature is north of it.
         let (to_cam, right) = (Vec3::Z, Vec3::X);
