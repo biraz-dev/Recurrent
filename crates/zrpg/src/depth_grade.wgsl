@@ -179,6 +179,11 @@ const AIR_DRAINS_TO_SHADE: f32 = 0.6;
 // drawing and never goes to black.
 const SHADOW_BANDS: f32 = 3.0;
 const SHADOW_FLOOR: f32 = 0.5;
+// A shadow is a shape before it is a measure: where the lamp gives only a
+// part of the light, its shadow still drops as this power of what is left
+// (1: only what the lamp gave, a smudge where other lights fill it), down
+// to the floor above, so its outline reads wherever the lamp reaches.
+const SHADOW_DEEPENS: f32 = 3.0;
 // The edge of that shape: this much of the map's soft edge either side of
 // its half is laid in the picture's dither (a row of pixels, no more).
 const SHADOW_EDGE: f32 = 0.12;
@@ -189,6 +194,12 @@ const SHADOW_COOLS: f32 = 0.3;
 // than this, world units): its own bracket is no block of dark beside its
 // flame, and a beam beside a chandelier no wedge across its ceiling.
 const SHADOW_OWN_WALL: f32 = 0.3;
+// A lamp's shadow is read a little to every side as well (this far along
+// the surface, world units, and this much more for each unit from the
+// lamp, as its map's texels widen): a pixel beside a shadowed one is in
+// shadow too. Pits and specks smaller than that close up, and a thing's
+// shadow is one whole shape a little bolder than the thing.
+const SHADOW_CLOSES: vec2<f32> = vec2<f32>(0.012, 0.006);
 // ---- SHADOWS (end) ----
 
 // Where on a sprite blows land, in its quad's UVs: about the chest.
@@ -451,11 +462,26 @@ fn fragment(
                 } else {
                     seen = cast::fetch_point_shadow(id, pbr_input.world_position, pbr_input.world_normal, pbr_input.frag_coord.xy);
                 }
-                if (seen >= 1.0) {
+                let d2 = max(dot(to_lamp, to_lamp), 1e-4);
+                // The shape's own reading: the darkest of here and a step
+                // to each side along the surface (a lamp's cube only; the
+                // hand torch's shadows lie hidden behind what throws them).
+                var shut = seen;
+                if (!hooded && seen >= edge) {
+                    let n = pbr_input.world_normal;
+                    let one = normalize(cross(n, select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(n.y) > 0.7)));
+                    let other = cross(n, one);
+                    let step_out = SHADOW_CLOSES.x + SHADOW_CLOSES.y * sqrt(d2);
+                    let here = pbr_input.world_position.xyz;
+                    shut = min(shut, cast::fetch_point_shadow(id, vec4<f32>(here + one * step_out, 1.0), n, pbr_input.frag_coord.xy));
+                    shut = min(shut, cast::fetch_point_shadow(id, vec4<f32>(here - one * step_out, 1.0), n, pbr_input.frag_coord.xy));
+                    shut = min(shut, cast::fetch_point_shadow(id, vec4<f32>(here + other * step_out, 1.0), n, pbr_input.frag_coord.xy));
+                    shut = min(shut, cast::fetch_point_shadow(id, vec4<f32>(here - other * step_out, 1.0), n, pbr_input.frag_coord.xy));
+                }
+                if (seen >= 1.0 && shut >= edge) {
                     continue;
                 }
                 // What the lamp gives this texel.
-                let d2 = max(dot(to_lamp, to_lamp), 1e-4);
                 let far = d2 * colour.w;
                 let reach = clamp(1.0 - far * far, 0.0, 1.0);
                 var falls = reach * reach / d2 * clamp(dot(pbr_input.N, to_lamp * inverseSqrt(d2)), 0.0, 1.0);
@@ -472,13 +498,14 @@ fn fragment(
                 lift = lift + gives * (1.0 - seen);
                 // In its shadow, unless it hangs on this very surface.
                 let hangs_here = dot(pbr_input.world_normal, to_lamp) < SHADOW_OWN_WALL;
-                if (seen < edge && !hangs_here) {
+                if (shut < edge && !hangs_here) {
                     taken = taken + gives;
                 }
             }
             let open = out.color.rgb + lift;
             let floor_at = select(SHADOW_FLOOR, exp2(-SHADOW_BANDS / max(grade.light.x, 1e-3)), grade.light.x > 0.0);
-            shadow_keeps = clamp(1.0 - dot(taken, weights) / max(dot(open, weights), 1e-5), floor_at, 1.0);
+            let left = clamp(1.0 - dot(taken, weights) / max(dot(open, weights), 1e-5), 0.0, 1.0);
+            shadow_keeps = max(pow(left, SHADOW_DEEPENS), floor_at);
             out.color = vec4<f32>(open, out.color.a);
         }
         // ---- SHADOWS (end) ----
