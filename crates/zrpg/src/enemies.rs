@@ -764,6 +764,14 @@ impl EnemySprite {
         self.from.lerp(self.to, t * t * (3.0 - 2.0 * t))
     }
 
+    /// Its own place in its hover's or its sway's rhythm, so no two keep
+    /// time: the same seen through the arch as once you are there. (With
+    /// the mark of what is seen through the arch in it, the number would
+    /// be too large to add a moment to, and the creature stand frozen.)
+    fn own_time(&self) -> f32 {
+        (self.id & !BEYOND_ID) as f32
+    }
+
     /// The sheet cell to show now: (frame, row).
     fn cell(&self, sheet: &Sheet, enemy: Option<&Enemy>) -> (usize, usize) {
         let (action, frame) = match self.attack {
@@ -891,6 +899,8 @@ fn sprite_of(
     let hovers = art.sheet.is_some_and(Sheet::hovers);
     let stance = Stance::of(&art.outline, hovers, &headroom);
     let height = art.sheet.map_or(SPRITE_HEIGHT, |s| s.height) * stance.scale;
+    // Come back to in the middle of winding up: it shows, as it would have.
+    let winding = matches!(enemy.state, EnemyState::WindUp { .. });
     let sprite = EnemySprite {
         id,
         sheet: art.sheet,
@@ -903,8 +913,11 @@ fn sprite_of(
         heading: (player - at).normalize_or(Vec3::Z),
         view: View::Front,
         cycle_t: 0.0,
-        attack: None,
-        attacks_made: 0,
+        attack: winding.then(|| Attack {
+            clip: attack_clip(id, 0),
+            since_strike: None,
+        }),
+        attacks_made: u32::from(winding),
         lead_in: 0.0,
         wind: 0.0,
         impact: None,
@@ -1050,9 +1063,7 @@ fn react_to_events(shown: Res<Shown>, run: Res<Run>, mut sprites: Query<&mut Ene
                 s.shoved = true;
             }
             Event::EnemyWindUp { .. } => {
-                // Vary the blow: each wind-up draws one of the three.
-                let clip =
-                    (zrpg_core::rng::mix64(id as u64 ^ (s.attacks_made as u64) << 32) % 3) as usize;
+                let clip = attack_clip(id, s.attacks_made);
                 s.attacks_made += 1;
                 s.lead_in = 0.0;
                 s.attack = Some(Attack {
@@ -1089,6 +1100,11 @@ fn react_to_events(shown: Res<Shown>, run: Res<Run>, mut sprites: Query<&mut Ene
             _ => {}
         }
     }
+}
+
+/// Which of the three attacks creature `id`'s `n`th wind-up draws.
+fn attack_clip(id: EnemyId, n: u32) -> usize {
+    (zrpg_core::rng::mix64(id as u64 ^ (n as u64) << 32) % 3) as usize
 }
 
 /// How hard a blow of `damage` lands, 0..1: even a spark is felt, and a
@@ -1222,7 +1238,7 @@ fn animate(
             // Hoverers never stop.
             if sheet.hovers() {
                 s.cycle_t += dt;
-                lifted = s.stance.hover * (1.0 + (now * 2.1 + s.id as f32).sin());
+                lifted = s.stance.hover * (1.0 + (now * 2.1 + s.own_time()).sin());
                 feet.y += lifted;
             } else if moving || cycle_frame(sheet, s.cycle_t) != 0 {
                 s.cycle_t += dt;
@@ -1232,7 +1248,7 @@ fn animate(
         } else {
             // A slow sway, a lurch to alternating sides on each step, rearing
             // up during the wind-up, and a lunge when the blow lands.
-            let phase = now * 1.6 + s.id as f32 * 1.7;
+            let phase = now * 1.6 + s.own_time() * 1.7;
             let step_t = if s.shoved {
                 1.0
             } else {
@@ -2230,5 +2246,51 @@ mod tests {
         // Dying, it pales under a flat veil, as it did.
         let dying = tells(0.0, Some(0.5), 0.0, 0.0, 0.5);
         assert_eq!((dying.own, dying.rim), (0.0, 0.0));
+    }
+
+    /// A resident as it is first drawn, as `id`.
+    fn first_drawn(enemy: &Enemy, id: EnemyId) -> EnemySprite {
+        let floor = zrpg_core::Game::new(1).floor;
+        let ((sprite, ..), ..) = sprite_of(
+            enemy,
+            id,
+            &Look::of(&floor),
+            Headroom::of(&floor),
+            Vec3::ZERO,
+            (
+                &mut EnemyAssets::default(),
+                &mut Assets::default(),
+                &mut Assets::default(),
+                &mut Assets::default(),
+            ),
+        );
+        sprite
+    }
+
+    #[test]
+    fn a_creature_come_back_to_mid_wind_up_shows_it() {
+        let mut enemy = Enemy::of_kind(3, zrpg_core::GridPos::new(1, 1), EnemyKind::Undead);
+        assert!(first_drawn(&enemy, 3).attack.is_none());
+        // Near the end of its wind-up: the last pose before the blow, of
+        // the attack it was making.
+        enemy.state = EnemyState::WindUp { left: 0.01 };
+        let s = first_drawn(&enemy, 3);
+        let attack = s.attack.expect("its tell is lost");
+        assert!(attack.since_strike.is_none());
+        assert_eq!(attack.clip, attack_clip(3, 0));
+        let hit = sheets::UNDEAD.attacks[attack.clip].hit.unwrap();
+        assert_eq!(s.cell(&sheets::UNDEAD, Some(&enemy)).0, hit - 1);
+    }
+
+    #[test]
+    fn a_wraith_seen_through_the_arch_hovers_in_the_time_it_keeps_there() {
+        let enemy = Enemy::of_kind(5, zrpg_core::GridPos::new(1, 1), EnemyKind::Wraith);
+        let (here, beyond) = (first_drawn(&enemy, 5), first_drawn(&enemy, 5 | BEYOND_ID));
+        assert_eq!(beyond.own_time(), here.own_time());
+        // A frame's time is not lost in it.
+        assert_ne!(
+            10.0 + 1.0 / 60.0 + beyond.own_time(),
+            10.0 + beyond.own_time()
+        );
     }
 }
