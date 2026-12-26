@@ -51,7 +51,7 @@ pub mod tuning {
 }
 
 /// What each ability adds per time it is taken (see `progression.rs`).
-mod perk_tuning {
+pub(crate) mod perk_tuning {
     pub const VIGOR_HP: i32 = 4;
     pub const STAMINA_ENERGY: f32 = 2.0;
     pub const BREATH_REGEN: f32 = 0.25;
@@ -1010,8 +1010,13 @@ impl Game {
         enemy.hp -= damage;
         let staggered = stagger || enemy.is_winding_up();
         if staggered {
+            // Never sooner than it would have come to by itself.
+            let already = match enemy.state {
+                EnemyState::Recover { left } => left,
+                _ => 0.0,
+            };
             enemy.state = EnemyState::Recover {
-                left: enemy_tuning::STAGGER + concussion + heft,
+                left: (enemy_tuning::STAGGER + concussion + heft).max(already),
             };
         } else if enemy.state == EnemyState::Dormant {
             enemy.state = EnemyState::Chasing;
@@ -2050,6 +2055,18 @@ mod tests {
         assert_eq!(g.player.hand, Hand::Right);
         g.apply(Command::Swap, &mut out);
         assert_eq!((g.player.runes, g.player.hand), (0, Hand::Left));
+    }
+
+    #[test]
+    fn a_stagger_never_brings_a_creature_round_sooner() {
+        // Just struck, and slow to get over it: the heavy catches it so.
+        let mut g = with_the_gauntlets(2);
+        throw(&mut g);
+        throw(&mut g);
+        let slow = EnemyState::Recover { left: 5.0 };
+        g.enemies[0].state = slow;
+        throw(&mut g);
+        assert_eq!(g.enemies[0].state, slow);
     }
 
     #[test]
