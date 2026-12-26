@@ -59,6 +59,13 @@ def checked_bytes(record):
         raise ValueError(f'Checksum/size mismatch: {record["path"]}')
     return b
 
+def note_bytes(record):
+    """A packed file's bytes as they stand, whether original or since reworded."""
+    p = safe_path(record['path'])
+    if not same(p, record['path'], record['sha256']):
+        raise ValueError(f'Checksum mismatch: {record["path"]}')
+    return p.read_bytes()
+
 def archive_bytes(archive):
     # Binary parts are explicitly ordered complete ZIP byte segments, not new art.
     parts = archive['parts']
@@ -146,7 +153,7 @@ def main():
             raise ValueError('Unexpected source restoration roots')
         stored = {f['path']: f for package in packages for archive in package['archives'] for f in archive['files']}
         alias_entry = stored[source_info['alias_map']]
-        alias_map = json.loads(checked_bytes(alias_entry))
+        alias_map = json.loads(note_bytes(alias_entry))
         targets = set()
         for item in alias_map['files']:
             target = source_info['target_root'] + '/' + item['target']
@@ -154,7 +161,8 @@ def main():
             p = safe_path(target)
             safe_path(source)
             e = stored.get(source)
-            if not e or e['bytes'] != item['bytes'] or e['sha256'] != item['sha256']:
+            packed = e and e['bytes'] == item['bytes'] and e['sha256'] == item['sha256']
+            if not packed and not (e and item['sha256'] == reworded().get(source)):
                 raise ValueError('Source alias does not match verified blob inventory')
             if target in targets:
                 raise ValueError('Duplicate source alias target')

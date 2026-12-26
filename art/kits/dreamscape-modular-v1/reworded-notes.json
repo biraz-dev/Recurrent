@@ -51,6 +51,16 @@
   "art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Essentials/themes/transforming-machine-interior/prompts/material_atlas_v1.txt": "3918822705dc32839d22760df48628980cbc9b9321950c79df2cf0b63d277dac",
   "art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Essentials/themes/volcanic-wildlands/prompts/material_atlas_prompt.txt": "01e2791f4b13ac11ee67ef10aa9233a18dc4a36b9d7bad081038f642b66bacd5",
   "art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Essentials/themes/wild-savanna/MATERIAL_NOTES.md": "517178b4a97246105d0a2541a8f73d1d5e83fce786711ecd4c4891148462393e",
+  "art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Source_Art/FILE_INVENTORY.json": "9d921b9ede04a3391051a1de164e61a0b1b4a7001e4f51ab090d94822d5d3028",
+  "art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Source_Art/SHA256SUMS.txt": "643d6605bb05b6016afe21b67eb9c34e3230e2a5c31b89bc56f1a416e6b81005",
+  "art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Source_Art/SOURCE_ALIAS_MAP.json": "da650d6a2780f30a424c1034f860f485d9e8a3d8b3ef6c154811c8a3cb971c89",
+  "art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Source_Art/blobs/1a28276381cb8a7568c837a411c78768b2bcb0f86f0410263f427904997c17ab.json": "b4a936dd151d709242bb5f976b38204151d52d2b74ace32e99b0d70691dfeca0",
+  "art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Source_Art/blobs/3af9d47fd7d1b0189b15c5dd37ba7ee17121d992bce124c8e002359973c6897b.json": "90010c805acb34efd41b21e4ada3c7839b3aa050d44cdab454237346ea62c270",
+  "art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Source_Art/blobs/69b1bd0a279e7677214424320baf02ff267a0844053bcb32f1d238eb372218be.json": "d2e4b7a5b420a12170f2878b28324d0f17fb161cec1378bd424cd5d11525296f",
+  "art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Source_Art/blobs/7dde9d1632771f634ad11350b8f10b803eb54c231fc47238f934e97d611b8c40.json": "320f357561a5fb2ccc884c39c9b7160ff6fe50857e3d5826299bebcead8c3c2d",
+  "art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Source_Art/blobs/a4937d41edbc63f8128a6d856189d639dab51fd044fbbc7aadd4cb8a1bcd5221.json": "f44f185435febb3439fdf2c14bc75d9e19a70dd5594507e48c97392f9d2dc786",
+  "art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Source_Art/blobs/f6d70403a4c1faba54e4649f56d649d9339d7fa86d3c2bfa123b794481878097.json": "7ad1324f25b8e28d8fca34a7c75fe554aa7fab053a713ce581e73c5e6642be2c",
+  "art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Source_Art/blobs/ff20b6dc9601b326c7cf522964723516d2011513f2c2da0f14b232e68d4db256.json": "92e80fede401521f830d9e27bd99b646bc9afcaba733b21d442b7c0033e5dee2",
   "art/kits/seven-slot-equipment-v1/source/generation-prompts.json": "f56c34799073db8d560739ac02587d671bbf0795e8f2f9d8039a8b2ca71614e7"
  }
 }
