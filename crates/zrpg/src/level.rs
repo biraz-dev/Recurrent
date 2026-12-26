@@ -4272,13 +4272,15 @@ impl LevelGeometry {
                 let mut face = dress_face(map, p, dir, seed, d);
                 // A panel gives way to a fixture (the light at the end of
                 // the first view may land on one), to the candles that end a
-                // hall's view (`depth::Bays::votives`), and, where the stage
-                // integrates, stands nowhere by the stairs: `panel_at`,
-                // which the bays share.
+                // hall's view (`depth::Bays::votives`), to a frame's pilaster
+                // before it, and, where the stage integrates, stands nowhere
+                // by the stairs: the bays have planned those that stay.
                 let votive = bays.is_some_and(|b| b.votives.contains(&(p, dir)));
-                if face.panel
-                    && (votive || !panel_at(map, p, dir, stairs_dir, seed, d, fixtures, integrates))
-                {
+                let stays = || match bays {
+                    Some(bays) => bays.panel(p, dir).is_some(),
+                    None => panel_at(map, p, dir, stairs_dir, seed, d, fixtures, integrates),
+                };
+                if face.panel && !stays() {
                     face.kind = 0;
                     face.panel = false;
                 }
@@ -4342,7 +4344,7 @@ impl LevelGeometry {
                     torch_spots.push((t, p, dir));
                 }
                 let salt = 10 + dir as u64;
-                let clear = !face.panel && !on_wall(p, dir) && recess(p, dir).is_none();
+                let clear = !face.panel && !on_wall(p, dir) && !votive && recess(p, dir).is_none();
                 if clear && roll(seed, p, salt + 10) < d.vines {
                     geo.taken.dressed.push((p, dir));
                     geo.taken.vines.push((p, dir));
@@ -7922,6 +7924,35 @@ mod tests {
         }
     }
 
+    /// The fallen keep's torches left burning, with no light of the rig's,
+    /// keep the vines off their walls as the rig's torches do.
+    #[test]
+    fn no_vines_grow_over_a_torch_left_burning() {
+        let (theme, d) = (Theme::FallenKeep, Dressing::for_theme(Theme::FallenKeep));
+        let (mut torches, mut would_grow) = (0, 0);
+        for run in 0..40 {
+            let Some(floor) = (1..=30)
+                .map(|depth| Floor::for_depth(run, depth, &zrpg_core::GenParams::default()))
+                .find(|f| f.stage.is_some_and(|s| s.theme == theme))
+            else {
+                continue;
+            };
+            let rig = rig::plan(&floor, run, theme);
+            let bays = depth::plan(&floor, run, theme, &rig);
+            let (map, dir) = (&floor.map, floor.stairs_dir);
+            let geo = LevelGeometry::dress_map(map, dir, run, &d, Some(&rig), Some(&bays));
+            for face in &geo.votives {
+                assert!(
+                    !geo.taken.vines.contains(face),
+                    "run {run}: vines at {face:?}"
+                );
+                torches += 1;
+                would_grow += (roll(run, face.0, 20 + face.1 as u64) < d.vines) as u32;
+            }
+        }
+        assert!(torches > 0 && would_grow > 0, "{torches} {would_grow}");
+    }
+
     #[test]
     fn foliage_takes_its_hosts_bake() {
         for theme in integrated() {
@@ -8756,7 +8787,7 @@ mod tests {
         (5, 2, 0xb708cbeb4ae98253),
         (5, 3, 0x45087b4a1ba4f8f8),
         (5, 4, 0x8664ad7fcb498141),
-        (5, 5, 0x13ef13a31cbf77d9),
+        (5, 5, 0x109b2bcc59c67761),
         (5, 6, 0x8ea029cddfc35d9b),
         (5, 7, 0x930e3b67f7dedf67),
         (5, 8, 0x468da0706c083328),

@@ -185,21 +185,6 @@ fn cycle(
     }
 }
 
-/// Can you see from `a` to `b`? Every cell strictly between them must be
-/// open (walls hide what is behind them, not themselves).
-fn in_sight(map: &Map, a: GridPos, b: GridPos) -> bool {
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
-    let steps = dx.abs().max(dy.abs());
-    (1..steps).all(|i| {
-        let t = i as f32 / steps as f32;
-        let p = GridPos::new(
-            (a.x as f32 + dx as f32 * t).round() as i32,
-            (a.y as f32 + dy as f32 * t).round() as i32,
-        );
-        map.is_walkable(p)
-    })
-}
-
 fn explore(run: Res<Run>, mut explored: ResMut<Explored>) {
     let map = &run.floor.map;
     let floor = Some((run.run_seed, run.depth));
@@ -216,7 +201,7 @@ fn explore(run: Res<Run>, mut explored: ResMut<Explored>) {
                 continue;
             }
             let i = map.index(p);
-            if !explored.seen[i] && in_sight(map, me, p) {
+            if !explored.seen[i] && map.in_sight(me, p) {
                 explored.seen[i] = true;
             }
         }
@@ -479,9 +464,9 @@ mod tests {
         let mut map = Map::filled(9, 3, Tile::Floor);
         map.set(GridPos::new(4, 1), Tile::Wall);
         let me = GridPos::new(2, 1);
-        assert!(in_sight(&map, me, GridPos::new(3, 1)));
+        assert!(map.in_sight(me, GridPos::new(3, 1)));
         // The wall itself is seen; the cell beyond it is not.
-        assert!(in_sight(&map, me, GridPos::new(4, 1)));
-        assert!(!in_sight(&map, me, GridPos::new(5, 1)));
+        assert!(map.in_sight(me, GridPos::new(4, 1)));
+        assert!(!map.in_sight(me, GridPos::new(5, 1)));
     }
 }

@@ -1738,8 +1738,8 @@ fn wall_ends(map: &Map, p: GridPos, dir: Facing) -> [End; 2] {
 
 /// Where the dressing of a stage floor (the one `seed` dresses and `rig`
 /// lights, as `level.rs` builds it) sets its carved panels: the wall faces
-/// carved into one (none where a votive burns, `Bays::votives`), and the
-/// cells with one set into their floor (or a rug laid on it). The crypt's
+/// carved into one (none where a votive burns, `Bays::votives`, or a frame
+/// stands, `Bays::framed_through`), and the cells with one set into their floor (or a rug laid on it). The crypt's
 /// are its grave slabs.
 pub fn panels(
     floor: &Floor,
@@ -1747,11 +1747,8 @@ pub fn panels(
     theme: Theme,
     rig: &[Fixture],
 ) -> (Vec<(GridPos, Facing)>, Vec<GridPos>) {
-    let votives = plan(floor, seed, theme, rig).votives;
-    let walls = carved(floor, seed, theme, rig)
-        .into_iter()
-        .filter(|face| !votives.contains(face))
-        .collect();
+    let bays = plan(floor, seed, theme, rig);
+    let walls = bays.panels.iter().map(|p| (p.cell, p.dir)).collect();
     (walls, inset_cells(floor, seed, theme, rig))
 }
 
@@ -1987,6 +1984,10 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
                 && level::mid_wall(map, p, dir)
                 && level::dress_face(map, p, dir, seed, &dressing).kind == 0
                 && !rig.iter().any(|f| f.cell == p)
+                && !bays.framed_through(p, dir)
+                // (Nor into the rock the way on's passage runs back through
+                // from its other side.)
+                && !ways.iter().any(|w| w.exit && w.cell + w.dir == p + dir)
         })
         .map(|(p, dir)| {
             // Where a stage has shrines, the walls that end the longest
@@ -2257,10 +2258,11 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
     }
 
     // The carved panels, where the dressing carves them (none where a
-    // votive burns).
+    // votive burns, or a frame's pilaster stands before the middle of the
+    // wall).
     bays.panels = carved(floor, seed, theme, rig)
         .into_iter()
-        .filter(|face| !bays.votives.contains(face))
+        .filter(|face| !bays.votives.contains(face) && !bays.framed_through(face.0, face.1))
         .map(|(cell, dir)| Recess {
             cell,
             dir,
@@ -2288,8 +2290,8 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
 
 /// The wall faces of a stage floor that hold a carved panel, as the level
 /// dresses them (`level::panel_at`): never where a fixture of `rig` hangs,
-/// nor in the way on's arch, nor where a votive burns (`Bays::votives`),
-/// and, where the stage [`integrates`], nowhere on the way on's cell. In reading order, each cell's faces in `Facing::ALL`
+/// nor in the way on's arch, nor where a votive burns (`Bays::votives`) or
+/// a frame stands (`Bays::framed_through`), and, where the stage [`integrates`], nowhere on the way on's cell. In reading order, each cell's faces in `Facing::ALL`
 /// order: [`panels`]' walls.
 pub fn carved_faces(
     floor: &Floor,
@@ -2384,6 +2386,16 @@ impl Bays {
     /// toward `dir` and `dir.right()`.
     pub fn corner_taken(&self, cell: GridPos, dir: Facing) -> bool {
         self.posts.contains(&Post { cell, dir })
+    }
+
+    /// Whether a pilaster stands before the middle of the wall of `cell`
+    /// toward `dir`: that of the one frame through a passage a cell long
+    /// (`Style::through_frame`). Nothing is set into such a wall.
+    pub fn framed_through(&self, cell: GridPos, dir: Facing) -> bool {
+        let mid = cell_center(cell) + grid_dir(dir) * 0.5;
+        self.pilasters
+            .iter()
+            .any(|p| p.wall == dir && (p.foot - mid).with_y(0.0).length() < 0.25)
     }
 
     /// Whether the wall of `cell` toward `dir` is clear of pilasters and
@@ -3835,21 +3847,14 @@ impl<'a> Shade<'a> {
             })
             .collect();
         // The walls a seam of lava rises through, where the stage bakes
-        // their heat (`Style::seam_heat`).
-        let seams: Vec<(GridPos, Facing)> = match bays.theme {
-            Some(theme) if style.seam_heat.0 > 0.0 => {
-                let dressing = Dressing::for_theme(theme);
-                map.positions()
-                    .filter(|&p| map.is_walkable(p))
-                    .flat_map(|p| Facing::ALL.into_iter().map(move |dir| (p, dir)))
-                    .filter(|&(p, dir)| {
-                        !map.is_walkable(p + dir)
-                            && level::dress_face(map, p, dir, seed, &dressing).panel
-                    })
-                    .collect()
-            }
-            _ => Vec::new(),
-        };
+        // their heat (`Style::seam_heat`): the panels drawn, so no wall is
+        // warm where its panel gave way to an arch or a fixture.
+        let seams: Vec<(GridPos, Facing)> = bays
+            .panels
+            .iter()
+            .filter(|_| style.seam_heat.0 > 0.0)
+            .map(|p| (p.cell, p.dir))
+            .collect();
         let flames = if style.flame_bake > 0.0 {
             let rig_flames = rig.iter().filter_map(|f| match f.kind {
                 Kind::Candelabrum => Some((f.anchor(), 1.0)),
@@ -5770,6 +5775,42 @@ mod tests {
     }
 
     #[test]
+    fn no_pilaster_stands_before_a_niche_or_a_panel() {
+        // The one frame through a passage a cell long stands before the
+        // middle of its walls: nothing is set into those.
+        let (mut framed, mut would_carve) = (0, 0);
+        for case in cases() {
+            let map = &case.floor.map;
+            for x in case.bays.recesses.iter().chain(&case.bays.panels) {
+                assert!(
+                    !case.bays.framed_through(x.cell, x.dir),
+                    "{}: {x:?} behind a pilaster",
+                    case.name()
+                );
+            }
+            for x in &case.bays.recesses {
+                let way = case.bays.ways.iter().find(|w| w.exit);
+                assert!(
+                    way.is_none_or(|w| w.cell + w.dir != x.cell + x.dir),
+                    "{}: {x:?} opens into the way on's passage",
+                    case.name()
+                );
+            }
+            let dressing = Dressing::for_theme(case.theme);
+            for p in map.positions().filter(|&p| map.is_walkable(p)) {
+                for dir in Facing::ALL {
+                    if case.bays.framed_through(p, dir) {
+                        framed += 1;
+                        would_carve +=
+                            level::dress_face(map, p, dir, case.seed, &dressing).panel as u32;
+                    }
+                }
+            }
+        }
+        assert!(framed > 0 && would_carve > 0, "{framed} {would_carve}");
+    }
+
+    #[test]
     fn ribs_and_fixtures_do_not_intersect() {
         for case in cases() {
             let solids = case.bays.solids(case.seed);
@@ -7090,38 +7131,41 @@ mod tests {
                 "{theme:?}"
             );
         }
-        let mut seen = 0;
+        let (mut seen, mut arches) = (0, 0);
         for case in cases().filter(|c| c.theme == Theme::EmberDeep) {
             let map = &case.floor.map;
             let shade = Shade::new(map, &case.bays, case.seed, &case.rig).unwrap();
+            let drawn: Vec<(GridPos, Facing)> =
+                case.bays.panels.iter().map(|p| (p.cell, p.dir)).collect();
+            // An arch in a wall that would have held one is no warmer for it.
             let dressing = Dressing::for_theme(case.theme);
-            for p in map.positions().filter(|&p| map.is_walkable(p)) {
-                for dir in Facing::ALL {
-                    if map.is_walkable(p + dir)
-                        || !level::dress_face(map, p, dir, case.seed, &dressing).panel
-                    {
-                        continue;
-                    }
-                    let n = -grid_dir(dir);
-                    let wall = cell_center(p) + grid_dir(dir) * 0.5;
-                    let foot = shade.flame_light(wall + Vec3::Y * 0.12, n);
-                    let top = shade.flame_light(wall + Vec3::Y * 0.95, n);
-                    assert!(foot > top && foot > 0.0, "{}: {foot} {top}", case.name());
-                    let before = seam_foot(p, dir, SEAM_POOL_OUT).with_y(0.0);
-                    let near = shade.pool_light(before);
-                    // (Unless another pool lies there: a seam's, or a vent's.)
-                    let past = before - grid_dir(dir) * (POOL_REACH + 0.2);
-                    let gone = shade.pool_light(past);
-                    let alone = !shade.pools.iter().any(|&(q, _)| {
-                        (q - past).length() < POOL_REACH && (q - before).length() > 0.01
-                    });
-                    assert!(near > 0.0, "{}: {near}", case.name());
-                    assert!(!alone || near > gone, "{}: {near} {gone}", case.name());
-                    seen += 1;
-                }
+            for w in &case.bays.ways {
+                let foot = seam_foot(w.cell, w.dir, SEAM_OUT) + Vec3::Y * SEAM_UP;
+                let warm = shade.flames.iter().any(|&(at, _)| at.distance(foot) < 0.01);
+                assert!(!warm, "{}: a seam's heat in an arch", case.name());
+                arches += level::dress_face(map, w.cell, w.dir, case.seed, &dressing).panel as u32;
+            }
+            for (p, dir) in drawn {
+                let n = -grid_dir(dir);
+                let wall = cell_center(p) + grid_dir(dir) * 0.5;
+                let foot = shade.flame_light(wall + Vec3::Y * 0.12, n);
+                let top = shade.flame_light(wall + Vec3::Y * 0.95, n);
+                assert!(foot > top && foot > 0.0, "{}: {foot} {top}", case.name());
+                let before = seam_foot(p, dir, SEAM_POOL_OUT).with_y(0.0);
+                let near = shade.pool_light(before);
+                // (Unless another pool lies there: a seam's, or a vent's.)
+                let past = before - grid_dir(dir) * (POOL_REACH + 0.2);
+                let gone = shade.pool_light(past);
+                let alone = !shade.pools.iter().any(|&(q, _)| {
+                    (q - past).length() < POOL_REACH && (q - before).length() > 0.01
+                });
+                assert!(near > 0.0, "{}: {near}", case.name());
+                assert!(!alone || near > gone, "{}: {near} {gone}", case.name());
+                seen += 1;
             }
         }
         assert!(seen > 10, "{seen} seams");
+        assert!(arches > 0, "no arch stands where a seam would");
     }
 
     #[test]
