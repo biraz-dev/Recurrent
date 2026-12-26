@@ -59,8 +59,14 @@ enum Due {
 }
 
 /// Whether to save now: `since` seconds after the last save, with `events`
-/// this frame, and `leaving` if the player may be gone after this frame.
-fn due(since: f32, leaving: bool, events: &[Event]) -> Due {
+/// this frame, `leaving` if the player may be gone after this frame, and
+/// `fresh` if this run took another's place since the last.
+fn due(since: f32, leaving: bool, fresh: bool, events: &[Event]) -> Due {
+    if fresh {
+        // The run it replaced is over, whatever became of it: its save must
+        // not come back.
+        return Due::Save;
+    }
     if events.contains(&Event::PlayerDied) {
         return Due::Delete;
     }
@@ -138,8 +144,10 @@ fn save_now_and_then(
     mut leaving: Leaving,
     mut since: Local<f32>,
     mut kept: Local<f32>,
+    mut playing: Local<Option<u64>>,
 ) {
     let leaving = leaving.now();
+    let fresh = (playing.replace(run.run_seed)).is_some_and(|last| last != run.run_seed);
     if saving.is_none() {
         events.clear();
         return;
@@ -148,7 +156,7 @@ fn save_now_and_then(
     *since += dt;
     *kept += dt;
     let events: Vec<Event> = events.read().map(|e| e.0).collect();
-    match due(*since, leaving, &events) {
+    match due(*since, leaving, fresh, &events) {
         Due::Delete => {
             store::delete();
             snapshot::forget();
@@ -336,18 +344,24 @@ mod tests {
     #[test]
     fn saves_come_when_the_player_may_be_leaving() {
         let quiet: [Event; 0] = [];
-        assert_eq!(due(1.0, false, &quiet), Due::Nothing);
+        assert_eq!(due(1.0, false, false, &quiet), Due::Nothing);
         assert_eq!(
-            due(1.0, true, &quiet),
+            due(1.0, true, false, &quiet),
             Due::Save,
             "closing, hidden, unfocused"
         );
-        assert_eq!(due(SAVE_EVERY_SECS, false, &quiet), Due::Save, "routine");
+        assert_eq!(
+            due(SAVE_EVERY_SECS, false, false, &quiet),
+            Due::Save,
+            "routine"
+        );
         let down = [Event::Descended { depth: 2 }];
-        assert_eq!(due(0.1, false, &down), Due::Save, "a new floor");
+        assert_eq!(due(0.1, false, false, &down), Due::Save, "a new floor");
         // Death wins over everything: the run is gone.
         let died = [Event::Descended { depth: 2 }, Event::PlayerDied];
-        assert_eq!(due(9.0, true, &died), Due::Delete);
+        assert_eq!(due(9.0, true, false, &died), Due::Delete);
+        // Unless a new one has begun already, which takes its place.
+        assert_eq!(due(0.1, false, true, &died), Due::Save);
     }
 
     /// The tests that point `ZRPG_SAVE_DIR` at a folder of their own take
@@ -415,6 +429,35 @@ mod tests {
             assert_eq!(back.game.player, game.player, "{name}");
             assert_eq!(back.game.run_seed, 31, "{name}");
         }
+        store::delete();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_new_run_replaces_the_saved_one_at_once() {
+        let _turn = SAVE_DIR.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("zrpg-fresh-test-{}", std::process::id()));
+        // SAFETY: only the tests holding `SAVE_DIR` touch the variable.
+        unsafe { std::env::set_var("ZRPG_SAVE_DIR", &dir) };
+        let old = Game::new(31);
+        store::write(&encode(&old, false));
+        let mut app = App::new();
+        app.insert_resource(Run(old))
+            .insert_resource(AutoMode(false))
+            .insert_resource(Saving)
+            .init_resource::<Time>()
+            .add_message::<GameEvent>()
+            .add_message::<AppLifecycle>()
+            .add_message::<WindowCloseRequested>()
+            .add_message::<WindowFocused>()
+            .add_message::<WindowOccluded>()
+            .add_plugins(PersistPlugin);
+        app.update();
+        // Restart: closed (or crashed) a moment later, it is the new run
+        // that comes back.
+        app.insert_resource(Run(Game::new(32)));
+        app.update();
+        assert_eq!(resume().expect("resumes").game.run_seed, 32);
         store::delete();
         let _ = std::fs::remove_dir_all(dir);
     }

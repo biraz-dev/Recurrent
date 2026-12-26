@@ -612,7 +612,15 @@ fn build_copy(
         if dreaming && let Some(skies) = skies.as_mut() {
             crate::dream_sky::spawn_drawn(parent, sky.as_deref(), skies);
         }
-        crate::mist::spawn_drawn(parent, &next.floor, id, mist.as_deref(), meshes, graded);
+        crate::mist::spawn_drawn(
+            parent,
+            &next.floor,
+            id,
+            mist.as_deref(),
+            meshes,
+            graded,
+            false,
+        );
         // What lies under the creatures and the props: their pools and
         // glows.
         crate::contact::spawn_drawn(parent, contact.as_deref(), plain);

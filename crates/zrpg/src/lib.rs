@@ -331,6 +331,8 @@ fn restart(
     mut run: ResMut<Run>,
     mut pause: ResMut<pause::Pause>,
     mut notice: ResMut<notice::Notice>,
+    mut sheet: ResMut<equipment::Sheet>,
+    mut map: ResMut<automap::MapMode>,
     mut dead_for: Local<f32>,
     mut confirm: Local<Confirm>,
 ) {
@@ -360,6 +362,12 @@ fn restart(
         *confirm = Confirm::default();
         *pause = pause::Pause::default();
         notice.clear();
+        // The last run's screens go with it: left open, they would hold the
+        // new one still.
+        sheet.close();
+        if *map == automap::MapMode::Full {
+            *map = automap::MapMode::Hidden;
+        }
     }
 }
 
@@ -416,6 +424,29 @@ mod tests {
     }
 
     #[test]
+    fn a_new_run_does_not_open_on_the_last_ones_screens() {
+        for screen in [Action::Gear, Action::Map] {
+            let mut app = testing::app(Game::new(5));
+            if screen == Action::Gear {
+                testing::press(&mut app, &[Action::Gear]);
+                assert!(app.world().resource::<equipment::Sheet>().is_open());
+            } else {
+                *app.world_mut().resource_mut::<automap::MapMode>() = automap::MapMode::Full;
+            }
+            let seed = app.world().resource::<Run>().run_seed;
+            testing::press(&mut app, &[Action::Restart]);
+            testing::run_for(&mut app, &[], 0.5);
+            testing::press(&mut app, &[Action::Restart]);
+            assert_ne!(app.world().resource::<Run>().run_seed, seed, "new run");
+            assert!(!app.world().resource::<equipment::Sheet>().is_open());
+            assert_ne!(
+                *app.world().resource::<automap::MapMode>(),
+                automap::MapMode::Full
+            );
+        }
+    }
+
+    #[test]
     fn one_press_of_restart_keeps_the_run_and_says_how_to_confirm() {
         let mut app = testing::app(Game::new(5));
         let seed = app.world().resource::<Run>().run_seed;
@@ -445,7 +476,7 @@ mod tests {
 pub(crate) mod testing {
     use std::time::Duration;
 
-    use bevy::window::{WindowFocused, WindowOccluded};
+    use bevy::window::{AppLifecycle, WindowFocused, WindowOccluded};
 
     use super::*;
 
@@ -477,6 +508,7 @@ pub(crate) mod testing {
             .add_message::<arch::CrossingBegan>()
             .add_message::<WindowFocused>()
             .add_message::<WindowOccluded>()
+            .add_message::<AppLifecycle>()
             .add_systems(PreUpdate, pause::watch)
             .add_systems(
                 Update,
