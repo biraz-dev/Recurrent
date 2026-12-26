@@ -29,8 +29,8 @@
     },
     {
       "path": "blobs/1a28276381cb8a7568c837a411c78768b2bcb0f86f0410263f427904997c17ab.json",
-      "sha256": "1a28276381cb8a7568c837a411c78768b2bcb0f86f0410263f427904997c17ab",
-      "bytes": 3945
+      "sha256": "b4a936dd151d709242bb5f976b38204151d52d2b74ace32e99b0d70691dfeca0",
+      "bytes": 3949
     },
     {
       "path": "blobs/c455574d75d27c8a8faf5665c7339e7f591f6e84ba7e8b89ed1fb9b5c54e132a.png",
@@ -124,8 +124,8 @@
     },
     {
       "path": "blobs/7dde9d1632771f634ad11350b8f10b803eb54c231fc47238f934e97d611b8c40.json",
-      "sha256": "7dde9d1632771f634ad11350b8f10b803eb54c231fc47238f934e97d611b8c40",
-      "bytes": 3923
+      "sha256": "320f357561a5fb2ccc884c39c9b7160ff6fe50857e3d5826299bebcead8c3c2d",
+      "bytes": 3927
     },
     {
       "path": "blobs/37884085e437e3b6edb4162a3a447f5875b450002fdc9d7cb28abfe98bccfe47.png",
@@ -404,8 +404,8 @@
     },
     {
       "path": "blobs/ff20b6dc9601b326c7cf522964723516d2011513f2c2da0f14b232e68d4db256.json",
-      "sha256": "ff20b6dc9601b326c7cf522964723516d2011513f2c2da0f14b232e68d4db256",
-      "bytes": 4575
+      "sha256": "92e80fede401521f830d9e27bd99b646bc9afcaba733b21d442b7c0033e5dee2",
+      "bytes": 4579
     },
     {
       "path": "blobs/0a74d9cb4797504befcef868209ef457aed5d7a4fba1853d208e7bcacdc4c4b9.png",
@@ -419,8 +419,8 @@
     },
     {
       "path": "blobs/69b1bd0a279e7677214424320baf02ff267a0844053bcb32f1d238eb372218be.json",
-      "sha256": "69b1bd0a279e7677214424320baf02ff267a0844053bcb32f1d238eb372218be",
-      "bytes": 3960
+      "sha256": "d2e4b7a5b420a12170f2878b28324d0f17fb161cec1378bd424cd5d11525296f",
+      "bytes": 3964
     },
     {
       "path": "blobs/d533d21cd821caf29747f65fc005802baec2fbf76979da487438fcc9e8c623d0.png",
@@ -629,8 +629,8 @@
     },
     {
       "path": "blobs/f6d70403a4c1faba54e4649f56d649d9339d7fa86d3c2bfa123b794481878097.json",
-      "sha256": "f6d70403a4c1faba54e4649f56d649d9339d7fa86d3c2bfa123b794481878097",
-      "bytes": 3876
+      "sha256": "7ad1324f25b8e28d8fca34a7c75fe554aa7fab053a713ce581e73c5e6642be2c",
+      "bytes": 3880
     },
     {
       "path": "blobs/73e15091b9cdc1d97ff84f2537a14813e918f434966f4f84f2c058ec0a9ef79a.png",
@@ -724,8 +724,8 @@
     },
     {
       "path": "blobs/a4937d41edbc63f8128a6d856189d639dab51fd044fbbc7aadd4cb8a1bcd5221.json",
-      "sha256": "a4937d41edbc63f8128a6d856189d639dab51fd044fbbc7aadd4cb8a1bcd5221",
-      "bytes": 4035
+      "sha256": "f44f185435febb3439fdf2c14bc75d9e19a70dd5594507e48c97392f9d2dc786",
+      "bytes": 4039
     },
     {
       "path": "blobs/b1c308d39afe47911cd75408c8da550328bf60bb23d788542b3305409161200c.png",
@@ -774,8 +774,8 @@
     },
     {
       "path": "blobs/3af9d47fd7d1b0189b15c5dd37ba7ee17121d992bce124c8e002359973c6897b.json",
-      "sha256": "3af9d47fd7d1b0189b15c5dd37ba7ee17121d992bce124c8e002359973c6897b",
-      "bytes": 4207
+      "sha256": "90010c805acb34efd41b21e4ada3c7839b3aa050d44cdab454237346ea62c270",
+      "bytes": 4211
     },
     {
       "path": "blobs/336f05e1e0169a56ae4d65d2a742210d4b5e4c67c0cc6e8e83dc297d7925f7e7.png",
@@ -823,8 +823,8 @@
     {
       "target": "themes/ancient-forest/art_sources/theme_spec.json",
       "blob": "blobs/1a28276381cb8a7568c837a411c78768b2bcb0f86f0410263f427904997c17ab.json",
-      "sha256": "1a28276381cb8a7568c837a411c78768b2bcb0f86f0410263f427904997c17ab",
-      "bytes": 3945
+      "sha256": "b4a936dd151d709242bb5f976b38204151d52d2b74ace32e99b0d70691dfeca0",
+      "bytes": 3949
     },
     {
       "target": "themes/ancient-forest/concept/source-studies/source-01.png",
@@ -937,8 +937,8 @@
     {
       "target": "themes/blackwater-swamp/art_sources/theme_spec.json",
       "blob": "blobs/7dde9d1632771f634ad11350b8f10b803eb54c231fc47238f934e97d611b8c40.json",
-      "sha256": "7dde9d1632771f634ad11350b8f10b803eb54c231fc47238f934e97d611b8c40",
-      "bytes": 3923
+      "sha256": "320f357561a5fb2ccc884c39c9b7160ff6fe50857e3d5826299bebcead8c3c2d",
+      "bytes": 3927
     },
     {
       "target": "themes/blackwater-swamp/concept/source-studies/source-01.png",
@@ -1303,8 +1303,8 @@
     {
       "target": "themes/genesis-garden/art_sources/theme_spec.json",
       "blob": "blobs/ff20b6dc9601b326c7cf522964723516d2011513f2c2da0f14b232e68d4db256.json",
-      "sha256": "ff20b6dc9601b326c7cf522964723516d2011513f2c2da0f14b232e68d4db256",
-      "bytes": 4575
+      "sha256": "92e80fede401521f830d9e27bd99b646bc9afcaba733b21d442b7c0033e5dee2",
+      "bytes": 4579
     },
     {
       "target": "themes/genesis-garden/concept/source-studies/source-01.png",
@@ -1321,8 +1321,8 @@
     {
       "target": "themes/golden-plains/art_sources/theme_spec.json",
       "blob": "blobs/69b1bd0a279e7677214424320baf02ff267a0844053bcb32f1d238eb372218be.json",
-      "sha256": "69b1bd0a279e7677214424320baf02ff267a0844053bcb32f1d238eb372218be",
-      "bytes": 3960
+      "sha256": "d2e4b7a5b420a12170f2878b28324d0f17fb161cec1378bd424cd5d11525296f",
+      "bytes": 3964
     },
     {
       "target": "themes/golden-plains/concept/source-studies/source-01.png",
@@ -1591,8 +1591,8 @@
     {
       "target": "themes/redrock-mountain/art_sources/theme_spec.json",
       "blob": "blobs/f6d70403a4c1faba54e4649f56d649d9339d7fa86d3c2bfa123b794481878097.json",
-      "sha256": "f6d70403a4c1faba54e4649f56d649d9339d7fa86d3c2bfa123b794481878097",
-      "bytes": 3876
+      "sha256": "7ad1324f25b8e28d8fca34a7c75fe554aa7fab053a713ce581e73c5e6642be2c",
+      "bytes": 3880
     },
     {
       "target": "themes/redrock-mountain/concept/source-studies/source-01.png",
@@ -1717,8 +1717,8 @@
     {
       "target": "themes/tidal-island/art_sources/theme_spec.json",
       "blob": "blobs/a4937d41edbc63f8128a6d856189d639dab51fd044fbbc7aadd4cb8a1bcd5221.json",
-      "sha256": "a4937d41edbc63f8128a6d856189d639dab51fd044fbbc7aadd4cb8a1bcd5221",
-      "bytes": 4035
+      "sha256": "f44f185435febb3439fdf2c14bc75d9e19a70dd5594507e48c97392f9d2dc786",
+      "bytes": 4039
     },
     {
       "target": "themes/tidal-island/concept/source-studies/source-01.png",
@@ -1789,8 +1789,8 @@
     {
       "target": "themes/wild-savanna/art_sources/theme_spec.json",
       "blob": "blobs/3af9d47fd7d1b0189b15c5dd37ba7ee17121d992bce124c8e002359973c6897b.json",
-      "sha256": "3af9d47fd7d1b0189b15c5dd37ba7ee17121d992bce124c8e002359973c6897b",
-      "bytes": 4207
+      "sha256": "90010c805acb34efd41b21e4ada3c7839b3aa050d44cdab454237346ea62c270",
+      "bytes": 4211
     },
     {
       "target": "themes/wild-savanna/concept/source-studies/source-01.png",

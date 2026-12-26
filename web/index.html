@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>ZRPG – an RPG for busy people</title>
-  <meta name="description" content="ZRPG is a first-person dungeon crawl for short sittings: grid steps, quarter turns, real-time fights and an endless seeded labyrinth. It plays in the browser with a keyboard, a gamepad or touch.">
+  <title>Recurrent – an RPG for busy people</title>
+  <meta name="description" content="Recurrent is a first-person dungeon crawl for short sittings: grid steps, quarter turns, real-time fights and an endless seeded labyrinth. It plays in the browser with a keyboard, a gamepad or touch.">
   <meta name="theme-color" content="#000000">
   <meta name="color-scheme" content="dark">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="ZRPG">
+  <meta property="og:title" content="Recurrent">
   <meta property="og:description" content="An RPG for busy people: a first-person dungeon crawl that plays in the browser.">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="icon" href="icon-192.png" sizes="192x192" type="image/png">
@@ -17,7 +17,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="ZRPG">
+  <meta name="apple-mobile-web-app-title" content="Recurrent">
   <style>
     /* The game's palette: near-black, warm stone, and the HUD's golds
        (crates/zrpg/src/hud.rs: GOLD_COLOR, LEVEL_COLOR, the slot edges). */
@@ -74,6 +74,7 @@
     h1 {
       margin: 0; color: var(--pale-gold);
       font: 700 2.5rem/1 Georgia, "Times New Roman", serif; letter-spacing: 0.2em;
+      font-size: min(2.5rem, 10vw); /* nine letters still fit a 320px phone's card */
       text-shadow: 0 2px 0 #3b2a0c;
     }
     .tagline { margin: 4px 0 14px; font: italic 1rem/1.3 Georgia, "Times New Roman", serif; }
@@ -207,11 +208,11 @@
 </head>
 <body>
   <main id="stage">
-    <canvas id="zrpg" tabindex="0" aria-label="ZRPG"></canvas>
+    <canvas id="zrpg" tabindex="0" aria-label="Recurrent"></canvas>
   </main>
 
   <section id="card">
-    <h1>ZRPG</h1>
+    <h1>Recurrent</h1>
     <p class="tagline">An RPG for busy people.</p>
     <div id="load">
       <div class="bar" role="progressbar" aria-label="Download" aria-valuemin="0" aria-valuemax="100"><i id="fill"></i></div>
@@ -244,7 +245,7 @@
       </ul>
     </div>
     <div id="fail" role="alert">
-      <h2 id="fail-title">ZRPG stopped</h2>
+      <h2 id="fail-title">Recurrent stopped</h2>
       <p id="fail-hint"></p>
       <pre id="fail-text"></pre>
     </div>
@@ -282,7 +283,7 @@
   </div>
   <div id="safe"></div>
 
-  <noscript><p style="position:fixed;inset:auto 0 45%;text-align:center;color:#c9bfae">ZRPG needs JavaScript.</p></noscript>
+  <noscript><p style="position:fixed;inset:auto 0 45%;text-align:center;color:#c9bfae">Recurrent needs JavaScript.</p></noscript>
 
   <script>
     // The guard: any failure, even one of the script below failing to parse,
@@ -327,7 +328,7 @@
       function stopped(message) {
         if (z.ignorable(message)) return;
         var running = z.state === "running";
-        z.fail(running ? "ZRPG stopped" : "ZRPG could not start", panic || message,
+        z.fail(running ? "Recurrent stopped" : "Recurrent could not start", panic || message,
           running ? z.carryOn : undefined);
       }
       window.addEventListener("error", function (e) {
@@ -344,7 +345,7 @@
     })();
   </script>
   <script nomodule>
-    window.zrpg.fail("ZRPG can't run here", "This browser is too old for the game.", "Try a current browser.");
+    window.zrpg.fail("Recurrent can't run here", "This browser is too old for the game.", "Try a current browser.");
   </script>
 
   <script type="module">
@@ -370,7 +371,7 @@
 
     const stamp = BUILD.hash === "dev" ? "dev" : `${BUILD.hash}${BUILD.date ? " · " + BUILD.date : ""}`;
     $("build").textContent = `build ${stamp}`;
-    console.info(`ZRPG build ${stamp}`);
+    console.info(`Recurrent build ${stamp}`);
 
     // Versioned URLs, so a page from one deploy never runs a cached script
     // or wasm from another.
@@ -862,7 +863,7 @@
       }, 500);
     });
 
-    const failLoad = (what, error) => z.fail("ZRPG could not load", `${what}: ${error && error.message ? error.message : error}`,
+    const failLoad = (what, error) => z.fail("Recurrent could not load", `${what}: ${error && error.message ? error.message : error}`,
       "Check your connection and reload the page.");
     // Once the game has failed: let go of held keys, stop any download, and
     // let the screen sleep again.
@@ -878,7 +879,7 @@
 
     const main = async () => {
       if (!hasWebGL2()) {
-        return z.fail("ZRPG can't run here",
+        return z.fail("Recurrent can't run here",
           "This browser offers no WebGL 2, which the game draws with.",
           "Try another browser, or turn on hardware acceleration in this one.");
       }
@@ -905,7 +906,7 @@
         const message = String((e && e.message) || e);
         if (!z.ignorable(message)) {
           if (!downloaded) return failLoad("The game (zrpg_bg.wasm) did not download", e);
-          return z.fail("ZRPG could not start", z.panic() || message);
+          return z.fail("Recurrent could not start", z.panic() || message);
         }
       }
       if (z.state === "error") return;

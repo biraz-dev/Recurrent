@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 license = "Apache-2.0"
-description = "ZRPG - an RPG for busy people. Bevy front-end."
+description = "Recurrent - an RPG for busy people. Bevy front-end."
 
 [dependencies]
 zrpg_core = { path = "../zrpg_core" }

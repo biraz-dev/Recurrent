@@ -5,6 +5,7 @@ Run from the repository root: python3 tools/extract_dreamscape_assets.py
 Optional group IDs select themes/equipment; theme selection includes common assets.
 Use --list to list groups; --verify-only performs no writes. Python stdlib only.
 Existing identical files are kept; different files and symlinks are never overwritten.
+Notes reworded since they were packed (reworded-notes.json) are kept as they stand.
 """
 from __future__ import annotations
 import argparse
@@ -19,6 +20,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = 'MODULAR_ASSET_INVENTORY.json'
 ALLOWED_ROOTS = {'art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Essentials', 'art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Source_Art', 'art/kits/seven-slot-equipment-v1'}
+
+REWORDED = 'art/kits/dreamscape-modular-v1/reworded-notes.json'
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -37,11 +40,31 @@ def safe_path(name):
             raise ValueError(f'Refusing symlink: {name}')
     return p
 
+def same(p, path, sha256):
+    """Whether `p` holds the packed file, or that note as since reworded."""
+    if not p.is_file():
+        return False
+    now = digest(p.read_bytes())
+    return now == sha256 or now == reworded().get(path)
+
+def reworded(kept={}):
+    p = ROOT / REWORDED
+    if not kept and p.is_file():
+        kept.update(json.loads(p.read_text())['files'])
+    return kept
+
 def checked_bytes(record):
     b = safe_path(record['path']).read_bytes()
     if len(b) != record['bytes'] or digest(b) != record['sha256']:
         raise ValueError(f'Checksum/size mismatch: {record["path"]}')
     return b
+
+def note_bytes(record):
+    """A packed file's bytes as they stand, whether original or since reworded."""
+    p = safe_path(record['path'])
+    if not same(p, record['path'], record['sha256']):
+        raise ValueError(f'Checksum mismatch: {record["path"]}')
+    return p.read_bytes()
 
 def archive_bytes(archive):
     # Binary parts are explicitly ordered complete ZIP byte segments, not new art.
@@ -72,7 +95,7 @@ def check_archive(archive, root_prefix):
                 raise ValueError(f'Unexpected member type: {info.filename}')
             if info.file_size != e['bytes'] or digest(z.read(info)) != e['sha256']:
                 raise ValueError(f'Member checksum/size mismatch: {info.filename}')
-            if p.exists() and (not p.is_file() or digest(p.read_bytes()) != e['sha256']):
+            if p.exists() and not same(p, e['path'], e['sha256']):
                 raise ValueError(f'Existing file differs; move it aside first: {info.filename}')
 
 def main():
@@ -130,7 +153,7 @@ def main():
             raise ValueError('Unexpected source restoration roots')
         stored = {f['path']: f for package in packages for archive in package['archives'] for f in archive['files']}
         alias_entry = stored[source_info['alias_map']]
-        alias_map = json.loads(checked_bytes(alias_entry))
+        alias_map = json.loads(note_bytes(alias_entry))
         targets = set()
         for item in alias_map['files']:
             target = source_info['target_root'] + '/' + item['target']
@@ -138,7 +161,8 @@ def main():
             p = safe_path(target)
             safe_path(source)
             e = stored.get(source)
-            if not e or e['bytes'] != item['bytes'] or e['sha256'] != item['sha256']:
+            packed = e and e['bytes'] == item['bytes'] and e['sha256'] == item['sha256']
+            if not packed and not (e and item['sha256'] == reworded().get(source)):
                 raise ValueError('Source alias does not match verified blob inventory')
             if target in targets:
                 raise ValueError('Duplicate source alias target')
@@ -157,7 +181,7 @@ def main():
                 for e in archive['files']:
                     p = safe_path(e['path'])
                     if p.exists():
-                        if not p.is_file() or digest(p.read_bytes()) != e['sha256']:
+                        if not same(p, e['path'], e['sha256']):
                             raise ValueError(f'File changed after validation: {e["path"]}')
                         kept += 1
                         continue

@@ -193,7 +193,7 @@ async function check(browser, helper, { name, prefix, touch, insets, opts }) {
   page.on('console', (m) => {
     const text = m.text();
     if (m.type() === 'error' || /panic|ERROR/.test(text)) problems.push(`console: ${text.slice(0, 300)}`);
-    if (name === 'desktop' && text.startsWith('ZRPG build')) console.log(text);
+    if (name === 'desktop' && text.startsWith('Recurrent build')) console.log(text);
   });
   page.on('pageerror', (e) => problems.push(`page error: ${e.message.slice(0, 300)}`));
   const t0 = Date.now();
