@@ -627,7 +627,7 @@ mod tests {
     #[test]
     fn a_damaged_save_is_brought_back_within_reason() {
         let mut g = Game::new(11);
-        let start = g.player.clone();
+        let start = g.player;
         g.player.hp = 1_000_000;
         g.player.energy = -5.0;
         g.player.attack_cooldown = 1e9;

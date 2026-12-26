@@ -328,7 +328,7 @@ fn pocket(map: &Map, a: GridPos) -> Option<Facing> {
 
 /// Where you arrive: a niche cut into the first room's wall, its mouth in
 /// the room, looking out down the longest line; or, failing that, a cell
-/// of the room with rock behind it; or its centre, facing the longest way.
+/// of the room with rock behind it; or the nearest niche outside it.
 fn arrival(map: &mut Map, rooms: &[Room]) -> (GridPos, Facing) {
     let room = rooms[0];
     let centre = room.center();
@@ -366,7 +366,29 @@ fn arrival(map: &mut Map, rooms: &[Room]) -> (GridPos, Facing) {
                 -p.x,
             )
         });
-    backed.unwrap_or_else(|| (centre, most_open_facing(map, centre)))
+    if let Some(found) = backed {
+        return found;
+    }
+    // Corridors have opened every side of the room (about one floor in
+    // 50,000): the nearest niche to it instead, so an arch still stands at
+    // your back. Its centre only on a map with no rock to cut.
+    let nearest = map
+        .positions()
+        .filter_map(|a| pocket(map, a).map(|dir| (a, dir.back())))
+        .min_by_key(|&(a, facing)| {
+            (
+                (a + facing).manhattan(centre),
+                -line(map, a, facing),
+                a.y,
+                a.x,
+                facing as i32,
+            )
+        });
+    let Some((a, facing)) = nearest else {
+        return (centre, most_open_facing(map, centre));
+    };
+    map.set(a, Tile::Floor);
+    (a, facing)
 }
 
 /// The way on: a pocket at the far end of the floor from `start`, with
@@ -535,6 +557,18 @@ fn most_open_facing(map: &Map, from: GridPos) -> Facing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_room_open_on_every_side_still_has_an_arch_at_your_back() {
+        // Floors whose first room the corridors opened all round.
+        for (run, depth) in [(4865u64, 21), (5064, 24), (9911, 20), (2724, 13)] {
+            let seed = run.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let f = Floor::for_depth(seed, depth, &GenParams::default());
+            assert!(f.arrival_arch().is_some(), "run {run}, depth {depth}");
+            assert!(f.map.can_step(f.start, f.start_facing));
+            assert!(f.map.distances(f.start)[f.map.index(f.stairs)].is_some());
+        }
+    }
 
     fn walkable_count(map: &Map) -> usize {
         map.positions().filter(|&p| map.is_walkable(p)).count()
