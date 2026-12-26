@@ -182,6 +182,7 @@ const SALT_GRIME_EDGE: u64 = 138;
 const SALT_DAMP: u64 = 150;
 const SALT_RECESS_WARM: u64 = 170;
 const SALT_VOTIVE: u64 = 180;
+const SALT_WEB: u64 = 10_190;
 /// The wicks of the candle stubs in a blind arcade's niches, as (how far
 /// along the wall from its left end, how high): where the structure's
 /// picture paints them (tools/make_haunted_stage.py, `NICHE_CANDLES`). Their
@@ -600,6 +601,14 @@ struct Style {
     /// How light its ceilings are baked, out in the open (a wall's top is
     /// 0.46, a floor 1).
     ceiling: f32,
+    /// How far its vault rises over the middle of each cell (0: a flat
+    /// ceiling): four curved webs up from the cell's edges to a boss, with
+    /// built ribs under their groins ([`Shade::vault`]).
+    vault: f32,
+    /// Whether a room's beams stand on pilasters, as a corridor's ribs do:
+    /// every beam is carried down its walls to the floor, and a long wall
+    /// is bays between them.
+    piers: bool,
     /// How its wall, ground and ceiling paintings are laid ([`Paintings`]).
     paintings: Paintings,
     /// How many candelabra a floor holds that burn with no light of their
@@ -928,6 +937,8 @@ fn style(theme: Theme) -> Style {
             grime: (0.45, [0.74, 0.8, 0.94]),
             damp: 0.0,
             ceiling: 0.85,
+            vault: 0.24,
+            piers: true,
             // Its own wall, flags and vault, two cells each before they
             // repeat; its steps show all of the flags' painting.
             paintings: Paintings {
@@ -938,11 +949,11 @@ fn style(theme: Theme) -> Style {
                 steps: 2,
             },
             votives: 0,
-            flame_bake: 0.0,
+            flame_bake: 1.0,
             rib_soffit: RIB_UNDER,
             niche_candles: false,
             grate_spill: 0.0,
-            fires: 0.0,
+            fires: 0.7,
             seam_heat: (0.0, 0.0),
             pool: 0.0,
             lantern_pool: 0.0,
@@ -987,6 +998,8 @@ fn style(theme: Theme) -> Style {
             grime: (0.5, [0.7, 0.78, 0.86]),
             damp: 0.0,
             ceiling: 0.9,
+            vault: 0.24,
+            piers: false,
             paintings: Paintings {
                 wall: 4,
                 ground: 2,
@@ -1051,6 +1064,8 @@ fn style(theme: Theme) -> Style {
             // the masonry runs on into the vault, never a dark band or a
             // panel of another stuff over the view.
             ceiling: 0.85,
+            vault: 0.0,
+            piers: false,
             // Its own walls, flags and ceiling slabs, two cells each
             // before they repeat; its steps show all of the flags'.
             paintings: Paintings {
@@ -1125,6 +1140,8 @@ fn style(theme: Theme) -> Style {
             // piece by piece near a fire and falls away into the dark
             // between, never a lit pattern of tiles over the view.
             ceiling: 0.56,
+            vault: 0.0,
+            piers: false,
             paintings: Paintings {
                 wall: 4,
                 ground: 2,
@@ -1175,7 +1192,9 @@ fn style(theme: Theme) -> Style {
             lancet_spill: 1.0,
             grime: (0.4, [0.7, 0.78, 0.92]),
             damp: 0.12,
-            ceiling: 0.62,
+            ceiling: 0.72,
+            vault: 0.32,
+            piers: true,
             // Their marble slabs, two cells each way, laid by their place on
             // the floor so they run on across the cells' edges; a step shows
             // as much of them as a cell of floor does.
@@ -1220,6 +1239,8 @@ fn style(theme: Theme) -> Style {
             damp: 0.0,
             // Its planks are its best surface.
             ceiling: 0.65,
+            vault: 0.0,
+            piers: false,
             paintings: Paintings::CELL,
             votives: 8,
             flame_bake: 1.0,
@@ -1929,12 +1950,23 @@ pub fn plan(floor: &Floor, seed: u64, theme: Theme, rig: &[Fixture]) -> Bays {
                     }
                     if walled(start - 1) && walled(j) {
                         let corner = at(i, start);
-                        bays.ribs.push(Rib {
+                        let rib = Rib {
                             from: Vec3::new(corner.x as f32, 0.0, corner.y as f32),
                             across,
                             span: j - start,
                             weight: Weight::Room,
-                        });
+                        };
+                        if style.piers {
+                            let profile = rib.profile(&style, seed);
+                            let (first, last) = (profile[0].y, profile[profile.len() - 1].y);
+                            for (foot, wall, height) in [
+                                (rib.from, across.back(), first),
+                                (rib.from + grid_dir(across) * rib.span as f32, across, last),
+                            ] {
+                                bays.pilasters.push(Pilaster { foot, wall, height });
+                            }
+                        }
+                        bays.ribs.push(rib);
                         if !taken.contains(&i) {
                             taken.push(i);
                         }
@@ -2597,6 +2629,10 @@ fn face_rgb(
     );
 }
 
+/// The light on rough rock overhead at its lowest and in its deepest
+/// hollows, of what a flat ceiling has there.
+const ROUGH_LIPS: [f32; 2] = [1.35, 0.86];
+
 /// How the bays' own faces are baked: a rib's underside (darker than the
 /// open ceiling behind it), the lower edge of its faces (a light line: it
 /// catches what light there is) and where they meet the ceiling; a
@@ -2608,6 +2644,31 @@ const RIB_TOP: f32 = 0.3;
 /// A rib's face is its edge's light this far up from the edge, then falls
 /// away to where it meets the ceiling.
 const RIB_EDGE_BAND: f32 = 0.03;
+/// Where a bay of vault is cut on its way in from an edge to its crown, and
+/// its four webs, as the way out to the web's edge and the way along it.
+const VAULT_CUTS: [f32; 6] = [0.0, 0.06, 0.14, 0.24, 0.36, 0.5];
+const VAULT_WEBS: [[Vec3; 2]; 4] = [
+    [Vec3::X, Vec3::Z],
+    [Vec3::NEG_X, Vec3::Z],
+    [Vec3::Z, Vec3::X],
+    [Vec3::NEG_Z, Vec3::X],
+];
+/// How far the facets of rough rock overhead are turned back to straight down
+/// in a light (1: lit as a flat ceiling is).
+const ROUGH_TURN: f32 = 0.88;
+/// The same for the webs of a built vault (a curve, laid in strips), and for
+/// its ribs, so that a rib is lit stone before its web, never a black line.
+const WEB_TURN: f32 = 0.4;
+const RIB_TURN: f32 = 0.75;
+
+/// Turn the normals of `b`'s last quad this far back to straight down.
+fn turned_down(b: &mut QuadBuilder, k: f32) {
+    for n in b.normals.iter_mut().rev().take(4) {
+        *n = Vec3::from(*n).lerp(Vec3::NEG_Y, k).normalize().to_array();
+    }
+}
+/// The light on a vault rib's foot and its flanks, against the web's.
+const VAULT_RIB: [f32; 2] = [1.35, 1.0];
 const SHAFT: [f32; 4] = [0.4, 0.75, 0.75, 0.5];
 const INNER_FACE: f32 = 0.55;
 
@@ -3402,6 +3463,9 @@ pub(crate) struct Shade<'a> {
     /// The cells a moon grate is set in the ceiling of (where the stage bakes
     /// the night's light on the vault round it, `Style::grate_spill`).
     grates: Vec<GridPos>,
+    /// The cells whose ceilings are flat whatever the stage's vault: a
+    /// grate is set in them.
+    flat: Vec<GridPos>,
     /// The flames on its walls whose light it bakes (`Style::flame_bake`):
     /// the rig's candelabra and the votives, each the heart of its middle
     /// flame, and the candles in the arcades' niches; each with its share
@@ -3858,6 +3922,7 @@ impl<'a> Shade<'a> {
         let flames = if style.flame_bake > 0.0 {
             let rig_flames = rig.iter().filter_map(|f| match f.kind {
                 Kind::Candelabrum => Some((f.anchor(), 1.0)),
+                Kind::CandleLedge if style.fires > 0.0 => Some((f.anchor(), style.fires)),
                 Kind::Brazier if style.fires > 0.0 => Some((f.anchor(), style.fires)),
                 // A lava vent's heat, a hand's breadth over the floor: the
                 // plates round it and the feet of the walls beside it lit
@@ -3920,6 +3985,11 @@ impl<'a> Shade<'a> {
         let grates = rig
             .iter()
             .filter(|f| f.kind == Kind::MoonGrate && style.grate_spill > 0.0)
+            .map(|f| f.cell)
+            .collect();
+        let flat = rig
+            .iter()
+            .filter(|f| f.kind == Kind::MoonGrate)
             .map(|f| f.cell)
             .collect();
         let pools = rig
@@ -4004,6 +4074,7 @@ impl<'a> Shade<'a> {
             coffers,
             lancets,
             grates,
+            flat,
             flames,
             pools,
             windows,
@@ -4659,9 +4730,66 @@ impl<'a> Shade<'a> {
         // Where in its painting this cell lies (U east, V north).
         let n = self.style.paintings.ceiling;
         let (du, dv) = (Self::step(p.x, n), -Self::step(p.y, n));
+        let rough = self.style.form == Form::Rough;
+        if self.vaulted(p) && !rough {
+            for (web, [out, along]) in VAULT_WEBS.into_iter().enumerate() {
+                // Its courses lie along the edge it springs from, and a web
+                // starts on a course of its own.
+                let start = (roll(self.seed, p, SALT_WEB + web as u64) * 16.0).floor() / 8.0;
+                let mut up = [0.0; VAULT_CUTS.len()];
+                for i in 1..up.len() {
+                    let (a, b) = (VAULT_CUTS[i - 1], VAULT_CUTS[i]);
+                    up[i] = up[i - 1] + (b - a).hypot(self.vault_height(b) - self.vault_height(a));
+                }
+                for (i, pair) in VAULT_CUTS.windows(2).enumerate() {
+                    // A web runs up from its edge of the cell, narrowing
+                    // between its groins to the crown.
+                    let strips = if i + 2 == VAULT_CUTS.len() { 1 } else { 4 };
+                    let at = |k: usize, d: f32| {
+                        let s = (2.0 * k as f32 / strips as f32 - 1.0) * (0.5 - d);
+                        cell_center(p)
+                            + out * (0.5 - d)
+                            + along * s
+                            + Vec3::Y * self.vault_height(d)
+                    };
+                    for k in 0..strips {
+                        let corners = [
+                            at(k, pair[0]),
+                            at(k + 1, pair[0]),
+                            at(k + 1, pair[1]),
+                            at(k, pair[1]),
+                        ];
+                        let run = |q: Vec3| q.dot(along) + start;
+                        let rise = [up[i], up[i], up[i + 1], up[i + 1]].map(|v| start - v);
+                        let uvs = [0, 1, 2, 3].map(|j| [run(corners[j]), rise[j]]);
+                        let c = corners.map(color);
+                        let n = (corners[1] - corners[0]).cross(corners[3] - corners[0]);
+                        if n.y < 0.0 {
+                            into.quad_rgba(corners, uvs, c);
+                        } else {
+                            let r = [1, 0, 3, 2];
+                            into.quad_rgba(
+                                r.map(|i| corners[i]),
+                                r.map(|i| uvs[i]),
+                                r.map(|i| c[i]),
+                            );
+                        }
+                        turned_down(into, WEB_TURN);
+                    }
+                }
+            }
+            return;
+        }
         for j in 0..cuts.len() - 1 {
             for i in 0..cuts.len() - 1 {
-                let at = |u: f32, v: f32| o + Vec3::X * u + Vec3::Z * v;
+                let at = |u: f32, v: f32| {
+                    let q = o + Vec3::new(u, 0.0, v);
+                    if self.vaulted(p) {
+                        q + Vec3::Y * self.hollow(q)
+                    } else {
+                        q
+                    }
+                };
                 let (u0, u1, v0, v1) = (cuts[i], cuts[i + 1], cuts[j], cuts[j + 1]);
                 if coffered && in_coffer((u0 + u1) * 0.5) && in_coffer((v0 + v1) * 0.5) {
                     continue;
@@ -4673,13 +4801,203 @@ impl<'a> Shade<'a> {
                     [u1 + du, 1.0 - v1 + dv],
                     [u0 + du, 1.0 - v1 + dv],
                 ];
-                into.quad_rgba(corners, uvs, corners.map(color));
+                let lit = corners.map(|q| {
+                    // What hangs low in broken rock catches the light, and
+                    // the hollows over it keep the dark.
+                    let up = (q.y - WALL_HEIGHT) / self.style.vault.max(1e-3);
+                    let k = if rough {
+                        ROUGH_LIPS[0] + (ROUGH_LIPS[1] - ROUGH_LIPS[0]) * (up / 1.4).min(1.0)
+                    } else {
+                        1.0
+                    };
+                    let [r, g, b, a] = color(q);
+                    [r * k, g * k, b * k, a]
+                });
+                into.quad_rgba(corners, uvs, lit);
+                if self.vaulted(p) {
+                    // Its facets turn a flame's light only a little: broken
+                    // rock, not plates with a black side each.
+                    turned_down(into, ROUGH_TURN);
+                }
             }
         }
         match coffer {
             Some(Kind::CandleRing) => self.ring_coffer(walls, p),
             Some(kind) => self.coffer(into, p, kind),
             None => {}
+        }
+    }
+
+    /// Whether the ceiling of cell `p` is a bay of vault: where the stage
+    /// has one, and no coffer or grate is cut in it.
+    fn vaulted(&self, p: GridPos) -> bool {
+        self.style.vault > 0.0
+            && !self.coffers.iter().any(|(c, _)| *c == p)
+            && !self.flat.contains(&p)
+    }
+
+    /// How high the vault stands `d` in from the nearest edge of its cell.
+    fn vault_height(&self, d: f32) -> f32 {
+        let d = d.clamp(0.0, 0.5);
+        let k = match self.style.form {
+            // Two straight-backed webs that meet in a point.
+            Form::Pointed => (2.0 * d).powf(0.72),
+            _ => (std::f32::consts::PI * d).sin().powf(0.8),
+        };
+        WALL_HEIGHT + self.style.vault * k
+    }
+
+    /// How far rough rock overhead is cut up at `q` (a corner of the ceiling's
+    /// strips): a hollow that runs on from cell to cell, down to the walls'
+    /// tops along the rock, a rib, and a cell whose ceiling is flat, and
+    /// never the same twice.
+    fn hollow(&self, q: Vec3) -> f32 {
+        let home = GridPos::new(q.x.floor() as i32, q.z.floor() as i32);
+        let mut d = f32::MAX;
+        for y in -1..=1 {
+            for x in -1..=1 {
+                let c = GridPos::new(home.x + x, home.y + y);
+                if self.rock(c) || !self.vaulted(c) {
+                    let off = (q - cell_center(c)).abs() - Vec3::splat(0.5);
+                    d = d.min(off.x.max(0.0).hypot(off.z.max(0.0)));
+                }
+            }
+        }
+        for rib in &self.bays.ribs {
+            if let Some(off) = rib.distance(q) {
+                d = d.min((off - rib.thick(&self.style) * 0.5).max(0.0));
+            }
+        }
+        let [i, j] = [q.x, q.z].map(|v| (v * 100.0).round() as i32);
+        let ragged = 0.6 + 0.8 * roll(self.seed, GridPos::new(i, j), SALT_WEB + 10);
+        self.style.vault * smoothstep(0.08, 0.5, d) * ragged
+    }
+
+    /// The members of cell `p`'s bay of vault: a moulded rib up under each
+    /// groin from the cell's corners to its crown, the boss they meet on,
+    /// and a rib along each edge it shares with another cell (built from
+    /// the cell to its west and north), in the light of the vault round
+    /// them.
+    pub fn vault(&self, into: &mut QuadBuilder, p: GridPos) {
+        if self.style.vault <= 0.0 || self.style.form == Form::Rough {
+            return;
+        }
+        let c = cell_center(p);
+        let uv = |along: f32, across: f32| self.style.surface.uv(along, across);
+        let lit = |q: Vec3, n: Vec3| {
+            let k = self.contact(p, q, CEILING_CONTACT) * self.broad(q) * self.style.ceiling;
+            (self.drift(q, 1) * k * (Vec3::ONE)).extend(1.0 + self.flame_light(q, n))
+        };
+        // A member along `spine` (points and which way is across it), its
+        // foot flat and its flanks splayed back into the web.
+        let mut member = |spine: &[Vec3], across: Vec3, half: [f32; 2], deep: f32| {
+            let mut run = 0.0;
+            for pair in spine.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                let len = (b - a).length();
+                let foot = |q: Vec3, s: f32| q + across * s * half[0] - Vec3::Y * deep;
+                let root = |q: Vec3, s: f32| q + across * s * half[1] + Vec3::Y * 0.01;
+                let mut quad = |corners: [Vec3; 4], v: [f32; 2], k: f32| {
+                    // All its faces take the light as its foot does: a
+                    // flank turned from the lamp was a black line drawn
+                    // beside the rib.
+                    let n = Vec3::NEG_Y;
+                    let uvs = [
+                        uv(run, v[0]),
+                        uv(run + len, v[0]),
+                        uv(run + len, v[1]),
+                        uv(run, v[1]),
+                    ];
+                    let i = if (corners[1] - corners[0])
+                        .cross(corners[2] - corners[0])
+                        .dot(n)
+                        > 0.0
+                    {
+                        [0, 1, 2, 3]
+                    } else {
+                        [1, 0, 3, 2]
+                    };
+                    let col = corners.map(|q| {
+                        let l = lit(q, n);
+                        [l.x * k, l.y * k, l.z * k, l.w]
+                    });
+                    into.quad_rgba(i.map(|j| corners[j]), i.map(|j| uvs[j]), i.map(|j| col[j]));
+                    turned_down(into, RIB_TURN);
+                };
+                quad(
+                    [foot(a, -1.0), foot(b, -1.0), foot(b, 1.0), foot(a, 1.0)],
+                    [0.05, 0.05 + 2.0 * half[0]],
+                    VAULT_RIB[0],
+                );
+                for s in [-1.0, 1.0] {
+                    quad(
+                        [foot(a, s), foot(b, s), root(b, s), root(a, s)],
+                        [0.0, 0.05],
+                        VAULT_RIB[1],
+                    );
+                }
+                run += len;
+            }
+        };
+        if self.vaulted(p) {
+            for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                let spine: Vec<Vec3> = VAULT_CUTS
+                    .iter()
+                    .map(|&d| {
+                        c + Vec3::new(sx, 0.0, sz) * (0.5 - d) + Vec3::Y * self.vault_height(d)
+                    })
+                    .collect();
+                let across = Vec3::new(sz, 0.0, -sx).normalize();
+                member(&spine, across, [0.024, 0.046], 0.038);
+            }
+        }
+        for dir in [Facing::East, Facing::South] {
+            if self.rock(p + dir) || !(self.vaulted(p) || self.vaulted(p + dir)) {
+                continue;
+            }
+            let (f, r) = (grid_dir(dir), grid_dir(dir.right()));
+            // (A deep rib already crosses some edges.)
+            let mid = c + f * 0.5;
+            if self
+                .bays
+                .ribs
+                .iter()
+                .any(|rib| rib.distance(mid).is_some_and(|d| d < 0.2))
+            {
+                continue;
+            }
+            let at = |s: f32| mid + r * s + Vec3::Y * WALL_HEIGHT;
+            member(&[at(-0.5), at(0.0), at(0.5)], f, [0.03, 0.05], 0.026);
+        }
+        if self.vaulted(p) {
+            // The boss.
+            let (lo, hi) = (self.vault_height(0.5) - 0.05, self.vault_height(0.5));
+            let ring: Vec<Vec3> = (0..8)
+                .map(|k| {
+                    let a = (k as f32 + 0.5) * std::f32::consts::FRAC_PI_4;
+                    Vec3::new(a.cos(), 0.0, a.sin()) * 0.075
+                })
+                .collect();
+            for k in 0..8 {
+                let (a, b) = (ring[k], ring[(k + 1) % 8]);
+                let foot = c + Vec3::Y * lo;
+                let col = |k: f32| lit(foot, Vec3::NEG_Y).truncate() * k;
+                let w = |q: Vec3| [0.5 + q.x, 0.4 + q.z];
+                face_rgb(
+                    into,
+                    [foot + a, foot + b, foot + b * 0.0, foot + a * 0.0],
+                    [w(a), w(b), w(b * 0.0), w(a * 0.0)],
+                    [col(1.1), col(1.1), col(0.8), col(0.8)],
+                    Vec3::NEG_Y,
+                );
+                face_rgb(
+                    into,
+                    [foot + a, foot + b, (c + b).with_y(hi), (c + a).with_y(hi)],
+                    [w(a), w(b), [0.5 + b.x, 0.45 + b.z], [0.5 + a.x, 0.45 + a.z]],
+                    [col(0.7); 4],
+                    a + b,
+                );
+            }
         }
     }
 
@@ -5515,8 +5833,35 @@ mod tests {
             };
             let carried = case.bays.pilasters.iter().filter(|p| under(p)).count();
             assert_eq!(carried, standing.len() * 2, "{}", case.name());
+            // Where the stage stands its rooms' beams on piers, there is one
+            // under each end of every beam.
+            let beam_end = |p: &Pilaster| {
+                case.bays
+                    .ribs
+                    .iter()
+                    .filter(|r| r.weight == Weight::Room)
+                    .any(|r| {
+                        [r.from, r.from + grid_dir(r.across) * r.span as f32]
+                            .iter()
+                            .any(|f| (*f - p.foot).with_y(0.0).length() < 1e-4)
+                    })
+            };
+            let piers = style(case.theme).piers;
+            let beams = case
+                .bays
+                .ribs
+                .iter()
+                .filter(|r| r.weight == Weight::Room)
+                .count();
+            let stood = case.bays.pilasters.iter().filter(|p| beam_end(p)).count();
+            if piers {
+                assert!(stood >= beams * 2, "{}", case.name());
+            }
             let dressing = Dressing::for_theme(case.theme);
             for p in case.bays.pilasters.iter().filter(|p| !under(p)) {
+                if piers && beam_end(p) {
+                    continue;
+                }
                 assert_eq!(case.theme, Theme::FallenKeep, "{}: {p:?}", case.name());
                 let (f, r) = (grid_dir(p.wall), grid_dir(p.wall.right()));
                 let boarded = [-0.5f32, 0.5].iter().any(|&s| {
@@ -5975,7 +6320,13 @@ mod tests {
                 let mut plain = QuadBuilder::default();
                 shade.ceiling(&mut plain, &mut QuadBuilder::default(), beside);
                 if !coffered(&case.rig, beside) {
-                    assert!(plain.positions.iter().all(|p| p[1] == WALL_HEIGHT));
+                    let most = WALL_HEIGHT + 1.5 * super::style(case.theme).vault;
+                    assert!(
+                        plain
+                            .positions
+                            .iter()
+                            .all(|p| (WALL_HEIGHT..=most).contains(&p[1]))
+                    );
                 }
             }
         }
@@ -6310,11 +6661,10 @@ mod tests {
     }
 
     #[test]
-    fn only_the_haunted_halls_the_tombs_and_the_catacombs_bake_their_flames_into_the_stone() {
-        // Every vertex of every other stage's floor, ceiling and walls has
-        // an alpha of 1 (no light baked in); in the haunted halls (their
+    fn every_stage_bakes_its_flames_into_the_stone() {
+        // In the crypt (its candle ledges), the haunted halls (their
         // candles), the tombs (their braziers, torches and the stubs in
-        // their offering niches) and the catacombs (their torches and the
+        // their offering niches), the catacombs (their torches and the
         // stubs in their burial shelves), the Ember deep (its vents and
         // torches) and the fallen keep (its torches left burning) the stone
         // and the flags right by a flame are baked hot, and those far from
@@ -6337,17 +6687,6 @@ mod tests {
             all.colors.extend(&wet.colors);
             all.colors.extend(&coffers.colors);
             let baked = all.colors.iter().filter(|c| c[3] > 1.0).count();
-            if !matches!(
-                case.theme,
-                Theme::Haunted
-                    | Theme::Tombs
-                    | Theme::Catacombs
-                    | Theme::EmberDeep
-                    | Theme::FallenKeep
-            ) {
-                assert_eq!(baked, 0, "{}", case.name());
-                continue;
-            }
             if case.theme == Theme::Tombs {
                 // Every brazier and torch of its rig is among its flames.
                 let fires = case
@@ -6688,11 +7027,18 @@ mod tests {
                     "{uv:?}"
                 );
             }
+            let built = style(case.theme).vault > 0.0 && style(case.theme).form != Form::Rough;
             for (what, b, n) in [
                 ("floor", &floor, paint.ground),
                 ("ceiling", &ceiling, paint.ceiling),
                 ("wall", &walls, paint.wall),
             ] {
+                // The webs of a built vault are each laid from the edge they
+                // spring from: their courses meet at the ribs, not at a cell's
+                // edges.
+                if what == "ceiling" && built {
+                    continue;
+                }
                 let mut seen: HashMap<[i32; 6], [f32; 2]> = HashMap::new();
                 for ((p, norm), uv) in b.positions.iter().zip(&b.normals).zip(&b.uvs) {
                     if n == 1 {

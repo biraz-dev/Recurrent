@@ -529,9 +529,9 @@ impl Look {
                 // the candlelight you are walking toward, over the cell
                 // you stand in. Its members are framed harder still.
                 frame: Frame {
-                    keep: 0.6,
-                    hue: 0.75,
-                    most: 0.12,
+                    keep: 0.7,
+                    hue: 0.55,
+                    most: 0.2,
                     reach: (0.4, 1.15),
                     members: true,
                 },

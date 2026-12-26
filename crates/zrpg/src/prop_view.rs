@@ -836,11 +836,21 @@ struct Layout {
     shade: Quads,
 }
 
+/// How far what hangs from the catacombs' rough rock runs up into it: the
+/// rock overhead is hollowed above the walls' tops (`depth::Shade`), and a
+/// stone cut off level with them would end in the air.
+const ROCK_BITE: f32 = 0.24;
+
 /// Lay the orders out. An order whose art is on no sheet is left out
 /// (and said so).
 fn lay_out(orders: &[Order]) -> Layout {
     let mut layout = Layout::default();
     for order in orders {
+        let mut order = order.clone();
+        if order.hang && order.place == "catacombs" {
+            order.at.y += ROCK_BITE;
+        }
+        let order = &order;
         let (Some(sheet), Some(art)) = (sheet(order.place), art(order.place, order.name)) else {
             warn!("no prop {}/{} to draw", order.place, order.name);
             continue;
