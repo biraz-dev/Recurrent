@@ -2557,8 +2557,8 @@
     },
     {
       "path": "themes/alabaster-temple/prompts/material-atlas.txt",
-      "bytes": 1957,
-      "sha256": "41330ac396356b4299e53ba6c02866e52b75ad959707723c25ca7ffa2d239094"
+      "bytes": 1935,
+      "sha256": "6fc4e1bc69b90d2cdf4cf69b8dd6a367bc389ba32a934b9d02aa618bfd43911f"
     },
     {
       "path": "themes/alabaster-temple/prompts/seam-repair.txt",
@@ -2777,8 +2777,8 @@
     },
     {
       "path": "themes/aquatic-living-laboratory/prompts/material_atlas_v1.txt",
-      "bytes": 2507,
-      "sha256": "cab827181881dddfd8755bccb459e33766dd0fb1fd49fad549db7a588703cba8"
+      "bytes": 2478,
+      "sha256": "446489fab9c01648c2ae8a6b80d4ab992b13dae6f93befdf9a45f231ebece231"
     },
     {
       "path": "themes/aquatic-living-laboratory/theme-manifest.json",
@@ -2882,8 +2882,8 @@
     },
     {
       "path": "themes/arcane-factory/prompts/material_atlas_v1.txt",
-      "bytes": 2416,
-      "sha256": "f08c43f63fc06b0ad8bb26bf03928d57a257d7d88d3539535916e33b4e9bb07f"
+      "bytes": 2387,
+      "sha256": "ed84b71c7ff00aec980c0c223b18846e05a3e737426497a7e491dfd85969af58"
     },
     {
       "path": "themes/arcane-factory/theme-manifest.json",
@@ -2992,8 +2992,8 @@
     },
     {
       "path": "themes/armory/prompts/material_atlas_v1.txt",
-      "bytes": 2387,
-      "sha256": "5a2ac762918551f5d92e5f0dc242e1db71c7173889a77847c2be488a475a4895"
+      "bytes": 2358,
+      "sha256": "32aa30a25ebf6dce0ac5f4df8d60a0f88668fe9d688a712739ada925f8f09535"
     },
     {
       "path": "themes/armory/theme-manifest.json",
@@ -3092,8 +3092,8 @@
     },
     {
       "path": "themes/astral-sanctuary/prompts/material-atlas.txt",
-      "bytes": 2815,
-      "sha256": "20dc6789e8299b412b433e7be18c71145278ffa78d8a142945bfab0cad1852d1"
+      "bytes": 2787,
+      "sha256": "b915fd0045187e1d395c2dfff7ca494508836287f3641b1467914ba5064d4a79"
     },
     {
       "path": "themes/astral-sanctuary/theme-manifest.json",
@@ -3192,8 +3192,8 @@
     },
     {
       "path": "themes/basalt-underworld/prompts/material-atlas.txt",
-      "bytes": 2845,
-      "sha256": "0db982a4950e7cbcc927dbb3ca2472e915426badf0e511d0eabc8fae069460cd"
+      "bytes": 2817,
+      "sha256": "5d9566786ad4bf42b1febeb849ad9a29da0cd44abc8f560473126d99f11bc820"
     },
     {
       "path": "themes/basalt-underworld/theme-manifest.json",
@@ -3422,8 +3422,8 @@
     },
     {
       "path": "themes/bone-cavern/prompts/material_atlas_prompt.txt",
-      "bytes": 1825,
-      "sha256": "cfe2ba77008a8f51bf4233069569f7bb847c89efe1dfc8c5b02472d24a68c3cb"
+      "bytes": 1801,
+      "sha256": "173957755daa68fc0a6103d69f89b06e4cc7fbb69171189e3aa1c081ea557021"
     },
     {
       "path": "themes/bone-cavern/prompts/repeat_alternatives_prompt.txt",
@@ -3532,8 +3532,8 @@
     },
     {
       "path": "themes/clockwork/prompts/material_atlas_v1.txt",
-      "bytes": 2385,
-      "sha256": "b7bcda3a51177c53ddff9b0339ca02e2143201f48b5103629bbcbffe96947915"
+      "bytes": 2356,
+      "sha256": "d45a7f6bcb030d2629e8a8f3986402da5fa74de9079261c15c573ed3ddb6eb0a"
     },
     {
       "path": "themes/clockwork/theme-manifest.json",
@@ -3652,8 +3652,8 @@
     },
     {
       "path": "themes/colossal-canopy/prompts/material_atlas_prompt.txt",
-      "bytes": 1776,
-      "sha256": "004b56fdd5058f438b3c4e6dcc11eca45fef5faa8cbca707acbafe1969d170cf"
+      "bytes": 1752,
+      "sha256": "c9258eae2ea67a514edf2cdffa44b97e2d6ffd884e602a335ecadea54d7914e5"
     },
     {
       "path": "themes/colossal-canopy/prompts/repeat_alternatives_prompt.txt",
@@ -3762,8 +3762,8 @@
     },
     {
       "path": "themes/crescent-iron-warship/prompts/material_atlas_v1.txt",
-      "bytes": 2476,
-      "sha256": "37396de9846746f466c0ae672bb3f73346388eb04cc85851381b050602b671a4"
+      "bytes": 2447,
+      "sha256": "b8088e1c7c54c3aea0a0e98d44fae99b48c23f346211f903c6247579fe3593b9"
     },
     {
       "path": "themes/crescent-iron-warship/prompts/wall_repeat_fix_v2.txt",
@@ -3867,8 +3867,8 @@
     },
     {
       "path": "themes/crypt-catacombs/prompts/material-atlas.txt",
-      "bytes": 2343,
-      "sha256": "6a8cf9041c71a219d20b9bc739e205bae107164ccdea12afdb2b4a1709dfe283"
+      "bytes": 2315,
+      "sha256": "2590fd2719e989e8d32f34f035a9360c9bace613cdc8730ed9daa96602d02403"
     },
     {
       "path": "themes/crypt-catacombs/prompts/seam-repair.txt",
@@ -3977,8 +3977,8 @@
     },
     {
       "path": "themes/crystal-hallway/prompts/material_atlas_v1.txt",
-      "bytes": 2434,
-      "sha256": "a3024ae9d5b0c4bf5c36bf45b2339606b219d39266d414974dac606f7f7d110c"
+      "bytes": 2405,
+      "sha256": "9de9c14ef0cb95122b00dedf6e5fad0e43a6646bb9c19c937b7c0e2d5f3d4dcb"
     },
     {
       "path": "themes/crystal-hallway/theme-manifest.json",
@@ -4082,8 +4082,8 @@
     },
     {
       "path": "themes/crystalline-machine-sanctuary/prompts/material_atlas_v1.txt",
-      "bytes": 2465,
-      "sha256": "71a824c25005e7c436b3f35c0515496b4212b51b2b10ccd892ccd29885d4cd30"
+      "bytes": 2436,
+      "sha256": "6edc94a70b56aa4b0e72214a0ac92fe7bef70c6e24f14cb47a9dce7385be23e8"
     },
     {
       "path": "themes/crystalline-machine-sanctuary/theme-manifest.json",
@@ -4202,8 +4202,8 @@
     },
     {
       "path": "themes/desert-life-sanctuary/prompts/material_atlas_prompt.txt",
-      "bytes": 1847,
-      "sha256": "042c98b1bbdd33f7b71e8d93f4bc43fb5b940b4bfde2e257c11d786a8b3a5119"
+      "bytes": 1823,
+      "sha256": "e4116ff187110f6f09418bc0a1591bccb27a351133f9f6822660c909abd63ca6"
     },
     {
       "path": "themes/desert-life-sanctuary/prompts/repeat_alternatives_prompt.txt",
@@ -4307,8 +4307,8 @@
     },
     {
       "path": "themes/dingy-cellar/prompts/material-atlas.txt",
-      "bytes": 2321,
-      "sha256": "518fbc8dcb8edcf9f6fae0315a1686634148c433720ca38406b63b803fcd67bc"
+      "bytes": 2293,
+      "sha256": "a0c3e30f31255f1de90f617c16cb41d82706b9f857daf9d843ff60aa74287b2a"
     },
     {
       "path": "themes/dingy-cellar/prompts/seam-repair.txt",
@@ -4412,8 +4412,8 @@
     },
     {
       "path": "themes/dream-city-alleys/prompts/material-atlas.txt",
-      "bytes": 2369,
-      "sha256": "bc4e7e6da0e8cdcc656e1a41857e82160a37153c99c868a7fd12ee4c872f5b60"
+      "bytes": 2341,
+      "sha256": "82ca1a6fbfb7c02dd4a3535866fed5afd068099dd1bfdd286582d467e15ced6b"
     },
     {
       "path": "themes/dream-city-alleys/prompts/seam-repair.txt",
@@ -4537,8 +4537,8 @@
     },
     {
       "path": "themes/eerie-frontier-wilderness/prompts/material_atlas_prompt.txt",
-      "bytes": 1850,
-      "sha256": "6fd3f697f5b9fa24e47e78b8b4f231670d32bd9f23ac03b9c8339ebbbed6d54e"
+      "bytes": 1826,
+      "sha256": "4d15172f04ed63ce33dcb834137e9b3378b4086960a309d0d7bdd81857155c83"
     },
     {
       "path": "themes/eerie-frontier-wilderness/prompts/repeat_alternatives_prompt.txt",
@@ -4662,8 +4662,8 @@
     },
     {
       "path": "themes/elemental-mountain-refuge/prompts/material_atlas_prompt.txt",
-      "bytes": 1851,
-      "sha256": "5e2410bbf9a489db361d2b175763753f59295e53a145b59cd475243d131ffad1"
+      "bytes": 1827,
+      "sha256": "bbabdee2eeb77af266dff973cc746153e02c907a402267a8b55f2d5404e818e5"
     },
     {
       "path": "themes/elemental-mountain-refuge/prompts/repeat_alternatives_prompt.txt",
@@ -4767,8 +4767,8 @@
     },
     {
       "path": "themes/embroidered-world/prompts/material-atlas.txt",
-      "bytes": 2927,
-      "sha256": "e810d8147404c60cf2d35a2d538f4193692496cf5ea5a60f9e3c345ee5f49d03"
+      "bytes": 2899,
+      "sha256": "349ebb4740acf7f686e02bc69e556f25f27738fa94b04b46d83d067798b02f4a"
     },
     {
       "path": "themes/embroidered-world/prompts/seam-repair.txt",
@@ -4892,8 +4892,8 @@
     },
     {
       "path": "themes/enchanted-forest/prompts/material_atlas_prompt.txt",
-      "bytes": 1836,
-      "sha256": "e5bc606433c47c5871f54edd08c359c0208846f55a4f5c1ce0cf86e7bc44fd2c"
+      "bytes": 1808,
+      "sha256": "cd59609a668d1715d993ff62011205cac92230c4bfd4b22d7ddb408023b40228"
     },
     {
       "path": "themes/enchanted-forest/prompts/repeat_alternatives_prompt.txt",
@@ -5002,8 +5002,8 @@
     },
     {
       "path": "themes/forge/prompts/material_atlas_v1.txt",
-      "bytes": 2396,
-      "sha256": "3c9b5ce5c9936e97ebc5ae44ae316eaa21a3a0242e8267161ad6b2a2a151d592"
+      "bytes": 2367,
+      "sha256": "aab9f3d0b3c2b81d3477998ccc46f9e88daf2c397c50de3e13281d10a49d30fc"
     },
     {
       "path": "themes/forge/theme-manifest.json",
@@ -5107,8 +5107,8 @@
     },
     {
       "path": "themes/foundry/prompts/material_atlas_v1.txt",
-      "bytes": 2415,
-      "sha256": "fde3bd8d0ddcc84bffce00bba79ae8299090410f58445a480fa5744de63af8f3"
+      "bytes": 2386,
+      "sha256": "39586d34963683b27e930860e692f7336ebda4af71a07984c2254e35575b426e"
     },
     {
       "path": "themes/foundry/theme-manifest.json",
@@ -5227,8 +5227,8 @@
     },
     {
       "path": "themes/fungus-wonderland/prompts/material_atlas_prompt.txt",
-      "bytes": 1798,
-      "sha256": "e8902363f86e098ba63c7c4ccb33a9d01f715622fb571cbe4dc6dd5d47e7e6b6"
+      "bytes": 1774,
+      "sha256": "b7dc8a15033c2241039a3112c54f0bc3a614d9f5b120bd214da42db5e3ffed2d"
     },
     {
       "path": "themes/fungus-wonderland/prompts/repeat_alternatives_prompt.txt",
@@ -5247,8 +5247,8 @@
     },
     {
       "path": "themes/genesis-garden/MATERIAL_NOTES.md",
-      "bytes": 5322,
-      "sha256": "c8f707cddae2c3552e4321ee9622c68ccef643a12fed5cb4c3adac47abfdad35"
+      "bytes": 5089,
+      "sha256": "764ed8ff7333db3e00e3fd7a6a1c4257bf96ab6a7afa90de34bbf46dca751020"
     },
     {
       "path": "themes/genesis-garden/assembly/asset-validation.json",
@@ -5552,8 +5552,8 @@
     },
     {
       "path": "themes/gothic-night-castle/prompts/material-atlas.txt",
-      "bytes": 2763,
-      "sha256": "148356c8e76109c33c409bec377f0086d9358d91563da2fedf8fe8067adf0b6d"
+      "bytes": 2735,
+      "sha256": "48dee8fcdfc8e16645c34e5f300831eabbf91e1fd1cea825dd61e4464ecc26ab"
     },
     {
       "path": "themes/gothic-night-castle/theme-manifest.json",
@@ -5657,8 +5657,8 @@
     },
     {
       "path": "themes/living-crystal-interior/prompts/material_atlas_v1.txt",
-      "bytes": 2443,
-      "sha256": "43040b5ed987eb19ecc74c841348439c2d3415b7b3c30c51a2b1ab579737ed8e"
+      "bytes": 2414,
+      "sha256": "e80d0ade5e379148838a7b52d0a491b8b27b510fdfe8d139bc5912d90e152a56"
     },
     {
       "path": "themes/living-crystal-interior/prompts/wall_repeat_fix_v2.txt",
@@ -5762,8 +5762,8 @@
     },
     {
       "path": "themes/lost-toy-world/prompts/material-atlas.txt",
-      "bytes": 3032,
-      "sha256": "811793fbce378f4842e3520c7bed8dc3afe5923ced47b37bd7cdb435e030555b"
+      "bytes": 3004,
+      "sha256": "7e700568c182ca083c74ab0bcbcc0c739c87438347b375a50b59878baea7d9d7"
     },
     {
       "path": "themes/lost-toy-world/theme-manifest.json",
@@ -5872,8 +5872,8 @@
     },
     {
       "path": "themes/machine-city/prompts/material_atlas_v1.txt",
-      "bytes": 2469,
-      "sha256": "51693520bb8da50eabe38b6cf017b0323f8145523ab05fd4794a0de3dd6669f9"
+      "bytes": 2440,
+      "sha256": "857b864e0a39a1f903014acf9a10f838e3b8887e3b4b0380dee99befc69d151e"
     },
     {
       "path": "themes/machine-city/theme-manifest.json",
@@ -5972,8 +5972,8 @@
     },
     {
       "path": "themes/mindglass-sanctum/prompts/material-atlas.txt",
-      "bytes": 2805,
-      "sha256": "179c1c41352d4b4a997adcca5e6affc13017da3c5cb07f44bb9a3c3ae79b41e6"
+      "bytes": 2777,
+      "sha256": "39ac737acdaf921df62aa3cbeaa8b303839b7be61a4834979134a0359ab52071"
     },
     {
       "path": "themes/mindglass-sanctum/theme-manifest.json",
@@ -6092,8 +6092,8 @@
     },
     {
       "path": "themes/mythic-mural-cavern/prompts/material_atlas_prompt.txt",
-      "bytes": 1897,
-      "sha256": "6e0b2ce68bd69d83cb9229c730dda633104a3afedbea6ad06b4df5add6bebd4b"
+      "bytes": 1873,
+      "sha256": "ec44c50402ab67ac5a8eed52c92e1f031b2e650f95e02ef7a7663bb4c5a104e9"
     },
     {
       "path": "themes/mythic-mural-cavern/prompts/repeat_alternatives_prompt.txt",
@@ -6217,8 +6217,8 @@
     },
     {
       "path": "themes/natural-caverns/prompts/material_atlas_prompt.txt",
-      "bytes": 1809,
-      "sha256": "e389dab7e65ea965875daf5f6878a3ceb6075de82d6125427573d03e3cb7b550"
+      "bytes": 1785,
+      "sha256": "24216d66c323f428f4f0aeddf4e60279c4124d1252d0fa4e5b3ad626b81f3b92"
     },
     {
       "path": "themes/natural-caverns/prompts/repeat_alternatives_prompt.txt",
@@ -6467,8 +6467,8 @@
     },
     {
       "path": "themes/organic-living/prompts/material_atlas_prompt.txt",
-      "bytes": 1863,
-      "sha256": "05bd6db53552cff045e2944f3f1db1f2b03ca4e713a5ac1d1d503d0dd680cc55"
+      "bytes": 1839,
+      "sha256": "3bfd305394113f9b1d2abbf603e3ef7f0fc59e11d4f0018aab13f97454defc1a"
     },
     {
       "path": "themes/organic-living/prompts/repeat_alternatives_prompt.txt",
@@ -6572,8 +6572,8 @@
     },
     {
       "path": "themes/palace-hallways/prompts/material-atlas.txt",
-      "bytes": 2791,
-      "sha256": "3e0fec6cc0138d3fbbae89f52b59298a458c5ada451c024b1e50f5fd0bff4de6"
+      "bytes": 2763,
+      "sha256": "0872665378f15113d0d36b7a524422fcf25227bb7e131c4b7c0a24240dee8dec"
     },
     {
       "path": "themes/palace-hallways/theme-manifest.json",
@@ -6677,8 +6677,8 @@
     },
     {
       "path": "themes/perfected-metal-sanctuary/prompts/material_atlas_v1.txt",
-      "bytes": 2451,
-      "sha256": "72c2fa0175867beb90f67643a8bc068f36c75c712a36eabee0397de268972dee"
+      "bytes": 2422,
+      "sha256": "c08426fc941b89f96beca88780ab1002988b86ef2aa7efe259b481618edbccac"
     },
     {
       "path": "themes/perfected-metal-sanctuary/theme-manifest.json",
@@ -6777,8 +6777,8 @@
     },
     {
       "path": "themes/potion-cellar/prompts/material-atlas.txt",
-      "bytes": 2830,
-      "sha256": "974a08ce733e393793bab0aef2dc3a97277768bfa5e0728b8d099e9af5fe3c9d"
+      "bytes": 2802,
+      "sha256": "ebd4307e623531f2a477833247aeadcb7374b023723db5503f7d5a5e58bc3f4b"
     },
     {
       "path": "themes/potion-cellar/theme-manifest.json",
@@ -6897,8 +6897,8 @@
     },
     {
       "path": "themes/rainforest-river/prompts/material_atlas_prompt.txt",
-      "bytes": 1829,
-      "sha256": "21a475e13795b6cdee25d2992d7731aeed4e4dbd2389b72ca384124f59149d97"
+      "bytes": 1805,
+      "sha256": "c10bc0c7fb0e1257b01246503fe2b76c001e72cf5bdfef0f0dfa13de61adba1e"
     },
     {
       "path": "themes/rainforest-river/prompts/repeat_alternatives_prompt.txt",
@@ -7022,8 +7022,8 @@
     },
     {
       "path": "themes/reclaimed-wild-city/prompts/material_atlas_prompt.txt",
-      "bytes": 1794,
-      "sha256": "f033db28957591cc062eaa9e762164f73327c3b5b8afd0af233cbdccb4176e6f"
+      "bytes": 1770,
+      "sha256": "a7e91215274df790b0ab777e6b593f7d4b07203d2668d7fc7d686cbb5e5ac9ca"
     },
     {
       "path": "themes/reclaimed-wild-city/prompts/repeat_alternatives_prompt.txt",
@@ -7257,8 +7257,8 @@
     },
     {
       "path": "themes/rootbound-undercity/prompts/material_atlas_prompt.txt",
-      "bytes": 1875,
-      "sha256": "2f93ba236ccc7e15906443cf2c65fd9c413f9c6f499fa229137e70c9b79c9c4f"
+      "bytes": 1851,
+      "sha256": "453f1e2f72a4929dba29a2c6efd2d042fcac1ded1832fa7602984db00b0ecd92"
     },
     {
       "path": "themes/rootbound-undercity/prompts/repeat_alternatives_prompt.txt",
@@ -7377,8 +7377,8 @@
     },
     {
       "path": "themes/smith-workshop/prompts/material_atlas_v1.txt",
-      "bytes": 2375,
-      "sha256": "def3530f58c3441b9a6800a0711a13d138d2500f19f7bcc1fd538a826baa286f"
+      "bytes": 2346,
+      "sha256": "d2e6d136ab51a8cc28d3407a923ecf0b80cac48d9d7e07d491a9b6509666e740"
     },
     {
       "path": "themes/smith-workshop/theme-manifest.json",
@@ -7482,8 +7482,8 @@
     },
     {
       "path": "themes/storm-inventor-workshop/prompts/material_atlas_v1.txt",
-      "bytes": 2458,
-      "sha256": "dd4cb087018fa21df1c28dae35b0d7eaf0e9add80028145babd1c9eda199e813"
+      "bytes": 2429,
+      "sha256": "7dd1db06c2ccf09ab89210c7eaa1b0e4d9fcce10329c766408cb22b7af5eb35c"
     },
     {
       "path": "themes/storm-inventor-workshop/theme-manifest.json",
@@ -7582,8 +7582,8 @@
     },
     {
       "path": "themes/subterranean-elven-realm/prompts/material-atlas.txt",
-      "bytes": 2849,
-      "sha256": "4119b83e46f3cf3434ec47256a9b1a2e156efb7ae8aa1fe5772e832ea0eb694f"
+      "bytes": 2821,
+      "sha256": "bd2ba503219a1cacd53865ffd85a68ce656e0c0bf75bbb56c623400910dd814c"
     },
     {
       "path": "themes/subterranean-elven-realm/theme-manifest.json",
@@ -7702,8 +7702,8 @@
     },
     {
       "path": "themes/sunflower-sanctuary/prompts/material_atlas_prompt.txt",
-      "bytes": 1857,
-      "sha256": "3128a74a171cb38f325e6b99263e470e2399a593d8e0e76b4a1b52c05692f7b1"
+      "bytes": 1833,
+      "sha256": "d9c1a03e08d6508e85db42c64bed55dc49621435445d2d59ef9539fbc219c8a9"
     },
     {
       "path": "themes/sunflower-sanctuary/prompts/repeat_alternatives_prompt.txt",
@@ -7807,8 +7807,8 @@
     },
     {
       "path": "themes/tatami-house/prompts/material-atlas.txt",
-      "bytes": 2970,
-      "sha256": "57bf794ce8c7261e894e6b6aec1e91a2dde31be6a97543ac1f9b6fed8a06e4d6"
+      "bytes": 2942,
+      "sha256": "31727f5c38faa709e4b3cb69fed5e978f96a67c9062611e955b2c30933622b5f"
     },
     {
       "path": "themes/tatami-house/theme-manifest.json",
@@ -7907,8 +7907,8 @@
     },
     {
       "path": "themes/tavern-inn/prompts/material-atlas.txt",
-      "bytes": 2898,
-      "sha256": "7ab06942456093989ba76a1960d2918d88676ba77b61d58647112bb674eb44cd"
+      "bytes": 2870,
+      "sha256": "dac0c58f7c2a115ea7eff1953fd7792c24fc4e438f04bd8e8acaee33e6b94812"
     },
     {
       "path": "themes/tavern-inn/theme-manifest.json",
@@ -8137,8 +8137,8 @@
     },
     {
       "path": "themes/toxic-forest/prompts/material_atlas_prompt.txt",
-      "bytes": 1805,
-      "sha256": "202f3d73ffb436a81ad0be4a63093a8890b73167d1488cccc8eb7e38e80824b2"
+      "bytes": 1781,
+      "sha256": "47ece9d8d273fc65f85fd0540b0e300bfe6fa95e08757343d92bfc17f8c06c14"
     },
     {
       "path": "themes/toxic-forest/prompts/repeat_alternatives_prompt.txt",
@@ -8247,8 +8247,8 @@
     },
     {
       "path": "themes/transforming-machine-interior/prompts/material_atlas_v1.txt",
-      "bytes": 2445,
-      "sha256": "a56f2f925e99cd73ae9dd11d6edda5cf960a234568441dd5074588ee18cb8f2f"
+      "bytes": 2416,
+      "sha256": "3918822705dc32839d22760df48628980cbc9b9321950c79df2cf0b63d277dac"
     },
     {
       "path": "themes/transforming-machine-interior/theme-manifest.json",
@@ -8367,8 +8367,8 @@
     },
     {
       "path": "themes/volcanic-wildlands/prompts/material_atlas_prompt.txt",
-      "bytes": 1797,
-      "sha256": "d0a9ca21580af92534c3fad4f6e5c0a9fef982260bb6d32f5705e5374b794bc6"
+      "bytes": 1773,
+      "sha256": "01e2791f4b13ac11ee67ef10aa9233a18dc4a36b9d7bad081038f642b66bacd5"
     },
     {
       "path": "themes/volcanic-wildlands/prompts/repeat_alternatives_prompt.txt",
@@ -8387,8 +8387,8 @@
     },
     {
       "path": "themes/wild-savanna/MATERIAL_NOTES.md",
-      "bytes": 4557,
-      "sha256": "66bcf1bdf5c9e5607d786821b9124c68b4306114d8bca740805b65a2505a86f5"
+      "bytes": 4552,
+      "sha256": "517178b4a97246105d0a2541a8f73d1d5e83fce786711ecd4c4891148462393e"
     },
     {
       "path": "themes/wild-savanna/assembly/asset-validation.json",

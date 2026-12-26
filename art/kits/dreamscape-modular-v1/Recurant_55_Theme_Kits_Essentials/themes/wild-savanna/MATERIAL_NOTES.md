@@ -34,4 +34,4 @@ Runtime source is sRGB diffuse with painted local shading, not physically calibr
 
 Generated with built-in image_gen. Unmodified atlas in `art_sources/material_atlas_v1.png`; exact prompt in `prompts/material_atlas_v1.txt`. Only authorized crop, resampling and diagnostic repetition were applied. Concept master/native/4× preview are in the companion biome-previews directory. All artwork is newly generated original environmental interpretation; no third-party art is distributed.
 
-The user inspiration was the feeling of a classic FFVI wild-continent savanna. This is an original acacia/mesa environment, not a copied map, screenshot, character or named game asset.
+The user inspiration was the feeling of a classic wild-continent savanna. This is an original acacia/mesa environment, not a copied map, screenshot, character or named game asset.

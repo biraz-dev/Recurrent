@@ -1,8 +1,8 @@
 //! Spells: lightning in three shapes, the psionic blade, the magic hammer
-//! (after Dungeon Hack) and the spark barrage (after Lands of Lore). Each
-//! costs Chi and has its own cooldown; the casting itself (who is hit, in
-//! what order) is in `game.rs`, and the hammer and the sparks fly like
-//! arrows (`archery.rs`). Damage grows a little with level.
+//! and the spark barrage. Each costs Chi and has its own cooldown; the
+//! casting itself (who is hit, in what order) is in `game.rs`, and the
+//! hammer and the sparks fly like arrows (`archery.rs`). Damage grows a
+//! little with level.
 
 /// The spells, in the order of their keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

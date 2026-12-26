@@ -5,6 +5,7 @@ Run from the repository root: python3 tools/extract_dreamscape_assets.py
 Optional group IDs select themes/equipment; theme selection includes common assets.
 Use --list to list groups; --verify-only performs no writes. Python stdlib only.
 Existing identical files are kept; different files and symlinks are never overwritten.
+Notes reworded since they were packed (reworded-notes.json) are kept as they stand.
 """
 from __future__ import annotations
 import argparse
@@ -19,6 +20,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = 'MODULAR_ASSET_INVENTORY.json'
 ALLOWED_ROOTS = {'art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Essentials', 'art/kits/dreamscape-modular-v1/Recurant_55_Theme_Kits_Source_Art', 'art/kits/seven-slot-equipment-v1'}
+
+REWORDED = 'art/kits/dreamscape-modular-v1/reworded-notes.json'
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -36,6 +39,19 @@ def safe_path(name):
         if part.is_symlink():
             raise ValueError(f'Refusing symlink: {name}')
     return p
+
+def same(p, path, sha256):
+    """Whether `p` holds the packed file, or that note as since reworded."""
+    if not p.is_file():
+        return False
+    now = digest(p.read_bytes())
+    return now == sha256 or now == reworded().get(path)
+
+def reworded(kept={}):
+    p = ROOT / REWORDED
+    if not kept and p.is_file():
+        kept.update(json.loads(p.read_text())['files'])
+    return kept
 
 def checked_bytes(record):
     b = safe_path(record['path']).read_bytes()
@@ -72,7 +88,7 @@ def check_archive(archive, root_prefix):
                 raise ValueError(f'Unexpected member type: {info.filename}')
             if info.file_size != e['bytes'] or digest(z.read(info)) != e['sha256']:
                 raise ValueError(f'Member checksum/size mismatch: {info.filename}')
-            if p.exists() and (not p.is_file() or digest(p.read_bytes()) != e['sha256']):
+            if p.exists() and not same(p, e['path'], e['sha256']):
                 raise ValueError(f'Existing file differs; move it aside first: {info.filename}')
 
 def main():
@@ -157,7 +173,7 @@ def main():
                 for e in archive['files']:
                     p = safe_path(e['path'])
                     if p.exists():
-                        if not p.is_file() or digest(p.read_bytes()) != e['sha256']:
+                        if not same(p, e['path'], e['sha256']):
                             raise ValueError(f'File changed after validation: {e["path"]}')
                         kept += 1
                         continue

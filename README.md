@@ -3,8 +3,8 @@
 *An RPG for busy people.*
 
 Recurrent is an open-source, minimalist, first-person dungeon crawler roguelike
-in the spirit of Dungeon Hack, Lands of Lore, Eye of the Beholder and Anvil of
-Dawn: grid movement, 90° turns, real-time combat, and an endless seeded labyrinth.
+in the spirit of the classics of the early 1990s: grid movement, 90° turns,
+real-time combat, and an endless seeded labyrinth.
 Pick it up, play an area, put it down.
 
 ![A zombie shambles down a sandstone corridor (seed 7)](docs/screenshot.png)
@@ -126,8 +126,8 @@ short cooldown. Damage grows by one every six levels.
 | Chain Lightning | X | 5 | strikes the nearest foe within 4 cells, then arcs on to up to three more nearby: 5, 4, 3, 2 damage |
 | Lightning Bolt | C | 4 | a straight bolt 6 cells down your line of sight, through everything in it: 4 damage each |
 | Psionic Blade | B | 6 | conjures a blade of violet light in place of your weapon for 5 swings (hit or miss): 6 to 9 a hit, as quick as the sword, and the swings cost no Chi; then it comes apart and your weapon is back. Casting again renews it |
-| Magic Hammer | N | 3 | after Dungeon Hack: throws a hammer down the line that thwacks the first foe (5 to 7) and flies back to your hand. Two can be in the air at once: tap twice, thwack thwack |
-| Spark Barrage | G (hold) | ½ a spark | after Lands of Lore's Spark: hold it to hose about eleven little sparks a second down the line, each a missile of its own (1 damage) |
+| Magic Hammer | N | 3 | throws a hammer down the line that thwacks the first foe (5 to 7) and flies back to your hand. Two can be in the air at once: tap twice, thwack thwack |
+| Spark Barrage | G (hold) | ½ a spark | hold it to hose about eleven little sparks a second down the line, each a missile of its own (1 damage) |
 
 The spell slots (top right, above the bow's) dim a spell you can't afford
 and shade it while it cools down. Spark and Chain Lightning fizzle, costing
