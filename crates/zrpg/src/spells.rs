@@ -35,7 +35,6 @@ const ICON_PNGS: [&[u8]; 6] = [
     include_bytes!("../assets/spells/hammer.png"),
     include_bytes!("../assets/spells/barrage.png"),
 ];
-const KEYS: [&str; 6] = ["Z", "X", "C", "B", "N", "G"];
 const SPARK_FRAMES: u32 = 4;
 const ICON: f32 = 16.0;
 
@@ -710,8 +709,11 @@ fn spawn_bar(
     };
     commands.entity(column).with_children(|bar| {
         for (i, icon) in assets.icons.iter().enumerate() {
-            bar.spawn(crate::hud::key_row()).with_children(|row| {
-                row.spawn(crate::hud::key_beside(KEYS[i]));
+            bar.spawn(crate::hud::ability_row()).with_children(|row| {
+                row.spawn((
+                    crate::controls::KeyHint(crate::input::Action::SPELLS[i]),
+                    crate::hud::key_beside(""),
+                ));
                 row.spawn((SpellSlot(i), crate::hud::well()))
                     .with_children(|slot| {
                         slot.spawn(ImageNode::new(icon.clone()).with_color(crate::hud::ICON_TINT));
