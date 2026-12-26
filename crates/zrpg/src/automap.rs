@@ -10,7 +10,7 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use zrpg_core::{Facing, GridPos, Map, Tile};
+use zrpg_core::{Facing, GridPos, Tile};
 
 use crate::input::{Action, Actions};
 use crate::view::PlayerCamera;
@@ -371,6 +371,7 @@ fn arch_marks(floor: &zrpg_core::Floor) -> Vec<(i32, i32, [u8; 4])> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zrpg_core::Map;
 
     #[test]
     fn the_way_on_shows_as_a_lit_edge() {
