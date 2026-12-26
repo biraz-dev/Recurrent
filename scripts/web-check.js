@@ -250,6 +250,7 @@ async function check(browser, helper, { name, prefix, touch, insets, opts }) {
       await sleep(150);
       await page.screenshot({ path: `${out}/${prefix}-1.png`, scale: 'css' });
       await keysAroundHelp(page, problems);
+      await hiddenPageIsQuiet(page, problems);
       await fullScreenKey(page, problems);
     } else {
       if (!where.touchShown) problems.push('the thumb buttons are not shown on a touch screen');
@@ -315,6 +316,36 @@ async function keysAroundHelp(page, problems) {
     problems.push(`after ${what}: card ${got.open ? 'open' : 'closed'}, canvas ${got.focused ? '' : 'not '}focused, ` +
       `keys "${got.keys}" (wanted ${want.open ? 'open' : 'closed'}, focused, "${want.keys}")`);
   }
+}
+
+// A hidden page draws no frames, so the game can't quiet itself: the page
+// holds the sound, and lets it go on when it is looked at again.
+async function hiddenPageIsQuiet(page, problems) {
+  const states = () => page.evaluate(() => window.zrpg.sound().join(' '));
+  const look = (away) =>
+    page.evaluate((away) => {
+      if (away) {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+      } else {
+        delete document.visibilityState;
+        delete document.hidden;
+      }
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, away);
+  const settle = async (want) => {
+    for (let i = 0; i < 100 && !want(await states()); i++) await sleep(100);
+    return want(await states());
+  };
+  const playing = (s) => /running/.test(s);
+  if (!playing(await states())) return console.log('  hidden page: no sound here to quiet');
+  await look(true);
+  const quiet = await settle((s) => !playing(s));
+  await look(false);
+  const back = await settle(playing);
+  console.log(`  hidden page: ${quiet ? 'quiet' : 'still sounding'}, then ${back ? 'heard again' : 'silent'}`);
+  if (!quiet) problems.push('the sound plays on while the page is hidden');
+  if (!back) problems.push('the sound does not come back with the page');
 }
 
 // F11 is full screen: the game swallows the key on its canvas, so the page

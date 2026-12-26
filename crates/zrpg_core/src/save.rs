@@ -29,7 +29,7 @@ use crate::dungeon::{Dreams, Floor};
 use crate::enemy::{Enemy, EnemyKind, EnemyState};
 use crate::equipment::{Equipment, Gear, Slot};
 use crate::fists::Hand;
-use crate::game::{Drop, Game, Player};
+use crate::game::{Drop, Game, Player, perk_tuning, tuning};
 use crate::grid::{Facing, GridPos};
 use crate::items::{Bag, Item};
 use crate::progression::{MAX_LEVEL, Perk, Perks};
@@ -217,13 +217,14 @@ impl Game {
             *c = r.u8()?;
         }
         player.perks = Perks::from_counts(counts);
+        within_reason(&mut player);
         if version >= 2 {
             player.gold = r.u32()?;
             if version >= 4 {
                 player.bag = Bag::from_counts(r.bag()?);
                 if version >= 5 {
                     player.arrows = r.u32()?.min(arrow_tuning::MAX_ARROWS);
-                    player.bow_cooldown = r.f32()?;
+                    player.bow_cooldown = r.f32()?.clamp(0.0, arrow_tuning::COOLDOWN);
                 }
                 if version >= 6 {
                     player.blade = r.u8()?.min(crate::spells::tuning::BLADE_SWINGS);
@@ -304,10 +305,11 @@ impl Game {
             let kind = *EnemyKind::ALL.get(r.u8()? as usize)?;
             let pos = GridPos::new(r.i32()?, r.i32()?);
             let mut e = Enemy::of_kind(id, pos, kind);
-            e.hp = r.i32()?;
-            e.step_timer = r.f32()?;
+            let hp = r.i32()?;
+            e.hp = hp.min(e.hp);
+            e.step_timer = r.f32()?.clamp(0.0, e.stats().step_interval);
             let tag = r.u8()?;
-            let left = r.f32()?;
+            let left = r.f32()?.clamp(0.0, LONGEST_HOLD);
             e.state = match tag {
                 0 => EnemyState::Dormant,
                 1 => EnemyState::Chasing,
@@ -315,9 +317,15 @@ impl Game {
                 3 => EnemyState::Recover { left },
                 _ => return None,
             };
-            // Gone with the old floor: walled in, or standing where the
-            // player now starts.
-            if !map.is_walkable(pos) || pos == game.player.pos {
+            // Gone with the old floor: walled in, standing where the player
+            // now starts, or in the way on, where no creature goes. A
+            // damaged save may hold one already dead, or two on one cell.
+            if !map.is_walkable(pos)
+                || pos == game.player.pos
+                || pos == game.floor.stairs
+                || hp <= 0
+                || enemies.iter().any(|other: &Enemy| other.pos == pos)
+            {
                 continue;
             }
             enemies.push(e);
@@ -340,6 +348,30 @@ impl Game {
         (r.at == bytes.len()).then_some(game)
     }
 }
+
+/// The longest a creature is held winding up or getting over something, in
+/// seconds: more than any wind-up, blow or stagger with every perk taken.
+const LONGEST_HOLD: f32 = 10.0;
+
+/// Bring the numbers of a damaged save back to ones the game can reach: more
+/// health than there is room for, or a wait of an hour before the next
+/// swing, would spoil the run it kept.
+fn within_reason(p: &mut Player) {
+    let stacks = |perk| p.perks.count(perk) as i32;
+    let most_hp = tuning::MAX_HP + perk_tuning::VIGOR_HP * stacks(Perk::Vigor);
+    let most_energy =
+        tuning::MAX_ENERGY + perk_tuning::STAMINA_ENERGY * stacks(Perk::Stamina) as f32;
+    p.max_hp = p.max_hp.clamp(1, most_hp);
+    p.hp = p.hp.clamp(0, p.max_hp);
+    p.max_energy = p.max_energy.clamp(1.0, most_energy);
+    p.energy = p.energy.clamp(0.0, p.max_energy);
+    p.attack_cooldown = p.attack_cooldown.clamp(0.0, LONGEST_WAIT);
+    p.regen = p.regen.clamp(0.0, perk_tuning::REGEN_SECS);
+}
+
+/// The longest wait before the next swing, in seconds: more than any
+/// weapon's own.
+const LONGEST_WAIT: f32 = 3.0;
 
 fn missile_index(missile: Missile) -> usize {
     Missile::ALL.iter().position(|&m| m == missile).unwrap_or(0)
@@ -590,6 +622,45 @@ mod tests {
         // Saved again, it is an ordinary save.
         let again = back.save();
         assert_eq!(Game::load(&again).expect("loads").save(), again);
+    }
+
+    #[test]
+    fn a_damaged_save_is_brought_back_within_reason() {
+        let mut g = Game::new(11);
+        let start = g.player;
+        g.player.hp = 1_000_000;
+        g.player.energy = -5.0;
+        g.player.attack_cooldown = 1e9;
+        g.player.bow_cooldown = 1e9;
+        let open: Vec<GridPos> = {
+            let map = &g.floor.map;
+            (0..map.height())
+                .flat_map(|y| (0..map.width()).map(move |x| GridPos::new(x, y)))
+                .filter(|&p| map.is_walkable(p) && p != g.floor.stairs && p != g.player.pos)
+                .collect()
+        };
+        let creature = |id, pos, hp| {
+            let mut e = Enemy::new(id, pos);
+            e.hp = hp;
+            e
+        };
+        let whole = Enemy::new(1, open[0]).hp;
+        g.enemies = alloc::vec![
+            creature(1, open[0], 1_000_000),
+            // On the same cell, already dead, and in the way on.
+            creature(2, open[0], 3),
+            creature(3, open[1], 0),
+            creature(4, open[2], i32::MIN),
+            creature(5, g.floor.stairs, 3),
+            creature(6, open[3], 3),
+        ];
+        let back = Game::load(&g.save()).expect("the run is kept");
+        assert_eq!(back.player.hp, start.max_hp);
+        assert_eq!(back.player.energy, 0.0);
+        assert!(back.player.attack_cooldown <= LONGEST_WAIT);
+        assert!(back.player.bow_cooldown <= arrow_tuning::COOLDOWN);
+        let left: Vec<_> = back.enemies.iter().map(|e| (e.id, e.hp)).collect();
+        assert_eq!(left, [(1, whole), (6, 3)]);
     }
 
     #[test]

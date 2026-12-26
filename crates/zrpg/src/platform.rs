@@ -57,11 +57,25 @@ pub fn seed_override() -> Option<u64> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let mut args = std::env::args().skip_while(|a| a != "--seed").skip(1);
-        args.next()
+        seed_argument(std::env::args())
             .or_else(|| std::env::var("ZRPG_SEED").ok())
             .and_then(|s| s.parse().ok())
     }
+}
+
+/// The seed among a command's arguments: `--seed N` or `--seed=N`.
+#[cfg(not(target_arch = "wasm32"))]
+fn seed_argument(args: impl IntoIterator<Item = String>) -> Option<String> {
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg == "--seed" {
+            return args.next();
+        }
+        if let Some(seed) = arg.strip_prefix("--seed=") {
+            return Some(seed.to_owned());
+        }
+    }
+    None
 }
 
 /// Start in auto mode: `--auto` or `ZRPG_AUTO=1` on desktop, `?auto` in the
@@ -134,5 +148,19 @@ pub fn web_like() -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
         std::env::var("ZRPG_WEBLIKE").is_ok_and(|v| v != "0")
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_seed_is_taken_either_way_it_is_written() {
+        let seed = |line: &str| seed_argument(line.split(' ').map(String::from));
+        assert_eq!(seed("zrpg --seed 42 --auto").as_deref(), Some("42"));
+        assert_eq!(seed("zrpg --auto --seed=42").as_deref(), Some("42"));
+        assert_eq!(seed("zrpg --seed"), None);
+        assert_eq!(seed("zrpg --auto"), None);
     }
 }

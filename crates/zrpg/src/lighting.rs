@@ -96,8 +96,7 @@ impl Plugin for LightingPlugin {
                 Update,
                 (
                     flicker,
-                    breathe,
-                    (animate_flames, fade_shafts).after(crate::beyond::Posed),
+                    (animate_flames, fade_shafts, breathe).after(crate::beyond::Posed),
                 )
                     .in_set(Frame::Present),
             );
@@ -1548,7 +1547,12 @@ fn breathe(
     mut points: Query<(&Breath, &mut PointLight)>,
     mut spots: Query<(&Breath, &mut SpotLight)>,
     cams: Query<&GlobalTransform, With<PlayerCamera>>,
-    cards: Query<(&ThresholdCard, &MeshMaterial3d<StandardMaterial>)>,
+    eyes: Option<Res<crate::beyond::Eyes>>,
+    cards: Query<(
+        &ThresholdCard,
+        &MeshMaterial3d<StandardMaterial>,
+        Option<&RenderLayers>,
+    )>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let t = time.elapsed_secs();
@@ -1560,7 +1564,14 @@ fn breathe(
     }
     let k = threshold_breath().factor(t);
     let eye = cams.single().map(|c| c.translation()).ok();
-    for (card, material) in &cards {
+    for (card, material, layers) in &cards {
+        // For the eye that sees it: the next area's way on, seen through
+        // the arch, is as far off as the eye beyond has it.
+        let eye = eyes
+            .as_ref()
+            .and_then(|e| e.of(layers))
+            .map(|t| t.translation)
+            .or(eye);
         let k = k * eye.map_or(1.0, |e| card.shows(e.distance(card.at)));
         if let Some(mut m) = materials.get_mut(&material.0) {
             m.base_color = Color::linear_rgb(k, k, k);
@@ -2133,6 +2144,42 @@ mod tests {
         assert_eq!(alpha(9, 23), 255);
         assert_eq!(alpha(0, 0), 0);
         assert_eq!(alpha(15, 0), 0);
+    }
+
+    #[test]
+    fn a_way_on_is_lit_for_the_eye_that_sees_it() {
+        use crate::beyond::{Eyes, LAYER};
+        // Two arches' glimpses at the same spot: this floor's, a step from
+        // you, and the next floor's, down a long line from the eye beyond.
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let (here, next) = (
+            materials.add(StandardMaterial::default()),
+            materials.add(StandardMaterial::default()),
+        );
+        world.insert_resource(materials);
+        world.insert_resource(Eyes {
+            main: Some(Transform::from_xyz(0.0, 0.0, 1.0)),
+            beyond: Some(Transform::from_xyz(0.0, 0.0, 9.0)),
+            ..default()
+        });
+        world.spawn((PlayerCamera, GlobalTransform::from_xyz(0.0, 0.0, 1.0)));
+        let card = || ThresholdCard {
+            at: Vec3::ZERO,
+            near: (1.0, 0.25),
+            far: (8.0, 1.0),
+        };
+        world.spawn((card(), MeshMaterial3d(here.clone())));
+        world.spawn((
+            card(),
+            MeshMaterial3d(next.clone()),
+            RenderLayers::layer(LAYER),
+        ));
+        world.run_system_cached(breathe).unwrap();
+        let materials = world.resource::<Assets<StandardMaterial>>();
+        let lit = |m| materials.get(m).unwrap().base_color.to_linear().red;
+        assert!((lit(&here) / lit(&next) - 0.25).abs() < 1e-3);
     }
 
     /// The light from beyond every arch breathes, and only breathes: one

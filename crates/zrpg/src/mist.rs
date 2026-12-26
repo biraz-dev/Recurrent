@@ -149,7 +149,12 @@ pub(crate) struct MistAssets {
 
 /// The mist of the floor shown.
 #[derive(Component)]
-struct Mist {
+struct Mist;
+
+/// A cloud drifting across its sheets: the floor's shown, and the next
+/// one's seen through the arch, which are one mist once you are there.
+#[derive(Component)]
+struct Drifting {
     material: Handle<GradedMaterial>,
     drift: Vec2,
 }
@@ -266,7 +271,7 @@ fn lay(
     assets: Res<MistAssets>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<GradedMaterial>>,
-    old: Query<(Entity, &Mist)>,
+    old: Query<(Entity, &Drifting), With<Mist>>,
     mut shown: Local<Option<(u64, u32)>>,
 ) {
     let _span = crate::spans::span("mist:lay");
@@ -289,7 +294,8 @@ fn lay(
         return;
     };
     commands.spawn((
-        Mist {
+        Mist,
+        Drifting {
             material: material.clone(),
             drift,
         },
@@ -301,8 +307,9 @@ fn lay(
 }
 
 /// Spawn under `parent` the mist `floor` lies in (`id`: its run seed and
-/// number), if any, for warming its pipeline ahead of the step through
-/// (`ahead.rs`).
+/// number), if any: seen through the arch (`beyond.rs`), where it drifts as
+/// it will once you are there, or only warming its pipeline ahead of the
+/// step through (`ahead.rs`), where it lies still.
 pub(crate) fn spawn_drawn(
     parent: &mut ChildSpawnerCommands,
     floor: &Floor,
@@ -310,12 +317,20 @@ pub(crate) fn spawn_drawn(
     assets: Option<&MistAssets>,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<GradedMaterial>,
+    drifts: bool,
 ) {
-    let Some((mesh, material, _)) = assets.and_then(|a| make(floor, id, a, meshes, materials))
+    let Some((mesh, material, drift)) = assets.and_then(|a| make(floor, id, a, meshes, materials))
     else {
         return;
     };
-    parent.spawn((Mesh3d(mesh), MeshMaterial3d(material), NotShadowCaster));
+    let mut mist = parent.spawn((
+        Mesh3d(mesh),
+        MeshMaterial3d(material.clone()),
+        NotShadowCaster,
+    ));
+    if drifts {
+        mist.insert(Drifting { material, drift });
+    }
 }
 
 /// The mist `floor` (run seed and number `id`) lies in: its sheets, its
@@ -365,7 +380,7 @@ fn make(
 }
 
 /// The cloud drifts across the sheets.
-fn drift(time: Res<Time>, mists: Query<&Mist>, mut materials: ResMut<Assets<GradedMaterial>>) {
+fn drift(time: Res<Time>, mists: Query<&Drifting>, mut materials: ResMut<Assets<GradedMaterial>>) {
     let t = time.elapsed_secs();
     for mist in &mists {
         if let Some(mut m) = materials.get_mut(&mist.material) {
@@ -427,6 +442,56 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn mist_seen_through_the_arch_drifts_as_it_will_once_you_are_there() {
+        use bevy::ecs::system::RunSystemOnce;
+        let id = (3, 0);
+        let (floor, id) = (1..200)
+            .map(|depth| (id.0, depth))
+            .map(|id| (Floor::for_depth(id.0, id.1, &GenParams::default()), id))
+            .find(|(f, _)| {
+                f.place == Place::Dungeon && f.stage.is_some_and(|s| Air::of(s.theme).is_some())
+            })
+            .expect("a damp floor");
+        let mut world = World::new();
+        let mut meshes = Assets::<Mesh>::default();
+        let mut materials = Assets::<GradedMaterial>::default();
+        let assets = MistAssets {
+            cloud: Handle::default(),
+        };
+        let (mut seen, mut warmed) = (None, None);
+        for (drifts, at) in [(true, &mut seen), (false, &mut warmed)] {
+            let root = world.spawn_empty().id();
+            world.commands().entity(root).with_children(|parent| {
+                spawn_drawn(
+                    parent,
+                    &floor,
+                    id,
+                    Some(&assets),
+                    &mut meshes,
+                    &mut materials,
+                    drifts,
+                );
+            });
+            world.flush();
+            let child = world.get::<Children>(root).unwrap()[0];
+            let material = world.get::<MeshMaterial3d<GradedMaterial>>(child).unwrap();
+            *at = Some(material.0.clone());
+        }
+        world.insert_resource(materials);
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs(20));
+        world.insert_resource(time);
+        world.run_system_once(drift).unwrap();
+        let materials = world.resource::<Assets<GradedMaterial>>();
+        let moved = |m: Option<Handle<GradedMaterial>>| {
+            let at = materials.get(&m.unwrap()).unwrap().base.uv_transform;
+            at.translation != Vec2::ZERO
+        };
+        assert!(moved(seen), "through the arch it drifts");
+        assert!(!moved(warmed), "a copy nobody sees lies still");
     }
 
     #[test]

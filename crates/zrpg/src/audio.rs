@@ -176,6 +176,7 @@ impl Plugin for SoundPlugin {
                     play_crossing,
                     crackle_torches,
                     voice_arches,
+                    still_the_loops,
                 )
                     .in_set(Frame::Present),
             );
@@ -367,6 +368,36 @@ fn wobble(n: u32) -> f32 {
     0.94 + (h % 1000) as f32 / 1000.0 * 0.12
 }
 
+/// Where each creature of the floor was last seen, and what it was: the blow
+/// that kills one is heard once it is gone from the run, from where it stood
+/// and in its own voice.
+#[derive(Default)]
+struct LastSeen {
+    floor: Option<(u64, u32)>,
+    creatures: Vec<(zrpg_core::EnemyId, GridPos, EnemyKind)>,
+}
+
+impl LastSeen {
+    fn look(&mut self, run: &zrpg_core::Game) {
+        let floor = Some((run.run_seed, run.depth));
+        if self.floor != floor {
+            self.floor = floor;
+            self.creatures.clear();
+        }
+        for e in &run.enemies {
+            match self.creatures.iter_mut().find(|c| c.0 == e.id) {
+                Some(c) => *c = (e.id, e.pos, e.kind),
+                None => self.creatures.push((e.id, e.pos, e.kind)),
+            }
+        }
+    }
+
+    fn find(&self, id: zrpg_core::EnemyId) -> Option<(GridPos, EnemyKind)> {
+        let c = self.creatures.iter().find(|c| c.0 == id)?;
+        Some((c.1, c.2))
+    }
+}
+
 /// Sounds follow what is seen (`Shown`): a blow is heard when the weapon
 /// lands it.
 #[allow(clippy::too_many_arguments)]
@@ -379,22 +410,14 @@ fn play_event_sounds(
     muted: Res<Muted>,
     mut count: Local<u32>,
     mut gates: Local<(RateLimit, RateLimit)>,
+    mut last_seen: Local<LastSeen>,
 ) {
     let muted = muted.0;
+    last_seen.look(&run);
     let now = time.elapsed_secs_f64();
     let (bumps, refusals) = &mut *gates;
-    let enemy_at = |id| {
-        run.enemies
-            .iter()
-            .find(|e| e.id == id)
-            .map(|e| ear_level(e.pos))
-    };
-    let voice_of = |id| {
-        run.enemies
-            .iter()
-            .find(|e| e.id == id)
-            .map_or(1.0, |e| voice(e.kind))
-    };
+    let enemy_at = |id| last_seen.find(id).map(|(at, _)| ear_level(at));
+    let voice_of = |id| last_seen.find(id).map_or(1.0, |(_, kind)| voice(kind));
     let events: Vec<Event> = shown.iter().copied().collect();
     // A gauntlet blow sounds as one (`Punched`): the creature it hurt is
     // not heard apart. A jab that breaks a wind-up still staggers it aloud.
@@ -601,6 +624,53 @@ fn play_crossing(
     }
 }
 
+/// A sound that stands somewhere in the place and never ends: a fire's
+/// crackle, the air through an arch.
+#[derive(Component)]
+struct Standing {
+    /// How loud it is, and the volume it was last given.
+    gain: f32,
+    level: f32,
+    /// Held where it is, the game paused.
+    stopped: bool,
+}
+
+impl Standing {
+    fn at(gain: f32) -> Self {
+        Standing {
+            gain,
+            level: gain,
+            stopped: false,
+        }
+    }
+}
+
+/// A pause stills the fires and the arches with the beds: they duck away in
+/// the same short ramp, hold where they are, and come back as they left.
+/// (Mute has them already: see [`toggle_mute`].)
+fn still_the_loops(
+    time: Res<Time>,
+    pause: Res<crate::pause::Pause>,
+    mut hush: Local<Hush>,
+    mut loops: Query<(&mut Standing, Option<&mut SpatialAudioSink>)>,
+) {
+    hush.tick(time.delta_secs(), false, pause.is_paused(), false);
+    let stopped = pause.is_paused() && hush.level <= 0.0;
+    for (mut sound, sink) in &mut loops {
+        let level = sound.gain * hush.level;
+        if sound.level != level || sound.stopped != stopped {
+            sound.level = level;
+            sound.stopped = stopped;
+        }
+        if let Some(mut sink) = sink {
+            if sink.volume() != Volume::Linear(level) {
+                sink.set_volume(Volume::Linear(level));
+            }
+            hold_still(&*sink, stopped);
+        }
+    }
+}
+
 /// Every arch breathes where it stands: air over a low tone, from its
 /// opening.
 fn voice_arches(
@@ -617,9 +687,11 @@ fn voice_arches(
         }
         .with_spatial(true);
         settings.muted = muted.0;
-        commands
-            .entity(arch)
-            .insert((AudioPlayer::new(sounds.arch_air.clone()), settings));
+        commands.entity(arch).insert((
+            AudioPlayer::new(sounds.arch_air.clone()),
+            settings,
+            Standing::at(mix::ARCH_AIR),
+        ));
     }
 }
 
@@ -673,6 +745,7 @@ fn crackle_torches(
         commands.entity(flame).insert((
             AudioPlayer::new(sounds.crackles[turn as usize].clone()),
             settings,
+            Standing::at(mix::CRACKLE),
         ));
     }
 }
@@ -1817,6 +1890,41 @@ mod tests {
         testing::run_for(&mut app, &[], PAUSE_FADE + 0.05);
         let ducked = layers(&mut app)[0].2 / mix::bed(Bed::Catacombs).0;
         assert!((0.8 * DUCK..=1.2 * DUCK).contains(&ducked), "{ducked}");
+    }
+
+    #[test]
+    fn pause_stills_the_fires_and_the_arches_too() {
+        let mut app = bed_app(corridor_in(Theme::Catacombs));
+        app.add_systems(Update, still_the_loops);
+        let fire = app.world_mut().spawn(Standing::at(0.5)).id();
+        let heard = |app: &App| {
+            let s = app.world().get::<Standing>(fire).unwrap();
+            (s.level, s.stopped)
+        };
+        testing::run_for(&mut app, &[], 0.5);
+        assert_eq!(heard(&app), (0.5, false));
+        testing::press(&mut app, &[Action::Pause]);
+        testing::run_for(&mut app, &[], PAUSE_FADE + 0.05);
+        assert_eq!(heard(&app), (0.0, true));
+        testing::press(&mut app, &[Action::Pause]);
+        testing::run_for(&mut app, &[], PAUSE_FADE + 0.05);
+        assert_eq!(heard(&app), (0.5, false));
+    }
+
+    #[test]
+    fn a_killing_blow_is_heard_from_where_the_creature_stood() {
+        let mut g = testing::corridor(8);
+        let at = GridPos::new(3, 1);
+        g.enemies = vec![zrpg_core::Enemy::of_kind(4, at, EnemyKind::Mummy)];
+        let mut seen = LastSeen::default();
+        seen.look(&g);
+        g.enemies.clear();
+        seen.look(&g);
+        assert_eq!(seen.find(4), Some((at, EnemyKind::Mummy)));
+        // Another floor's creatures are others.
+        g.depth += 1;
+        seen.look(&g);
+        assert_eq!(seen.find(4), None);
     }
 
     #[test]

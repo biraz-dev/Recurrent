@@ -92,6 +92,14 @@ pub struct GlowPool {
     pub color: LinearRgba,
 }
 
+impl GlowPool {
+    /// Its colour with `left` of its owner still there (a dying wraith's
+    /// light goes as its shade does).
+    fn color_at(&self, left: f32) -> Color {
+        Color::LinearRgba((self.color * left).with_alpha(1.0))
+    }
+}
+
 /// A glow's pool is this much wider than its shade's would be.
 const GLOW_WIDE: f32 = 1.6;
 /// A glow's place among blended things: just before the pools, so its
@@ -259,7 +267,7 @@ fn face_beyond(
 /// A glow's own material (its colour in it).
 fn glow_material(assets: &ContactAssets, glow: &GlowPool) -> StandardMaterial {
     StandardMaterial {
-        base_color: Color::LinearRgba(glow.color.with_alpha(1.0)),
+        base_color: glow.color_at(1.0),
         base_color_texture: Some(assets.glow_image.clone()),
         alpha_mode: AlphaMode::Add,
         unlit: true,
@@ -392,12 +400,13 @@ fn follow_glows(
     assets: Option<Res<ContactAssets>>,
     ground: Res<GroundHeights>,
     eyes: Query<&GlobalTransform, With<crate::view::PlayerCamera>>,
-    owners: Query<(Entity, &GlowPool, &GlobalTransform)>,
+    owners: Query<(Entity, &GlowPool, &GlobalTransform, Option<&ContactShadow>)>,
     tree: Query<(&Visibility, Option<&ChildOf>), Without<GlowOf>>,
     mut pools: Query<
         (
             Entity,
             &GlowOf,
+            &MeshMaterial3d<StandardMaterial>,
             &mut Transform,
             &mut GlobalTransform,
             &mut Visibility,
@@ -414,8 +423,8 @@ fn follow_glows(
         .iter()
         .next()
         .map_or(Vec3::new(0.0, 0.0, 1.0e4), |t| t.translation());
-    for (entity, pool, mut transform, mut global, mut visibility) in &mut pools {
-        let Ok((_, glow, at)) = owners.get(pool.owner) else {
+    for (entity, pool, material, mut transform, mut global, mut visibility) in &mut pools {
+        let Ok((_, glow, at, shade)) = owners.get(pool.owner) else {
             pool_of.glow.remove(&pool.owner);
             commands.entity(entity).despawn();
             continue;
@@ -426,13 +435,22 @@ fn follow_glows(
             *transform = place;
             *global = GlobalTransform::from(place);
         }
+        // It fades as its owner's shade does.
+        let color = glow.color_at(shade.map_or(1.0, |s| s.strength));
+        if materials
+            .get(&material.0)
+            .is_some_and(|m| m.base_color != color)
+            && let Some(mut m) = materials.get_mut(&material.0)
+        {
+            m.base_color = color;
+        }
         visibility.set_if_neq(if shown(pool.owner, &tree) {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         });
     }
-    for (owner, glow, at) in &owners {
+    for (owner, glow, at, _) in &owners {
         if pool_of.glow.contains_key(&owner) {
             continue;
         }
@@ -674,5 +692,41 @@ mod tests {
         // Stronger never shows fainter.
         let steps: Vec<Option<usize>> = (0..=20).map(|i| step(i as f32 / 20.0)).collect();
         assert!(steps.windows(2).all(|w| w[0] <= w[1]));
+    }
+
+    #[test]
+    fn a_glow_fades_with_its_owners_shade() {
+        let mut app = App::new();
+        app.init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<GroundHeights>()
+            .init_resource::<Pools>()
+            .add_systems(Startup, load)
+            .add_systems(Update, follow_glows);
+        let glow = GlowPool {
+            radius: 0.3,
+            color: LinearRgba::rgb(0.07, 0.085, 0.13),
+        };
+        let owner = app
+            .world_mut()
+            .spawn((glow, ContactShadow::new(0.3), Visibility::Inherited))
+            .insert(GlobalTransform::default())
+            .id();
+        app.update();
+        for left in [1.0, 0.5, 0.0] {
+            let mut shade = app.world_mut().get_mut::<ContactShadow>(owner).unwrap();
+            shade.strength = left;
+            app.update();
+            let world = app.world_mut();
+            let handle = world
+                .query_filtered::<&MeshMaterial3d<StandardMaterial>, With<GlowOf>>()
+                .single(world)
+                .unwrap()
+                .0
+                .clone();
+            let shown = world.resource::<Assets<StandardMaterial>>().get(&handle);
+            assert_eq!(shown.unwrap().base_color, glow.color_at(left));
+        }
     }
 }
