@@ -504,12 +504,14 @@ the haunted halls, heavy lintels on battered piers in the tombs, rough rock
 in the catacombs, basalt teeth in the ember deep), built members with a lit
 face, a light lower edge and a dark underside; and a few niches (some lit
 from within), burial shelves, barred grates and glowing fissures are set
-into the walls, what glows tinting the stone round it. Shade is baked where
-surfaces meet, soot above every flame, grime low on the walls. Every long
-corridor is lit for its own sake: a light on the wall it ends in, another
-in its middle (`rig.rs`). Creatures stand in a pool of shade
-(`contact.rs`), low mist lies on the floors of the damp stages and a veil
-of heat round the ember deep's vents (`mist.rs`), dust glitters in
+into the walls, what glows tinting the stone round it. The crypt and the
+haunted halls are vaulted in bays between their ribs, round in one and
+pointed in the other, and the catacombs' roof is hewn out of the rock. Shade
+is baked where surfaces meet, soot above every flame, grime low on the
+walls. Every long corridor is lit for its own sake: a light on the wall it
+ends in, another in its middle (`rig.rs`). Creatures stand in a pool of
+shade (`contact.rs`), low mist lies on the floors of the damp stages and a
+veil of heat round the ember deep's vents (`mist.rs`), dust glitters in
 moonbeams and under lanterns, and down there the torch in your hand is
 hooded: it lights what is ahead of you and only spills on the walls beside
 you, a dimmer frame to look through.

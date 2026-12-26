@@ -4411,6 +4411,12 @@ impl LevelGeometry {
                 Surface::Dressed => &mut geo.trims,
             };
             bays.build(into, seed);
+            // The ribs and bosses of a vault, bay by bay.
+            if let Some(shade) = &shade {
+                for p in map.positions().filter(|&p| map.is_walkable(p)) {
+                    shade.vault(into, p);
+                }
+            }
             // Over each doorway built in its room's wall, that wall run on
             // down to the ring of its head.
             if let Some(shade) = &shade {
@@ -8758,9 +8764,9 @@ mod tests {
         (5, 4, 0x8664ad7fcb498141),
         (5, 5, 0x13ef13a31cbf77d9),
         (5, 6, 0x8ea029cddfc35d9b),
-        (5, 7, 0x930e3b67f7dedf67),
-        (5, 8, 0x468da0706c083328),
-        (5, 9, 0x7b00e384afd449cf),
+        (5, 7, 0xe66f11a7eaa1c0ea),
+        (5, 8, 0x1b2b98b157970a5a),
+        (5, 9, 0xf32816251cfa760a),
         (11, 1, 0x045a1b1c124de3b2),
         (11, 2, 0xfe4a34ba5a832d6d),
         (11, 3, 0xcd53c10dddadeef8),
@@ -8768,7 +8774,7 @@ mod tests {
         (11, 5, 0x46cf8f9dea124395),
         (11, 6, 0x1fa2f18b97159c2d),
         (11, 7, 0x931059b953624dbe),
-        (11, 8, 0xdc5d826746ceb9a9),
-        (11, 9, 0x98bd1e3e7c62e31d),
+        (11, 8, 0x7f767d488ddf8f2c),
+        (11, 9, 0x7dc32edd28131076),
     ];
 }
