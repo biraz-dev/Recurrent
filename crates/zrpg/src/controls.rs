@@ -55,7 +55,7 @@ impl Plugin for ControlsPlugin {
             .add_systems(PostStartup, spawn)
             .add_systems(
                 Update,
-                (name_the_keys, greet, toggle, show)
+                (name_the_keys, place_the_keys, greet, toggle, show)
                     .chain()
                     .in_set(Frame::Present),
             );
@@ -65,6 +65,15 @@ impl Plugin for ControlsPlugin {
 /// A hint naming the button for this action, kept to the device in use.
 #[derive(Component)]
 pub(crate) struct KeyHint(pub Action);
+
+/// One of a well's two places for its key's name, of which the name's length
+/// picks one: a letter fits in the corner, over a small icon; a pad's two
+/// buttons ("LT+A") go beside the well.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeyPlace {
+    Corner,
+    Beside,
+}
 
 /// The key that shows the card, as named on it.
 pub(crate) fn help_key() -> String {
@@ -77,6 +86,24 @@ fn name_the_keys(actions: Res<Actions>, mut hints: Query<(&KeyHint, &mut Text)>)
         let name = hint_of.0.label(actions.pad_in_use());
         if text.0 != name {
             text.0 = name.to_owned();
+        }
+    }
+}
+
+/// Each name shows in the place it fits.
+fn place_the_keys(mut names: Query<(&KeyPlace, &Text, &mut Node)>) {
+    for (&place, name, mut node) in &mut names {
+        let fits = match name.0.chars().count() {
+            0 | 1 => KeyPlace::Corner,
+            _ => KeyPlace::Beside,
+        };
+        let want = if place == fits {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != want {
+            node.display = want;
         }
     }
 }
@@ -129,7 +156,8 @@ fn stick_name(axis: GamepadAxis) -> &'static str {
 }
 
 /// One row's keys and pad controls (buttons, then sticks), each named once,
-/// in binding order.
+/// in binding order. What takes two pad buttons, or a long press, is named
+/// after those that take one.
 fn row_text(actions: &[Action]) -> (String, String) {
     let mut keys: Vec<&str> = Vec::new();
     let mut pad: Vec<&str> = Vec::new();
@@ -150,6 +178,18 @@ fn row_text(actions: &[Action]) -> (String, String) {
     }
     for (axis, _) in actions.iter().filter_map(|a| a.stick()) {
         add(stick_name(axis), &mut pad);
+    }
+    // The held button once, then all it is held with.
+    let mut chorded = String::new();
+    for action in actions.iter().filter(|a| a.buttons().is_empty()) {
+        let name = action.label(true);
+        match name.split_once('+') {
+            Some((_, with)) if !chorded.is_empty() => chorded.push_str(with),
+            _ => chorded.push_str(name),
+        }
+    }
+    if !chorded.is_empty() {
+        pad.push(&chorded);
     }
     (keys.join(" "), pad.join(" "))
 }
@@ -349,9 +389,12 @@ mod tests {
             .collect();
         for (pad, want) in [
             (false, ["Z", "X", "C", "B", "N", "G", "1", "V", "T"]),
-            // The pad has no button for the second, third and sixth spells
-            // or for the potion: nothing, rather than another's letter.
-            (true, ["B", "", "", "R3", "L3", "", "", "X", "RT"]),
+            // The pad has no button of their own for the second, third and
+            // sixth spells or for the potion: they take two.
+            (
+                true,
+                ["B", "LT+B", "LT+X", "R3", "L3", "LT+Y", "LT+A", "X", "RT"],
+            ),
         ] {
             app.world_mut()
                 .resource_mut::<Actions>()
@@ -361,6 +404,29 @@ mod tests {
                 .iter()
                 .map(|&e| app.world().get::<Text>(e).unwrap().0.as_str())
                 .collect();
+            assert_eq!(shown, want, "pad: {pad}");
+        }
+    }
+
+    #[test]
+    fn a_long_name_goes_beside_its_well_and_a_letter_in_its_corner() {
+        let mut app = App::new();
+        app.init_resource::<Actions>()
+            .add_systems(Update, (name_the_keys, place_the_keys).chain());
+        let places = [KeyPlace::Corner, KeyPlace::Beside].map(|place| {
+            let name = (KeyHint(Action::Item1), Text::new(""), Node::default());
+            app.world_mut().spawn((place, name)).id()
+        });
+        for (pad, want) in [
+            (false, [Display::Flex, Display::None]),
+            (true, [Display::None, Display::Flex]),
+            (false, [Display::Flex, Display::None]),
+        ] {
+            app.world_mut()
+                .resource_mut::<Actions>()
+                .last_pressed_on_a_pad(pad);
+            app.update();
+            let shown = places.map(|e| app.world().get::<Node>(e).unwrap().display);
             assert_eq!(shown, want, "pad: {pad}");
         }
     }
@@ -377,8 +443,11 @@ mod tests {
         let (keys, pad) = row_text(&[Action::StrafeLeft, Action::StrafeRight]);
         assert_eq!(keys, "A D");
         assert_eq!(pad, "LB RB R-STICK");
-        let (keys, _) = row_text(&Action::SPELLS);
+        let (keys, pad) = row_text(&Action::SPELLS);
         assert_eq!(keys, "Z X C B N G");
+        assert_eq!(pad, "B R3 L3 LT+BXY");
+        assert_eq!(row_text(&Action::ITEMS), ("1".into(), "LT+A".into()));
+        assert_eq!(row_text(&[Action::Pause]).1, "HOLD START");
         assert_eq!(row_text(&[Action::Mute]).1, "");
     }
 }

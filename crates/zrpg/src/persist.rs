@@ -2,8 +2,8 @@
 //! floor and level, and whenever the player may be leaving: the window
 //! closing or losing focus (desktop), the app going to the background, the
 //! tab being hidden (web). The next launch picks it up where it was, auto
-//! mode and banked level-ups included. Death deletes it: a new run starts
-//! from scratch.
+//! mode, banked level-ups and the map as explored included. Death deletes
+//! it: a new run starts from scratch.
 //!
 //! Where it lives: a file in the platform's data folder on desktop
 //! (`ZRPG_SAVE_DIR` overrides), the page's `localStorage` on the web, and
@@ -17,6 +17,7 @@ use bevy::window::{
 use zrpg_core::{Event, Game};
 
 use crate::auto::AutoMode;
+use crate::automap::Explored;
 use crate::{GameEvent, Run};
 
 /// Seconds between routine saves.
@@ -24,16 +25,19 @@ const SAVE_EVERY_SECS: f32 = 5.0;
 /// Seconds between refreshes of the copy a hidden web tab writes out.
 const KEEP_EVERY_SECS: f32 = 0.25;
 /// Our own header byte, ahead of the core's save (which is versioned too).
-const VERSION: u8 = 1;
+/// Version 1 held the core's save alone.
+const VERSION: u8 = 2;
 
 /// Saving is on (normal play).
 #[derive(Resource)]
 pub struct Saving;
 
-/// A run read back from storage, and whether auto mode was playing it.
+/// A run read back from storage, whether auto mode was playing it, and how
+/// much of its area had been seen.
 pub struct Resumed {
     pub game: Game,
     pub auto: bool,
+    pub explored: Explored,
 }
 
 pub struct PersistPlugin;
@@ -85,25 +89,39 @@ fn due(since: f32, leaving: bool, fresh: bool, events: &[Event]) -> Due {
 
 /// The saved run, if there is a valid one.
 pub fn resume() -> Option<Resumed> {
-    let bytes = store::read()?;
-    let (&version, rest) = bytes.split_first()?;
-    let (&auto, game) = rest.split_first()?;
-    if version != VERSION {
-        return None;
-    }
+    decode(&store::read()?)
+}
+
+fn decode(bytes: &[u8]) -> Option<Resumed> {
+    let (&[version, auto], rest) = bytes.split_first_chunk()?;
+    let (game, explored) = match version {
+        1 => (rest, &[][..]),
+        VERSION => {
+            let (len, rest) = rest.split_first_chunk()?;
+            rest.split_at_checked(u32::from_le_bytes(*len) as usize)?
+        }
+        _ => return None,
+    };
     let mut game = Game::load(game)?;
+    let explored = Explored::read(explored, &game);
     // Its residents hold still until the area is in view, as after a
     // crossing (a run is most often saved as it arrives somewhere).
     game.hold_still();
     game.player.is_alive().then_some(Resumed {
         game,
         auto: auto != 0,
+        explored,
     })
 }
 
-fn encode(game: &Game, auto: bool) -> Vec<u8> {
+/// The run as written: our header, the core's save (its length first) and,
+/// last, where no damage to it costs the run, what has been explored.
+fn encode(game: &Game, auto: bool, explored: Option<&Explored>) -> Vec<u8> {
+    let save = game.save();
     let mut bytes = vec![VERSION, auto as u8];
-    bytes.extend(game.save());
+    bytes.extend((save.len() as u32).to_le_bytes());
+    bytes.extend(save);
+    bytes.extend(explored.map(|e| e.write(game)).unwrap_or_default());
     bytes
 }
 
@@ -140,6 +158,7 @@ fn save_now_and_then(
     time: Res<Time>,
     run: Res<Run>,
     auto: Res<AutoMode>,
+    explored: Option<Res<Explored>>,
     mut events: MessageReader<GameEvent>,
     mut leaving: Leaving,
     mut since: Local<f32>,
@@ -152,6 +171,7 @@ fn save_now_and_then(
         events.clear();
         return;
     }
+    let written = || encode(&run, auto.0, explored.as_deref());
     let dt = time.delta_secs();
     *since += dt;
     *kept += dt;
@@ -164,14 +184,14 @@ fn save_now_and_then(
         }
         Due::Save if run.player.is_alive() => {
             *since = 0.0;
-            store::write(&encode(&run, auto.0));
+            store::write(&written());
         }
         Due::Save | Due::Nothing => {}
     }
     // Ready for a web tab hidden before the next save.
     if *kept >= KEEP_EVERY_SECS && run.player.is_alive() {
         *kept = 0.0;
-        snapshot::keep(|| encode(&run, auto.0));
+        snapshot::keep(written);
     }
 }
 
@@ -440,7 +460,7 @@ mod tests {
         // SAFETY: only the tests holding `SAVE_DIR` touch the variable.
         unsafe { std::env::set_var("ZRPG_SAVE_DIR", &dir) };
         let old = Game::new(31);
-        store::write(&encode(&old, false));
+        store::write(&encode(&old, false, None));
         let mut app = App::new();
         app.insert_resource(Run(old))
             .insert_resource(AutoMode(false))
@@ -470,17 +490,87 @@ mod tests {
         unsafe { std::env::set_var("ZRPG_SAVE_DIR", &dir) };
         let mut game = Game::new(77);
         game.player.hp -= 3;
-        store::write(&encode(&game, true));
+        store::write(&encode(&game, true, None));
         let back = resume().expect("resumes");
         assert!(back.auto);
         assert_eq!(back.game.player, game.player);
         assert_eq!(back.game.run_seed, 77);
         // A dead run is not resumed; a deleted one is gone.
         game.player.hp = 0;
-        store::write(&encode(&game, false));
+        store::write(&encode(&game, false, None));
         assert!(resume().is_none());
         store::delete();
         assert!(store::read().is_none());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A run with some of its first area explored, saved by the game itself.
+    #[test]
+    fn a_resumed_run_remembers_what_was_explored() {
+        let _turn = SAVE_DIR.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("zrpg-seen-test-{}", std::process::id()));
+        // SAFETY: only the tests holding `SAVE_DIR` touch the variable.
+        unsafe { std::env::set_var("ZRPG_SAVE_DIR", &dir) };
+        store::delete();
+        let game = Game::new(77);
+        let seen: Vec<bool> = (0..game.floor.map.positions().count())
+            .map(|i| i % 3 == 0)
+            .collect();
+        let mut app = App::new();
+        app.insert_resource(Run(game.clone()))
+            .insert_resource(AutoMode(false))
+            .insert_resource(Explored::of(&game, seen.clone()))
+            .insert_resource(Saving)
+            .init_resource::<Time>()
+            .add_message::<GameEvent>()
+            .add_message::<AppLifecycle>()
+            .add_message::<WindowCloseRequested>()
+            .add_message::<WindowFocused>()
+            .add_message::<WindowOccluded>()
+            .add_plugins(PersistPlugin);
+        app.world_mut().write_message(AppExit::Success);
+        app.update();
+        let back = resume().expect("resumes");
+        assert_eq!(back.explored.seen_in(&back.game), Some(&seen[..]));
+        assert_eq!(back.game.save(), {
+            let mut held = game.clone();
+            held.hold_still();
+            held.save()
+        });
+        store::delete();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn older_saves_and_a_damaged_map_still_resume() {
+        let mut game = Game::new(77);
+        game.player.gold = 12;
+        let same = |bytes: &[u8]| {
+            let back = decode(bytes).expect("resumes");
+            assert!(back.auto);
+            assert_eq!(back.game.player, game.player);
+            back.explored.seen_in(&back.game).is_some()
+        };
+        // From before the map was kept: nothing seen.
+        let old = [&[1, 1], &game.save()[..]].concat();
+        assert!(!same(&old));
+        let cells = game.floor.map.positions().count();
+        let explored = Explored::of(&game, vec![true; cells]);
+        let bytes = encode(&game, true, Some(&explored));
+        assert!(same(&bytes));
+        // The map cut short or garbled: the run is untouched.
+        let run_ends = 2 + 4 + game.save().len();
+        for len in run_ends..bytes.len() {
+            assert!(!same(&bytes[..len]), "{len}");
+        }
+        let mut bad = bytes.clone();
+        bad[run_ends] ^= 1;
+        assert!(!same(&bad));
+        // The run itself cut short, or from a newer game: no run.
+        for len in 0..run_ends {
+            assert!(decode(&bytes[..len]).is_none(), "{len}");
+        }
+        bad[0] = VERSION + 1;
+        assert!(decode(&bad).is_none());
     }
 }

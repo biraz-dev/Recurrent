@@ -183,7 +183,8 @@ fn build(saves: bool) -> App {
                 r.game.run_seed, r.game.depth, r.game.player.level
             );
             app.insert_resource(Run(r.game))
-                .insert_resource(auto::AutoMode(r.auto || platform::auto_requested()));
+                .insert_resource(auto::AutoMode(r.auto || platform::auto_requested()))
+                .insert_resource(r.explored);
         }
         None => {
             app.insert_resource(Run::new(seed));
@@ -507,6 +508,7 @@ pub(crate) mod testing {
             .init_resource::<equipment::Sheet>()
             .init_resource::<automap::MapMode>()
             .init_resource::<pause::Pause>()
+            .init_resource::<Time<pause::Played>>()
             .init_resource::<notice::Notice>()
             .init_resource::<Seen>()
             .add_message::<GameEvent>()
@@ -514,7 +516,7 @@ pub(crate) mod testing {
             .add_message::<WindowFocused>()
             .add_message::<WindowOccluded>()
             .add_message::<AppLifecycle>()
-            .add_systems(PreUpdate, pause::watch)
+            .add_systems(PreUpdate, (pause::watch, pause::play_on).chain())
             .add_systems(
                 Update,
                 (

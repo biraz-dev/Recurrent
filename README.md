@@ -45,17 +45,21 @@ See [docs/PLATFORMS.md](docs/PLATFORMS.md) for web and Android details and
 | Change weapon (sword, scepter, gauntlets) | T | RT  |
 | Shoot an arrow | V                | X                    |
 | Auto mode on/off | P              | Y                    |
-| Map: corner, full, hidden | Tab | LT                  |
-| Spark / Chain Lightning / Lightning Bolt | Z / X / C | B (Spark) |
+| Map: corner, full, hidden | Tab | LT (tap)            |
+| Spark / Chain Lightning / Lightning Bolt | Z / X / C | B / LT+B / LT+X |
 | Psionic Blade / Magic Hammer | B / N   | R3 / L3              |
-| Spark Barrage (hold) | G          |                      |
-| Drink a Health Potion | 1         |                      |
-| Equipment screen | I              | Start                |
+| Spark Barrage (hold) | G          | LT+Y                 |
+| Drink a Health Potion | 1         | LT+A                 |
+| Equipment screen | I              | Start (tap)          |
 | Sound on/off  | M                 |                      |
-| Pause / resume (Attack resumes too) | Esc | Start resumes |
+| Pause / resume (Attack resumes too) | Esc | hold Start; a tap resumes |
 | Restart (new seed) | R twice (once, or Attack, when dead) | Select / Back, twice |
 | Controls card | H / F1            |                      |
 | Full screen (desktop) | F11       |                      |
+
+On a gamepad, holding LT turns the four face buttons into the potion and
+three more spells; tapped, LT opens the map. Start tapped opens the equipment
+screen, and held for a moment it pauses. A tap counts as you let go.
 
 Hold a direction to keep walking; hold Attack to keep swinging at whatever
 stands in front of you (with nothing there it waits; a fresh press still
@@ -309,8 +313,8 @@ level-ups wait, shown as `LV 7 +3`. Take control (move or attack) and choose
 them one by one.
 
 **Saving.** The run is saved as you go (every few seconds, every floor, and
-when the app is put away) and resumes when you come back, auto mode and
-waiting level-ups included. Death ends the run and its save: everything
+when the app is put away) and resumes when you come back, auto mode,
+waiting level-ups and the map you have explored included. Death ends the run and its save: everything
 starts again from level 1. Runs with a chosen seed or a script don't save
 unless `ZRPG_SAVE_DIR` names a folder for them.
 
@@ -548,3 +552,5 @@ first-person sword from the asset kits.
 ## License
 
 Apache-2.0. The full text is in [LICENSE](LICENSE).
+
+The artwork is a work in progress and isn't offered under this licence yet.
