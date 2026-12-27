@@ -548,3 +548,5 @@ first-person sword from the asset kits.
 ## License
 
 Apache-2.0. The full text is in [LICENSE](LICENSE).
+
+The artwork is a work in progress and isn't offered under this licence yet.
