@@ -13,3 +13,17 @@ zrpg-*.png
 !/art/kits/archives/
 !/art/kits/previews/
 __pycache__/
+
+# Keys and local settings never go in the repository.
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.env
+.envrc
+credentials*.json
+service-account*.json

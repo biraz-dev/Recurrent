@@ -338,6 +338,34 @@ mod tests {
     }
 
     #[test]
+    fn every_well_names_the_button_of_the_device_in_use() {
+        let mut app = App::new();
+        app.init_resource::<Actions>()
+            .add_systems(Update, name_the_keys);
+        let actions = Action::SPELLS.into_iter().chain(Action::ITEMS);
+        let hints: Vec<Entity> = actions
+            .chain([Action::Shoot, Action::Swap])
+            .map(|a| app.world_mut().spawn((KeyHint(a), Text::new(""))).id())
+            .collect();
+        for (pad, want) in [
+            (false, ["Z", "X", "C", "B", "N", "G", "1", "V", "T"]),
+            // The pad has no button for the second, third and sixth spells
+            // or for the potion: nothing, rather than another's letter.
+            (true, ["B", "", "", "R3", "L3", "", "", "X", "RT"]),
+        ] {
+            app.world_mut()
+                .resource_mut::<Actions>()
+                .last_pressed_on_a_pad(pad);
+            app.update();
+            let shown: Vec<&str> = hints
+                .iter()
+                .map(|&e| app.world().get::<Text>(e).unwrap().0.as_str())
+                .collect();
+            assert_eq!(shown, want, "pad: {pad}");
+        }
+    }
+
+    #[test]
     fn rows_name_the_real_bindings() {
         let (keys, pad) = row_text(&[Action::Attack]);
         assert_eq!(keys, "SPACE F");

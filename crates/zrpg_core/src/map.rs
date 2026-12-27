@@ -90,17 +90,28 @@ impl Map {
     }
 
     /// Can `a` see `b`? Every cell strictly between them must be open:
-    /// walls hide what is behind them, not themselves.
+    /// walls hide what is behind them, not themselves. Nor does sight slip
+    /// between two walls that meet at a corner, into an open cell beyond.
     pub fn in_sight(&self, a: GridPos, b: GridPos) -> bool {
         let (dx, dy) = (b.x - a.x, b.y - a.y);
         let steps = dx.abs().max(dy.abs());
-        (1..steps).all(|i| {
+        let mut last = a;
+        (1..=steps).all(|i| {
             // Round to the nearest cell along the line, in integers.
             let p = GridPos::new(
                 a.x + (2 * dx * i + steps * dx.signum()) / (2 * steps),
                 a.y + (2 * dy * i + steps * dy.signum()) / (2 * steps),
             );
-            self.is_walkable(p)
+            let shut = p.x != last.x
+                && p.y != last.y
+                && !self.is_walkable(GridPos::new(p.x, last.y))
+                && !self.is_walkable(GridPos::new(last.x, p.y));
+            last = p;
+            if self.is_walkable(p) {
+                !shut
+            } else {
+                i == steps
+            }
         })
     }
 
@@ -174,5 +185,45 @@ impl core::fmt::Display for Map {
             writeln!(f)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two open pockets that touch only at a rock corner: nothing passes
+    /// between them, light or lightning, straight across or further in.
+    #[test]
+    fn sight_does_not_slip_between_two_walls_that_meet_at_a_corner() {
+        let mut map = Map::filled(6, 6, Tile::Wall);
+        for (x, y) in [
+            (1, 1),
+            (2, 1),
+            (1, 2),
+            (2, 2),
+            (3, 3),
+            (4, 3),
+            (3, 4),
+            (4, 4),
+        ] {
+            map.set(GridPos::new(x, y), Tile::Floor);
+        }
+        let cells = |r: core::ops::Range<i32>| {
+            r.clone()
+                .flat_map(move |y| r.clone().map(move |x| GridPos::new(x, y)))
+        };
+        for a in cells(1..3) {
+            for b in cells(3..5) {
+                assert!(!map.in_sight(a, b), "{a:?} sees {b:?}");
+                assert!(!map.in_sight(b, a), "{b:?} sees {a:?}");
+            }
+            // Its own pocket it sees, and the wall in that pocket's corner.
+            assert!(cells(1..3).all(|c| map.in_sight(a, c)));
+        }
+        assert!(map.in_sight(GridPos::new(1, 1), GridPos::new(0, 0)));
+        // Open one side of the corner, and it can be looked past.
+        map.set(GridPos::new(3, 2), Tile::Floor);
+        assert!(map.in_sight(GridPos::new(2, 2), GridPos::new(3, 3)));
     }
 }

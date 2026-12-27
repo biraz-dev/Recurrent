@@ -281,18 +281,24 @@ fn spawn_slot(
         return;
     };
     commands.entity(column).with_children(|column| {
-        column.spawn(crate::hud::key_row()).with_children(|row| {
-            row.spawn(crate::hud::key_beside("V"));
-            row.spawn((BowSlot, crate::hud::well()))
-                .with_children(|slot| {
-                    slot.spawn((
-                        BowIcon,
-                        ImageNode::new(assets.bow_icon.clone()).with_color(crate::hud::ICON_TINT),
-                    ));
-                    slot.spawn(crate::hud::cooldown_shade(BowShade));
-                    slot.spawn(crate::hud::corner_count(ArrowCount));
-                });
-        });
+        column
+            .spawn(crate::hud::ability_row())
+            .with_children(|row| {
+                row.spawn((
+                    crate::controls::KeyHint(crate::input::Action::Shoot),
+                    crate::hud::key_beside(""),
+                ));
+                row.spawn((BowSlot, crate::hud::well()))
+                    .with_children(|slot| {
+                        slot.spawn((
+                            BowIcon,
+                            ImageNode::new(assets.bow_icon.clone())
+                                .with_color(crate::hud::ICON_TINT),
+                        ));
+                        slot.spawn(crate::hud::cooldown_shade(BowShade));
+                        slot.spawn(crate::hud::corner_count(ArrowCount));
+                    });
+            });
     });
 }
 

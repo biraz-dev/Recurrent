@@ -24,12 +24,10 @@ crates/zrpg/assets/stages/crypt-catacombs/:
     ground.png     256 x 256   flagstones in eight uneven rows, two cells
                                square: slabs that differ in value, worn
                                pale in their middles, cracked, chipped
-    ceiling.png    256 x 256   four bays of a ribbed vault, one to a cell
-                               (`level.rs` lays it so): moulded ribs along
-                               the cell's edges and across its diagonals,
-                               a carved boss where they meet, and between
-                               them webs of small stones coursed along
-                               each ridge, darker than the ribs
+    ceiling.png    256 x 256   the webs of the vault: small stones in level
+                               courses, darker than the walls (the vault
+                               itself, its ribs and its bosses are built:
+                               `Shade::vault` in depth.rs)
     structure.png  256 x 256   dressed stone for the trims, ribs,
                                pilasters and posts, a metre of it at twice
                                the texels (a member is often the nearest
@@ -119,6 +117,9 @@ MEMBER_BAND = kits.OWN_BAND["crypt-catacombs"]
 # each one's last row), and its stones' values (tone, share).
 COURSES = (26, 25, 26, 25, 26)
 WALL_VALUES = ((5, 0.16), (6, 0.38), (7, 0.32), (8, 0.14))
+# The vault's webs: their courses over two metres, and their values.
+WEB_COURSES = (16, 15, 17, 16, 16, 17, 15, 16, 16, 16, 15, 17, 16, 16, 15, 17)
+WEB_VALUES = ((3, 0.12), (4, 0.36), (5, 0.36), (6, 0.16))
 # The ledger stone set into a wall face (`detail.png`, a cell of wall): the
 # columns of its joints at either side and the rows of the bed joints over
 # and under it, so it fills the middle three courses (clear of the crown
@@ -644,170 +645,16 @@ def arch(wall_px: np.ndarray) -> np.ndarray:
     return out
 
 
-def vault() -> np.ndarray:
-    """Four bays of a ribbed vault, two cells square, one bay to a cell:
-    a moulded rib along each edge of a cell (half of it in this cell, half
-    in the next) and one across each diagonal, a carved boss where the
-    diagonals meet, and between the ribs four webs of small stones coursed
-    along their ridges (north and south webs run north to south, east and
-    west ones east to west, so the courses meet in chevrons along each
-    diagonal rib): the webs darker than the ribs, the east and west webs a
-    tone under the others, and every web a tone darker again beside a
-    rib, in its shade."""
-    out = Sheet(2 * PX, 2 * PX, 5501)
-    rng = out.rng
-    n = PX
-    edge_half = 5
-    diag_half = 4.6
-    boss_r = 11.5
-    for by in range(2):
-        for bx in range(2):
-            t = np.zeros((n, n), dtype=np.int64)
-            yy, xx = np.mgrid[0:n, 0:n]
-            # Texel centres about the bay's middle.
-            px, py = xx + 0.5 - n / 2, yy + 0.5 - n / 2
-            d1 = (px - py) / math.sqrt(2)  # across the main diagonal
-            d2 = (px + py) / math.sqrt(2)  # across the other
-            north = (py < -np.abs(px))
-            south = (py > np.abs(px))
-            west = (px < -np.abs(py))
-            ns = north | south
-            # The webs: strips eight texels wide along the ridge, of
-            # stones 14 to 24 long, each its own value.
-            web = np.zeros((n, n), dtype=np.int64)
-            jt = np.zeros((n, n), dtype=bool)
-            # Which web stone each texel is, for its grain.
-            wid = np.full((n, n), -1, dtype=np.int64)
-            stones = 0
-            strip_w = 8
-            for strip in range(n // strip_w):
-                for upright in (True, False):
-                    # A strip of the north and south webs runs north to
-                    # south (it is a column); of the east and west, a row.
-                    pos = -int(rng.integers(0, 12))
-                    while pos < n:
-                        length = int(rng.integers(14, 25))
-                        base = int(rng.choice([3, 4, 4, 5])) - (0 if upright else 1)
-                        stones += 1
-                        for i in range(max(pos, 0), min(pos + length, n)):
-                            for j in range(strip * strip_w, (strip + 1) * strip_w):
-                                y, x = (i, j) if upright else (j, i)
-                                if ns[y, x] != upright:
-                                    continue
-                                a, b = i - pos, j - strip * strip_w
-                                # Along the strip: its joint is its last
-                                # texel; across it, the strip's last.
-                                end = i == pos + length - 1
-                                side = b == strip_w - 1
-                                wid[y, x] = stones
-                                if end or side:
-                                    jt[y, x] = True
-                                    web[y, x] = 2 if not (end and side) else 1
-                                elif (a == 0 and upright) or (b == 0 and not upright):
-                                    # Lit from the upper left: a column's
-                                    # top end, a row's upper side.
-                                    web[y, x] = base + 1
-                                elif (b == 0 and upright) or (a == 0 and not upright):
-                                    web[y, x] = base + 1 if upright else base
-                                else:
-                                    web[y, x] = base
-                        pos += length
-            t[:] = web
-            # In a rib's shade: the texels of a web within three of one.
-            to_edge = np.minimum(np.minimum(xx, n - 1 - xx), np.minimum(yy, n - 1 - yy)) - edge_half
-            to_diag = np.minimum(np.abs(d1), np.abs(d2)) - diag_half
-            to_boss = np.hypot(px, py) - boss_r
-            shade = (np.minimum(np.minimum(to_edge, to_diag), to_boss) < 3) & ~jt
-            # Only on the side away from the light: below and to the
-            # right of a rib (the upper left of each web is lit).
-            lee = shade & (
-                ((yy < edge_half + 3) | (xx < edge_half + 3))
-                | ((d2 > 0) & (np.abs(d2) - diag_half < 3))
-                | ((d1 < 0) & (np.abs(d1) - diag_half < 3) & (np.abs(d2) > diag_half + 2))
-                | ((to_boss < 3) & (d2 > 0))
-            )
-            t = np.where(lee, np.maximum(t - 1, 2), t)
-            webs = t.copy()
-            # A few stones of the webs darker with damp, one or two paler.
-            # The ribs along the cell's edges: half a moulding each (the
-            # other half is the next bay's). Lit on the half that faces
-            # up and left: the one below a northern edge... each bay's
-            # top and left halves are the shaded far side of a rib, its
-            # bottom and right halves the lit near side.
-            rib = 6
-            for k in range(edge_half):
-                # k: 0 at the cell's edge (the rib's crown), 4 at its foot.
-                near = (rib + 2, rib + 1, rib + 1, rib, JOINT)[k]  # bottom/right: lit
-                far = (rib + 1, rib, rib - 1, rib - 2, JOINT)[k]  # top/left: shaded
-                t[k, :] = far
-                t[:, k] = np.where(np.arange(n) >= k, far, t[:, k])
-                t[n - 1 - k, :] = np.where((np.arange(n) >= k) | True, near, t[n - 1 - k, :])
-                t[:, n - 1 - k] = near
-            # Mitres at the corners: the top row's half over the left
-            # column's, the lit halves over the shaded.
-            for k in range(edge_half):
-                far = (rib + 1, rib, rib - 1, rib - 2, JOINT)[k]
-                t[k, k:] = np.where(np.arange(k, n) < n - k, far, t[k, k:])
-                t[k:, k] = np.where(np.arange(k, n) < n - k, far, t[k:, k])
-            # Their joints: across the rib every 16 texels.
-            for at in range(int(rng.integers(4, 12)), n, 16):
-                for k in range(edge_half - 1):
-                    for line in (t[k, :], t[n - 1 - k, :], t[:, k], t[:, n - 1 - k]):
-                        if edge_half + 4 < at < n - edge_half - 4:
-                            line[at] = 2
-            # The diagonal ribs: a round moulding, lit on its upper or
-            # left flank. The second (from the upper right to the lower
-            # left) lies under the first where they cross: the boss hides
-            # it.
-            for d, along, lit_side in ((d2, d1, -1.0), (d1, d2, 1.0)):
-                on = np.abs(d) < diag_half
-                side = d * lit_side
-                prof = np.where(
-                    np.abs(d) > diag_half - 1.0,
-                    JOINT,
-                    np.where(side > 1.8, rib + 2, np.where(side > 0.2, rib + 1, np.where(side > -1.6, rib, rib - 2))),
-                )
-                # Joints across it every 15 texels along.
-                cut = (np.floor(along / 15.0) != np.floor((along + 1.0) / 15.0)) & (np.abs(d) < diag_half - 1.0)
-                prof = np.where(cut, 2, prof)
-                t = np.where(on, prof, t)
-            # The boss: a carved round, a dark ring cut in it, lit on its
-            # upper left, with four leaves about a bead.
-            r = np.hypot(px, py)
-            toward = (-px - py) / math.sqrt(2) / np.maximum(r, 1e-6)
-            boss = np.where(
-                r > boss_r - 1.0,
-                JOINT,
-                np.where(
-                    r > boss_r - 3.2,
-                    np.where(toward > 0.3, rib + 3, np.where(toward > -0.4, rib + 1, rib - 1)),
-                    np.where(
-                        r > boss_r - 4.4,
-                        2,
-                        np.where(
-                            (np.abs(px) < 1.1) | (np.abs(py) < 1.1),
-                            np.where(r < 2.2, rib + 4, 3),
-                            np.where(toward > 0.0, rib + 2, rib),
-                        ),
-                    ),
-                ),
-            )
-            t = np.where(r < boss_r, boss, t)
-            del west
-            # The grain: each web stone its own; the ribs and the boss a
-            # moulding's sparse grain, so their profiles stay crisp.
-            gv, gh = grain.edge(out.grng, n, n)
-            on_web = (t == webs) & (wid >= 0) & ~jt
-            for k in np.unique(wid[on_web]):
-                ys, xs = np.nonzero(on_web & (wid == k))
-                y0, x0 = ys.min(), xs.min()
-                v, c = grain.block(out.grng, ys.max() - y0 + 1, xs.max() - x0 + 1, scale=2)
-                gv[ys, xs] = v[ys - y0, xs - x0]
-                gh[ys, xs] = c[ys - y0, xs - x0]
-            out.t[by * n : (by + 1) * n, bx * n : (bx + 1) * n] = t
-            out.gv[by * n : (by + 1) * n, bx * n : (bx + 1) * n] = gv
-            out.gh[by * n : (by + 1) * n, bx * n : (bx + 1) * n] = gh
-    return out.pixels()
+def webbing() -> np.ndarray:
+    """The webs of the vault, two metres square: small stones in level
+    courses, eight to the metre, a tone or two under the walls'. The vault
+    is built (`Shade::ceiling` and `Shade::vault` in depth.rs raise a bay
+    over each cell, with ribs under its groins and along its edges), so
+    nothing of it is drawn here; each web is laid with its courses along
+    the edge it springs from."""
+    s = Sheet(2 * PX, 2 * PX, 2213)
+    courses(s, WEB_COURSES, 22, 46, WEB_VALUES, foot=0.6, grit=1.0)
+    return s.pixels()
 
 
 def incise(s: Sheet, cut: np.ndarray, field: np.ndarray, deep: int) -> None:
@@ -988,7 +835,7 @@ def main() -> None:
     out = {
         "wall": stone_wall.pixels(),
         "ground": ground(),
-        "ceiling": vault(),
+        "ceiling": webbing(),
         "structure": dressed(),
         "detail": ledger(stone_wall),
     }

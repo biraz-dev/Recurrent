@@ -1,4 +1,4 @@
-# Recurant asset handoff
+# Recurrent asset handoff
 
 **The complete kits are independent ZIP volumes, not pre-integrated runtime assets.** This branch adds isolated art packages, previews, inventories and an extraction helper. It does not change game code, replace existing runtime assets, or implement gameplay.
 

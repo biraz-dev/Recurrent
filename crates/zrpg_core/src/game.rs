@@ -51,7 +51,7 @@ pub mod tuning {
 }
 
 /// What each ability adds per time it is taken (see `progression.rs`).
-mod perk_tuning {
+pub(crate) mod perk_tuning {
     pub const VIGOR_HP: i32 = 4;
     pub const STAMINA_ENERGY: f32 = 2.0;
     pub const BREATH_REGEN: f32 = 0.25;
@@ -855,10 +855,7 @@ impl Game {
                     turn,
                 });
             }
-            Command::Attack => {
-                self.break_the_calm();
-                self.attack(out);
-            }
+            Command::Attack => self.strike(out, Self::attack),
             Command::Descend => {
                 if self.on_stairs() {
                     self.descend();
@@ -867,18 +864,27 @@ impl Game {
             }
             Command::Choose(n) => self.choose(n as usize, out),
             Command::UseItem(item) => self.use_item(item, out),
-            Command::Cast(spell) => {
-                // A blade conjured into your own hand strikes no one.
-                if spell != Spell::PsionicBlade {
-                    self.break_the_calm();
-                }
-                self.cast(spell, out);
-            }
-            Command::Shoot => {
-                self.break_the_calm();
-                self.shoot(out);
-            }
+            // A blade conjured into your own hand strikes no one.
+            Command::Cast(Spell::PsionicBlade) => self.cast(Spell::PsionicBlade, out),
+            Command::Cast(spell) => self.strike(out, |g, out| g.cast(spell, out)),
+            Command::Shoot => self.strike(out, Self::shoot),
             Command::Swap => self.swap(out),
+        }
+    }
+
+    /// Strike with `blow`, which ends the calm of a new area, unless it was
+    /// refused (no breath, no arrows, no mark, or too soon after the last).
+    fn strike(&mut self, out: &mut Vec<Event>, blow: impl FnOnce(&mut Self, &mut Vec<Event>)) {
+        let from = out.len();
+        blow(self, out);
+        let struck = out[from..].iter().any(|e| {
+            matches!(
+                e,
+                Event::Swung { .. } | Event::SpellCast { .. } | Event::Launched { .. }
+            )
+        });
+        if struck {
+            self.break_the_calm();
         }
     }
 
@@ -1007,13 +1013,19 @@ impl Game {
     ) -> bool {
         let concussion = self.player.stacks(Perk::Concussion) as f32 * perk_tuning::CONCUSSION_SECS;
         let enemy = &mut self.enemies[i];
+        let unaware = enemy.state == EnemyState::Dormant;
         enemy.hp -= damage;
         let staggered = stagger || enemy.is_winding_up();
         if staggered {
-            enemy.state = EnemyState::Recover {
-                left: enemy_tuning::STAGGER + concussion + heft,
+            // Never sooner than it would have come to by itself.
+            let already = match enemy.state {
+                EnemyState::Recover { left } => left,
+                _ => 0.0,
             };
-        } else if enemy.state == EnemyState::Dormant {
+            enemy.state = EnemyState::Recover {
+                left: (enemy_tuning::STAGGER + concussion + heft).max(already),
+            };
+        } else if unaware {
             enemy.state = EnemyState::Chasing;
         }
         out.push(Event::EnemyHurt {
@@ -1022,6 +1034,10 @@ impl Game {
             staggered,
         });
         if enemy.hp > 0 {
+            // Woken by the blow, it is heard to notice you as any other.
+            if unaware {
+                out.push(Event::EnemyNoticed { id: enemy.id });
+            }
             return false;
         }
         out.push(Event::EnemyDied {
@@ -2050,6 +2066,18 @@ mod tests {
         assert_eq!(g.player.hand, Hand::Right);
         g.apply(Command::Swap, &mut out);
         assert_eq!((g.player.runes, g.player.hand), (0, Hand::Left));
+    }
+
+    #[test]
+    fn a_stagger_never_brings_a_creature_round_sooner() {
+        // Just struck, and slow to get over it: the heavy catches it so.
+        let mut g = with_the_gauntlets(2);
+        throw(&mut g);
+        throw(&mut g);
+        let slow = EnemyState::Recover { left: 5.0 };
+        g.enemies[0].state = slow;
+        throw(&mut g);
+        assert_eq!(g.enemies[0].state, slow);
     }
 
     #[test]
@@ -3212,6 +3240,43 @@ mod stairs_tests {
         g.settle();
         g.apply(Command::Cast(Spell::PsionicBlade), &mut Vec::new());
         assert!(g.unaware > 0.0);
+    }
+
+    #[test]
+    fn a_refused_strike_keeps_the_grace() {
+        for (command, refused) in [
+            (Command::Shoot, Event::OutOfArrows),
+            (Command::Cast(Spell::Spark), Event::Exhausted),
+            (Command::Attack, Event::Exhausted),
+        ] {
+            let mut g = arrived_beside_a_resident();
+            g.settle();
+            g.player.arrows = 0;
+            g.player.energy = 0.0;
+            let mut out = Vec::new();
+            g.apply(command, &mut out);
+            assert_eq!(out, [refused], "{command:?}");
+            assert!(g.unaware > 0.0, "{command:?} ended the grace");
+        }
+    }
+
+    #[test]
+    fn a_creature_woken_by_a_blow_is_heard_to_notice() {
+        let mut g = arrived_beside_a_resident();
+        g.settle();
+        g.enemies[0].hp = 1000;
+        g.enemies[0].pos = GridPos::new(2, 1);
+        let noticed = |out: &[Event]| out.contains(&Event::EnemyNoticed { id: 7 });
+        let mut out = Vec::new();
+        g.hurt_enemy(0, 1, 0.0, false, &mut out);
+        assert!(noticed(&out), "{out:?}");
+        // Once: it knows of you now. And a creature killed outright never does.
+        out.clear();
+        g.hurt_enemy(0, 1, 0.0, false, &mut out);
+        assert!(!noticed(&out), "{out:?}");
+        let mut g = arrived_beside_a_resident();
+        g.hurt_enemy(0, 1000, 0.0, false, &mut out);
+        assert!(!noticed(&out), "{out:?}");
     }
 
     #[test]

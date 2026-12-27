@@ -72,9 +72,10 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
   in release mode, so it runs at full speed.
 - Landscape only, fullscreen, system bars hidden. Back (which many handhelds
   send for B) never closes the game.
-- Controls: built-in and Bluetooth pads arrive as Android key events. The
-  D-pad, A/X/R2 (attack), L1/R1 (strafe), Y (auto) and Select (restart) are
-  bound. **Analog sticks are not read on Android yet** (winit doesn't expose
+- Controls: built-in and Bluetooth pads arrive as Android key events, bound
+  as a pad is: the D-pad (walk, turn), A (attack), X (bow), B (Spark), L1/R1
+  (strafe), L2 (map), R2 (change weapon), L3/R3 (Magic Hammer, Psionic
+  Blade), Y (auto), Start (equipment) and Select (restart). **Analog sticks are not read on Android yet** (winit doesn't expose
   joystick axes); most handhelds can map the left stick to the D-pad.
 - No touch controls yet.
 - Sound goes through AAudio (Android 8+), with no extra native libraries.

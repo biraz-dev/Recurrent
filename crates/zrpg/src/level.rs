@@ -4356,13 +4356,15 @@ impl LevelGeometry {
                 let mut face = dress_face(map, p, dir, seed, d);
                 // A panel gives way to a fixture (the light at the end of
                 // the first view may land on one), to the candles that end a
-                // hall's view (`depth::Bays::votives`), and, where the stage
-                // integrates, stands nowhere by the stairs: `panel_at`,
-                // which the bays share.
+                // hall's view (`depth::Bays::votives`), to a frame's pilaster
+                // before it, and, where the stage integrates, stands nowhere
+                // by the stairs: the bays have planned those that stay.
                 let votive = bays.is_some_and(|b| b.votives.contains(&(p, dir)));
-                if face.panel
-                    && (votive || !panel_at(map, p, dir, stairs_dir, seed, d, fixtures, integrates))
-                {
+                let stays = || match bays {
+                    Some(bays) => bays.panel(p, dir).is_some(),
+                    None => panel_at(map, p, dir, stairs_dir, seed, d, fixtures, integrates),
+                };
+                if face.panel && !stays() {
                     face.kind = 0;
                     face.panel = false;
                 }
@@ -4426,7 +4428,7 @@ impl LevelGeometry {
                     torch_spots.push((t, p, dir));
                 }
                 let salt = 10 + dir as u64;
-                let clear = !face.panel && !on_wall(p, dir) && recess(p, dir).is_none();
+                let clear = !face.panel && !on_wall(p, dir) && !votive && recess(p, dir).is_none();
                 if clear && roll(seed, p, salt + 10) < d.vines {
                     geo.taken.dressed.push((p, dir));
                     geo.taken.vines.push((p, dir));
@@ -4495,6 +4497,12 @@ impl LevelGeometry {
                 Surface::Dressed => &mut geo.trims,
             };
             bays.build(into, seed);
+            // The ribs and bosses of a vault, bay by bay.
+            if let Some(shade) = &shade {
+                for p in map.positions().filter(|&p| map.is_walkable(p)) {
+                    shade.vault(into, p);
+                }
+            }
             // Over each doorway built in its room's wall, that wall run on
             // down to the ring of its head.
             if let Some(shade) = &shade {
@@ -8062,6 +8070,35 @@ mod tests {
         }
     }
 
+    /// The fallen keep's torches left burning, with no light of the rig's,
+    /// keep the vines off their walls as the rig's torches do.
+    #[test]
+    fn no_vines_grow_over_a_torch_left_burning() {
+        let (theme, d) = (Theme::FallenKeep, Dressing::for_theme(Theme::FallenKeep));
+        let (mut torches, mut would_grow) = (0, 0);
+        for run in 0..40 {
+            let Some(floor) = (1..=30)
+                .map(|depth| Floor::for_depth(run, depth, &zrpg_core::GenParams::default()))
+                .find(|f| f.stage.is_some_and(|s| s.theme == theme))
+            else {
+                continue;
+            };
+            let rig = rig::plan(&floor, run, theme);
+            let bays = depth::plan(&floor, run, theme, &rig);
+            let (map, dir) = (&floor.map, floor.stairs_dir);
+            let geo = LevelGeometry::dress_map(map, dir, run, &d, Some(&rig), Some(&bays));
+            for face in &geo.votives {
+                assert!(
+                    !geo.taken.vines.contains(face),
+                    "run {run}: vines at {face:?}"
+                );
+                torches += 1;
+                would_grow += (roll(run, face.0, 20 + face.1 as u64) < d.vines) as u32;
+            }
+        }
+        assert!(torches > 0 && would_grow > 0, "{torches} {would_grow}");
+    }
+
     #[test]
     fn foliage_takes_its_hosts_bake() {
         for theme in integrated() {
@@ -8906,11 +8943,11 @@ mod tests {
         (5, 2, 0xb708cbeb4ae98253),
         (5, 3, 0x45087b4a1ba4f8f8),
         (5, 4, 0x8664ad7fcb498141),
-        (5, 5, 0x13ef13a31cbf77d9),
+        (5, 5, 0x109b2bcc59c67761),
         (5, 6, 0x8ea029cddfc35d9b),
-        (5, 7, 0x930e3b67f7dedf67),
-        (5, 8, 0x468da0706c083328),
-        (5, 9, 0x7b00e384afd449cf),
+        (5, 7, 0xe66f11a7eaa1c0ea),
+        (5, 8, 0x1b2b98b157970a5a),
+        (5, 9, 0xf32816251cfa760a),
         (11, 1, 0x045a1b1c124de3b2),
         (11, 2, 0xfe4a34ba5a832d6d),
         (11, 3, 0xcd53c10dddadeef8),
@@ -8918,8 +8955,8 @@ mod tests {
         (11, 5, 0x46cf8f9dea124395),
         (11, 6, 0x1fa2f18b97159c2d),
         (11, 7, 0x931059b953624dbe),
-        (11, 8, 0xdc5d826746ceb9a9),
-        (11, 9, 0x98bd1e3e7c62e31d),
+        (11, 8, 0x7f767d488ddf8f2c),
+        (11, 9, 0x7dc32edd28131076),
     ];
 
     /// The same floors with the stages' darkness on (`ZRPG_AIR`, the

@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ZRPG"
+rootProject.name = "Recurrent"
 include(":app")

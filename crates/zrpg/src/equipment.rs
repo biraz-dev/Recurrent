@@ -105,6 +105,18 @@ struct ChosenSlot;
 struct ChosenGear;
 #[derive(Component)]
 struct ChosenText;
+/// What moves the cursor, and what closes the page.
+#[derive(Component)]
+struct Hint;
+
+fn hint(pad: bool) -> String {
+    let close = Action::Gear.label(pad);
+    if pad {
+        format!("D-PAD  choose\n{close}  close")
+    } else {
+        format!("ARROWS  choose\n{close} or ESC  close")
+    }
+}
 
 #[derive(Resource)]
 struct Icons {
@@ -262,7 +274,8 @@ fn spawn(
                 panel.spawn((ChosenText, Text::new(""), font(7.0), TextColor(DIM)));
             });
             root.spawn((
-                Text::new("ARROWS  choose\nI or ESC  close"),
+                Hint,
+                Text::new(hint(false)),
                 font(6.0),
                 TextColor(DIM),
                 at(px0, 206.0),
@@ -358,6 +371,7 @@ fn show(
         Has<ChosenSlot>,
         Has<ChosenGear>,
         Has<ChosenText>,
+        Has<Hint>,
     )>,
 ) {
     let want = if sheet.open {
@@ -424,9 +438,11 @@ fn show(
     );
     let slot = Slot::ALL[sheet.selected];
     let gear = kit.get(slot);
-    for (mut text, is_stats, is_slot, is_gear, is_text) in &mut texts {
+    for (mut text, is_stats, is_slot, is_gear, is_text, is_hint) in &mut texts {
         let label = if is_stats {
             stats.clone()
+        } else if is_hint {
+            hint(actions.pad_in_use())
         } else if is_slot {
             slot.name().to_string()
         } else if is_gear {
@@ -454,6 +470,12 @@ fn show(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pages_hint_names_the_device_in_use() {
+        assert_eq!(hint(false), "ARROWS  choose\nI or ESC  close");
+        assert_eq!(hint(true), "D-PAD  choose\nSTART  close");
+    }
 
     #[test]
     fn arrows_reach_every_slot() {

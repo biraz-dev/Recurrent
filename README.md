@@ -1,10 +1,10 @@
-# ZRPG
+# Recurrent
 
 *An RPG for busy people.*
 
-ZRPG is an open-source, minimalist, first-person dungeon crawler roguelike in
-the spirit of Dungeon Hack, Lands of Lore, Eye of the Beholder and Anvil of
-Dawn: grid movement, 90° turns, real-time combat, and an endless seeded labyrinth.
+Recurrent is an open-source, minimalist, first-person dungeon crawler roguelike
+in the spirit of the classics of the early 1990s: grid movement, 90° turns,
+real-time combat, and an endless seeded labyrinth.
 Pick it up, play an area, put it down.
 
 ![A zombie shambles down a sandstone corridor (seed 7)](docs/screenshot.png)
@@ -27,7 +27,7 @@ scripts/build-android.sh            # APK (needs the Android SDK + NDK)
 On the web, `?seed=42` and `?auto` in the page URL do the same as the flags.
 Every push to the default branch that passes the tests publishes the web
 build to GitHub Pages (CI's `pages` job), at the organisation's Pages
-address followed by `/Recurant/`.
+address followed by `/Recurrent/`.
 See [docs/PLATFORMS.md](docs/PLATFORMS.md) for web and Android details and
 [docs/TOOLCHAIN.md](docs/TOOLCHAIN.md) for versions and Linux packages.
 
@@ -42,7 +42,7 @@ See [docs/PLATFORMS.md](docs/PLATFORMS.md) for web and Android details and
 | Strafe left   | A                 | LB, right stick ←    |
 | Strafe right  | D                 | RB, right stick →    |
 | Attack        | Space / F         | A                    |
-| Change weapon (sword, scepter) | T | RT              |
+| Change weapon (sword, scepter, gauntlets) | T | RT  |
 | Shoot an arrow | V                | X                    |
 | Auto mode on/off | P              | Y                    |
 | Map: corner, full, hidden | Tab | LT                  |
@@ -52,7 +52,7 @@ See [docs/PLATFORMS.md](docs/PLATFORMS.md) for web and Android details and
 | Drink a Health Potion | 1         |                      |
 | Equipment screen | I              | Start                |
 | Sound on/off  | M                 |                      |
-| Pause / resume | Esc              | Start resumes        |
+| Pause / resume (Attack resumes too) | Esc | Start resumes |
 | Restart (new seed) | R twice (once, or Attack, when dead) | Select / Back, twice |
 | Controls card | H / F1            |                      |
 | Full screen (desktop) | F11       |                      |
@@ -79,16 +79,19 @@ and glows orange) before it strikes:
   flashes white, the blow rings heavier, and your weapon bites a moment
   longer.
 
-You carry two weapons: the worn sword in hand and a **gilded scepter** at
-your belt. T (pad: RT) changes them over; the one comes down, the other up,
-and you can't swing for that quarter second. The scepter is heavier: a
+You carry three weapons: the worn sword in hand, and a **gilded scepter** and
+the **rune gauntlets** at your belt. T (pad: RT) changes to the next; the one
+comes down, the other up, and you can't swing for that quarter second. The scepter is heavier: a
 swing costs a little more Chi (3.5 against 3) and the next comes later
 (0.75 s against 0.5), but it hits half as hard again (3 to 6 against 2 to
 4), and a blow during a wind-up staggers a third of a second longer. Swings
-vary: the sword cuts four ways (a broad forehand, a rising backhand, an
-overhead chop and a thrust), the scepter two (an overhead smash and a side
-sweep), each swing a different one from the last. Auto mode fights with
-the sword.
+vary: the sword cuts five ways (a broad forehand, a rising backhand, an
+overhead chop, a thrust and a cut), the scepter three (an overhead smash, a
+side sweep and a cross), each swing a different one from the last. The
+gauntlets jab left and right, quick and light (0.35 s, 1.75 Chi, 1 or 2 a
+hit); each jab that lands lights a rune, and with both lit the next blow is a
+double punch (4 to 6) that staggers and knocks a foe back. Auto mode fights
+with the sword or the gauntlets.
 
 A blow lands the moment you press Attack, but you see, hear and feel it
 when your weapon gets there, about a tenth of a second later: the flinch,
@@ -126,8 +129,8 @@ short cooldown. Damage grows by one every six levels.
 | Chain Lightning | X | 5 | strikes the nearest foe within 4 cells, then arcs on to up to three more nearby: 5, 4, 3, 2 damage |
 | Lightning Bolt | C | 4 | a straight bolt 6 cells down your line of sight, through everything in it: 4 damage each |
 | Psionic Blade | B | 6 | conjures a blade of violet light in place of your weapon for 5 swings (hit or miss): 6 to 9 a hit, as quick as the sword, and the swings cost no Chi; then it comes apart and your weapon is back. Casting again renews it |
-| Magic Hammer | N | 3 | after Dungeon Hack: throws a hammer down the line that thwacks the first foe (5 to 7) and flies back to your hand. Two can be in the air at once: tap twice, thwack thwack |
-| Spark Barrage | G (hold) | ½ a spark | after Lands of Lore's Spark: hold it to hose about eleven little sparks a second down the line, each a missile of its own (1 damage) |
+| Magic Hammer | N | 3 | throws a hammer down the line that thwacks the first foe (5 to 7) and flies back to your hand. Two can be in the air at once: tap twice, thwack thwack |
+| Spark Barrage | G (hold) | ½ a spark | hold it to hose about eleven little sparks a second down the line, each a missile of its own (1 damage) |
 
 The spell slots (top right, above the bow's) dim a spell you can't afford
 and shade it while it cools down. Spark and Chain Lightning fizzle, costing
@@ -148,9 +151,9 @@ Press I (gamepad: Start) for the equipment screen, an old paper doll: your
 figure in a lit alcove, ringed by eleven slots (bow, helmet, quiver,
 necklace, armor, right and left hand, gloves, belt and two rings), with
 your stats beside it. The arrows move between slots and show what each
-holds (the right hand: the weapon in it, and the spare T changes it for);
+holds (the right hand: the weapon in it, and the one T changes it for);
 the world holds still until you close it. You start with the sword in your
-right hand and the gilded scepter at your belt, the torch in your left, and
+right hand and the gilded scepter and rune gauntlets at your belt, the torch in your left, and
 a hunting bow and quiver; the other slots wait for gear (none drops yet).
 
 The rules are in `zrpg_core::equipment`; the screen is
@@ -504,12 +507,14 @@ the haunted halls, heavy lintels on battered piers in the tombs, rough rock
 in the catacombs, basalt teeth in the ember deep), built members with a lit
 face, a light lower edge and a dark underside; and a few niches (some lit
 from within), burial shelves, barred grates and glowing fissures are set
-into the walls, what glows tinting the stone round it. Shade is baked where
-surfaces meet, soot above every flame, grime low on the walls. Every long
-corridor is lit for its own sake: a light on the wall it ends in, another
-in its middle (`rig.rs`). Creatures stand in a pool of shade
-(`contact.rs`), low mist lies on the floors of the damp stages and a veil
-of heat round the ember deep's vents (`mist.rs`), dust glitters in
+into the walls, what glows tinting the stone round it. The crypt and the
+haunted halls are vaulted in bays between their ribs, round in one and
+pointed in the other, and the catacombs' roof is hewn out of the rock. Shade
+is baked where surfaces meet, soot above every flame, grime low on the
+walls. Every long corridor is lit for its own sake: a light on the wall it
+ends in, another in its middle (`rig.rs`). Creatures stand in a pool of
+shade (`contact.rs`), low mist lies on the floors of the damp stages and a
+veil of heat round the ember deep's vents (`mist.rs`), dust glitters in
 moonbeams and under lanterns, and down there the torch in your hand is
 hooded: it lights what is ahead of you and only spills on the walls beside
 you, a dimmer frame to look through.

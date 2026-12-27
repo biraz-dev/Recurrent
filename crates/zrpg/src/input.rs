@@ -23,9 +23,11 @@ mod android {
     pub const R2: KeyCode = code(105);
     pub const SELECT: KeyCode = code(109);
     pub const START: KeyCode = code(108);
+    pub const L3: KeyCode = code(106);
+    pub const R3: KeyCode = code(107);
 
     /// The handheld's buttons by name, as the screen calls them.
-    pub const NAMES: [(KeyCode, &str); 10] = [
+    pub const NAMES: [(KeyCode, &str); 12] = [
         (A, "A"),
         (B, "B"),
         (X, "X"),
@@ -36,11 +38,20 @@ mod android {
         (R2, "R2"),
         (SELECT, "SELECT"),
         (START, "START"),
+        (L3, "L3"),
+        (R3, "R3"),
     ];
 
     /// One of the handheld's buttons (not a keyboard key)?
     pub fn is_pad(key: KeyCode) -> bool {
         matches!(key, KeyCode::Unidentified(NativeKeyCode::Android(_)))
+    }
+
+    /// Does a press of `key` come from a pad: one of its buttons, or (with
+    /// `handheld`, on Android) its D-pad, which arrives as the arrow keys?
+    pub fn from_pad(key: KeyCode, handheld: bool) -> bool {
+        use KeyCode::*;
+        is_pad(key) || handheld && matches!(key, ArrowUp | ArrowDown | ArrowLeft | ArrowRight)
     }
 }
 
@@ -137,8 +148,8 @@ impl Action {
             Action::Spell1 => &[KeyZ, android::B],
             Action::Spell2 => &[KeyX],
             Action::Spell3 => &[KeyC],
-            Action::Spell4 => &[KeyB],
-            Action::Spell5 => &[KeyN],
+            Action::Spell4 => &[KeyB, android::R3],
+            Action::Spell5 => &[KeyN, android::L3],
             Action::Spell6 => &[KeyG],
             Action::Gear => &[KeyI, android::START],
             Action::Shoot => &[KeyV, android::X],
@@ -173,7 +184,8 @@ impl Action {
 
     /// What to call this action's button on screen: its first key, or with
     /// `pad` its first pad button (or the handheld's). From the bindings
-    /// above, so a hint never names the wrong one.
+    /// above, so a hint never names the wrong one; empty for an action the
+    /// pad has no button for.
     pub fn label(self, pad: bool) -> &'static str {
         let named = if pad {
             let handheld = || {
@@ -195,7 +207,7 @@ impl Action {
                 .find(|&&k| !android::is_pad(k))
                 .map(|&k| key_name(k))
         };
-        named.unwrap_or("?")
+        named.unwrap_or("")
     }
 
     /// Left stick moves/turns, right stick strafes. Returns `(axis, sign)`.
@@ -327,6 +339,12 @@ impl Actions {
         }
     }
 
+    /// The latest press came from a pad, or from a keyboard.
+    #[cfg(test)]
+    pub fn last_pressed_on_a_pad(&mut self, pad: bool) {
+        self.pad_last = pad;
+    }
+
     /// Hold exactly `held` this frame, as `read_devices` would see it (for
     /// tests, which have no keyboard).
     #[cfg(test)]
@@ -361,9 +379,9 @@ pub(crate) fn read_devices(
         let mut held = a.keys().iter().any(|k| keys.pressed(*k));
         let mut just = a.keys().iter().any(|k| keys.just_pressed(*k));
         let typed = injected == Some(a)
-            || a.keys()
-                .iter()
-                .any(|&k| keys.just_pressed(k) && !android::is_pad(k));
+            || a.keys().iter().any(|&k| {
+                keys.just_pressed(k) && !android::from_pad(k, cfg!(target_os = "android"))
+            });
         for pad in &gamepads {
             held |= a.buttons().iter().any(|b| pad.pressed(*b));
             just |= a.buttons().iter().any(|b| pad.just_pressed(*b));
@@ -398,9 +416,28 @@ mod tests {
         assert_eq!(Action::Map.label(true), "LT");
         assert_eq!(Action::Pause.label(false), "ESC");
         assert_eq!(Action::Item1.label(false), "1");
-        // Every action a hint might name has a name on the keyboard.
+        // Every action a hint might name has a name on the keyboard, and no
+        // name on a pad that has no button for it.
         for a in Action::ALL {
-            assert_ne!(a.label(false), "?", "{a:?}");
+            assert!(!["", "?"].contains(&a.label(false)), "{a:?}");
+            assert_ne!(a.label(true), "?", "{a:?}");
+            assert_eq!(a.label(true).is_empty(), a.buttons().is_empty(), "{a:?}");
+        }
+    }
+
+    #[test]
+    fn a_handhelds_buttons_all_come_from_the_pad() {
+        // Its D-pad arrives as the arrow keys: stepping with it must not
+        // turn every hint back to the keyboard's letters.
+        for key in Action::Forward.keys().iter().chain(Action::TurnLeft.keys()) {
+            let arrow = matches!(key, KeyCode::ArrowUp | KeyCode::ArrowLeft);
+            assert_eq!(android::from_pad(*key, true), arrow, "{key:?}");
+            assert!(!android::from_pad(*key, false), "{key:?}");
+        }
+        // Whatever a pad's buttons do elsewhere, the handheld's do too.
+        for a in Action::ALL {
+            let on_the_dpad = a.keys().iter().any(|&k| android::from_pad(k, true));
+            assert_eq!(on_the_dpad, !a.buttons().is_empty(), "{a:?}");
         }
     }
 

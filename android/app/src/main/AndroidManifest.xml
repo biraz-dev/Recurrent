@@ -7,7 +7,7 @@
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
 
     <application
-        android:label="ZRPG"
+        android:label="Recurrent"
         android:icon="@drawable/ic_launcher"
         android:appCategory="game"
         android:theme="@style/Theme.AppCompat.NoActionBar">

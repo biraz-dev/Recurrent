@@ -328,6 +328,14 @@ pub(crate) fn key_row() -> (Node, MakesWay) {
     )
 }
 
+/// A [`key_row`] of the ability column: its well stays at the edge however
+/// wide the button's name beside it.
+pub(crate) fn ability_row() -> (Node, MakesWay) {
+    let (mut node, makes_way) = key_row();
+    node.justify_content = JustifyContent::End;
+    (node, makes_way)
+}
+
 /// A small plate of the frame material behind a count or a label, so it
 /// reads over sunlit stone and sky as the wells' contents do.
 pub(crate) fn plate() -> (Node, BorderColor, BackgroundColor) {
@@ -489,7 +497,7 @@ pub(crate) fn spawn_hud(
                                         ..default()
                                     },
                                 ));
-                                cell.spawn(key_letter(&format!("{}", slot + 1)));
+                                cell.spawn((KeyHint(Action::ITEMS[slot]), key_letter("")));
                                 cell.spawn(corner_count(ItemCount(slot)));
                             });
                     }

@@ -1,7 +1,10 @@
 //! Pause. Esc pauses and resumes. Losing the window pauses too: its focus
-//! on desktop, the tab going out of sight on the web. Auto mode pauses like
+//! on desktop, the tab going out of sight on the web, the app put away on
+//! Android. Auto mode pauses like
 //! everything else. While paused the world holds (see `Hold`), a veil dims
-//! the view and a notice says how to resume (on a pad, Start resumes).
+//! the view and a notice says how to resume (Esc or Attack; on a pad, Start
+//! or Attack). Attack is the way back on a phone, which pauses whenever you
+//! look at something else and whose thumbs have no Esc.
 //!
 //! Esc first closes the equipment screen or the full map. A pause never
 //! starts over the ability picker or the death screen, and one asked for on
@@ -11,7 +14,7 @@
 //! player's run on a seed of their choosing pauses like any other.
 
 use bevy::prelude::*;
-use bevy::window::{WindowFocused, WindowOccluded};
+use bevy::window::{AppLifecycle, WindowFocused, WindowOccluded};
 
 use crate::automap::MapMode;
 use crate::equipment::Sheet;
@@ -128,6 +131,7 @@ pub(crate) fn watch(
     mut notice: ResMut<Notice>,
     mut focus: MessageReader<WindowFocused>,
     mut sight: MessageReader<WindowOccluded>,
+    mut lifecycle: MessageReader<AppLifecycle>,
     awake: Option<Res<StayAwake>>,
     cams: Query<&crate::view::Animator, With<crate::view::PlayerCamera>>,
 ) {
@@ -141,16 +145,22 @@ pub(crate) fn watch(
     // Read every message, so none is left over for the next frame.
     let unfocused = focus.read().filter(|f| !f.focused).count() > 0;
     let hidden = sight.read().filter(|o| o.occluded).count() > 0;
+    let put_away = (lifecycle.read())
+        .filter(|l| matches!(l, AppLifecycle::WillSuspend))
+        .count()
+        > 0;
     let desktop = cfg!(not(any(target_arch = "wasm32", target_os = "android")));
     let web = cfg!(target_arch = "wasm32");
-    if awake.is_none() && ((unfocused && desktop) || (hidden && (desktop || web))) {
+    if awake.is_none() && ((unfocused && desktop) || (hidden && (desktop || web)) || put_away) {
         pause.away(scene);
     }
 
     let was_paused = pause.paused;
     // A pad has no Esc: there, Start resumes.
     let start = actions.just_pressed(Action::Gear) && actions.by_pad(Action::Gear);
-    if actions.just_pressed(Action::Pause) || (was_paused && start) {
+    // Nor has a phone's page: there, and anywhere, Attack resumes too.
+    let resume = was_paused && (start || actions.just_pressed(Action::Attack));
+    if actions.just_pressed(Action::Pause) || resume {
         match pause.escape(scene) {
             Esc::CloseSheet => sheet.close(),
             Esc::CloseMap => *map = MapMode::Hidden,
@@ -170,7 +180,7 @@ pub(crate) fn watch(
         } else {
             Action::Pause.label(false)
         };
-        notice.stand(Some(&format!("PAUSED - {key} to resume")));
+        notice.stand(Some(&format!("PAUSED - {key} or ATTACK to resume")));
     } else {
         notice.stand(None);
     }
@@ -332,7 +342,7 @@ mod tests {
         let notice = app.world().resource::<Notice>();
         assert_eq!(
             notice.line().map(|(text, _)| text),
-            Some("PAUSED - ESC to resume")
+            Some("PAUSED - ESC or ATTACK to resume")
         );
         let held = positions(&app);
         testing::run_for(&mut app, &[], 3.0);
@@ -345,6 +355,33 @@ mod tests {
         assert!(!paused(&app));
         testing::run_for(&mut app, &[], 1.0);
         assert_ne!(positions(&app), held, "and on it goes");
+    }
+
+    /// A phone's page has thumbs for Attack and the like, and none for Esc:
+    /// looked away from, the game could never be taken up again.
+    #[test]
+    fn attack_resumes_a_pause_and_strikes_nothing() {
+        let mut app = hunted();
+        app.insert_resource(AutoMode(false));
+        app.world_mut().write_message(WindowOccluded {
+            window: Entity::PLACEHOLDER,
+            occluded: true,
+        });
+        testing::frame(&mut app, &[]);
+        assert!(paused(&app));
+        testing::press(&mut app, &[Action::Attack]);
+        assert!(!paused(&app));
+        let swings = |app: &App| {
+            let seen = &app.world().resource::<testing::Seen>().0;
+            (seen.iter())
+                .filter(|e| matches!(e, zrpg_core::Event::Swung { .. }))
+                .count()
+        };
+        testing::run_for(&mut app, &[], 0.5);
+        assert_eq!(swings(&app), 0, "that press was for the pause");
+        testing::press(&mut app, &[Action::Attack]);
+        testing::run_for(&mut app, &[], 0.5);
+        assert_eq!(swings(&app), 1);
     }
 
     #[test]
@@ -371,6 +408,11 @@ mod tests {
         });
         testing::frame(&mut app, &[]);
         assert!(paused(&app), "out of sight");
+        testing::press(&mut app, &[Action::Pause]);
+        // So does an app put away: a call comes in, another app opens.
+        app.world_mut().write_message(AppLifecycle::WillSuspend);
+        testing::frame(&mut app, &[]);
+        assert!(paused(&app), "put away");
     }
 
     #[test]

@@ -593,7 +593,15 @@ fn build(
         if dreaming && let Some(skies) = skies.as_mut() {
             crate::dream_sky::spawn_beyond(parent, &game.floor, sky.as_deref(), skies);
         }
-        crate::mist::spawn_drawn(parent, &game.floor, id, mist.as_deref(), meshes, graded);
+        crate::mist::spawn_drawn(
+            parent,
+            &game.floor,
+            id,
+            mist.as_deref(),
+            meshes,
+            graded,
+            true,
+        );
         // Its residents, as they stand when it comes into view.
         if let Some(creatures) = creatures.as_deref_mut() {
             crate::enemies::spawn_beyond(
