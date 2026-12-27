@@ -130,7 +130,10 @@ struct DepthGrade {
     // whatever way its card faces (0: none). z: its rim (above 0: the
     // lamps beside it draw a line of their light down that side of its
     // outline, this bright). w: by how many halvings its face falls when
-    // the lamps stand behind it (0: not at all).
+    // the lamps stand behind it (0: not at all). A thing of the room (y
+    // above 0) also takes no more of any light than `CARD_OVER_FLOOR`
+    // times what the floor at its foot takes; a figure, and what lies
+    // flat on its stone, are left as they are.
     relief: vec4<f32>,
     // --- sprite relief (end) ---------------------------------------------
     // AIR. Darkness: the even fill (the place's ambient light) keeps x of
@@ -482,6 +485,19 @@ const CARD_LIT: vec2<f32> = vec2<f32>(0.015, 0.1);
 // only by this share of what it gives (a figure is shaded by the room).
 const CARD_HAND: f32 = 0.7;
 const CARD_HAND_COUNTS: f32 = 0.25;
+// A thing of the room (`relief.y`) is turned to the eye, and so to every
+// lamp behind you, which the stone you see ahead takes aslant or not at
+// all: a pale bier at your knee stood two bands over its own floor. Of
+// each light it takes no more than the first of these times what the
+// floor at its foot takes of it (the floor is at 0), though never under
+// the second share of what falls on its own face (it stands up, and a
+// wall behind it takes your torch full on), on its face and in what it
+// keeps whatever way it faces alike: one measure over the whole piece, so
+// its own drawing stays. And it never loses more than this share of what
+// it holds, whatever the measure says (a light the walk counts may be cut
+// off by a shadow).
+const CARD_OVER_FLOOR: vec2<f32> = vec2<f32>(1.4, 0.5);
+const CARD_TAKEN_MOST: f32 = 0.85;
 // What a thing of the room keeps of its lamps' light whatever way its card
 // faces (`relief.y`: the stone round a flame holds far more of its glow
 // than the flame's own light gives a card beside it) never lifts it above
@@ -920,6 +936,11 @@ fn fragment(
         //   the lamps throw whatever way its card faces, warm by a fire;
         // - its rim (`relief.z`): down the side of its outline turned to
         //   the lamps, in their colour, one run on the paint as drawn.
+        // And before those, for a thing of the room, from the same walk:
+        // what every light throws on the card's face over the measure of
+        // the floor at its foot (`card_over`), which it gives up. What it
+        // gives off itself (a flame painted on it) is set apart first and
+        // laid back whole at the end: what glows is never dimmed.
 #ifdef VERTEX_UVS_A
 #ifdef VERTEX_TANGENTS
         if (grade.relief.x > 0.0) {
@@ -935,6 +956,7 @@ fn fragment(
             var card_from = vec3<f32>(0.0);
             var card_all = vec3<f32>(0.0);
             var card_thrown = vec3<f32>(0.0);
+            var card_over = vec3<f32>(0.0);
             for (var i: u32 = card_lights.first_point_light_index_offset;
                     i < card_lights.first_reflection_probe_index_offset;
                     i = i + 1u) {
@@ -951,7 +973,45 @@ fn fragment(
                 let counted = got * select(1.0, CARD_HAND_COUNTS, in_hand);
                 card_from = card_from + dir * dot(counted, weights);
                 card_all = card_all + counted;
-                card_thrown = card_thrown + got * select(0.5 + 0.5 * dot(flat, dir), 0.0, in_hand);
+                // Within its hood, where the light has one (the hooded
+                // lights follow the bare ones).
+                var hood = 1.0;
+                if (i >= card_lights.first_spot_light_index_offset) {
+                    let custom = clustered_lights.data[id].light_custom_data;
+                    var axis = vec3<f32>(custom.x, 0.0, custom.y);
+                    axis.y = sqrt(max(0.0, 1.0 - axis.x * axis.x - axis.z * axis.z));
+                    if ((clustered_lights.data[id].flags & POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE) != 0u) {
+                        axis.y = -axis.y;
+                    }
+                    let within = clamp(dot(-axis, dir) * custom.z + custom.w, 0.0, 1.0);
+                    hood = within * within;
+                }
+                // What it throws on the card's own face, and on the floor
+                // at the card's foot (each for a light of 1).
+                let on_face = hood * (reach * reach / d2) * clamp(dot(pbr_input.N, dir), 0.0, 1.0);
+                let to_floor = vec3<f32>(to_light.x, clustered_lights.data[id].position_radius.y, to_light.z);
+                let f2 = max(dot(to_floor, to_floor), 1e-4);
+                let fr2 = f2 * colour.w;
+                let floor_reach = clamp(1.0 - fr2 * fr2, 0.0, 1.0);
+                let on_floor = hood * (floor_reach * floor_reach / f2) * max(to_floor.y, 0.0) * inverseSqrt(f2);
+                card_over = card_over + colour.rgb
+                    * (on_face - max(min(on_face, CARD_OVER_FLOOR.x * on_floor), CARD_OVER_FLOOR.y * on_face));
+                let all_round = (reach * reach / d2) * (0.5 + 0.5 * dot(flat, dir));
+                card_thrown = card_thrown + colour.rgb
+                    * select(max(min(all_round, CARD_OVER_FLOOR.x * on_floor), CARD_OVER_FLOOR.y * all_round), 0.0, in_hand);
+            }
+            let paint_rgb = pbr_input.material.base_color.rgb;
+            var card_rgb = out.color.rgb;
+            var card_own = vec3<f32>(0.0);
+            if (grade.relief.y > 0.0) {
+                // A thing of the room: its own light apart (as the engine
+                // added it), and no light counts for more on it than the
+                // measure of its floor.
+                card_own = pbr_input.material.emissive.rgb
+                    * (out.color.a * mix(1.0, view.exposure, pbr_input.material.emissive.a));
+                card_rgb = max(card_rgb - card_own, vec3<f32>(0.0));
+                card_rgb = card_rgb
+                    - min(paint_rgb * card_over * (view.exposure * 0.31830987), card_rgb * CARD_TAKEN_MOST);
             }
             let card_falls = dot(card_all, weights);
             let card_lit = smoothstep(CARD_LIT.x, CARD_LIT.y, card_falls * view.exposure);
@@ -961,8 +1021,7 @@ fn fragment(
                 let beside = lit_by - flat * dot(lit_by, flat);
                 let turn = clamp(dot(relief_lean, beside) / CARD_LEANS, -1.0, 1.0);
                 let halvings = turn * select(CARD_SHADED, CARD_CAUGHT, turn > 0.0) - grade.relief.w * behind;
-                let paint_rgb = pbr_input.material.base_color.rgb;
-                var card_rgb = out.color.rgb * exp2(halvings * card_lit);
+                card_rgb = card_rgb * exp2(halvings * card_lit);
                 let pool = select(1.0, grade.dark.z, grade.dark.z > 0.0);
                 let thrown = card_thrown * (view.exposure * grade.relief.y * 0.31830987);
                 let wrapped = min(1.0, CARD_WRAP_MOST * pool / max(dot(thrown, weights), 1e-5));
@@ -998,8 +1057,8 @@ fn fragment(
                     let held = min(1.0, CARD_RIM_MOST * pool / max(dot(caught, weights), 1e-5));
                     card_rgb = max(card_rgb, paint_rgb * caught * (held * rim * on_edge));
                 }
-                out.color = vec4<f32>(card_rgb, out.color.a);
             }
+            out.color = vec4<f32>(card_rgb + card_own, out.color.a);
         }
 #endif
 #endif
