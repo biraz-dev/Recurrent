@@ -59,6 +59,7 @@ use zrpg_core::{Enemy, EnemyId, EnemyKind, EnemyState, Event, Floor, Place, Them
 use crate::atmosphere::{GradedMaterial, Look};
 use crate::contact::{ContactShadow, GlowPool};
 use crate::level::{GroundHeights, WALL_HEIGHT, cell_center};
+use crate::pause::Played;
 use crate::view::PlayerCamera;
 use crate::weapon_view::Shown;
 use crate::{Frame, Run, depth, sheets, textures};
@@ -1145,7 +1146,7 @@ fn pick_view(heading: Vec3, to_cam: Vec3, cam_right: Vec3, current: View) -> Vie
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn animate(
     mut commands: Commands,
-    time: Res<Time>,
+    time: Res<Time<Played>>,
     run: Res<Run>,
     ground_heights: Res<GroundHeights>,
     cams: Query<&Transform, (With<PlayerCamera>, Without<EnemySprite>)>,
