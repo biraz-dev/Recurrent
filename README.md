@@ -313,8 +313,8 @@ level-ups wait, shown as `LV 7 +3`. Take control (move or attack) and choose
 them one by one.
 
 **Saving.** The run is saved as you go (every few seconds, every floor, and
-when the app is put away) and resumes when you come back, auto mode and
-waiting level-ups included. Death ends the run and its save: everything
+when the app is put away) and resumes when you come back, auto mode,
+waiting level-ups and the map you have explored included. Death ends the run and its save: everything
 starts again from level 1. Runs with a chosen seed or a script don't save
 unless `ZRPG_SAVE_DIR` names a folder for them.
 
