@@ -149,6 +149,10 @@ struct DepthGrade {
     // light are seen through, w how far (0: not at all). Fire stays warm;
     // what it does not reach is the place's own cool dark, and darker.
     cool: vec4<f32>,
+    // AIR. Nothing lit by nothing (`DARK_BESIDE`): x how far what stands
+    // beside the eye in the hand's light alone is held to the place's
+    // dark (0: not at all). y, z, w: spare.
+    beside: vec4<f32>,
 }
 
 // ---- AIR: darkness and air (`ZRPG_AIR`; begin) ----
@@ -212,6 +216,27 @@ const AIR_PAINT: vec2<f32> = vec2<f32>(0.12, 1.0);
 const AIR_PAST: f32 = 0.3;
 // How far the colours distance drains turn to the place's own shade.
 const AIR_DRAINS_TO_SHADE: f32 = 0.6;
+// Nothing is lit by nothing: what stands right beside the eye (the dark
+// frame's reach, `reach`: a pier you pass, the wall at your shoulder), and
+// what stands at the edges of the view a little further off (the wall of
+// the cell you stand in, at the side of the picture: whole where a sight
+// line leaves the way you look by more than the first of `DARK_ASIDE`,
+// the cosine between them, none within the second; as near as the first
+// of `DARK_ASIDE_REACH`, gone from the second), takes no more of the torch
+// in your own hand (light over paint) than `DARK_BESIDE_MOST` of the level
+// a pool holds in the place (`dark.z`), however much of it falls there a
+// hand's breadth away, and is seen through the dark's own hue by
+// `DARK_BESIDE` of the hand's part of its light: no lamp in the picture
+// lights it, so it is the place's dark, never a pale or an orange plate at
+// the edge of the view. A lamp that stands outside the picture counts as
+// the hand does: its flame is not seen, and what it throws on the edge of
+// the view is lit by nothing. What a lamp in the picture throws there
+// keeps all of its own, and so does the fill. (Which part that is: the
+// stone relief's walk over the lights, `stone_hand`; without it, all.)
+const DARK_BESIDE: f32 = 0.9;
+const DARK_ASIDE: vec2<f32> = vec2<f32>(0.8, 0.9);
+const DARK_ASIDE_REACH: vec2<f32> = vec2<f32>(1.1, 1.9);
+const DARK_BESIDE_MOST: f32 = 0.2;
 // ---- AIR (end) ----
 
 // --- stone relief (begin): its measures (`ZRPG_NORMALS`) -----------------
@@ -260,6 +285,15 @@ const STONE_RAKES: vec2<f32> = vec2<f32>(0.2, 0.5);
 // Nor far off: whole up to the first distance from the eye, gone from the
 // second.
 const STONE_FAR: vec2<f32> = vec2<f32>(3.5, 6.0);
+// A light nearer the eye than this is the torch in your own hand (its
+// hooded flame and its spill), and a lamp whose flame stands outside the
+// picture (further off the middle of the view than the first of
+// `STONE_IN_VIEW`, of the view's own half-width and half-height; wholly in
+// it within the second) is no more seen than the hand's: the share of the
+// light here that comes from neither a flame in the picture is kept
+// (`stone_hand`) for the dark (`DARK_BESIDE`).
+const STONE_HAND: f32 = 0.7;
+const STONE_IN_VIEW: vec2<f32> = vec2<f32>(1.15, 0.95);
 // --- stone relief (end) ---------------------------------------------------
 // ---- FLAME: the fire drives its light (`ZRPG_FLAME`; begin) ----
 // A living fire tells the stone how much it throws just now: its light's
@@ -584,6 +618,10 @@ fn fragment(
     // all three maps and is lit by its normals as it always was, and a
     // card's sheet of normals is the sprite relief's (`relief.x`).
     var stone_turn = 0.0;
+    // The share of the light thrown on this texel that no flame in the
+    // picture throws (the torch's in your own hand, a lamp's outside the
+    // view; 1 where nothing has told: all of it).
+    var stone_hand = 1.0;
 #ifndef PREPASS_PIPELINE
 #ifdef VERTEX_UVS_A
 #ifdef VERTEX_TANGENTS
@@ -605,6 +643,7 @@ fn fragment(
             // Which way the light comes from, and how much of it.
             var stone_from = vec3<f32>(0.0);
             var stone_falls = 0.0;
+            var stone_held = vec2<f32>(0.0);
             for (var i: u32 = stone_lit_by.first_point_light_index_offset;
                     i < stone_lit_by.first_reflection_probe_index_offset;
                     i = i + 1u) {
@@ -617,9 +656,31 @@ fn fragment(
                 let reach = clamp(1.0 - r2 * r2, 0.0, 1.0);
                 // Only a light before the stone's face lights it.
                 let before = step(0.0, dot(stone_flat, dir));
-                let falls = dot(colour.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)) * reach * reach * before / apart2;
+                var falls = dot(colour.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)) * reach * reach * before / apart2;
+                if (i >= stone_lit_by.first_spot_light_index_offset) {
+                    // A hooded light throws only within its hood.
+                    let custom = clustered_lights.data[id].light_custom_data;
+                    var hood = vec3<f32>(custom.x, 0.0, custom.y);
+                    hood.y = sqrt(max(0.0, 1.0 - hood.x * hood.x - hood.z * hood.z));
+                    if ((clustered_lights.data[id].flags & POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE) != 0u) {
+                        hood.y = -hood.y;
+                    }
+                    let within = clamp(dot(-hood, dir) * custom.z + custom.w, 0.0, 1.0);
+                    falls = falls * within * within;
+                }
                 stone_from = stone_from + dir * falls;
                 stone_falls = stone_falls + falls;
+                // On the face itself, and which of it is the hand's.
+                let held = clustered_lights.data[id].position_radius.xyz - view.world_position.xyz;
+                let flame = view.clip_from_world * vec4<f32>(clustered_lights.data[id].position_radius.xyz, 1.0);
+                let off_middle = max(abs(flame.x), abs(flame.y)) / max(flame.w, 1e-4);
+                let in_view = step(0.0, flame.w) * (1.0 - smoothstep(STONE_IN_VIEW.y, STONE_IN_VIEW.x, off_middle))
+                    * (1.0 - step(dot(held, held), STONE_HAND * STONE_HAND));
+                let on_face = falls * max(dot(stone_flat, dir), 0.0);
+                stone_held = stone_held + vec2<f32>(on_face * (1.0 - in_view), on_face);
+            }
+            if (stone_held.y > 0.0) {
+                stone_hand = stone_held.x / stone_held.y;
             }
             let stone_lit = smoothstep(STONE_LIT.x, STONE_LIT.y, stone_falls * view.exposure);
             if (stone_lit > 0.0) {
@@ -1000,6 +1061,20 @@ fn fragment(
         // colour, falling off as its distance has it, with the place's
         // dark between. Done on the light, before the steps and the split
         // tone below, so the dark is stepped and tinted like any light.
+        // Nothing lit by nothing (`DARK_BESIDE`): how far this stone
+        // stands beside the eye or at the edge of the view. Stone only
+        // (no card).
+        var air_beside = 0.0;
+        if (grade.cool.w > 0.0 && grade.relief.x <= 0.0 && grade.fill.x <= 0.0) {
+            let off = in.world_position.xyz - view.world_position.xyz;
+            let apart = max(length(off), 1e-4);
+            let ahead = -normalize(view.world_from_view[2].xyz);
+            let aside = 1.0 - smoothstep(DARK_ASIDE.x, DARK_ASIDE.y, dot(off, ahead) / apart);
+            air_beside = max(
+                (1.0 - smoothstep(grade.reach.x, grade.reach.y, apart)) * step(1e-6, grade.reach.y),
+                aside * (1.0 - smoothstep(DARK_ASIDE_REACH.x, DARK_ASIDE_REACH.y, apart)),
+            ) * (1.0 - smoothstep(0.3, 0.7, in.world_normal.y)) * grade.beside.x;
+        }
         if (grade.dark.w > 0.0) {
             let from_eye = distance(in.world_position.xyz, view.world_position.xyz);
             let far = smoothstep(DARK_NEAR * grade.dark.w, grade.dark.w, from_eye);
@@ -1035,6 +1110,16 @@ fn fragment(
 #endif
                 kept = kept * (1.0 - grade.glow.w * crease);
                 thrown = thrown * (1.0 - CREASE_LIT * grade.glow.w * crease);
+            }
+            // What the torch in your own hand (or a lamp outside the
+            // picture) throws on the stone beside you is held
+            // (`DARK_BESIDE_MOST`); a lamp in the picture keeps its own.
+            if (air_beside > 0.0) {
+                let all = max(dot(thrown, weights), 1e-6);
+                let hand = all * stone_hand;
+                let most = DARK_BESIDE_MOST * max(grade.dark.z, 1e-3) * max(dot(stone.base_color.rgb, weights), 1e-3);
+                let held = most * (1.0 - exp(-hand / most));
+                thrown = thrown * mix(1.0, (all - hand + held) / all, air_beside);
             }
             let dimmed = thrown + fill * kept;
             let was = max(out.color.rgb, vec3<f32>(0.0));
@@ -1093,7 +1178,12 @@ fn fragment(
         // in the same dither.
         if (grade.cool.w > 0.0) {
             let pool = max(grade.dark.z, 1e-3);
-            let deep = 1.0 - smoothstep(log2(COOL_BAND.x * pool), log2(COOL_BAND.y * pool), log2(max(illum, 1e-4)));
+            // What stands beside the eye in the hand's light alone is in
+            // the dark's hue (`DARK_BESIDE`).
+            let deep = max(
+                1.0 - smoothstep(log2(COOL_BAND.x * pool), log2(COOL_BAND.y * pool), log2(max(illum, 1e-4))),
+                DARK_BESIDE * air_beside * stone_hand,
+            );
             out.color = vec4<f32>(out.color.rgb * mix(vec3<f32>(1.0), grade.cool.rgb, grade.cool.w * deep), out.color.a);
         }
         // ---- AIR: the dark's own hue (end) ----

@@ -215,6 +215,11 @@ pub(crate) struct Dark {
     mist: (f32, f32),
     /// How far the stone darkens in its creases.
     crease: f32,
+    /// How far what stands beside the eye, in the light of the torch in
+    /// your own hand alone, is held to the place's dark (1: wholly; 0: not
+    /// at all, where what stands there is dark already and its drawing
+    /// would be lost).
+    beside: f32,
 }
 
 impl Dark {
@@ -233,6 +238,7 @@ impl Dark {
                 glow: 0.0065,
                 mist: (2.0, 0.22),
                 crease: 0.5,
+                beside: 1.0,
             },
             // The crypt's cold fill is its drawing (the limestone block by
             // block between two candles), and nearly twice any other
@@ -246,6 +252,7 @@ impl Dark {
                 glow: 0.0065,
                 mist: (2.5, 0.25),
                 crease: 0.5,
+                beside: 1.0,
             },
             // The catacombs' fill is the brightest of any stage, and so is
             // the level its lanterns' pools hold.
@@ -257,6 +264,7 @@ impl Dark {
                 glow: 0.0065,
                 mist: (2.0, 0.22),
                 crease: 0.5,
+                beside: 1.0,
             },
             // Moonlit halls: the night-blue far plane goes to a deep
             // indigo, and the mist lies thick on the marble.
@@ -268,6 +276,7 @@ impl Dark {
                 glow: 0.0065,
                 mist: (2.5, 0.25),
                 crease: 0.5,
+                beside: 1.0,
             },
             // The keep is the darkest already: its slate keeps its boards
             // and blocks.
@@ -279,6 +288,9 @@ impl Dark {
                 glow: 0.0065,
                 mist: (2.0, 0.22),
                 crease: 0.5,
+                // Its timber posts stand beside the eye, dark already: held,
+                // they lose their grain, so they keep the torch's light.
+                beside: 0.0,
             },
             // Black basalt: the smoke the vents light.
             Theme::EmberDeep => Dark {
@@ -289,6 +301,7 @@ impl Dark {
                 glow: 0.0065,
                 mist: (2.0, 0.25),
                 crease: 0.5,
+                beside: 1.0,
             },
         }
     }
@@ -353,6 +366,7 @@ impl Look {
             dark: Vec4::ZERO,
             glow: Vec4::ZERO,
             cool: Vec4::ZERO,
+            beside: Vec4::ZERO,
         },
         ambient_color: crate::lighting::AMBIENT_COLOR,
         ambient_brightness: 30.0,
@@ -411,6 +425,7 @@ impl Look {
             dark: Vec4::ZERO,
             glow: Vec4::ZERO,
             cool: Vec4::ZERO,
+            beside: Vec4::ZERO,
         },
         // The sky and the sunlit stone fill the shade between them: a warm
         // grey that the split tone turns to umber, a band darker than the
@@ -488,6 +503,7 @@ impl Look {
             dark: Vec4::ZERO,
             glow: Vec4::ZERO,
             cool: Vec4::ZERO,
+            beside: Vec4::ZERO,
         },
         // The sky's light: its horizon's glow, dim.
         ambient_color: Color::srgb(0.80, 0.66, 0.84),
@@ -1047,6 +1063,7 @@ impl Look {
         self.grade.dark = Vec4::new(dark.fill.0, dark.fill.1, dark.pool, DARK_BY);
         self.grade.glow = Vec4::new(dark.glow, dark.mist.0, dark.mist.1, dark.crease);
         self.grade.cool = filter(Vec3::from_array(dark.cool.0).extend(dark.cool.1));
+        self.grade.beside = Vec4::new(dark.beside, 0.0, 0.0, 0.0);
         self.hand_torch.lumens *= HAND_IN_THE_DARK.0;
         self.hand_torch.range *= HAND_IN_THE_DARK.1;
         let ((inner, outer), spill) = HOOD_IN_THE_DARK;
@@ -1565,6 +1582,10 @@ pub struct DepthGradeUniform {
     /// luminance of 1, that the deepest bands of light turn to; w how far
     /// they do (0: not at all, as everywhere but the stages).
     cool: Vec4,
+    /// Nothing lit by nothing (`ZRPG_AIR`, [`Dark`]): x how far what
+    /// stands beside the eye in the hand's light alone is held to the
+    /// place's dark (0: not at all). y, z, w: spare.
+    beside: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -1700,10 +1721,11 @@ mod tests {
 
     #[test]
     fn the_uniform_keeps_whole_rows() {
-        // Fifteen rows of four floats: WebGL2 takes a uniform in whole
+        // Sixteen rows of four floats: WebGL2 takes a uniform in whole
         // rows (eleven, one for the cards' painted relief, `relief`, and
-        // three for the dark, the air and the dark's own hue, `ZRPG_AIR`).
-        assert_eq!(DepthGradeUniform::min_size().get(), 240);
+        // four for the dark, the air, the dark's own hue and what the
+        // place holds beside the eye, `ZRPG_AIR`).
+        assert_eq!(DepthGradeUniform::min_size().get(), 256);
     }
 
     /// The uniform with its darkness and air rows put by, for comparing
@@ -1712,6 +1734,7 @@ mod tests {
         grade.dark = Vec4::ZERO;
         grade.glow = Vec4::ZERO;
         grade.cool = Vec4::ZERO;
+        grade.beside = Vec4::ZERO;
         format!("{grade:?}")
     }
 
@@ -1727,6 +1750,7 @@ mod tests {
             assert_eq!(plain.grade.dark, Vec4::ZERO, "{theme:?}");
             assert_eq!(plain.grade.glow, Vec4::ZERO, "{theme:?}");
             assert_eq!(plain.grade.cool, Vec4::ZERO, "{theme:?}");
+            assert_eq!(plain.grade.beside, Vec4::ZERO, "{theme:?}");
         }
         let mut others = vec![Look::DUNGEON, Look::RUINS, Look::SANCTUM, Look::DREAM];
         others.extend((0..crate::dream_pool::THEMES.len()).map(crate::dreamscape::theme_look));
@@ -1734,6 +1758,7 @@ mod tests {
             assert_eq!(look.grade.dark, Vec4::ZERO);
             assert_eq!(look.grade.glow, Vec4::ZERO);
             assert_eq!(look.grade.cool, Vec4::ZERO);
+            assert_eq!(look.grade.beside, Vec4::ZERO);
         }
     }
 
@@ -1820,6 +1845,15 @@ mod tests {
             assert!(cool.z > cool.x, "{theme:?}");
             assert_eq!(cool.w, dark.cool.1, "{theme:?}");
             assert!(cool.w > 0.0 && cool.w < 1.0, "{theme:?}");
+            // What stands beside the eye in the hand's light alone is held
+            // to the dark everywhere but in the keep, whose timber posts
+            // are dark already.
+            assert_eq!(look.grade.beside.x, dark.beside, "{theme:?}");
+            assert_eq!(
+                dark.beside,
+                if theme == Theme::FallenKeep { 0.0 } else { 1.0 },
+                "{theme:?}"
+            );
             // A pool holds its level well above the place's fill, so the
             // fill alone is in the dark (`atmosphere.rs`: the fill lights
             // a surface 0.00446 x its linear luminance x its brightness).
