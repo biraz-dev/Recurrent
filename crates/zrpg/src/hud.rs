@@ -27,7 +27,7 @@ use bevy::prelude::*;
 use zrpg_core::Event;
 
 use crate::auto::AutoMode;
-use crate::controls::KeyHint;
+use crate::controls::{KeyHint, KeyPlace};
 use crate::input::{Action, Actions};
 use crate::screen::Canvas;
 use crate::view::{PlayerCamera, ScreenFade};
@@ -355,14 +355,28 @@ pub(crate) fn plate() -> (Node, BorderColor, BackgroundColor) {
 pub(crate) fn key_beside(key: &str) -> impl Bundle {
     (
         tiny(key, INK),
-        TextLayout::justify(Justify::Center),
+        TextLayout::justify(Justify::Center).with_no_wrap(),
         Node {
+            // As wide as its name, however long: never under the well.
+            flex_shrink: 0.0,
             min_width: px(KEY_WIDTH),
             padding: UiRect::left(px(1)),
             ..default()
         },
         BackgroundColor(WELL),
     )
+}
+
+/// Where a [`key_beside`] goes, as a child of its well rather than the next
+/// in its row.
+fn beside_the_well() -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        left: px(WELL_SIZE),
+        height: percent(100),
+        align_items: AlignItems::Center,
+        ..default()
+    }
 }
 
 /// A count in a well's bottom-right corner.
@@ -497,7 +511,11 @@ pub(crate) fn spawn_hud(
                                         ..default()
                                     },
                                 ));
-                                cell.spawn((KeyHint(Action::ITEMS[slot]), key_letter("")));
+                                let hint = || KeyHint(Action::ITEMS[slot]);
+                                cell.spawn((hint(), KeyPlace::Corner, key_letter("")));
+                                cell.spawn(beside_the_well()).with_children(|side| {
+                                    side.spawn((hint(), KeyPlace::Beside, key_beside("")));
+                                });
                                 cell.spawn(corner_count(ItemCount(slot)));
                             });
                     }
@@ -1239,6 +1257,10 @@ mod tests {
         assert!(named > 0);
     }
 
+    /// The tab of the longest name beside a well (a pad's "LT+A"), as wide
+    /// as it is drawn.
+    const WIDEST_KEY: f32 = 16.0;
+
     /// The ability column: six spells and the bow, with their gaps.
     fn ability_column_bottom() -> f32 {
         let spells = zrpg_core::Spell::ALL.len() as f32;
@@ -1250,7 +1272,7 @@ mod tests {
         // Within the column's own width at the right edge, on every canvas:
         // at rest (the sway and the step only lower it) the weapon never
         // reaches the column, so the column makes way only mid-swing.
-        let width = (EDGE + WELL_SIZE + 1.0 + KEY_WIDTH + 1.0) as i32;
+        let width = (EDGE + WELL_SIZE + 1.0 + WIDEST_KEY) as i32;
         let bottom = ability_column_bottom();
         for (w, h) in [
             (960, 720),
@@ -1290,17 +1312,23 @@ mod tests {
             ("gauges", 2.0 * (GAUGE.0 + 2.0) + GAUGE_GAP, GAUGE.1 + 2.0),
             ("gold", 28.0, 10.0),
             ("level", 25.0, 13.0),
-            ("belt", WELL_SIZE, WELL_SIZE),
-            ("weapon", WELL_SIZE + 1.0 + KEY_WIDTH + 1.0, WELL_SIZE),
+            ("belt", WELL_SIZE + 1.0 + WIDEST_KEY, WELL_SIZE),
+            ("weapon", WELL_SIZE + 1.0 + WIDEST_KEY, WELL_SIZE),
         ] {
             out.push((name, Rect::new(EDGE, bottom - tall, EDGE + wide, bottom)));
             bottom -= tall + 3.0;
         }
-        let column = EDGE + WELL_SIZE + 1.0 + KEY_WIDTH + 1.0;
-        out.push((
-            "abilities",
-            Rect::new(w - column, EDGE, w - EDGE, ability_column_bottom()),
-        ));
+        // The spells' names may take two buttons, the bow's never does.
+        let bottom = ability_column_bottom();
+        let bow = bottom - WELL_SIZE;
+        for (name, key, top, bottom) in [
+            ("spells", WIDEST_KEY, EDGE, bow - 3.0),
+            ("bow", KEY_WIDTH + 1.0, bow, bottom),
+        ] {
+            let left = w - EDGE - WELL_SIZE - 1.0 - key;
+            out.push((name, Rect::new(left, top, w - EDGE, bottom)));
+        }
+        assert!(Action::Shoot.label(true).len() == 1 && Action::Shoot.label(false).len() == 1);
         out
     }
 
@@ -1342,7 +1370,8 @@ mod tests {
         // blade.
         let first = rows(&Canvas::default());
         assert_eq!(first[0].1.max.y, 198.0);
-        assert_eq!(first[5].1.max.y, ability_column_bottom());
+        let (bow, at) = first.last().unwrap();
+        assert_eq!((*bow, at.max.y), ("bow", ability_column_bottom()));
     }
 
     #[test]
