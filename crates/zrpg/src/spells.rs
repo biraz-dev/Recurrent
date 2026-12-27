@@ -22,6 +22,7 @@ use zrpg_core::{Command, Event, GridPos, Spell};
 use crate::enemies::EnemySprite;
 use crate::input::{Action, Actions};
 use crate::level::{GroundHeights, cell_center};
+use crate::pause::Played;
 use crate::view::PlayerCamera;
 use crate::{Frame, GameEvent, Run, publish, textures};
 
@@ -433,7 +434,7 @@ const BURST_SECS: f32 = 0.24;
 #[allow(clippy::too_many_arguments)]
 fn play_queue(
     mut commands: Commands,
-    time: Res<Time>,
+    time: Res<Time<Played>>,
     mut queue: ResMut<Queue>,
     assets: Res<SpellAssets>,
     cams: Query<&Transform, With<PlayerCamera>>,
@@ -598,7 +599,7 @@ fn arc_mesh(from: Vec3, to: Vec3, style: Style, eye: Vec3, seed: u64) -> Mesh {
 /// Arcs flicker into new shapes and fade out.
 fn animate_arcs(
     mut commands: Commands,
-    time: Res<Time>,
+    time: Res<Time<Played>>,
     cams: Query<&Transform, With<PlayerCamera>>,
     mut arcs: Query<(Entity, &mut Arc)>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -641,7 +642,7 @@ fn animate_arcs(
 /// Spark bursts play their four frames, drifting apart.
 fn animate_bursts(
     mut commands: Commands,
-    time: Res<Time>,
+    time: Res<Time<Played>>,
     assets: Res<SpellAssets>,
     mut bursts: Query<(
         Entity,
@@ -672,7 +673,7 @@ fn animate_bursts(
 
 fn fade_flashes(
     mut commands: Commands,
-    time: Res<Time>,
+    time: Res<Time<Played>>,
     mut flashes: Query<(Entity, &mut SpellFlash, &mut PointLight)>,
 ) {
     for (entity, mut flash, mut light) in &mut flashes {
@@ -768,5 +769,33 @@ fn update_bar(
         if image.color != tint {
             image.color = tint;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing;
+
+    #[test]
+    fn a_flash_hangs_in_a_pause_and_fades_after() {
+        let mut app = testing::app(testing::corridor(10));
+        app.add_systems(Update, fade_flashes);
+        let light = PointLight::default();
+        let flash = SpellFlash {
+            age: 0.0,
+            lumens: FLASH_LUMENS,
+        };
+        let flash = app.world_mut().spawn((flash, light)).id();
+        testing::run_for(&mut app, &[], FLASH_SECS / 2.0);
+        testing::press(&mut app, &[Action::Pause]);
+        let left = |app: &App| app.world().get::<PointLight>(flash).map(|l| l.intensity);
+        let held = left(&app).expect("half faded");
+        assert!(held > 0.0 && held < FLASH_LUMENS);
+        testing::run_for(&mut app, &[], 2.0);
+        assert_eq!(left(&app), Some(held));
+        testing::press(&mut app, &[Action::Pause]);
+        testing::run_for(&mut app, &[], FLASH_SECS);
+        assert_eq!(left(&app), None, "gone");
     }
 }

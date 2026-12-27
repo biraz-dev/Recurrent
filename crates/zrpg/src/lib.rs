@@ -503,6 +503,7 @@ pub(crate) mod testing {
             .init_resource::<equipment::Sheet>()
             .init_resource::<automap::MapMode>()
             .init_resource::<pause::Pause>()
+            .init_resource::<Time<pause::Played>>()
             .init_resource::<notice::Notice>()
             .init_resource::<Seen>()
             .add_message::<GameEvent>()
@@ -510,7 +511,7 @@ pub(crate) mod testing {
             .add_message::<WindowFocused>()
             .add_message::<WindowOccluded>()
             .add_message::<AppLifecycle>()
-            .add_systems(PreUpdate, pause::watch)
+            .add_systems(PreUpdate, (pause::watch, pause::play_on).chain())
             .add_systems(
                 Update,
                 (

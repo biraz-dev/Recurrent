@@ -1,8 +1,10 @@
-//! Pause. Esc pauses and resumes. Losing the window pauses too: its focus
+//! Pause. Esc pauses and resumes (on a pad, Start held). Losing the window pauses too: its focus
 //! on desktop, the tab going out of sight on the web, the app put away on
 //! Android. Auto mode pauses like
-//! everything else. While paused the world holds (see `Hold`), a veil dims
-//! the view and a notice says how to resume (Esc or Attack; on a pad, Start
+//! everything else. While paused the world holds (see `Hold`), and so does
+//! what is seen of it (creatures, sparks, lightning: see [`Played`]); only
+//! the place itself lives on, its flames, mist and dust. A veil dims the
+//! view and a notice says how to resume (Esc or Attack; on a pad, Start
 //! or Attack). Attack is the way back on a phone, which pauses whenever you
 //! look at something else and whose thumbs have no Esc.
 //!
@@ -32,8 +34,12 @@ pub struct PausePlugin;
 impl Plugin for PausePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Pause>()
+            .init_resource::<Time<Played>>()
             .add_systems(PostStartup, spawn)
-            .add_systems(PreUpdate, watch.after(crate::input::read_devices))
+            .add_systems(
+                PreUpdate,
+                (watch, play_on).chain().after(crate::input::read_devices),
+            )
             .add_systems(Update, veil.in_set(Frame::Present));
     }
 }
@@ -43,6 +49,22 @@ pub struct Pause {
     paused: bool,
     /// Asked for while it couldn't start yet (going through an arch).
     wanted: bool,
+}
+
+/// The clock of what goes on in the world, `Time<Played>`: it stands still
+/// in a pause, and a spark or a creature that goes by it stands still with
+/// it and carries on from there. (What burns or drifts by itself goes by
+/// plain `Time`.)
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Played;
+
+pub(crate) fn play_on(time: Res<Time>, pause: Res<Pause>, mut played: ResMut<Time<Played>>) {
+    let passed = if pause.is_paused() {
+        std::time::Duration::ZERO
+    } else {
+        time.delta()
+    };
+    played.advance_by(passed);
 }
 
 /// Losing the window doesn't pause: tools, scripted runs and runs started
@@ -156,7 +178,7 @@ pub(crate) fn watch(
     }
 
     let was_paused = pause.paused;
-    // A pad has no Esc: there, Start resumes.
+    // On a pad, a tap of Start resumes too: no need to hold it.
     let start = actions.just_pressed(Action::Gear) && actions.by_pad(Action::Gear);
     // Nor has a phone's page: there, and anywhere, Attack resumes too.
     let resume = was_paused && (start || actions.just_pressed(Action::Attack));
@@ -332,6 +354,31 @@ mod tests {
 
     fn paused(app: &App) -> bool {
         app.world().resource::<Pause>().is_paused()
+    }
+
+    #[test]
+    fn what_is_played_stands_still_in_a_pause_and_goes_on_after() {
+        let mut app = hunted();
+        let clocks = |app: &App| {
+            let played = app.world().resource::<Time<Played>>();
+            let real = app.world().resource::<Time>();
+            (played.elapsed_secs(), real.elapsed_secs())
+        };
+        testing::run_for(&mut app, &[], 1.0);
+        let (played, real) = clocks(&app);
+        assert_eq!(played, real);
+        // From the very frame that pauses to the one that resumes.
+        testing::frame(&mut app, &[Action::Pause]);
+        testing::run_for(&mut app, &[], 1.0);
+        assert!(paused(&app));
+        let (then, flames) = clocks(&app);
+        assert_eq!(then, played);
+        assert!(flames > real + 0.9, "the flames burn on");
+        assert_eq!(app.world().resource::<Time<Played>>().delta_secs(), 0.0);
+        testing::press(&mut app, &[Action::Pause]);
+        testing::run_for(&mut app, &[], 1.0);
+        let (now, _) = clocks(&app);
+        assert!((now - then - 1.0).abs() < 0.1, "{then} {now}");
     }
 
     #[test]
