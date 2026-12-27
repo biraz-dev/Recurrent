@@ -2,15 +2,17 @@
 //! (cells within a few steps with a clear line of sight), so the unexplored
 //! stays dark. Creatures are not on it.
 //!
-//! Tab (gamepad: LT) cycles it: a small, faint map in the top-left corner,
+//! Tab (gamepad: a tap of LT) cycles it: a small, faint map in the top-left corner,
 //! then the whole map over a dimmed screen, then hidden. The world holds
 //! while the whole map is up (see `Hold`), and a hint says how to close it
-//! (Esc closes it too).
+//! (Esc closes it too). What you have seen of an area is saved with the run
+//! (`persist.rs`), and is there when you take it up again.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use zrpg_core::{Facing, GridPos, Tile};
+use zrpg_core::rng::mix64;
+use zrpg_core::{Facing, Game, GridPos, Map, Tile};
 
 use crate::input::{Action, Actions};
 use crate::view::PlayerCamera;
@@ -74,11 +76,70 @@ impl MapMode {
 
 /// Cells seen on the current floor.
 #[derive(Resource, Default)]
-struct Explored {
+pub struct Explored {
     floor: Option<(u64, u32)>,
     seen: Vec<bool>,
     /// What the map was last drawn for, to redraw only on change.
     drawn: Option<(GridPos, Facing, usize)>,
+}
+
+/// A number for this map: a map with other walls has another.
+fn likeness(map: &Map) -> u64 {
+    let size = (map.width() as u64) << 32 | map.height() as u64;
+    map.positions().fold(mix64(size), |sum, at| {
+        mix64(sum.wrapping_add(1 + map.get(at) as u64))
+    })
+}
+
+impl Explored {
+    #[cfg(test)]
+    pub(crate) fn of(game: &Game, seen: Vec<bool>) -> Self {
+        Explored {
+            floor: Some((game.run_seed, game.depth)),
+            seen,
+            drawn: None,
+        }
+    }
+
+    /// The cells seen of the area this run is in, if it has any.
+    pub(crate) fn seen_in(&self, game: &Game) -> Option<&[bool]> {
+        (self.floor == Some((game.run_seed, game.depth))).then_some(&self.seen[..])
+    }
+
+    /// The cells seen of the area this run is in, to save beside it: the
+    /// map's [`likeness`], then a bit a cell. Nothing if none are.
+    pub(crate) fn write(&self, game: &Game) -> Vec<u8> {
+        let Some(seen) = self.seen_in(game) else {
+            return Vec::new();
+        };
+        let mut bytes = likeness(&game.floor.map).to_le_bytes().to_vec();
+        bytes.extend(seen.chunks(8).map(|cells| {
+            (cells.iter().enumerate()).fold(0u8, |byte, (i, &seen)| byte | (seen as u8) << i)
+        }));
+        bytes
+    }
+
+    /// The cells seen, as [`Explored::write`] wrote them beside this run.
+    /// Nothing, if it wrote nothing, or if what is there is damaged or of
+    /// another map (the area has changed since).
+    pub(crate) fn read(bytes: &[u8], game: &Game) -> Self {
+        let map = &game.floor.map;
+        let cells = (map.width() * map.height()) as usize;
+        match bytes.split_first_chunk() {
+            Some((of, bits))
+                if u64::from_le_bytes(*of) == likeness(map) && bits.len() == cells.div_ceil(8) =>
+            {
+                Explored {
+                    floor: Some((game.run_seed, game.depth)),
+                    seen: (0..cells)
+                        .map(|i| bits[i / 8] >> (i % 8) & 1 == 1)
+                        .collect(),
+                    drawn: None,
+                }
+            }
+            _ => Explored::default(),
+        }
+    }
 }
 
 /// The layer the map sits in: clear around the corner map, dimmed behind
@@ -371,7 +432,6 @@ fn arch_marks(floor: &zrpg_core::Floor) -> Vec<(i32, i32, [u8; 4])> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zrpg_core::Map;
 
     #[test]
     fn the_way_on_shows_as_a_lit_edge() {
@@ -469,5 +529,72 @@ mod tests {
         // The wall itself is seen; the cell beyond it is not.
         assert!(map.in_sight(me, GridPos::new(4, 1)));
         assert!(!map.in_sight(me, GridPos::new(5, 1)));
+    }
+
+    /// What `explore` has in the app, as the run's own area has it.
+    fn seen(app: &App) -> Vec<bool> {
+        let run = app.world().resource::<Run>();
+        let explored = app.world().resource::<Explored>();
+        explored.seen_in(run).expect("this area's").to_vec()
+    }
+
+    fn exploring(game: &Game, explored: Explored) -> App {
+        let mut app = App::new();
+        app.insert_resource(Run(game.clone()))
+            .insert_resource(explored)
+            .add_systems(Update, explore);
+        app.update();
+        app
+    }
+
+    #[test]
+    fn what_was_seen_comes_back_and_goes_with_the_area() {
+        let mut game = Game::new(9);
+        let far = game.floor.stairs;
+        let cells = game.floor.map.positions().count();
+        // Seen from the start, then from the way on.
+        let mut app = exploring(&game, Explored::default());
+        let at_the_start = seen(&app);
+        app.world_mut().resource_mut::<Run>().player.pos = far;
+        app.update();
+        let both = seen(&app);
+        let count = |seen: &[bool]| seen.iter().filter(|s| **s).count();
+        assert!(count(&at_the_start) > 0 && count(&both) > count(&at_the_start));
+        assert!(count(&both) < cells);
+
+        let saved = app.world().resource::<Explored>().write(&game);
+        // Resumed at the start again: all of it is still there.
+        let app = exploring(&game, Explored::read(&saved, &game));
+        assert_eq!(seen(&app), both);
+        // The next area starts dark, whatever was seen of this one.
+        let there = app.world().resource::<Explored>();
+        game.depth += 1;
+        assert_eq!(there.seen_in(&game), None);
+        assert!(there.write(&game).is_empty(), "nor is it saved with it");
+    }
+
+    #[test]
+    fn a_damaged_or_outdated_map_is_forgotten() {
+        let mut game = Game::new(9);
+        let cells = game.floor.map.positions().count();
+        let saved = Explored::of(&game, vec![true; cells]).write(&game);
+        let whole = |saved: &[u8], game: &Game| {
+            let explored = Explored::read(saved, game);
+            explored.seen_in(game).is_some_and(|s| s.len() == cells)
+        };
+        assert!(whole(&saved, &game));
+        for len in 0..saved.len() {
+            assert!(!whole(&saved[..len], &game), "cut short: {len}");
+        }
+        for i in 0..8 {
+            let mut bad = saved.clone();
+            bad[i] ^= 0x10;
+            assert!(!whole(&bad, &game), "another map's: {i}");
+        }
+        assert!(!whole(&[&saved[..], &[0]].concat(), &game), "too long");
+        // The area laid out otherwise by a newer game.
+        let at = game.floor.start;
+        game.floor.map.set(at, Tile::Wall);
+        assert!(!whole(&saved, &game));
     }
 }

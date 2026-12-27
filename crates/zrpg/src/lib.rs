@@ -179,7 +179,8 @@ fn build(saves: bool) -> App {
                 r.game.run_seed, r.game.depth, r.game.player.level
             );
             app.insert_resource(Run(r.game))
-                .insert_resource(auto::AutoMode(r.auto || platform::auto_requested()));
+                .insert_resource(auto::AutoMode(r.auto || platform::auto_requested()))
+                .insert_resource(r.explored);
         }
         None => {
             app.insert_resource(Run::new(seed));
