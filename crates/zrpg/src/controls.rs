@@ -129,7 +129,8 @@ fn stick_name(axis: GamepadAxis) -> &'static str {
 }
 
 /// One row's keys and pad controls (buttons, then sticks), each named once,
-/// in binding order.
+/// in binding order. What takes two pad buttons, or a long press, is named
+/// after those that take one.
 fn row_text(actions: &[Action]) -> (String, String) {
     let mut keys: Vec<&str> = Vec::new();
     let mut pad: Vec<&str> = Vec::new();
@@ -150,6 +151,18 @@ fn row_text(actions: &[Action]) -> (String, String) {
     }
     for (axis, _) in actions.iter().filter_map(|a| a.stick()) {
         add(stick_name(axis), &mut pad);
+    }
+    // The held button once, then all it is held with.
+    let mut chorded = String::new();
+    for action in actions.iter().filter(|a| a.buttons().is_empty()) {
+        let name = action.label(true);
+        match name.split_once('+') {
+            Some((_, with)) if !chorded.is_empty() => chorded.push_str(with),
+            _ => chorded.push_str(name),
+        }
+    }
+    if !chorded.is_empty() {
+        pad.push(&chorded);
     }
     (keys.join(" "), pad.join(" "))
 }
@@ -349,9 +362,12 @@ mod tests {
             .collect();
         for (pad, want) in [
             (false, ["Z", "X", "C", "B", "N", "G", "1", "V", "T"]),
-            // The pad has no button for the second, third and sixth spells
-            // or for the potion: nothing, rather than another's letter.
-            (true, ["B", "", "", "R3", "L3", "", "", "X", "RT"]),
+            // The pad has no button of their own for the second, third and
+            // sixth spells or for the potion: they take two.
+            (
+                true,
+                ["B", "LT+B", "LT+X", "R3", "L3", "LT+Y", "LT+A", "X", "RT"],
+            ),
         ] {
             app.world_mut()
                 .resource_mut::<Actions>()
@@ -377,8 +393,11 @@ mod tests {
         let (keys, pad) = row_text(&[Action::StrafeLeft, Action::StrafeRight]);
         assert_eq!(keys, "A D");
         assert_eq!(pad, "LB RB R-STICK");
-        let (keys, _) = row_text(&Action::SPELLS);
+        let (keys, pad) = row_text(&Action::SPELLS);
         assert_eq!(keys, "Z X C B N G");
+        assert_eq!(pad, "B R3 L3 LT+BXY");
+        assert_eq!(row_text(&Action::ITEMS), ("1".into(), "LT+A".into()));
+        assert_eq!(row_text(&[Action::Pause]).1, "HOLD START");
         assert_eq!(row_text(&[Action::Mute]).1, "");
     }
 }

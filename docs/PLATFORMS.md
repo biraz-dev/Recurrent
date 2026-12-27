@@ -74,8 +74,10 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
   send for B) never closes the game.
 - Controls: built-in and Bluetooth pads arrive as Android key events, bound
   as a pad is: the D-pad (walk, turn), A (attack), X (bow), B (Spark), L1/R1
-  (strafe), L2 (map), R2 (change weapon), L3/R3 (Magic Hammer, Psionic
-  Blade), Y (auto), Start (equipment) and Select (restart). **Analog sticks are not read on Android yet** (winit doesn't expose
+  (strafe), L2 (map when tapped; held, it turns A, B, X and Y into the
+  potion, Chain Lightning, Lightning Bolt and Spark Barrage), R2 (change
+  weapon), L3/R3 (Magic Hammer, Psionic Blade), Y (auto), Start (equipment
+  when tapped, pause when held) and Select (restart). **Analog sticks are not read on Android yet** (winit doesn't expose
   joystick axes); most handhelds can map the left stick to the D-pad.
 - No touch controls yet.
 - Sound goes through AAudio (Android 8+), with no extra native libraries.

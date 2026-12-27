@@ -1,5 +1,12 @@
 //! Device-agnostic actions. Keyboard and every connected gamepad feed the
 //! same `Actions` resource; gameplay code never looks at raw devices.
+//!
+//! A pad has fewer buttons than the game has actions, so two of its buttons
+//! do one thing tapped and another held. The left trigger opens the map when
+//! tapped; while it is held, the four face buttons mean something else (the
+//! potion and three more spells, [`Action::shifted`]). Start opens the
+//! equipment screen when tapped, and pauses when held. A tap counts when the
+//! button is let go.
 
 use bevy::prelude::*;
 
@@ -7,6 +14,7 @@ use bevy::prelude::*;
 /// key events with raw `android.view.KeyEvent` codes; its D-pad arrives as
 /// the arrow keys.
 mod android {
+    use bevy::input::gamepad::GamepadButton;
     use bevy::input::keyboard::{KeyCode, NativeKeyCode};
 
     const fn code(c: u32) -> KeyCode {
@@ -45,6 +53,25 @@ mod android {
     /// One of the handheld's buttons (not a keyboard key)?
     pub fn is_pad(key: KeyCode) -> bool {
         matches!(key, KeyCode::Unidentified(NativeKeyCode::Android(_)))
+    }
+
+    /// The pad button that `key` is on a handheld.
+    pub fn as_button(key: KeyCode) -> Option<GamepadButton> {
+        Some(match key {
+            A => GamepadButton::South,
+            B => GamepadButton::East,
+            X => GamepadButton::West,
+            Y => GamepadButton::North,
+            L1 => GamepadButton::LeftTrigger,
+            R1 => GamepadButton::RightTrigger,
+            L2 => GamepadButton::LeftTrigger2,
+            R2 => GamepadButton::RightTrigger2,
+            SELECT => GamepadButton::Select,
+            START => GamepadButton::Start,
+            L3 => GamepadButton::LeftThumb,
+            R3 => GamepadButton::RightThumb,
+            _ => return None,
+        })
     }
 
     /// Does a press of `key` come from a pad: one of its buttons, or (with
@@ -88,9 +115,25 @@ pub enum Action {
     /// Change weapons. On a pad, the right trigger: every button had a use,
     /// and Attack had two (A and RT), so it gave up the trigger.
     Swap,
-    /// Pause or resume (Esc).
+    /// Pause or resume (Esc; on a pad, Start held).
     Pause,
 }
+
+/// Held, this pad button gives the face buttons their second meanings
+/// ([`Action::shifted`]); tapped, it does what it is bound to (the map).
+pub(crate) const SHIFT: GamepadButton = GamepadButton::LeftTrigger2;
+/// Held, this pad button pauses; tapped, it does what it is bound to (the
+/// equipment screen).
+const MENU: GamepadButton = GamepadButton::Start;
+/// The buttons with a second meaning.
+const FACE: [GamepadButton; 4] = [
+    GamepadButton::South,
+    GamepadButton::East,
+    GamepadButton::West,
+    GamepadButton::North,
+];
+/// Held this long, in seconds, a button is no longer tapped but held.
+const LONG_PRESS_SECS: f32 = 0.4;
 
 impl Action {
     pub const ALL: [Action; 22] = [
@@ -182,8 +225,33 @@ impl Action {
         }
     }
 
+    /// The face button that does this while the pad's [`SHIFT`] is held.
+    pub(crate) fn shifted(self) -> Option<GamepadButton> {
+        use GamepadButton::*;
+        match self {
+            Action::Item1 => Some(South),
+            Action::Spell2 => Some(East),
+            Action::Spell3 => Some(West),
+            Action::Spell6 => Some(North),
+            _ => None,
+        }
+    }
+
+    /// What to call it on a pad when no button of its own does it: as a pad
+    /// names its buttons, and as a handheld does.
+    fn pad_combination(self) -> Option<[&'static str; 2]> {
+        match self {
+            Action::Item1 => Some(["LT+A", "L2+A"]),
+            Action::Spell2 => Some(["LT+B", "L2+B"]),
+            Action::Spell3 => Some(["LT+X", "L2+X"]),
+            Action::Spell6 => Some(["LT+Y", "L2+Y"]),
+            Action::Pause => Some(["HOLD START"; 2]),
+            _ => None,
+        }
+    }
+
     /// What to call this action's button on screen: its first key, or with
-    /// `pad` its first pad button (or the handheld's). From the bindings
+    /// `pad` its first pad button (or the handheld's), or the two it takes. From the bindings
     /// above, so a hint never names the wrong one; empty for an action the
     /// pad has no button for.
     pub fn label(self, pad: bool) -> &'static str {
@@ -196,7 +264,10 @@ impl Action {
             };
             let button = || self.buttons().first().map(|&b| button_name(b));
             // Android's handhelds print their own names on the buttons.
-            if cfg!(target_os = "android") {
+            let android = cfg!(target_os = "android");
+            if let Some(names) = self.pad_combination() {
+                Some(names[android as usize])
+            } else if android {
                 handheld().or_else(button)
             } else {
                 button().or_else(handheld)
@@ -367,30 +438,136 @@ impl Plugin for InputPlugin {
     }
 }
 
+/// A pad button as this frame has it.
+#[derive(Clone, Copy, Debug, Default)]
+struct Button {
+    held: bool,
+    just: bool,
+}
+
+/// A button that does one thing tapped and another held.
+#[derive(Debug, Default)]
+struct Tap {
+    down: bool,
+    /// How long it has been down, in seconds.
+    secs: f32,
+    /// It has done what it does held, so letting go is no tap.
+    used: bool,
+}
+
+impl Tap {
+    /// A frame of `dt` seconds: was it tapped (let go soon, and not used)?
+    fn tapped(&mut self, button: Button, dt: f32) -> bool {
+        if button.just || (button.held && !self.down) {
+            *self = Tap {
+                down: true,
+                ..default()
+            };
+        } else if button.held {
+            self.secs += dt;
+        }
+        let let_go = self.down && !button.held;
+        self.down &= button.held;
+        let_go && !self.used && self.secs < LONG_PRESS_SECS
+    }
+
+    /// Has it just been held long enough? True once a press.
+    fn long(&mut self) -> bool {
+        let long = self.down && !self.used && self.secs >= LONG_PRESS_SECS;
+        self.used |= long;
+        long
+    }
+}
+
+/// What the pad's buttons are in the middle of.
+#[derive(Default)]
+pub(crate) struct Pad {
+    shift: Tap,
+    menu: Tap,
+    /// Whether each of [`FACE`] was last pressed with [`SHIFT`] held: it
+    /// keeps that meaning until it is pressed again, whichever is let go
+    /// first.
+    shifted: [bool; FACE.len()],
+}
+
+impl Pad {
+    /// Was this button last pressed with [`SHIFT`] held?
+    fn is_shifted(&self, button: GamepadButton) -> bool {
+        (FACE.iter().zip(self.shifted)).any(|(&face, shifted)| face == button && shifted)
+    }
+
+    /// Does a press of this button mean what it is bound to, at once?
+    fn is_plain(&self, button: GamepadButton) -> bool {
+        button != SHIFT && button != MENU && !self.is_shifted(button)
+    }
+}
+
 pub(crate) fn read_devices(
+    time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     gamepads: Query<&Gamepad>,
+    mut pad: Local<Pad>,
     mut actions: ResMut<Actions>,
 ) {
+    let dt = time.delta_secs();
+    // A button on any pad, or on a handheld (whose buttons are keys).
+    let button = |b: GamepadButton| {
+        let mut state = Button {
+            held: gamepads.iter().any(|pad| pad.pressed(b)),
+            just: gamepads.iter().any(|pad| pad.just_pressed(b)),
+        };
+        for (key, _) in android::NAMES {
+            if android::as_button(key) == Some(b) {
+                state.held |= keys.pressed(key);
+                state.just |= keys.just_pressed(key);
+            }
+        }
+        state
+    };
+    let mut tapped = Vec::new();
+    if pad.shift.tapped(button(SHIFT), dt) {
+        tapped.push(Action::Map);
+    }
+    if pad.menu.tapped(button(MENU), dt) {
+        tapped.push(Action::Gear);
+    }
+    if pad.menu.long() {
+        tapped.push(Action::Pause);
+    }
+    for (i, face) in FACE.into_iter().enumerate() {
+        if button(face).just {
+            pad.shifted[i] = pad.shift.down;
+            pad.shift.used |= pad.shift.down;
+        }
+    }
+
     let injected = actions.injected.take();
     for a in Action::ALL {
         let i = a as usize;
         let was_held = actions.held[i];
-        let mut held = a.keys().iter().any(|k| keys.pressed(*k));
-        let mut just = a.keys().iter().any(|k| keys.just_pressed(*k));
+        // A key that is a handheld's button means what the button does.
+        let means_it = |k: KeyCode| android::as_button(k).is_none_or(|b| pad.is_plain(b));
+        let bound = || a.keys().iter().copied().filter(|&k| means_it(k));
+        let mut held = bound().any(|k| keys.pressed(k));
+        let mut just = bound().any(|k| keys.just_pressed(k));
         let typed = injected == Some(a)
             || a.keys().iter().any(|&k| {
                 keys.just_pressed(k) && !android::from_pad(k, cfg!(target_os = "android"))
             });
+        let plain = (a.buttons().iter().copied()).filter(|&b| pad.is_plain(b));
+        let shifted = a.shifted().filter(|&b| pad.is_shifted(b));
+        for b in plain.chain(shifted) {
+            let b = button(b);
+            held |= b.held;
+            just |= b.just;
+        }
         for pad in &gamepads {
-            held |= a.buttons().iter().any(|b| pad.pressed(*b));
-            just |= a.buttons().iter().any(|b| pad.just_pressed(*b));
             if let Some((axis, sign)) = a.stick() {
                 let v = pad.get(axis).unwrap_or(0.0) * sign;
                 held |= v > STICK_PRESS || (was_held && v > STICK_RELEASE);
             }
         }
-        if injected == Some(a) {
+        if injected == Some(a) || tapped.contains(&a) {
             held = true;
             just = true;
         }
@@ -421,7 +598,155 @@ mod tests {
         for a in Action::ALL {
             assert!(!["", "?"].contains(&a.label(false)), "{a:?}");
             assert_ne!(a.label(true), "?", "{a:?}");
-            assert_eq!(a.label(true).is_empty(), a.buttons().is_empty(), "{a:?}");
+            // The sound alone is left to the keyboard.
+            assert_eq!(a.label(true).is_empty(), a == Action::Mute, "{a:?}");
+            // Two buttons are named as they are named apart, on a pad and
+            // on a handheld.
+            if let Some(face) = a.shifted() {
+                let on_handheld = |b| {
+                    let named = |&&(k, _): &&(KeyCode, _)| android::as_button(k) == Some(b);
+                    android::NAMES.iter().find(named).unwrap().1
+                };
+                let names = [
+                    format!("{}+{}", button_name(SHIFT), button_name(face)),
+                    format!("{}+{}", on_handheld(SHIFT), on_handheld(face)),
+                ];
+                assert_eq!(a.pad_combination().unwrap(), names, "{a:?}");
+                assert!(FACE.contains(&face) && a.buttons().is_empty());
+            }
+        }
+        assert_eq!(Action::Pause.label(true), "HOLD START");
+        // What a tap does is what the button is bound to.
+        assert_eq!(Action::Map.buttons(), [SHIFT]);
+        assert_eq!(Action::Gear.buttons(), [MENU]);
+    }
+
+    /// The game's input, with a pad and a handheld's buttons to press.
+    struct Hands {
+        app: App,
+        pad: Entity,
+        /// Press the handheld's keys rather than the pad's buttons.
+        handheld: bool,
+    }
+
+    impl Hands {
+        fn new(handheld: bool) -> Self {
+            let mut app = App::new();
+            app.init_resource::<Actions>()
+                .init_resource::<Time>()
+                .init_resource::<ButtonInput<KeyCode>>()
+                .add_systems(Update, read_devices);
+            let pad = app.world_mut().spawn(Gamepad::default()).id();
+            Hands { app, pad, handheld }
+        }
+
+        /// `seconds` with exactly `down` held: the actions pressed in that
+        /// time, in order.
+        fn hold(&mut self, down: &[GamepadButton], seconds: f32) -> Vec<Action> {
+            let mut pressed = Vec::new();
+            for _ in 0..(seconds * 60.0).round().max(1.0) as usize {
+                let world = self.app.world_mut();
+                if self.handheld {
+                    let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+                    keys.clear();
+                    for (key, _) in android::NAMES {
+                        match down.contains(&android::as_button(key).unwrap()) {
+                            true => keys.press(key),
+                            false => keys.release(key),
+                        }
+                    }
+                } else {
+                    let mut pad = world.get_mut::<Gamepad>(self.pad).unwrap();
+                    let digital = pad.digital_mut();
+                    digital.clear();
+                    for (key, _) in android::NAMES {
+                        let button = android::as_button(key).unwrap();
+                        match down.contains(&button) {
+                            true => digital.press(button),
+                            false => digital.release(button),
+                        }
+                    }
+                }
+                let dt = std::time::Duration::from_secs_f32(1.0 / 60.0);
+                world.resource_mut::<Time>().advance_by(dt);
+                self.app.update();
+                let actions = self.app.world().resource::<Actions>();
+                pressed.extend(Action::ALL.into_iter().filter(|&a| actions.just_pressed(a)));
+            }
+            pressed
+        }
+
+        fn held(&self) -> Vec<Action> {
+            let actions = self.app.world().resource::<Actions>();
+            let held = Action::ALL.into_iter().filter(|&a| actions.pressed(a));
+            held.collect()
+        }
+    }
+
+    #[test]
+    fn the_trigger_held_gives_the_face_buttons_their_second_meanings() {
+        for handheld in [false, true] {
+            let mut hands = Hands::new(handheld);
+            for (face, plain, second) in [
+                (GamepadButton::South, Action::Attack, Action::Item1),
+                (GamepadButton::East, Action::Spell1, Action::Spell2),
+                (GamepadButton::West, Action::Shoot, Action::Spell3),
+                (GamepadButton::North, Action::Auto, Action::Spell6),
+            ] {
+                assert_eq!(hands.hold(&[face], 0.1), [plain]);
+                assert_eq!(hands.hold(&[], 0.1), []);
+                // Held first, or pressed in the very same frame.
+                assert_eq!(hands.hold(&[SHIFT], 0.1), []);
+                assert_eq!(hands.hold(&[SHIFT, face], 0.1), [second]);
+                assert!(hands.app.world().resource::<Actions>().pad_in_use());
+                // Letting the trigger go is then no tap: no map.
+                assert_eq!(hands.hold(&[], 0.1), []);
+                assert_eq!(hands.hold(&[SHIFT, face], 0.1), [second]);
+                // The trigger let go first: the button turns into nothing
+                // else under your thumb.
+                assert_eq!(hands.hold(&[face], 0.2), []);
+                assert_eq!(hands.held(), [second]);
+                assert_eq!(hands.hold(&[], 0.1), []);
+                assert_eq!(hands.held(), []);
+                // Held already when the trigger comes down, likewise.
+                assert_eq!(hands.hold(&[face], 0.1), [plain]);
+                assert_eq!(hands.hold(&[SHIFT, face], 0.1), []);
+                assert_eq!(hands.held(), [plain]);
+                hands.hold(&[SHIFT], 1.0);
+                assert_eq!(hands.hold(&[], 0.1), []);
+            }
+        }
+    }
+
+    #[test]
+    fn a_tap_of_the_trigger_is_the_map_and_a_change_of_mind_is_nothing() {
+        for handheld in [false, true] {
+            let mut hands = Hands::new(handheld);
+            assert_eq!(hands.hold(&[SHIFT], 0.2), []);
+            assert_eq!(hands.hold(&[], 0.2), [Action::Map]);
+            assert_eq!(hands.held(), []);
+            // Held a while, with nothing pressed.
+            assert_eq!(hands.hold(&[SHIFT], 1.0), []);
+            assert_eq!(hands.hold(&[], 0.2), []);
+            // The rest of the pad works on under it.
+            assert_eq!(
+                hands.hold(&[SHIFT, GamepadButton::LeftTrigger], 1.0),
+                [Action::StrafeLeft]
+            );
+        }
+    }
+
+    #[test]
+    fn start_tapped_is_the_equipment_and_held_is_the_pause() {
+        for handheld in [false, true] {
+            let mut hands = Hands::new(handheld);
+            assert_eq!(hands.hold(&[MENU], 0.2), []);
+            assert_eq!(hands.hold(&[], 0.2), [Action::Gear]);
+            // Once, however long it is held, and nothing on letting go.
+            assert_eq!(hands.hold(&[MENU], 2.0), [Action::Pause]);
+            assert_eq!(hands.hold(&[], 0.2), []);
+            assert_eq!(hands.hold(&[MENU], 0.2), []);
+            assert_eq!(hands.hold(&[], 0.2), [Action::Gear]);
         }
     }
 
@@ -433,6 +758,12 @@ mod tests {
             let arrow = matches!(key, KeyCode::ArrowUp | KeyCode::ArrowLeft);
             assert_eq!(android::from_pad(*key, true), arrow, "{key:?}");
             assert!(!android::from_pad(*key, false), "{key:?}");
+        }
+        // Every button of the handheld is one of a pad's.
+        for (key, name) in android::NAMES {
+            let button = android::as_button(key).expect(name);
+            let same = |a: Action| a.keys().contains(&key) == a.buttons().contains(&button);
+            assert!(Action::ALL.into_iter().all(same), "{name}");
         }
         // Whatever a pad's buttons do elsewhere, the handheld's do too.
         for a in Action::ALL {
