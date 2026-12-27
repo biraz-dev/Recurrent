@@ -55,7 +55,7 @@ impl Plugin for ControlsPlugin {
             .add_systems(PostStartup, spawn)
             .add_systems(
                 Update,
-                (name_the_keys, greet, toggle, show)
+                (name_the_keys, place_the_keys, greet, toggle, show)
                     .chain()
                     .in_set(Frame::Present),
             );
@@ -65,6 +65,15 @@ impl Plugin for ControlsPlugin {
 /// A hint naming the button for this action, kept to the device in use.
 #[derive(Component)]
 pub(crate) struct KeyHint(pub Action);
+
+/// One of a well's two places for its key's name, of which the name's length
+/// picks one: a letter fits in the corner, over a small icon; a pad's two
+/// buttons ("LT+A") go beside the well.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeyPlace {
+    Corner,
+    Beside,
+}
 
 /// The key that shows the card, as named on it.
 pub(crate) fn help_key() -> String {
@@ -77,6 +86,24 @@ fn name_the_keys(actions: Res<Actions>, mut hints: Query<(&KeyHint, &mut Text)>)
         let name = hint_of.0.label(actions.pad_in_use());
         if text.0 != name {
             text.0 = name.to_owned();
+        }
+    }
+}
+
+/// Each name shows in the place it fits.
+fn place_the_keys(mut names: Query<(&KeyPlace, &Text, &mut Node)>) {
+    for (&place, name, mut node) in &mut names {
+        let fits = match name.0.chars().count() {
+            0 | 1 => KeyPlace::Corner,
+            _ => KeyPlace::Beside,
+        };
+        let want = if place == fits {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != want {
+            node.display = want;
         }
     }
 }
@@ -377,6 +404,29 @@ mod tests {
                 .iter()
                 .map(|&e| app.world().get::<Text>(e).unwrap().0.as_str())
                 .collect();
+            assert_eq!(shown, want, "pad: {pad}");
+        }
+    }
+
+    #[test]
+    fn a_long_name_goes_beside_its_well_and_a_letter_in_its_corner() {
+        let mut app = App::new();
+        app.init_resource::<Actions>()
+            .add_systems(Update, (name_the_keys, place_the_keys).chain());
+        let places = [KeyPlace::Corner, KeyPlace::Beside].map(|place| {
+            let name = (KeyHint(Action::Item1), Text::new(""), Node::default());
+            app.world_mut().spawn((place, name)).id()
+        });
+        for (pad, want) in [
+            (false, [Display::Flex, Display::None]),
+            (true, [Display::None, Display::Flex]),
+            (false, [Display::Flex, Display::None]),
+        ] {
+            app.world_mut()
+                .resource_mut::<Actions>()
+                .last_pressed_on_a_pad(pad);
+            app.update();
+            let shown = places.map(|e| app.world().get::<Node>(e).unwrap().display);
             assert_eq!(shown, want, "pad: {pad}");
         }
     }
