@@ -183,6 +183,17 @@ const SHADOW_DARK: f32 = 0.55;
 /// Thrown shadows' place among blended things: after the floor decals,
 /// before the pools of shade.
 pub const SHADOWS_FIRST: f32 = -250.0;
+// ---- real shadows: a thrown shadow in its caster's shape (`ZRPG_SHADOWS`; begin) ----
+/// With real shadows on, what throws a shadow throws its own outline: its
+/// own picture laid on the floor from its foot to the shadow's tip, in one
+/// tone this dark (the alpha of black, laid on the light itself: the flags
+/// under it stay about two thirds as bright to the eye) with the picture's
+/// own cut edge, over the soft fall the shadow always had, a hair above it
+/// and drawn just after it.
+const SHAPE_DARK: f32 = 0.6;
+const SHAPE_LIFT: f32 = SHADOW_LIFT + 0.0004;
+const SHAPES_FIRST: f32 = SHADOWS_FIRST + 10.0;
+// ---- real shadows: a thrown shadow in its caster's shape (end) ----
 /// The strip of shade along a fixed flat's foot: this share of its width,
 /// this deep.
 const STRIP_WIDTH: f32 = 0.9;
@@ -781,12 +792,14 @@ impl Quads {
     /// falls from, then its two far corners (the shadow's picture runs
     /// from its dark end at the foot to its faint end).
     fn push_flat(&mut self, corners: [Vec3; 4]) {
+        self.push_lying(corners, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+    }
+
+    /// [shadows] Add a quad lying on the ground, its picture's corners
+    /// `uvs` at its own.
+    fn push_lying(&mut self, corners: [Vec3; 4], uvs: [[f32; 2]; 4]) {
         let base = self.positions.len() as u32;
-        for (corner, uv) in
-            corners
-                .into_iter()
-                .zip([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
-        {
+        for (corner, uv) in corners.into_iter().zip(uvs) {
             self.positions.push(corner.to_array());
             self.normals.push([0.0, 1.0, 0.0]);
             self.tangents.push([1.0, 0.0, 0.0, 1.0]);
@@ -852,6 +865,9 @@ struct Layout {
     /// The thrown shadows and the strips of shade along the flats' feet,
     /// in one mesh on the floor.
     shade: Quads,
+    /// [shadows] The thrown shadows again, each in its caster's own shape
+    /// (its picture's corners), a mesh a place's sheet.
+    shapes: Vec<(&'static str, Quads)>,
 }
 
 /// How far what hangs from the catacombs' rough rock runs up into it: the
@@ -903,6 +919,27 @@ fn lay_out(orders: &[Order]) -> Layout {
                 up(shadow.tip + side * shadow.half.1),
                 up(shadow.tip - side * shadow.half.1),
             ]);
+            // [shadows] And its own outline over that: its picture from
+            // its foot to the shadow's tip, as wide as it stands, a little
+            // wider at the tip as the fall is.
+            if crate::shadows::enabled() && order.style == Style::Graded {
+                let half = art.size[0] * order.scale * 0.5;
+                let over = |p: Vec2| Vec3::new(p.x, SHAPE_LIFT, p.y);
+                let corners = [
+                    over(shadow.foot - side * half),
+                    over(shadow.foot + side * half),
+                    over(shadow.tip + side * half * SHADOW_SPREAD),
+                    over(shadow.tip - side * half * SHADOW_SPREAD),
+                ];
+                match layout.shapes.iter_mut().find(|(p, _)| *p == order.place) {
+                    Some((_, quads)) => quads.push_lying(corners, quad.uvs),
+                    None => {
+                        let mut quads = Quads::default();
+                        quads.push_lying(corners, quad.uvs);
+                        layout.shapes.push((order.place, quads));
+                    }
+                }
+            }
         }
         if (order.form == Form::Flat || order.strip)
             && !order.hang
@@ -1051,6 +1088,20 @@ fn shadow_material(picture: Handle<Image>) -> StandardMaterial {
         cull_mode: None,
         double_sided: true,
         ..default()
+    }
+}
+
+/// [shadows] The material of the thrown shadows in their casters' shapes:
+/// a place's own sheet in black, one tone where its paint is, blended over
+/// the soft fall under it. Outside the haze: the floor under it has taken
+/// the haze already, and a black that took it too would lie over lit
+/// flags as a pale film, not a shadow.
+fn shape_material(sheet: Handle<Image>) -> StandardMaterial {
+    StandardMaterial {
+        base_color: Color::srgba(0.0, 0.0, 0.0, SHAPE_DARK),
+        depth_bias: SHAPES_FIRST,
+        fog_enabled: false,
+        ..shadow_material(sheet)
     }
 }
 
@@ -1441,6 +1492,11 @@ enum Wear {
 }
 
 impl PropPictures {
+    /// [shadows] A place's sheet, once anything of it is worn.
+    fn sheet_of(&self, place: &str) -> Option<Handle<Image>> {
+        self.places.get(place).map(|p| p.sheet.clone())
+    }
+
     /// The material for `key`, made on first use: `None` if its place has
     /// no sheet.
     fn wear(
@@ -1885,6 +1941,7 @@ fn furnish(
         pieces,
         halos,
         shade,
+        shapes,
     } = lay_out(&orders.0);
     if list.is_empty() {
         if !placed.0.is_empty() {
@@ -1910,11 +1967,29 @@ fn furnish(
             plain.add(shadow_material(images.add(shadow_image()))),
         )
     });
+    // [shadows] The thrown shadows in their casters' shapes.
+    let shapes: Vec<(Handle<Mesh>, Handle<StandardMaterial>)> = shapes
+        .into_iter()
+        .filter_map(|(place, quads)| {
+            let sheet = pictures.sheet_of(place)?;
+            Some((
+                meshes.add(quads.into_mesh()),
+                plain.add(shape_material(sheet)),
+            ))
+        })
+        .collect();
     commands.entity(root).with_children(|level| {
         level
             .spawn((Furniture, Transform::default(), Visibility::default()))
             .with_children(|parent| {
                 if let Some((mesh, material)) = shade {
+                    parent.spawn((
+                        Mesh3d(mesh),
+                        MeshMaterial3d(material),
+                        bevy::light::NotShadowCaster,
+                    ));
+                }
+                for (mesh, material) in shapes {
                     parent.spawn((
                         Mesh3d(mesh),
                         MeshMaterial3d(material),
@@ -2881,6 +2956,44 @@ mod tests {
     }
 
     #[test]
+    fn with_real_shadows_a_thrown_shadow_has_its_casters_shape() {
+        if !crate::shadows::enabled() {
+            return;
+        }
+        let coffin = art("crypt", "coffin").expect("the coffin");
+        let at = Vec3::new(4.5, 0.0, 2.5);
+        let light = Vec3::new(4.5, 0.6, 1.5);
+        let order = Order {
+            shadow_from: Some(light),
+            ..Order::new("crypt", "coffin", Form::Card { swing: 0.2 }, at)
+        };
+        let shadow = thrown(&order, coffin).expect("a shadow");
+        let layout = lay_out(&[order, Order::new("crypt", "grave_slab", Form::Flat, at)]);
+        // One quad on the crypt's sheet: the coffin's own picture, its
+        // foot at the coffin's and its top at the shadow's tip, as wide
+        // as the coffin stands, just over the soft fall.
+        assert_eq!(layout.shapes.len(), 1);
+        let (place, quads) = &layout.shapes[0];
+        assert_eq!(*place, "crypt");
+        assert_eq!(quads.indices.len(), 6);
+        assert!(quads.positions.iter().all(|p| p[1] == SHAPE_LIFT));
+        const { assert!(SHAPE_LIFT > SHADOW_LIFT) };
+        assert_eq!(quads.uvs, layout.pieces[0].quad.uvs.to_vec());
+        let corner = |i: usize| Vec3::from(quads.positions[i]);
+        let mid = |a: usize, b: usize| ((corner(a) + corner(b)) * 0.5).xz();
+        assert!((mid(0, 1) - shadow.foot).length() < 1e-5);
+        assert!((mid(2, 3) - shadow.tip).length() < 1e-5);
+        assert!((corner(0).distance(corner(1)) - coffin.size[0]).abs() < 1e-5);
+        // One tone of black, cut by the picture, drawn after the fall and
+        // before the pools of shade.
+        let material = shape_material(Handle::<Image>::default());
+        assert!(material.unlit && material.alpha_mode == AlphaMode::Blend);
+        assert!(!material.fog_enabled);
+        assert_eq!(material.base_color, Color::srgba(0.0, 0.0, 0.0, SHAPE_DARK));
+        assert!(SHADOWS_FIRST < material.depth_bias && material.depth_bias < contact::POOLS_FIRST);
+    }
+
+    #[test]
     fn what_stands_throws_one_shadow_away_from_its_light() {
         let coffin = art("crypt", "coffin").expect("the coffin");
         let at = Vec3::new(4.5, 0.0, 2.5);
@@ -3012,7 +3125,7 @@ mod tests {
             Some(root)
         );
         // The strips of shade along the two flats' feet, 3 merged meshes
-        // and 2 pieces.
+        // and 2 pieces (none of these throws a shadow of its own shape).
         let children = app.world().get::<Children>(furniture[0]).expect("children");
         assert_eq!(children.len(), 6);
         // One sheet, its sheet of painted normals (while the relief is on,
