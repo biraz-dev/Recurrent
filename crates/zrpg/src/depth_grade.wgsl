@@ -521,6 +521,23 @@ const CARD_RIM_BESIDE: vec2<f32> = vec2<f32>(0.15, 0.4);
 const CARD_RIM_BEHIND: f32 = 0.5;
 const CARD_RIM_SIDED: f32 = 0.04;
 const CARD_RIM_MOST: f32 = 1.0;
+// [form] A thing of the room shows its form in its lamps' light: what it keeps of
+// it whatever way it faces is whole only on the forms that lean to the
+// lamps; its flat faces hold it this many halvings lower where the light
+// comes from beside or behind it (none where it comes from before it, as
+// the torch in your own hand does), and the forms that lean from the lamps
+// this many more; though never under what the floor at its foot takes (it
+// is never dimmer than its floor). And its hue leans this far to the hue
+// of its lamps, at the same value and by their share of the light on it
+// (the torch in your hand turns no hue): a bench by a torch is the
+// torch's colour on wood, as its wall is that colour on stone, and not a
+// brighter orange of its own. Both only as far as it stands in a lamp's
+// pool (what its lamps throw on a face turned to them, over the level a
+// pool holds in the place: none below the first share, whole from the
+// second), so what stands in the dark is left exactly as it was.
+const CARD_FORM: vec2<f32> = vec2<f32>(0.4, 1.0);
+const CARD_HUE: f32 = 0.5;
+const CARD_POOL: vec2<f32> = vec2<f32>(0.1, 0.5);
 
 // How opaque the picture is at `uv` (the quad's own) as the screen shows it
 // there: read at the level of the sheet a pixel of the screen covers
@@ -957,6 +974,10 @@ fn fragment(
             var card_all = vec3<f32>(0.0);
             var card_thrown = vec3<f32>(0.0);
             var card_over = vec3<f32>(0.0);
+            // [form] What the same walk gathers for a prop: what its floor
+            // takes, and its lamps' own light and hue.
+            var card_floor = vec3<f32>(0.0);
+            var card_lamps = vec3<f32>(0.0);
             for (var i: u32 = card_lights.first_point_light_index_offset;
                     i < card_lights.first_reflection_probe_index_offset;
                     i = i + 1u) {
@@ -999,6 +1020,9 @@ fn fragment(
                 let all_round = (reach * reach / d2) * (0.5 + 0.5 * dot(flat, dir));
                 card_thrown = card_thrown + colour.rgb
                     * select(max(min(all_round, CARD_OVER_FLOOR.x * on_floor), CARD_OVER_FLOOR.y * all_round), 0.0, in_hand);
+                // [form]
+                card_floor = card_floor + colour.rgb * on_floor;
+                card_lamps = card_lamps + got * select(hood, 0.0, in_hand);
             }
             let paint_rgb = pbr_input.material.base_color.rgb;
             var card_rgb = out.color.rgb;
@@ -1025,7 +1049,26 @@ fn fragment(
                 let pool = select(1.0, grade.dark.z, grade.dark.z > 0.0);
                 let thrown = card_thrown * (view.exposure * grade.relief.y * 0.31830987);
                 let wrapped = min(1.0, CARD_WRAP_MOST * pool / max(dot(thrown, weights), 1e-5));
-                card_rgb = max(card_rgb, paint_rgb * thrown * wrapped);
+                // [form] A thing of the room shows its form (`CARD_FORM`,
+                // `CARD_HUE`); nothing else is changed by it.
+                if (grade.relief.y > 0.0) {
+                    let kept = paint_rgb * thrown * wrapped;
+                    let whole = max(card_rgb, kept);
+                    let lamps = dot(card_lamps, weights);
+                    let in_pool = card_lit
+                        * smoothstep(CARD_POOL.x, CARD_POOL.y, lamps * (view.exposure * 0.31830987) / pool);
+                    let aslant = clamp(1.0 - dot(lit_by, flat) / max(length(lit_by), 1e-4), 0.0, 1.0);
+                    let faces = exp2(-CARD_FORM.x * aslant * (1.0 - max(turn, 0.0)) * in_pool);
+                    let leans = exp2(-CARD_FORM.y * max(-turn, 0.0) * in_pool);
+                    let floored = min(whole, paint_rgb * card_floor * (view.exposure * 0.31830987));
+                    card_rgb = max(max(card_rgb * faces, kept * (faces * leans)), floored);
+                    let hand = max(card_falls - lamps, 0.0) / CARD_HAND_COUNTS;
+                    let theirs = lamps / max(lamps + hand, 1e-6);
+                    let value = dot(card_rgb, weights);
+                    card_rgb = mix(card_rgb, card_lamps * (value / max(lamps, 1e-6)), CARD_HUE * in_pool * theirs);
+                } else {
+                    card_rgb = max(card_rgb, paint_rgb * thrown * wrapped);
+                }
                 // Which side the lamps stand toward, across the picture
                 // (u runs along the card's tangent), and how much of their
                 // light comes from there.
