@@ -62,6 +62,7 @@ mod stage_kits;
 mod stage_normals;
 pub mod synth;
 mod textures;
+mod thrown;
 mod view;
 mod ways;
 pub mod weapon_view;
@@ -260,6 +261,7 @@ fn build(saves: bool) -> App {
             props::PropsPlugin,
             ruins::RuinsPlugin,
             shadows::ShadowsPlugin,
+            thrown::ThrownPlugin,
             dream_sky::DreamSkyPlugin,
             dream_dressing::DreamDressingPlugin,
             life::LifePlugin,

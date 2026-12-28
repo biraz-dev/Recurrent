@@ -611,7 +611,13 @@ fn follow(
     assets: Option<Res<ContactAssets>>,
     ground: Res<GroundHeights>,
     eyes: Query<&GlobalTransform, With<crate::view::PlayerCamera>>,
-    owners: Query<(Entity, &ContactShadow, &GlobalTransform)>,
+    // [thrown] With its drawn shadow's light, where it throws one.
+    owners: Query<(
+        Entity,
+        &ContactShadow,
+        &GlobalTransform,
+        Option<&crate::thrown::Thrower>,
+    )>,
     tree: Query<(&Visibility, Option<&ChildOf>), Without<Pool>>,
     mut pools: Query<
         (
@@ -637,19 +643,26 @@ fn follow(
         .map_or(Vec3::new(0.0, 0.0, 1.0e4), |t| t.translation());
     // [shadows] The lamp that casts, if one does: pools lean from it.
     let lamp = cube.and_then(|cube| cube.0).map(|(_, at)| at);
-    let lean = |place: Transform, shadow: &ContactShadow, at: Vec3| match lamp {
-        Some(lamp) => leaned(place, shadow.radius, at, lamp),
-        None => place,
+    // [thrown] What throws a drawn shadow leans its pool from that
+    // shadow's own light (`thrown.rs`) while it throws one.
+    let lean = |place: Transform,
+                shadow: &ContactShadow,
+                at: Vec3,
+                thrower: Option<&crate::thrown::Thrower>| {
+        match thrower.and_then(crate::thrown::Thrower::light).or(lamp) {
+            Some(lamp) => leaned(place, shadow.radius, at, lamp),
+            None => place,
+        }
     };
     for (entity, pool, mut transform, mut global, mut material, mut visibility) in &mut pools {
-        let Ok((_, shadow, at)) = owners.get(pool.owner) else {
+        let Ok((_, shadow, at, thrower)) = owners.get(pool.owner) else {
             pool_of.shade.remove(&pool.owner);
             commands.entity(entity).despawn();
             continue;
         };
         let at = at.translation();
         let (place, strength) = pool_under(shadow, at, ground.at(at), eye);
-        let place = lean(place, shadow, at);
+        let place = lean(place, shadow, at, thrower);
         if *transform != place {
             *transform = place;
             *global = GlobalTransform::from(place);
@@ -666,13 +679,13 @@ fn follow(
             }
         }
     }
-    for (owner, shadow, at) in &owners {
+    for (owner, shadow, at, thrower) in &owners {
         if pool_of.shade.contains_key(&owner) {
             continue;
         }
         let at = at.translation();
         let (place, strength) = pool_under(shadow, at, ground.at(at), eye);
-        let place = lean(place, shadow, at);
+        let place = lean(place, shadow, at, thrower);
         let step = step(strength).filter(|_| shown(owner, &tree));
         let pool = commands
             .spawn((

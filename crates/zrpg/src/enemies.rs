@@ -909,7 +909,27 @@ fn sync_roster(
         // faces; a second, drawn in no view, turns to the lamp that holds
         // the shadow cube and casts from it (`shadows.rs`).
         let turned = crate::shadows::enabled().then(|| (drawn.1.clone(), drawn.2.clone()));
+        // [thrown] In a stage, what walks also throws a drawn shadow from
+        // the lamp that lights it most (`thrown.rs`), wherever it does
+        // not stand in the light of the lamp that throws its real shadow.
+        // What hovers throws none, nor does a kind with no sheet.
+        let thrower = sheets::sheet(enemy.kind)
+            .filter(|_| grounded && !hovers && crate::shadows::enabled())
+            .and_then(|sheet| {
+                let (_, texture, _) = assets.made(enemy.kind)?;
+                let unit = sheet.unit();
+                Some(crate::thrown::Thrower::new(
+                    texture,
+                    CELL_PX.x * unit,
+                    (PIVOT_PX.y - sheet.feet_px) * unit,
+                    (CELL_PX.y - sheet.feet_px) / CELL_PX.y,
+                    sheet.height,
+                ))
+            });
         let mut sprite = commands.spawn(drawn);
+        if let Some(thrower) = thrower {
+            sprite.insert(thrower);
+        }
         if let Some(card) = turned {
             // The two cards cross: the one drawn takes no shadow, or half
             // of it would stand in the other's.
@@ -1234,6 +1254,8 @@ fn animate(
         &mut Transform,
         Option<&mut ContactShadow>,
         Option<&bevy::camera::visibility::RenderLayers>,
+        // [thrown] Its drawn shadow (`thrown.rs`).
+        Option<&mut crate::thrown::Thrower>,
     )>,
     mut materials: ResMut<Assets<GradedMaterial>>,
 ) {
@@ -1244,7 +1266,7 @@ fn animate(
     let now = time.elapsed_secs();
     let player_here = cell_center(run.player.pos);
 
-    for (entity, mut s, mut t, shadow, layers) in &mut sprites {
+    for (entity, mut s, mut t, shadow, layers, thrower) in &mut sprites {
         // Face the heading of the eye that sees it (yours, or the next
         // area's through the arch; ignoring pitch/roll) so sprites stay
         // upright.
@@ -1397,6 +1419,12 @@ fn animate(
             }
             None => Affine2::IDENTITY,
         };
+        // [thrown] Its drawn shadow shows the frame it shows.
+        if let Some(mut thrower) = thrower
+            && thrower.cell != uv
+        {
+            thrower.cell = uv;
+        }
         // Sheets break up in blocks about two of their pixels across (one
         // pixel of a creature one cell ahead); the zombie still on its own
         // smaller grid.

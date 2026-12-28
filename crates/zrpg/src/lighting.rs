@@ -1904,6 +1904,16 @@ pub fn spawn_fixture(
             },
         )),
     };
+    // [thrown] What walks may throw its drawn shadow from it (`thrown.rs`):
+    // any lamp that burns or shines over the floor, not the glow through
+    // an arch nor a vent's from under the floor.
+    if crate::shadows::enabled() && !matches!(fixture.kind, Kind::Arch | Kind::LavaVent) {
+        lamp.insert(crate::thrown::Source {
+            cell: fixture.cell,
+            lumens,
+            range,
+        });
+    }
     match motion {
         Motion::Flicker => {
             lamp.insert(Flicker {
